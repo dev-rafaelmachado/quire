@@ -7,6 +7,53 @@
 
 Seguir um critério da spec até a tarefa, a evidência, o gate e o diff do commit sem sair do Quire, com backlinks pela gramática do preset, lint de estrutura no app e no CI (`quire lint`, com binário avulso para Linux), histórico git somente leitura, export HTML e PDF sem vazamento e criação de arquivo ausente, depois de fechar as dívidas de WSL, SmartScreen do MSI e fontes.
 
+## Relatório do Bloco 1 (2026-11-16, parcial: parado na T5)
+
+**O que está pronto** (branch `feat/v0-3`, sem push). Gate de fase verde no último commit: fmt e clippy com `-D warnings`, `cargo test` e 206 testes vitest.
+
+| Tarefa | Estado | Commit |
+| --- | --- | --- |
+| T2: SmartScreen documentado (DEB-12) | `[x]` | `be59b7f` |
+| T3: Inter e JetBrains Mono embutidas (DEB-13) | gate passou, aguardando revisão visual | `77f3ff7` |
+| T4: seção ativa do outline desde o primeiro render (DEB-14) | gate passou, aguardando revisão visual | `1861795` |
+| T5: spike do índice de referências (REF-10) | medido; decisão aguardando o autor | `43bcdae` |
+
+- **T3:** +190 KB no bundle (teto de 400 KB). Com o fontconfig vazio (nenhuma fonte do sistema), o app renderiza todo o texto nas fontes embutidas. Itálico sintetizado.
+- **T4:** o h1, os títulos dentro de seção recolhida e o topo do arquivo deixaram de confundir o destaque; a primeira seção vem destacada ao abrir.
+- **Antes da T2:** as tarefas mistas foram divididas entre os blocos (T26, T27 e T28; seção "Blocos de execução" do `tasks.md`).
+
+**Por que parou.** O spike T5 contradiz a spec (sua regra: spike que contradiz o design para a execução).
+
+- **Achado:** em texto corrido, a gramática de requisito casa com `TD-NN`, com IDs reservados e com chaves de issue de dois dígitos. Nas specs reais do Quire são 291 desses tokens não definidos na própria spec (145 só na v0.3). Na fixture `bill-31`, a própria chave aparece 9 vezes como ID inexistente. Nenhum aparece em `**Requirement**` nem na tabela do `validation.md`.
+- **Efeito:** com LNT-02 e REF-08 como estão, o lint daria 145 erros na spec da v0.3 e o modo Ler mostraria cada `TD-NN` como link quebrado, o que fere a LNT-06.
+- **Proposta** (Journal, "T5 · PAROU"): token em texto corrido classificado na consulta (requisito se a spec define, chave se existe a spec, texto comum se nada); uso estrito só nos campos estruturados; LNT-02 sem "ou texto"; REF-08 só para usos estruturados; TD-39 novo; orçamento de tamanho da REF-10 de ≤ 0,5× para ≤ 0,6×. A variante foi medida: 0 falsos indefinidos e 0,54× o texto.
+
+**Decisões dos spikes, com números:** só a T5 rodou.
+
+- Consultas de "Referenciado em": p95 ≤ 0,10 ms.
+- Reindexar um arquivo, com FTS e referências: p95 5 ms.
+- Índice completo de 300 specs: +124 ms sobre os 179 ms do FTS.
+- Tabelas de referência: 0,54× o texto (com a proposta).
+
+**NÃO VERIFICADO:**
+
+- Textos exatos do SmartScreen para um `.msi` (T2).
+- Fontes embutidas no WebView2 e na impressão (T3; a impressão vai para a T7).
+
+**Só o CI do Windows confirma:** nada novo deste bloco. A T3 e a T4 são de frontend e passam pelo CI de PR quando houver push.
+
+**Ficou para depois:**
+
+- **Ainda no Bloco 1** (não começadas por causa da parada): T6, T7, T8 (spikes); T22, T25 (fixtures); T9, T10, T26 (referências); T13, T27 (lint); T16 (git); T28 (criação de arquivo).
+- **Bloco 2:** T11, T12, T14, T15, T24, T17, T18, T19, T20, T21, T23.
+
+**Depende de você:**
+
+1. Decidir a proposta da T5.
+2. Revisar as capturas da T3 e da T4 (`/tmp/quire-shots/v0-3/`).
+3. Push da `feat/v0-3`, quando quiser o CI do Windows.
+4. A T1 (rodadas no WSL).
+
 ## Feedback de uso
 
 **Aguardando feedback de uso.** Por decisão do autor (Q10), a execução da v0.3 só começa depois do uso real da `v0.2.0-rc.1`. Preencha abaixo; um item que mude o escopo volta para a `spec.md` antes da T1.
@@ -37,9 +84,9 @@ Seguir um critério da spec até a tarefa, a evidência, o gate e o diff do comm
 ## Onde parou
 
 - **Fase / tarefa:** Bloco 1 **parado na T5** (spike do índice de referências): o resultado contradiz LNT-02, LNT-06, REF-08 e A2; proposta no Journal, aguardando decisão do autor
-- **Concluídas (`[x]`):** nenhuma
+- **Concluídas (`[x]`):** T2
 - **Em andamento:** nenhuma (T5 medida, decisão pendente)
-- **Aguardando o autor:** o bloco "Feedback de uso" preenchido; a T1 (rodadas no WSL), que não bloqueia as outras fases (Q7)
+- **Aguardando o autor:** decisão sobre a proposta da T5; revisão visual da T3 e da T4 (`/tmp/quire-shots/v0-3/`); T1 (rodadas no WSL); bloco "Feedback de uso" (a execução seguiu sem ele, por decisão do autor)
 - **Próximo passo:** o autor decide a proposta da T5 (tokens em texto corrido classificados na consulta; uso estrito só em campos estruturados; orçamento de tamanho ≤ 0,6×); depois, aplicar na spec e no design e seguir com T6 → T7 → T8 → T22 → T25 → T9
 - **Pré-requisitos vindos da v0.2:** nenhum bloqueante; a v0.3 segue em paralelo (Q9). Ficam na v0.2: revisões visuais, roteiro E2E, roteiro de teclas mortas e IME, `quire .` no Windows, orçamento de memória da T6 e a decisão de publicar a `v0.2.0-rc.1` ou fechar a `v0.2.0`
 - **Bloqueios:** decisão do autor sobre a T5. A T1 (WSL) continua com o autor e não bloqueia (Q7)
