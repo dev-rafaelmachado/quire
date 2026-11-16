@@ -52,7 +52,11 @@ Quire needs WebKitGTK 4.1 (`libwebkit2gtk-4.1`), present on current desktop dist
 
 ### Windows
 
-Run the `.msi` from the releases page. It installs `quire-cli.exe` next to `quire.exe` and a `bin\quire.cmd` that it adds to the system `PATH`, so `quire --help`, `quire .` and `quire open …` work from `cmd` and PowerShell (open a new terminal after installing). The app itself starts detached, so the terminal is free at once.
+Run the `.msi` from the releases page.
+
+The installer is **not code-signed**, so Windows shows a Microsoft Defender SmartScreen warning the first time you run it: "Windows protected your PC" ("O Windows protegeu o computador"), naming an unknown publisher. To continue, click **More info** ("Mais informações") and then **Run anyway** ("Executar assim mesmo"). Your browser may also flag the download as uncommon; keep the file. Only do this for an `.msi` downloaded from this repository's releases page.
+
+It installs `quire-cli.exe` next to `quire.exe` and a `bin\quire.cmd` that it adds to the system `PATH`, so `quire --help`, `quire .` and `quire open …` work from `cmd` and PowerShell (open a new terminal after installing). The app itself starts detached, so the terminal is free at once.
 
 ### From source
 

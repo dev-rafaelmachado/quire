@@ -150,3 +150,11 @@ Os arquivos de formato ficam em `acme_billing/.specs/features/bill-40-refunds/` 
 | 72 | CHK-03 | Alterar o `tasks.md` por fora e marcar sem recarregar | Aviso "o tasks.md mudou no disco"; nada gravado; aba recarregada | sim (`checkbox.test`) |
 | 73 | DEB-10 | `LANG=en_US.UTF-8 target/release/quire`; depois Preferências → Idioma → Português (Brasil) → Salvar | Abre em inglês; troca sem reiniciar; `language = "pt-BR"` no `config.toml` com os comentários | sim (`Preferences.test`, `config`) |
 | 74 | DEB-06 | Windows: `quire --help`, `quire --version`, `quire --bogus`, `quire .` num `cmd` e num PowerShell novos | Texto no terminal, códigos 0, 0 e 2; `quire .` abre o app e devolve o terminal | sim, só no CI do Windows |
+
+## v0.3
+
+Roteiro da v0.3 (`.specs/features/quire-v0-3/spec.md`). A T23 completa este roteiro; o passo abaixo vem da T2.
+
+| # | Critério | Ação | Esperado | Auto |
+| --- | --- | --- | --- | --- |
+| 75 | DEB-12 | Windows: baixar o `.msi` da página de releases e executá-lo | SmartScreen: "O Windows protegeu o computador" com editor desconhecido; "Mais informações" → "Executar assim mesmo" segue para o instalador, como o README descreve | não (exige Windows e um download real) |
