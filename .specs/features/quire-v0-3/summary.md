@@ -1,6 +1,6 @@
 # QUIRE v0.3 — Referências, lint, histórico e export
 
-**Status:** Aprovada (decisões Q1–Q10 de 2026-11-16), **aguardando feedback de uso** da `v0.2.0-rc.1` para começar a execução · 0 de 8 fases · branch `docs/v0-3-spec` · 0/25 tarefas
+**Status:** Aprovada (decisões Q1–Q10 de 2026-11-16); Bloco 1 (núcleo) em execução sem feedback de uso, por decisão do autor · 0 de 8 fases completas · branch `feat/v0-3` · 0/28 tarefas
 **Spec:** `spec.md` · **Design:** `design.md` · **Tarefas:** `tasks.md` · **Idioma:** pt-BR
 
 ## Em uma frase
@@ -24,27 +24,27 @@ Seguir um critério da spec até a tarefa, a evidência, o gate e o diff do comm
 |---|---|---|
 | 0: Dívidas da v0.2 | quire | 0/4 |
 | 1: Spikes | quire | 0/4 |
-| 2: Referências e navegação | quire | 0/6 |
-| 3: Lint | quire | 0/4 |
+| 2: Referências e navegação | quire | 0/7 |
+| 3: Lint | quire | 0/5 |
 | 4: Histórico e diff via git | quire | 0/3 |
 | 5: Export | quire | 0/2 |
-| 6: Criar arquivo ausente | quire | 0/1 |
+| 6: Criar arquivo ausente | quire | 0/2 |
 | 7: Fechamento da v0.3 | quire | 0/1 |
 
-**Total:** 0/25 tarefas
+**Total:** 0/28 tarefas
 <!-- progress:end -->
 
 ## Onde parou
 
-- **Fase / tarefa:** especificação aprovada pelo autor em 2026-11-16, com as decisões Q1–Q10 registradas; **aguardando feedback de uso** da `v0.2.0-rc.1` (Q10); nenhuma tarefa iniciada
+- **Fase / tarefa:** Bloco 1 em execução (Fase 0)
 - **Concluídas (`[x]`):** nenhuma
 - **Em andamento:** nenhuma
 - **Aguardando o autor:** o bloco "Feedback de uso" preenchido; a T1 (rodadas no WSL), que não bloqueia as outras fases (Q7)
-- **Próximo passo:** depois do feedback, ajustar a spec se ele mudar o escopo; então `git switch main && git pull` e execução a partir da Fase 0 (T2, T3, T4)
+- **Próximo passo:** T2 (SmartScreen no README)
 - **Pré-requisitos vindos da v0.2:** nenhum bloqueante; a v0.3 segue em paralelo (Q9). Ficam na v0.2: revisões visuais, roteiro E2E, roteiro de teclas mortas e IME, `quire .` no Windows, orçamento de memória da T6 e a decisão de publicar a `v0.2.0-rc.1` ou fechar a `v0.2.0`
 - **Bloqueios:** a execução espera o feedback de uso (Q10). A T1 depende do autor numa máquina com WSL e não bloqueia as outras fases (Q7)
 - **Arquivos sem commit:** nenhum
-- **Branch / worktree:** `docs/v0-3-spec`, criada de `main` em `13523e6`. Esse commit, com o registro da `v0.2.0-rc.1` no summary da v0.2, ainda não foi enviado ao `origin`. Sem push, sem PR, sem tag
+- **Branch / worktree:** `feat/v0-3`, criada de `main` em `a27f8d5`; sem push, sem PR, sem tag
 
 ## Pendências da v0.2 e destino na v0.3
 
@@ -124,3 +124,5 @@ A preencher.
 - 2026-11-16 · planejamento · Fase 0 decidida: T1 (WSL, do autor, não bloqueia pelo padrão da Q7), T2 (assinatura do MSI), T3 (fontes, agora exigidas pelo PDF) e T4 (outline, exigido pelo voltar/avançar). Detecção de unidade mapeada no Windows descartada da v0.3, com justificativa na tabela de pendências
 - 2026-11-16 · planejamento · **decisões do autor sobre Q1–Q10 registradas; spec aprovada.** Q1: sem ID qualificado entre specs. Q2: silenciar o lint só por configuração. Q3: publicar o `quire-cli` para Linux na release (história nova PKG-01 a PKG-03, TD-38 e T24; o `release.yml` muda na T24, não agora). Q4: criar spec nova na v0.4. Q5: sem export de JSONL. Q6: MSI sem assinatura, SmartScreen documentado (TD-37; a T2 vira documentação). Q7: a rodada no WSL não bloqueia. Q8: `AD-xxx` definido em título, começo de item de lista ou primeira célula de tabela (REF-11; T25 com um `STATE.md` sintético nos três casos). Q9: em paralelo com a v0.2, a partir da `main` atualizada. Q10: aprovada, mas a execução só começa depois do uso real da `v0.2.0-rc.1`; o bloco "Feedback de uso" fica aberto acima
 - 2026-11-16 · planejamento · achado ao desenhar a T24: no Linux, `app_path` do `quire-cli` procura um `quire` ao lado do executável (`crates/quire-cli/src/lib.rs`). No `.tar.gz`, o próprio auxiliar se chama `quire`, então ele se acharia como app e se lançaria de novo, em laço. O design e a T24 passam a exigir que `app_path` recuse o próprio executável
+- 2026-11-16 · autor · **decisão do autor: executar a v0.3 sem feedback de uso da `v0.2.0-rc.1`.** O bloco "Feedback de uso" continua vazio, e a regra da Q10 (feedback que mude o escopo volta para a spec antes da T1) fica suspensa para o Bloco 1. **Risco aceito pelo autor:** o escopo da v0.3 pode atacar uma dor que o uso real não confirmaria; se o feedback chegar durante a execução e mudar o escopo, a execução para e a spec é revista
+- 2026-11-16 · planejamento · **Bloco 1 definido pelo autor:** Fase 0, spikes e as tarefas de núcleo sem interface (índice de referências, motor e regras de lint, histórico git somente leitura, criação de arquivo ausente no núcleo e os comandos e eventos do shell). A primeira tarefa de interface na ordem do `tasks.md` é a **T11**. Como as tarefas de núcleo das Fases 3, 4 e 6 vinham depois de tarefas de interface na ordem linear, e três tarefas misturavam as duas camadas, o `tasks.md` ganhou a seção "Blocos de execução": o núcleo da T12 virou a **T26** (`evidence_chain` e comandos de `arquivo:linha`), o da T14 virou a **T27** (comandos `lint_spec`/`lint_summary` e evento `LintChanged`) e o da T21 virou a **T28** (modelos e `create_spec_file`). Rastreabilidade ajustada (REF-06, REF-09, LNT-05, LNT-08, NEW-02, NEW-03) e checagem de consistência limpa: 49 IDs, 28 tarefas. Ordem do Bloco 1: T2 → T3 → T4 → T5 → T6 → T7 → T8 → T22 → T25 → T9 → T10 → T26 → T13 → T27 → T16 → T28; T1 pendente com o autor. Bloco 2: T11 → T12 → T14 → T15 → T24 → T17 → T18 → T19 → T20 → T21 → T23. Branch `feat/v0-3` criada de `main` em `a27f8d5` (merge do PR #3 com a spec)

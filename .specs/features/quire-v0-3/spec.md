@@ -232,17 +232,18 @@ Registradas em 2026-11-16, sobre as perguntas Q1 a Q10 do primeiro rascunho dest
 | REF-01, REF-02 | T9, T22 |
 | REF-03 | T9, T10 |
 | REF-04, REF-05 | T11 |
-| REF-06 | T12 |
+| REF-06 | T26, T12 |
 | REF-07 | T11 |
 | REF-08 | T10, T11 |
-| REF-09 | T12 |
+| REF-09 | T26, T12 |
 | REF-10 | T5, T10 |
 | REF-11 | T9, T25 |
 | LNT-01, LNT-02, LNT-03 | T13 |
-| LNT-04, LNT-05 | T14 |
+| LNT-04 | T14 |
+| LNT-05 | T27, T14 |
 | LNT-06 | T13, T22, T23 |
 | LNT-07 | T15 |
-| LNT-08 | T8, T14 |
+| LNT-08 | T8, T27 |
 | PKG-01, PKG-02, PKG-03 | T24 |
 | PRG-02 | T13 |
 | HIS-01 a HIS-04 | T16, T17 |
@@ -253,7 +254,9 @@ Registradas em 2026-11-16, sobre as perguntas Q1 a Q10 do primeiro rascunho dest
 | EXP-05, EXP-06 | T7, T20 |
 | EXP-07 | T7, T19 |
 | EXP-08 | T19 |
-| NEW-01 a NEW-04 | T21 |
+| NEW-01 | T21 |
+| NEW-02, NEW-03 | T28 |
+| NEW-04 | T21 |
 | OSS-07 | T23 |
 | OSS-08 | T15, T23 |
 
