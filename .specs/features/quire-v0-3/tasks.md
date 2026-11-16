@@ -57,7 +57,7 @@ T2 → T3 → T4
 - [ ] T1: Rodadas no WSL e decisão de escrita em `\\wsl$`, DrvFs e 9p
 - [x] T2: MSI sem assinatura: documentar o SmartScreen (be59b7f)
 - [ ] T3: Fontes Inter e JetBrains Mono embutidas (77f3ff7) (gate passou, aguardando revisão visual)
-- [ ] T4: Seção ativa do outline desde o primeiro render
+- [ ] T4: Seção ativa do outline desde o primeiro render (1861795) (gate passou, aguardando revisão visual)
 
 ### Fase 1: Spikes
 
