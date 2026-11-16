@@ -36,13 +36,13 @@ Seguir um critério da spec até a tarefa, a evidência, o gate e o diff do comm
 
 ## Onde parou
 
-- **Fase / tarefa:** Bloco 1 em execução (Fase 0)
+- **Fase / tarefa:** Bloco 1 **parado na T5** (spike do índice de referências): o resultado contradiz LNT-02, LNT-06, REF-08 e A2; proposta no Journal, aguardando decisão do autor
 - **Concluídas (`[x]`):** nenhuma
-- **Em andamento:** nenhuma
+- **Em andamento:** nenhuma (T5 medida, decisão pendente)
 - **Aguardando o autor:** o bloco "Feedback de uso" preenchido; a T1 (rodadas no WSL), que não bloqueia as outras fases (Q7)
-- **Próximo passo:** T5 (spike do índice de referências)
+- **Próximo passo:** o autor decide a proposta da T5 (tokens em texto corrido classificados na consulta; uso estrito só em campos estruturados; orçamento de tamanho ≤ 0,6×); depois, aplicar na spec e no design e seguir com T6 → T7 → T8 → T22 → T25 → T9
 - **Pré-requisitos vindos da v0.2:** nenhum bloqueante; a v0.3 segue em paralelo (Q9). Ficam na v0.2: revisões visuais, roteiro E2E, roteiro de teclas mortas e IME, `quire .` no Windows, orçamento de memória da T6 e a decisão de publicar a `v0.2.0-rc.1` ou fechar a `v0.2.0`
-- **Bloqueios:** a execução espera o feedback de uso (Q10). A T1 depende do autor numa máquina com WSL e não bloqueia as outras fases (Q7)
+- **Bloqueios:** decisão do autor sobre a T5. A T1 (WSL) continua com o autor e não bloqueia (Q7)
 - **Arquivos sem commit:** nenhum
 - **Branch / worktree:** `feat/v0-3`, criada de `main` em `a27f8d5`; sem push, sem PR, sem tag
 
@@ -99,7 +99,33 @@ Mesma tabela da T11 da v0.2. As linhas de btrfs, tmpfs, ext4 e NTFS já estão m
 
 ### T5: índice de referências (REF-10)
 
-A preencher.
+**Como:** `cargo run --release -p quire-core --example refs_spike` (SQLite embutido do `rusqlite` 0.42, banco em memória, `VACUUM` antes de medir o tamanho, `dbstat` para as tabelas). Corpus sintético: 10 projetos × 30 specs × 7 arquivos, mais um `STATE.md` por projeto com 30 `AD-xxx` (um terço em título, um terço em item de lista, um terço em linha de tabela), **5,8 MB de texto**. Prefixos de ID sorteados de uma lista de 40, então o mesmo ID aparece em várias specs. O texto corrido cita IDs da própria spec, chaves de outras specs, `AD-xxx`, `arquivo:linha` em código inline, links relativos e tokens com forma de ID que não são requisito (`TD-NN`). Densidade maior que a de uma spec real, de propósito. 30 repetições por consulta.
+
+| Medida | Gramática do design (requisito e chave gravados à parte) | Um registro por token, classificado na consulta (proposta) |
+| --- | --- | --- |
+| Extração (2.110 arquivos) | 60 ms, 82.789 ocorrências (39 por arquivo) | 49 ms, 55.200 ocorrências (26 por arquivo) |
+| Índice completo sem referências (FTS da v0.2) | 179 ms, 9,9 MB | igual |
+| Índice completo com referências | 339 ms (+160 ms), 14,4 MB | 303 ms (+124 ms), 13,0 MB |
+| Tabelas e índices de referência (`dbstat`) | 4,5 MB = **0,78×** o texto | 3,1 MB = **0,54×** o texto |
+| Reindexar 1 arquivo (FTS + referências) | p50 4,44 ms, p95 4,99 ms | p50 4,15 ms, p95 4,51 ms |
+| "Referenciado em" de um ID na própria spec | p50 0,02 ms, p95 0,04 ms | p50 0,02 ms, p95 0,03 ms |
+| Uma chave de issue no workspace (com o projeto) | p50 0,02 ms, p95 0,03 ms | igual |
+| Um `AD-xxx` no projeto (definição e usos) | p50 0,05 ms, p95 0,10 ms | p50 0,05 ms, p95 0,08 ms |
+| Usos com forma de requisito que a spec não define | 5.604 de 23.089 | 0 de 11.700 |
+
+Tirar a coluna `col` não muda o tamanho (0,53×). Consultas e reindexação ficam muito abaixo do orçamento de REF-10 (p95 ≤ 50 ms e ≤ 10 ms). O tamanho passa do teto de 0,5× nas duas variantes, mas dentro do limite de 2× que pararia a execução por si só.
+
+**Varredura das specs reais do Quire e das fixtures** (`refs_spike -- scan`, só leitura). Tokens com forma de ID de requisito que a própria spec não define:
+
+| Spec | IDs definidos | Usos com forma de ID | Não definidos na spec | Desses, em `**Requirement**` ou na tabela do `validation.md` | Mais frequentes |
+| --- | --- | --- | --- | --- | --- |
+| `quire-v0-1` | 47 | 187 | 23 | 0 | `TD-05`, `TD-03`, `TD-07` |
+| `quire-v0-2` | 64 | 444 | 123 | 0 | `PRG-02`, `TD-12`, `TD-22`, `TD-14` |
+| `quire-v0-3` | 49 | 452 | 145 | 0 | `TD-22`, `TD-31`, `TD-37`, `TD-38` |
+| fixture `bill-31-invoice-export` | 2 | 11 | 9 | 0 | `BILL-31` (a chave de issue da própria spec) |
+| fixture `acme-142-service-tokens` | 4 | 20 | 1 | 0 | `TD-01` |
+
+**Decisão: aguardando o autor** (ver Journal, "T5 contradiz a spec").
 
 ### T6: `git` em repositório grande (HIS-08)
 
@@ -129,3 +155,5 @@ A preencher.
 - 2026-11-16 · T2 · MSI sem assinatura: SmartScreen documentado (be59b7f); gate verde. README (seção Windows) com o aviso em inglês e os textos em português entre parênteses ("O Windows protegeu o computador", "Mais informações", "Executar assim mesmo"), o aviso possível do navegador no download e a orientação de só fazer isso com o MSI da página de releases; passo 75 no `docs/e2e.md` (seção nova da v0.3). TD-37 conferido no design, com a condição para reavaliar. `release.yml` e `ci.yml` intocados. **NÃO VERIFICADO:** os textos exatos do SmartScreen para um `.msi` (vêm da documentação e do comportamento conhecido do Windows; sem Windows aqui)
 - 2026-11-16 · T3 · fontes embutidas (77f3ff7); gate verde, **aguardando revisão visual**. Inter e JetBrains Mono do Fontsource 5.3.0 (`@fontsource-variable`, só baixados com `npm pack` para copiar os arquivos; nenhuma dependência nova no `package.json`), em woff2 variável (pesos 100–900 e 100–800), subconjuntos Latin e Latin Extended com os `unicode-range` do pacote, só a versão normal: o itálico do markdown é sintetizado pelo WebKit (o par itálico custaria mais 200 KB). Licenças OFL ao lado dos arquivos (`apps/desktop/src/assets/fonts/OFL-*.txt`); `@font-face` em `src/ui/fonts.css`, importado pelo `index.css` depois dos tokens, que não mudaram (o teste de cópia exata continua valendo). **Bundle:** `dist` de 7.689.761 para 7.880.011 bytes, **+190 KB** (orçamento ≤ 400 KB). Teste novo: só `url()` locais que existem, nenhum `http`/`@import`, as famílias dos tokens, licenças presentes. A CSP já tinha `font-src 'self' data:`, sem mudança. **Verificação sem fontes do sistema:** com `FONTCONFIG_FILE` apontando para um fontconfig vazio (`fc-list` = 0), o app em dev renderiza todo o texto em Inter e JetBrains Mono (`/tmp/quire-shots/v0-3/T3-fonts-no-system-fonts-dark.png`); só o ⭐ dos títulos vira caixa, porque emoji não está nos subconjuntos e não havia fonte de emoji. Capturas normais: `T3-fonts-{dark,light}.png`. Antes, esta máquina não tinha nenhuma família chamada `Inter` nem `JetBrains Mono` (só as Nerd Fonts), então a UI caía no `system-ui`. **NÃO VERIFICADO:** WebView2 (Windows) e a impressão com as fontes (vai para o spike T7)
 - 2026-11-16 · T4 · seção ativa do outline desde o primeiro render (1861795); gate verde, **aguardando revisão visual**. Causa: o cálculo pegava o último `.md-heading` que passou do topo da área de rolagem; no topo do arquivo nenhum h2 tinha passado (nada destacado), o h1 (fora do outline) podia vencer, e um título dentro de seção recolhida tem `top` 0 e "passava" sempre. Agora `pickActive` (`features/spec-view/activeSection.ts`) considera só títulos do outline e visíveis (com caixa de layout), e sem nenhum que tenha passado escolhe o primeiro visível; o hook `useActiveSection` mede logo no primeiro render e a cada rolagem, servindo também à restauração de rolagem do voltar/avançar (T11). Testes: 4 da função pura (topo, meio, fora do outline e recolhido, sem outline) e 2 do hook com `getBoundingClientRect` simulado (rolagem restaurada no meio → `problema`; topo → `fontes`). Capturas `/tmp/quire-shots/v0-3/T4-outline-first-render-{dark,light}.png`: "Fontes" destacado ao abrir a ACME-142
+- 2026-11-16 · T5 · spike do índice de referências (43bcdae); gate verde. Números em "Medições". **Latência e reindexação muito abaixo do orçamento** (consultas p95 ≤ 0,10 ms; reindexar um arquivo com FTS e referências p95 5 ms), **tamanho acima** (0,78× o texto com a gramática do design; 0,54× com um registro por token).
+- 2026-11-16 · T5 · **PAROU: o spike contradiz a spec.** A gramática de requisito do `exban` (`[A-Z]{2,5}-\\d{2}`) casa, em texto corrido, com coisas que não são requisito: decisões de design (`TD-12`), IDs reservados de outra spec (`PRG-02`) e chaves de issue com dois dígitos (`BILL-31`). Na varredura das specs reais do Quire, **291 tokens em texto corrido** têm forma de ID e não são definidos na própria spec (23 na v0.1, 123 na v0.2, 145 na v0.3), e **nenhum** nos campos estruturados (`**Requirement**` e primeira coluna do `validation.md`). Na fixture `bill-31-invoice-export`, a própria chave `BILL-31` aparece 9 vezes como "ID não definido". Com a spec como está: a **LNT-02** (`unknown-id` quando "`**Requirement**`, `validation.md` ou texto cita ID que a spec não define; erro") daria 145 erros na spec da v0.3 e 9 na fixture, o que fere a **LNT-06** (fixtures limpas com zero problemas) e o risco de falso positivo que o design trata como alto; a **REF-08** mostraria cada `TD-NN` do design como referência quebrada no modo Ler; e a **A2** ("o ID citado em texto corrido de qualquer `.md`" é uso) e os TD-25 a TD-27 levam a isso. **Proposta para o autor decidir** (muda critério e TD, então não apliquei): (1) em texto corrido, um token com forma de ID (`[A-Z][A-Z0-9]*-\\d+`) é gravado **uma vez** como token e classificado **na consulta**: uso de requisito se a própria spec o define; chave de issue se existe uma spec com essa chave (mesmo projeto primeiro, depois os outros, como na REF-03); e texto comum, sem link, sem estilo de quebrada e sem lint, em qualquer outro caso; (2) nos campos estruturados (`**Requirement**`, primeira coluna da tabela do `validation.md`, `source` de lesson com forma de ID) o uso continua estrito: sem definição, é quebrado (REF-08) e `unknown-id` (LNT-02); (3) LNT-02 sem "ou texto", REF-08 com "ID inexistente" só para usos estruturados, A2 ajustada e um TD novo (TD-39, classificação de tokens na consulta) complementando TD-25 a TD-27; (4) orçamento de tamanho da REF-10 de ≤ 0,5× para **≤ 0,6×** o texto (medido 0,54× num corpus mais denso que uma spec real; latência sobra). A variante proposta foi medida no mesmo spike (`MERGED=1`): 0 usos indefinidos, 0,54× e os mesmos tempos. **Efeito na ordem:** T9, T10, T26, T13 e T27 dependem dessa decisão. T6, T7, T8, T22, T25, T16 e T28 não dependem dela, mas a regra do autor para spike que contradiz o design é parar e avisar antes de seguir, então o Bloco 1 parou aqui
