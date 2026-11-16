@@ -1,4 +1,4 @@
-import { useEffect, useRef } from "react";
+import { useCallback, useEffect, useRef } from "react";
 import { t } from "../../lib/i18n";
 import { Outline } from "../../lib/markdown/Outline";
 import { cx, ErrorText } from "../../ui";
@@ -17,6 +17,7 @@ import { useSearch } from "../search/store";
 import { DiskNotice } from "../conflict/DiskNotice";
 import { GoneNotice } from "../conflict/GoneNotice";
 import { OrphanNotice } from "../conflict/OrphanNotice";
+import { useActiveSection } from "./activeSection";
 import { FileView } from "./FileView";
 import { displayed } from "./labels";
 import { MetaStrip } from "./MetaStrip";
@@ -71,31 +72,15 @@ export function SpecView() {
   const dirty = useEditor((s) => s.dirty);
   const unsaved = dirty && buffer ? buffer.name : null;
 
-  // Active section: the last heading whose top has passed the top of the scroll area (VIW-05).
-  useEffect(() => {
-    const el = scroller.current;
-    if (!el) return;
-    let frame = 0;
-    const update = () => {
-      frame = 0;
-      const top = el.getBoundingClientRect().top + 24;
-      let current: string | null = null;
-      for (const h of el.querySelectorAll<HTMLElement>(".md-heading[id]")) {
-        if (h.getBoundingClientRect().top <= top) current = h.id;
-        else break;
-      }
-      if (current !== useSpecView.getState().active) setActive(current);
-    };
-    const onScroll = () => {
-      if (!frame) frame = requestAnimationFrame(update);
-    };
-    el.addEventListener("scroll", onScroll, { passive: true });
-    update();
-    return () => {
-      el.removeEventListener("scroll", onScroll);
-      if (frame) cancelAnimationFrame(frame);
-    };
-  }, [doc, collapsed, setActive]);
+  // Active section of the outline, from the first render on (VIW-05, DEB-14).
+  const outline = useSpecView((s) => s.outline);
+  const onActive = useCallback(
+    (id: string | null) => {
+      if (id !== useSpecView.getState().active) setActive(id);
+    },
+    [setActive],
+  );
+  useActiveSection(scroller, outline, onActive, [doc, collapsed]);
 
   useEffect(() => {
     if (!scrollRequest || !active) return;
