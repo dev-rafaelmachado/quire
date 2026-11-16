@@ -1,6 +1,6 @@
 # QUIRE v0.3 — Referências, lint, histórico e export
 
-**Status:** Aprovada (decisões Q1–Q10 de 2026-11-16); Bloco 1 (núcleo) em execução sem feedback de uso, por decisão do autor · 0 de 8 fases completas · branch `feat/v0-3` · 0/28 tarefas
+**Status:** Aprovada (decisões Q1–Q10 de 2026-11-16); Bloco 1 (núcleo) em execução sem feedback de uso, por decisão do autor · 0 de 8 fases completas · branch `feat/v0-3` · 1/28 tarefas
 **Spec:** `spec.md` · **Design:** `design.md` · **Tarefas:** `tasks.md` · **Idioma:** pt-BR
 
 ## Em uma frase
@@ -22,7 +22,7 @@ Seguir um critério da spec até a tarefa, a evidência, o gate e o diff do comm
 <!-- progress:start -->
 | Fase | Repositório | Tarefas |
 |---|---|---|
-| 0: Dívidas da v0.2 | quire | 0/4 |
+| 0: Dívidas da v0.2 | quire | 1/4 |
 | 1: Spikes | quire | 0/4 |
 | 2: Referências e navegação | quire | 0/7 |
 | 3: Lint | quire | 0/5 |
@@ -31,7 +31,7 @@ Seguir um critério da spec até a tarefa, a evidência, o gate e o diff do comm
 | 6: Criar arquivo ausente | quire | 0/2 |
 | 7: Fechamento da v0.3 | quire | 0/1 |
 
-**Total:** 0/28 tarefas
+**Total:** 1/28 tarefas
 <!-- progress:end -->
 
 ## Onde parou
@@ -40,7 +40,7 @@ Seguir um critério da spec até a tarefa, a evidência, o gate e o diff do comm
 - **Concluídas (`[x]`):** nenhuma
 - **Em andamento:** nenhuma
 - **Aguardando o autor:** o bloco "Feedback de uso" preenchido; a T1 (rodadas no WSL), que não bloqueia as outras fases (Q7)
-- **Próximo passo:** T2 (SmartScreen no README)
+- **Próximo passo:** T3 (fontes embutidas)
 - **Pré-requisitos vindos da v0.2:** nenhum bloqueante; a v0.3 segue em paralelo (Q9). Ficam na v0.2: revisões visuais, roteiro E2E, roteiro de teclas mortas e IME, `quire .` no Windows, orçamento de memória da T6 e a decisão de publicar a `v0.2.0-rc.1` ou fechar a `v0.2.0`
 - **Bloqueios:** a execução espera o feedback de uso (Q10). A T1 depende do autor numa máquina com WSL e não bloqueia as outras fases (Q7)
 - **Arquivos sem commit:** nenhum
@@ -126,3 +126,4 @@ A preencher.
 - 2026-11-16 · planejamento · achado ao desenhar a T24: no Linux, `app_path` do `quire-cli` procura um `quire` ao lado do executável (`crates/quire-cli/src/lib.rs`). No `.tar.gz`, o próprio auxiliar se chama `quire`, então ele se acharia como app e se lançaria de novo, em laço. O design e a T24 passam a exigir que `app_path` recuse o próprio executável
 - 2026-11-16 · autor · **decisão do autor: executar a v0.3 sem feedback de uso da `v0.2.0-rc.1`.** O bloco "Feedback de uso" continua vazio, e a regra da Q10 (feedback que mude o escopo volta para a spec antes da T1) fica suspensa para o Bloco 1. **Risco aceito pelo autor:** o escopo da v0.3 pode atacar uma dor que o uso real não confirmaria; se o feedback chegar durante a execução e mudar o escopo, a execução para e a spec é revista
 - 2026-11-16 · planejamento · **Bloco 1 definido pelo autor:** Fase 0, spikes e as tarefas de núcleo sem interface (índice de referências, motor e regras de lint, histórico git somente leitura, criação de arquivo ausente no núcleo e os comandos e eventos do shell). A primeira tarefa de interface na ordem do `tasks.md` é a **T11**. Como as tarefas de núcleo das Fases 3, 4 e 6 vinham depois de tarefas de interface na ordem linear, e três tarefas misturavam as duas camadas, o `tasks.md` ganhou a seção "Blocos de execução": o núcleo da T12 virou a **T26** (`evidence_chain` e comandos de `arquivo:linha`), o da T14 virou a **T27** (comandos `lint_spec`/`lint_summary` e evento `LintChanged`) e o da T21 virou a **T28** (modelos e `create_spec_file`). Rastreabilidade ajustada (REF-06, REF-09, LNT-05, LNT-08, NEW-02, NEW-03) e checagem de consistência limpa: 49 IDs, 28 tarefas. Ordem do Bloco 1: T2 → T3 → T4 → T5 → T6 → T7 → T8 → T22 → T25 → T9 → T10 → T26 → T13 → T27 → T16 → T28; T1 pendente com o autor. Bloco 2: T11 → T12 → T14 → T15 → T24 → T17 → T18 → T19 → T20 → T21 → T23. Branch `feat/v0-3` criada de `main` em `a27f8d5` (merge do PR #3 com a spec)
+- 2026-11-16 · T2 · MSI sem assinatura: SmartScreen documentado (be59b7f); gate verde. README (seção Windows) com o aviso em inglês e os textos em português entre parênteses ("O Windows protegeu o computador", "Mais informações", "Executar assim mesmo"), o aviso possível do navegador no download e a orientação de só fazer isso com o MSI da página de releases; passo 75 no `docs/e2e.md` (seção nova da v0.3). TD-37 conferido no design, com a condição para reavaliar. `release.yml` e `ci.yml` intocados. **NÃO VERIFICADO:** os textos exatos do SmartScreen para um `.msi` (vêm da documentação e do comportamento conhecido do Windows; sem Windows aqui)
