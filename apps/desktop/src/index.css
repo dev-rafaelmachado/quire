@@ -1,6 +1,8 @@
 @import "tailwindcss";
 /* Exact copy of docs/design/tokens.css (a test keeps them identical). */
 @import "./ui/tokens.css";
+/* Inter and JetBrains Mono, embedded (DEB-13). */
+@import "./ui/fonts.css";
 
 /* The T2 spike is a separate Vite project; keep its files out of the app's class scan. */
 @source not "./spike";
