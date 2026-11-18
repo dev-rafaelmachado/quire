@@ -28,8 +28,12 @@ deterministic.
 │  ├─ acme_billing/                  # repo without origin, branch main
 │  │  └─ dist/…/.specs/              # decoy (gitignored)
 │  └─ .worktrees/acme-142/acme_gateway/   # worktree, branch feat/acme-142-service-tokens, identical content
-└─ external/acme-170/acme_gateway/   # worktree OUTSIDE the scan path, branch feat/acme-170-rate-limit, divergent
+├─ external/acme-170/acme_gateway/   # worktree OUTSIDE the scan path, branch feat/acme-170-rate-limit, divergent
+└─ lab/acme_lab/                     # v0.3 lab (references, lint, history): a second scan path, outside projects/
 ```
+
+`lab/` is kept out of `projects/` so the counts of the v0.1 and v0.2 tests stay the same. To see it in
+the app, add `<out>/lab` to `scan_paths`.
 
 ## Coverage
 
@@ -45,5 +49,10 @@ deterministic.
 | Repo without `origin` | `acme_billing` |
 | Same issue key in two projects (CLI-02) | `acme-200-shared-auth` in both repos |
 | `.specs` inside `node_modules`, `target`, `dist` (must be ignored) | decoys created by the script |
-| Project decisions file | `acme_gateway/.specs/STATE.md` |
+| Project decisions file | `acme_gateway/.specs/STATE.md`, `acme_lab/.specs/STATE.md` |
+| Spec with zero structure lint problems (v0.3) | `acme_lab/.specs/features/spec-10-clean` |
+| One planted defect per lint rule, with the expected list (v0.3) | `acme_lab/.specs/features/spec-11-defects`, `templates/acme_lab/expected-lint.json` |
+| Same requirement id in two specs of one project (v0.3) | `TOK-01` in `spec-10-clean` and `spec-12-collide` |
+| Prose tokens shaped like ids that are not requirements (v0.3, TD-39) | `TD-12`, `PRG-02`, `BILL-31` in `spec-10-clean/spec.md`; `TD-07`, `DEF-99` in `spec-11-defects/spec.md` |
+| Task hashes and gate heads of real commits (v0.3) | `spec-10-clean/tasks.md` and `gates.jsonl`, written by the script after the `(T1)` and `(T2)` commits |
 | Tasks with out-of-order ids, phase without diagram, task without hash | `acme-142-service-tokens/tasks.md` (Fase 3) |

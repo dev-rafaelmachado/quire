@@ -58,6 +58,19 @@ impl Fixtures {
         self.root.join("projects")
     }
 
+    /// The v0.3 lab repository (`<out>/lab/acme_lab`): references, lint and history.
+    pub fn lab(&self) -> PathBuf {
+        self.path("lab/acme_lab")
+    }
+
+    /// The expected lint problems of the lab (`fixtures/templates/acme_lab/expected-lint.json`).
+    pub fn expected_lint() -> serde_json::Value {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../fixtures/templates/acme_lab/expected-lint.json");
+        let text = std::fs::read_to_string(path).expect("expected-lint.json missing");
+        serde_json::from_str(&text).expect("expected-lint.json is not JSON")
+    }
+
     /// Canonical path of something inside the workspace.
     pub fn path(&self, rel: &str) -> PathBuf {
         self.root
