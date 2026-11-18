@@ -82,6 +82,19 @@ export const commands = {
 	lintSpec: (instanceId: number, options?: InvokeOptions) => __TAURI_INVOKE<LintReport_Serialize>("lint_spec", { instanceId }, options),
 	/**  Error and warning counts of every copy linted so far (LNT-04). */
 	lintSummary: (options?: InvokeOptions) => __TAURI_INVOKE<LintCount[]>("lint_summary", undefined, options),
+	/**  One page of the commits that touched the spec folder (HIS-01). */
+	historyLog: (instanceId: number, page: number, callId: number, options?: InvokeOptions) => __TAURI_INVOKE<LogPage>("history_log", { instanceId, page, callId }, options),
+	/**  File `file` of the spec folder in `commit`; `None` when absent or binary (HIS-02). */
+	historyFile: (instanceId: number, commit: string, file: string, callId: number, options?: InvokeOptions) => __TAURI_INVOKE<string | null>("history_file", { instanceId, commit, file, callId }, options),
+	/**
+	 *  Files of the spec folder that differ between two commits, or between a commit and the
+	 *  disk when `to` is null (HIS-03).
+	 */
+	historyChanges: (instanceId: number, from: string, to: string | null, callId: number, options?: InvokeOptions) => __TAURI_INVOKE<Change_Serialize[]>("history_changes", { instanceId, from, to, callId }, options),
+	/**  A commit by hash or prefix, with the spec folder's files before and after (HIS-04). */
+	historyCommit: (instanceId: number, hash: string, callId: number, options?: InvokeOptions) => __TAURI_INVOKE<CommitDetail_Serialize>("history_commit", { instanceId, hash, callId }, options),
+	/**  Cancels a running call (HIS-06); unknown ids are ignored. */
+	historyCancel: (callId: number, options?: InvokeOptions) => __TAURI_INVOKE<null>("history_cancel", { callId }, options),
 };
 
 /** Events */
@@ -128,6 +141,24 @@ export type ChainValidation = {
 	status: string,
 };
 
+export type Change = Change_Serialize | Change_Deserialize;
+
+export type ChangeStatus = "added" | "modified" | "deleted" | "renamed";
+
+export type Change_Deserialize = {
+	status: ChangeStatus,
+	/**  Path from the repository root, with `/`. */
+	path: string,
+	oldPath?: string | null,
+};
+
+export type Change_Serialize = {
+	status: ChangeStatus,
+	/**  Path from the repository root, with `/`. */
+	path: string,
+	oldPath: string | null,
+};
+
 /**  Navigation asked on the command line (CLI-01..04). */
 export type CliNavigate = CliNavigate_Serialize | CliNavigate_Deserialize;
 
@@ -169,6 +200,35 @@ export type CliOpen_Serialize =
 export type CmdError = {
 	code: string,
 	message: string,
+};
+
+export type Commit = {
+	hash: string,
+	short: string,
+	/**  Author date, seconds since the epoch. */
+	time: number | null,
+	author: string,
+	subject: string,
+};
+
+export type CommitDetail = CommitDetail_Serialize | CommitDetail_Deserialize;
+
+export type CommitDetail_Deserialize = {
+	commit: Commit,
+	body: string,
+	/**  Every file the commit changed. */
+	files: Change_Deserialize[],
+	/**  Contents before and after for the files of the spec folder (HIS-04). */
+	specFiles: FileVersions_Deserialize[],
+};
+
+export type CommitDetail_Serialize = {
+	commit: Commit,
+	body: string,
+	/**  Every file the commit changed. */
+	files: Change_Serialize[],
+	/**  Contents before and after for the files of the spec folder (HIS-04). */
+	specFiles: FileVersions_Serialize[],
 };
 
 export type ConfigView = ConfigView_Serialize | ConfigView_Deserialize;
@@ -325,6 +385,23 @@ export type FileEntry_Serialize = {
 };
 
 export type FileKind = "markdown" | "json" | "jsonl" | "text" | "binary";
+
+/**  A file of the spec folder before and after a change; `None` when absent or binary. */
+export type FileVersions = FileVersions_Serialize | FileVersions_Deserialize;
+
+/**  A file of the spec folder before and after a change; `None` when absent or binary. */
+export type FileVersions_Deserialize = {
+	path: string,
+	before?: string | null,
+	after?: string | null,
+};
+
+/**  A file of the spec folder before and after a change; `None` when absent or binary. */
+export type FileVersions_Serialize = {
+	path: string,
+	before: string | null,
+	after: string | null,
+};
 
 /**  Counts for the gates view header (LOG-01). */
 export type GateCounts = {
@@ -559,6 +636,16 @@ export type ListFilter_Deserialize = {
 export type ListFilter_Serialize = {
 	/**  Case-insensitive match on folder, issue key or title. */
 	text: string | null,
+};
+
+export type LogPage = {
+	commits: Commit[],
+	/**  A full page came back: there may be more (HIS-01). */
+	more: boolean,
+	/**  The timeout cut the walk: these are the commits that arrived (HIS-06). */
+	partial: boolean,
+	/**  Shallow clone: history ends early (edge case). */
+	shallow: boolean,
 };
 
 export type Phase = Phase_Serialize | Phase_Deserialize;

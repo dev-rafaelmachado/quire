@@ -6,6 +6,7 @@ mod cli_delivery;
 mod commands;
 mod edit;
 mod events;
+mod history_view;
 mod lint_view;
 mod live;
 mod references;
@@ -50,6 +51,11 @@ fn specta_builder() -> tauri_specta::Builder<Rt> {
             references::open_in_default_app::<Rt>,
             lint_view::lint_spec,
             lint_view::lint_summary,
+            history_view::history_log,
+            history_view::history_file,
+            history_view::history_changes,
+            history_view::history_commit,
+            history_view::history_cancel,
         ])
         .events(tauri_specta::collect_events![
             events::ScanProgress,
@@ -824,6 +830,96 @@ mod tests {
             .collect();
         assert!(!rules.contains(&"duplicate-id"), "{rules:?}");
         assert!(rules.contains(&"unknown-id"));
+    }
+
+    #[test]
+    fn history_over_ipc_reads_the_lab_and_finds_task_commits() {
+        // HIS-01..HIS-04 over IPC on the lab's real commits.
+        let config = "scan_paths = [\"ws/lab\"]\n[projects.acme_lab]\npreset = \"exban\"\n";
+        let (app, webview, tmp) = app_on_fixtures_with("history", config);
+        scan_and_wait(&app, &webview);
+        let list = invoke(&webview, "list_projects", json!({})).unwrap();
+        let clean = instance_at(&list, "lab/acme_lab/.specs/features/spec-10-clean");
+        let page = invoke(
+            &webview,
+            "history_log",
+            json!({ "instanceId": clean, "page": 0, "callId": 1 }),
+        )
+        .unwrap();
+        assert_eq!(page["commits"].as_array().unwrap().len(), 4, "{page}");
+        assert_eq!(
+            (page["partial"].as_bool(), page["shallow"].as_bool()),
+            (Some(false), Some(false))
+        );
+        // The hash written in tasks.md opens its commit (HIS-04).
+        let tasks = std::fs::read_to_string(
+            tmp.path()
+                .join("ws/lab/acme_lab/.specs/features/spec-10-clean/tasks.md"),
+        )
+        .unwrap();
+        let short = tasks
+            .lines()
+            .find(|l| l.contains("T1: Listar tokens"))
+            .unwrap()
+            .rsplit('(')
+            .next()
+            .unwrap()
+            .trim_end_matches(')')
+            .to_owned();
+        let detail = invoke(
+            &webview,
+            "history_commit",
+            json!({ "instanceId": clean, "hash": short, "callId": 2 }),
+        )
+        .unwrap();
+        assert!(
+            detail["commit"]["subject"]
+                .as_str()
+                .unwrap()
+                .ends_with("(T1)")
+        );
+        assert_eq!(
+            detail["specFiles"][0]["path"],
+            ".specs/features/spec-10-clean/summary.md"
+        );
+        let first = page["commits"][3]["hash"].as_str().unwrap();
+        let old = invoke(
+            &webview,
+            "history_file",
+            json!({ "instanceId": clean, "commit": first, "file": "summary.md", "callId": 3 }),
+        )
+        .unwrap();
+        assert!(!old.as_str().unwrap().contains("T1 feita"));
+        let changed = invoke(
+            &webview,
+            "history_changes",
+            json!({ "instanceId": clean, "from": first, "to": null, "callId": 4 }),
+        )
+        .unwrap();
+        assert_eq!(changed.as_array().unwrap().len(), 3, "{changed}");
+        // Not found, invalid input and a file outside the folder are their own errors.
+        let missing = invoke(
+            &webview,
+            "history_commit",
+            json!({ "instanceId": clean, "hash": "0000000", "callId": 5 }),
+        )
+        .unwrap_err();
+        assert_eq!(missing["code"], "commit_not_found");
+        let bad = invoke(
+            &webview,
+            "history_commit",
+            json!({ "instanceId": clean, "hash": "--all", "callId": 6 }),
+        )
+        .unwrap_err();
+        assert_eq!(bad["code"], "invalid_hash");
+        let outside = invoke(
+            &webview,
+            "history_file",
+            json!({ "instanceId": clean, "commit": first, "file": "../STATE.md", "callId": 7 }),
+        )
+        .unwrap_err();
+        assert_eq!(outside["code"], "invalid_path");
+        invoke(&webview, "history_cancel", json!({ "callId": 99 })).unwrap();
     }
 
     #[test]

@@ -8,6 +8,7 @@ pub mod evidence;
 pub mod fingerprint;
 pub mod fs_kind;
 pub mod git;
+pub mod history;
 pub mod index;
 pub mod lint;
 pub mod model;

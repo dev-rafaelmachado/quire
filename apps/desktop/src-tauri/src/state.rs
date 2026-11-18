@@ -23,6 +23,8 @@ pub struct AppState {
     pub cli: crate::cli_delivery::CliState,
     /// Lint counts per copy (LNT-04, LNT-05).
     pub lint: crate::lint_view::LintCache,
+    /// History calls that can be cancelled (HIS-06).
+    pub history: crate::history_view::HistoryCalls,
 }
 
 impl AppState {
@@ -85,6 +87,7 @@ impl AppState {
             live: crate::live::Live::default(),
             cli: crate::cli_delivery::CliState::default(),
             lint: crate::lint_view::LintCache::default(),
+            history: crate::history_view::HistoryCalls::default(),
         })
     }
 }
