@@ -90,7 +90,7 @@ T22 → T25 → T9 → T10 → T26 → T11 → T12
 T13 → T27 → T14 → T15 → T24
 ```
 
-- [ ] T13: Motor de lint, regras e configuração
+- [x] T13: Motor de lint, regras e configuração (a8ba2d2)
 - [ ] T27: Lint incremental no shell: comandos e evento
 - [ ] T14: Painel de problemas e selos
 - [ ] T15: `quire lint` no CLI
