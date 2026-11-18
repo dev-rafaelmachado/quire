@@ -25,6 +25,7 @@ import { Palette, usePaletteShortcut } from "./features/palette/Palette";
 import { useSearch } from "./features/search/store";
 import { installNavigationKeys, useNavigation } from "./features/navigation/store";
 import { useProblemUpdates } from "./features/problems/store";
+import { ExportDialog } from "./features/export/ExportDialog";
 
 export function App() {
   // Subscribing here re-renders the whole tree when the language changes (no restart).
@@ -107,6 +108,7 @@ export function App() {
           <Palette />
           <UnsavedDialog />
           <ConflictDialog />
+          <ExportDialog />
           <Notice />
           <CliPicker />
           {searchOpen ? <SearchPanel /> : showPrefs ? <Preferences config={config} /> : selected ? <SpecView /> : <EmptyView />}

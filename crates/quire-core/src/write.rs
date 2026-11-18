@@ -374,6 +374,9 @@ pub enum Expect {
     Existing,
     /// The file must not exist: create it (conflict copy, CNF-08; confirmed re-creation, CNF-07).
     Absent,
+    /// Create the file or replace it: a path the user chose in a save dialog that already
+    /// asked about overwriting (export, EXP-04).
+    Replace,
 }
 
 static COUNTER: AtomicU64 = AtomicU64::new(0);
@@ -396,7 +399,10 @@ fn resolve(target: &Path, expect: Expect) -> Result<PathBuf, WriteError> {
             target.display()
         ))),
         Ok(_) => Ok(target.to_path_buf()),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound && expect == Expect::Absent => {
+        Err(e)
+            if e.kind() == std::io::ErrorKind::NotFound
+                && matches!(expect, Expect::Absent | Expect::Replace) =>
+        {
             Ok(target.to_path_buf())
         }
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
@@ -542,7 +548,7 @@ fn fill_and_place(
     // 7. Replace, retrying while another program holds the file (Windows, SAV-08); or create
     // without ever replacing (conflict copy, re-creation).
     match expect {
-        Expect::Existing => rename_with_retry(fs_ops, tmp, dest),
+        Expect::Existing | Expect::Replace => rename_with_retry(fs_ops, tmp, dest),
         Expect::Absent => create_new_name(fs_ops, tmp, dest, bytes),
     }
 }
@@ -630,6 +636,13 @@ pub fn save_over(
 /// Creates a file that must not exist (conflict copy, confirmed re-creation); never replaces.
 pub fn save_new(target: &Path, bytes: &[u8]) -> Result<Fingerprint, WriteError> {
     save(target, bytes, Expect::Absent, &NoGuard)
+}
+
+/// Writes an export to the path the user chose in the save dialog (EXP-04, TD-33): created or
+/// replaced atomically (temporary file in the same folder, flush, rename), with the file system
+/// rules of TD-22. A failure leaves the previous file, if any, as it was.
+pub fn save_export(target: &Path, bytes: &[u8]) -> Result<(), WriteError> {
+    save(target, bytes, Expect::Replace, &NoGuard).map(|_| ())
 }
 
 /// `<stem>.conflito-<stamp>.md`, then `-2`, `-3`… (CNF-08). `stamp` is the local time the UI
@@ -1129,6 +1142,52 @@ mod tests {
         fn fs_class(&self, _: &Path) -> FsClass {
             self.0
         }
+    }
+
+    #[test]
+    fn an_export_is_created_or_replaced_atomically() {
+        // EXP-04: a new file, then the same path again; no temporary file is left.
+        let d = tmpdir();
+        let f = d.path().join("ACME-142-tokens.html");
+        save_export(&f, b"<!doctype html>one").unwrap();
+        assert_eq!(fs::read(&f).unwrap(), b"<!doctype html>one");
+        save_export(&f, b"<!doctype html>two").unwrap();
+        assert_eq!(fs::read(&f).unwrap(), b"<!doctype html>two");
+        assert!(leftovers(d.path()).is_empty());
+        // A failure at any step keeps the previous export and leaves nothing behind.
+        for step in [
+            Step::CreateTemp,
+            Step::WriteTemp,
+            Step::SyncTemp,
+            Step::Rename,
+        ] {
+            let r = save_with(&Failing(step), &f, b"broken", Expect::Replace, &NoGuard);
+            assert!(matches!(r, Err(WriteError::Io { .. })), "{step:?}: {r:?}");
+            assert_eq!(fs::read(&f).unwrap(), b"<!doctype html>two", "{step:?}");
+            assert!(leftovers(d.path()).is_empty(), "{step:?}");
+        }
+        // Nor does a failure create a file that did not exist.
+        let new = d.path().join("new.html");
+        let r = save_with(
+            &Failing(Step::WriteTemp),
+            &new,
+            b"x",
+            Expect::Replace,
+            &NoGuard,
+        );
+        assert!(r.is_err());
+        assert!(!new.exists());
+        // A destination on an unverified file system is refused before anything is written.
+        for class in [FsClass::WslUnc, FsClass::DrvFs, FsClass::NineP] {
+            let r = save_with(&OnClass(class), &f, b"x", Expect::Replace, &NoGuard);
+            assert_eq!(r, Err(WriteError::UnreliableFs(class.as_str().to_owned())));
+        }
+        assert_eq!(fs::read(&f).unwrap(), b"<!doctype html>two");
+        // A folder is never replaced.
+        assert!(matches!(
+            save_export(d.path(), b"x"),
+            Err(WriteError::Refused(_))
+        ));
     }
 
     #[test]

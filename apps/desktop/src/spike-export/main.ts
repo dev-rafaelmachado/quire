@@ -5,6 +5,9 @@ import { toHtml } from "hast-util-to-html";
 import mermaid from "mermaid";
 import { codeToHast } from "shiki";
 import { codeOf, toHast } from "../lib/markdown/pipeline";
+import { buildExport, type ExportDeps, UI_FONT } from "../features/export/build";
+import { highlightLight } from "../lib/markdown/highlight";
+import { renderMermaidForExport } from "../lib/markdown/mermaid";
 import { generateMarkdown } from "../spike/generate";
 
 const params = new URLSearchParams(location.search);
@@ -148,8 +151,46 @@ async function build(md: string, htmlLabels: boolean, fonts: string | null, keep
   };
 }
 
+/** T19: the final builder of the app (features/export), with the app's Shiki and Mermaid. */
+async function final(md: string) {
+  const deps: ExportDeps = {
+    mermaid: (code) => renderMermaidForExport(code, UI_FONT),
+    highlight: (code, lang) => highlightLight(code, lang),
+    image: async () => null,
+  };
+  const meta = {
+    title: "ACME-1452 — export",
+    key: "ACME-1452",
+    project: "acme_gateway",
+    date: "18/11/2026",
+    lang: "pt-BR",
+    labels: { exportedOn: "Exportado em", contents: "Arquivos", image: "imagem", diagramError: "Diagrama inválido" },
+  };
+  for (const name of ["export-final-cold.html", "export-final.html"]) {
+    const t0 = performance.now();
+    const html = await buildExport([{ name: "spec.md", text: md }], meta, deps);
+    const totalMs = Math.round(performance.now() - t0);
+    await report({
+      name,
+      mdBytes: md.length,
+      bytes: new TextEncoder().encode(html).length,
+      totalMs,
+      diagrams: (html.match(/<figure class="mermaid">/g) ?? []).length,
+      foreignObject: (html.match(/<foreignObject/g) ?? []).length,
+      scripts: (html.match(/<script/gi) ?? []).length,
+      remote: (html.match(/(?:src|href)="https?:/g) ?? []).length,
+    });
+    await save(name, html);
+  }
+  await report({ done: true });
+}
+
 async function main() {
   const md = generateMarkdown(1);
+  if (params.has("final")) {
+    await final(md);
+    return;
+  }
   const status = document.getElementById("status");
   const runs: [string, boolean, string | null][] = [
     ["export-warmup.html", false, null],

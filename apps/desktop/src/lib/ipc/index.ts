@@ -40,7 +40,7 @@ import type {
 export { commands, events } from "./bindings";
 export type { CmdError, Eol, FileKind, InstanceKind, ListFilter, PhaseState, ScanPhase, SettingsInput, TextFormat, WatchStatus } from "./bindings";
 export type { CliOpen_Serialize as CliOpen } from "./bindings";
-export type { TargetKind, UsedKind, ChainTask, ChainValidation, LintCount, Problem, Rule, Severity, Commit, LogPage, ChangeStatus } from "./bindings";
+export type { TargetKind, UsedKind, ChainTask, ChainValidation, LintCount, Problem, Rule, Severity, Commit, LogPage, ChangeStatus, Leak, LeakKind } from "./bindings";
 
 export type ConfigView = ConfigView_Serialize;
 export type ProjectSummary = ProjectSummary_Serialize;

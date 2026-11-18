@@ -1,4 +1,4 @@
-import { Check, ExternalLink, History } from "lucide-react";
+import { Check, ExternalLink, FileDown, History } from "lucide-react";
 import { t } from "../../lib/i18n";
 import { commands, type SpecDetail } from "../../lib/ipc";
 import { Chip, type Tone } from "../../ui";
@@ -7,6 +7,7 @@ import { displayed, issueUrl } from "./labels";
 import { ProblemBadge } from "../problems/ProblemsPanel";
 import { useProblems } from "../problems/store";
 import { useHistory } from "../history/store";
+import { useExport } from "../export/store";
 
 function statusTone(part: string): Tone {
   if (/conclu|aprovad|pass|done/i.test(part)) return "ok";
@@ -69,6 +70,15 @@ export function MetaStrip({ detail }: { detail: SpecDetail }) {
           {t("history.open")}
         </button>
       ) : null}
+      <button
+        type="button"
+        className="inline-flex items-center gap-1 text-[12px] text-muted underline hover:text-acc"
+        aria-label={t("export.openLabel")}
+        onClick={() => useExport.getState().show(detail)}
+      >
+        <FileDown aria-hidden="true" className="size-3.5" />
+        {t("export.open")}
+      </button>
       {key ? (
         // Other specs that cite this one (REF-05).
         <button

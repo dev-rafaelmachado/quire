@@ -6,6 +6,7 @@ mod cli_delivery;
 mod commands;
 mod edit;
 mod events;
+mod export_view;
 mod history_view;
 mod lint_view;
 mod live;
@@ -29,6 +30,9 @@ fn specta_builder() -> tauri_specta::Builder<Rt> {
             commands::start_scan::<Rt>,
             commands::get_watch_status,
             commands::take_cli_open::<Rt>,
+            export_view::export_check,
+            export_view::export_save::<Rt>,
+            export_view::export_image,
             commands::list_projects,
             commands::get_spec,
             commands::read_file,
@@ -125,6 +129,8 @@ fn main() {
     tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_cli::init())
+        // Used from Rust only (export_save); the webview has no dialog permission (TD-33).
+        .plugin(tauri_plugin_dialog::init())
         .manage(state)
         .invoke_handler(builder.invoke_handler())
         .setup(move |app| {
@@ -1848,6 +1854,67 @@ mod tests {
             .filter(|k| main.get(*k) != ext.get(*k))
             .collect();
         assert_eq!(differ, ["tasks.md"]);
+    }
+
+    #[test]
+    fn export_check_lists_local_paths_and_nothing_else() {
+        // EXP-02: the spec folder, the repository and the home folder in the content are
+        // listed, the most specific kind first; an HTML without them gives nothing.
+        let (app, webview, _tmp) = app_on_fixtures("export-check");
+        scan_and_wait(&app, &webview);
+        let (id, dir) = acme_142(&webview);
+        let check = |html: String| -> Vec<Value> {
+            invoke(
+                &webview,
+                "export_check",
+                json!({ "instanceId": id, "html": html }),
+            )
+            .unwrap()
+            .as_array()
+            .unwrap()
+            .clone()
+        };
+        assert!(
+            check("<!doctype html><h1>ACME-142</h1><pre><code>cargo test</code></pre>".into())
+                .is_empty()
+        );
+        let repo = dir.ancestors().nth(3).unwrap().to_path_buf();
+        let html = format!(
+            "<pre><code>cd {}\nls {}/src</code></pre>",
+            dir.display(),
+            repo.display()
+        );
+        let kinds: Vec<Value> = check(html).iter().map(|l| l["kind"].clone()).collect();
+        assert_eq!(kinds, [json!("instance"), json!("repository")]);
+        if let Some(home) = dirs::home_dir() {
+            let html = format!("<p>veja {}/notas.txt</p>", home.display());
+            let leaks = check(html);
+            assert_eq!(leaks.len(), 1, "{leaks:?}");
+            assert_eq!(leaks[0]["kind"], "home");
+            assert!(leaks[0]["context"].as_str().unwrap().contains("notas.txt"));
+        }
+    }
+
+    #[test]
+    fn the_webview_gets_no_dialog_nor_file_system_permission() {
+        // TD-33: the save dialog and the write belong to the backend only.
+        let cap: Value = serde_json::from_str(
+            &std::fs::read_to_string(manifest_dir().join("capabilities/default.json")).unwrap(),
+        )
+        .unwrap();
+        for p in cap["permissions"].as_array().unwrap() {
+            let id = p
+                .as_str()
+                .map_or_else(|| p["identifier"].as_str().unwrap_or(""), |s| s);
+            assert!(!id.starts_with("dialog:") && !id.starts_with("fs:"), "{id}");
+        }
+        // Nor does any other capability file exist that could grant them.
+        let files: Vec<_> = std::fs::read_dir(manifest_dir().join("capabilities"))
+            .unwrap()
+            .flatten()
+            .map(|e| e.file_name().to_string_lossy().into_owned())
+            .collect();
+        assert_eq!(files, ["default.json"]);
     }
 
     #[test]

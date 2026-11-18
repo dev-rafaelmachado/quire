@@ -54,3 +54,26 @@ export function renderMermaid(code: string, dark: boolean): Promise<string> {
   queue = job.catch(() => undefined);
   return job;
 }
+
+/** A diagram for the export (TD-33, spike T7): light theme and SVG text labels instead of HTML
+ *  in `foreignObject`, which not every SVG reader or printer shows. Same queue as the app. */
+export function renderMermaidForExport(code: string, fontFamily: string): Promise<string> {
+  const job = queue.then(async () => {
+    mermaid ??= import("mermaid").then((m) => m.default);
+    const m = await mermaid;
+    m.initialize({
+      startOnLoad: false,
+      theme: "default",
+      securityLevel: "strict",
+      suppressErrorRendering: true,
+      layout: "dagre",
+      htmlLabels: false,
+      flowchart: { htmlLabels: false },
+      themeVariables: { fontFamily },
+    });
+    const { svg } = await m.render(`quire-export-${seq++}`, code);
+    return svg;
+  });
+  queue = job.catch(() => undefined);
+  return job;
+}

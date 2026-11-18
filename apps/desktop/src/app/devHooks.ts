@@ -5,6 +5,7 @@ import { currentEditor } from "../features/editor/EditorPane";
 import type { EditorHandle } from "../features/editor/codemirror";
 import { useEditor } from "../features/editor/store";
 import { useConflict } from "../features/conflict/store";
+import { useExport } from "../features/export/store";
 import { useCompare } from "../features/history/compare";
 import { useHistory } from "../features/history/store";
 import { displayed } from "../features/spec-view/labels";
@@ -80,8 +81,20 @@ function compareHook(): void {
   });
 }
 
+/** `?export=1`: opens the export dialog once the spec is on screen. */
+function exportHook(): void {
+  if (devParam("export") === null) return;
+  const unsubscribe = useSpecView.subscribe((s) => {
+    if (!s.detail || s.doc === null) return;
+    const detail = s.detail;
+    unsubscribe();
+    setTimeout(() => useExport.getState().show(detail), 300);
+  });
+}
+
 /** `?demo=conflict` and `?demo=notice`: an edit in memory and a pretend change on disk. */
 export function startDevHooks(): void {
+  exportHook();
   compareHook();
   usesHook();
   problemsHook();

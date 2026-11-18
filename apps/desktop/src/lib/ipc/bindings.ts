@@ -27,6 +27,22 @@ export const commands = {
 	 *  `cli://open`); taking it clears it.
 	 */
 	takeCliOpen: (options?: InvokeOptions) => __TAURI_INVOKE<CliOpen_Serialize | null>("take_cli_open", undefined, options),
+	/**
+	 *  Local paths and the user name found in the HTML of an export, before it is written
+	 *  (EXP-02). The UI lists them with "Exportar mesmo assim" and "Cancelar"; nothing is changed.
+	 */
+	exportCheck: (instanceId: number, html: string, options?: InvokeOptions) => __TAURI_INVOKE<Leak[]>("export_check", { instanceId, html }, options),
+	/**
+	 *  Opens the save dialog from the backend and writes the HTML only to the path chosen there,
+	 *  atomically (EXP-04). Cancelling writes nothing and returns `None`; otherwise the file name
+	 *  (never the folder) for the message.
+	 */
+	exportSave: (html: string, suggestedName: string, options?: InvokeOptions) => __TAURI_INVOKE<string | null>("export_save", { html, suggestedName }, options),
+	/**
+	 *  An image of the spec folder as a `data:` URL, for the export (TD-33); `None` for anything
+	 *  that is not a known image of the folder or is larger than 2 MB.
+	 */
+	exportImage: (instanceId: number, name: string, options?: InvokeOptions) => __TAURI_INVOKE<string | null>("export_image", { instanceId, name }, options),
 	/**  Projects and specs from the index cache (fast, IDX-03). */
 	listProjects: (filter: ListFilter_Deserialize | null, options?: InvokeOptions) => __TAURI_INVOKE<ProjectSummary_Serialize[]>("list_projects", { filter }, options),
 	/**  One spec with the requested instance, or the default one (DUP-04). */
@@ -537,6 +553,15 @@ export type InstanceSummary_Serialize = {
 	issueUrl: string | null,
 	progress: [number, number] | null,
 };
+
+/**  One occurrence of a local path or of the user name in the HTML, with some text around it. */
+export type Leak = {
+	kind: LeakKind,
+	context: string,
+};
+
+/**  What a found path is (EXP-02). */
+export type LeakKind = "instance" | "repository" | "config" | "home" | "user";
 
 /**  One line of `lessons.jsonl` (LOG-03). */
 export type Lesson = Lesson_Serialize | Lesson_Deserialize;
