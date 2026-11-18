@@ -5,6 +5,7 @@ import { currentEditor } from "../features/editor/EditorPane";
 import type { EditorHandle } from "../features/editor/codemirror";
 import { useEditor } from "../features/editor/store";
 import { useConflict } from "../features/conflict/store";
+import { useProblems } from "../features/problems/store";
 import { useReferences } from "../features/references/store";
 import { useSpecView } from "../features/spec-view/store";
 import { guard } from "../features/unsaved/store";
@@ -37,9 +38,20 @@ function usesHook(): void {
   });
 }
 
+/** `?problems=1`: opens the problems panel once the spec is on screen. */
+function problemsHook(): void {
+  if (devParam("problems") === null) return;
+  const unsubscribe = useSpecView.subscribe((s) => {
+    if (!s.detail || s.doc === null) return;
+    unsubscribe();
+    useProblems.getState().setOpen(true);
+  });
+}
+
 /** `?demo=conflict` and `?demo=notice`: an edit in memory and a pretend change on disk. */
 export function startDevHooks(): void {
   usesHook();
+  problemsHook();
   const demo = devParam("demo");
   if (demo !== "conflict" && demo !== "notice") return;
   const unsubscribe = useEditor.subscribe((s) => {

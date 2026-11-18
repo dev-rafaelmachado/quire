@@ -1,0 +1,120 @@
+// @vitest-environment jsdom
+// T14 (LNT-04, LNT-05): badges and the problems panel, on the whole app with a mocked IPC.
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import type { ConfigView, LintReport, ProjectSummary, SpecDetail } from "../../lib/ipc";
+
+const instance = {
+  id: 10,
+  path: "/ws/acme_lab/.specs/features/spec-11-defects",
+  repoRoot: "/ws/acme_lab",
+  branch: "main",
+  kind: "checkout" as const,
+  mtimeMs: 1,
+  sameAsDefault: true,
+  contentHash: "h",
+  title: "SPEC-11 — Defeitos",
+  status: null,
+  issueUrl: null,
+  progress: null,
+};
+const projects: ProjectSummary[] = [
+  {
+    id: 1,
+    key: "k",
+    name: "acme_lab",
+    alias: null,
+    preset: "exban",
+    suggestedPreset: null,
+    gitWarning: null,
+    specs: [{ id: 5, folder: "spec-11-defects", issueKey: "SPEC-11", instances: [instance], defaultIndex: 0, versionsBadge: null }],
+  },
+];
+const detail: SpecDetail = {
+  project: { id: 1, name: "acme_lab", displayName: "acme_lab", preset: "exban", issueUrlBase: null },
+  spec: projects[0]!.specs[0]!,
+  instanceIndex: 0,
+  files: [],
+  tabs: ["spec.md", "tasks.md"],
+  others: [],
+  header: [],
+  headerFiles: [],
+  missingFiles: [],
+};
+const config: ConfigView = {
+  path: "/cfg/config.toml",
+  error: null,
+  scanPaths: ["/ws"],
+  pollIntervalMs: 3000,
+  projects: [],
+  presets: ["exban"],
+  theme: null,
+  language: null,
+  scanPathStatus: [],
+  editable: true,
+};
+let report: LintReport = {
+  problems: [
+    { rule: "duplicate-id", severity: "error", file: "spec.md", line: 11, params: { id: "DEF-01", first: "8" } },
+    { rule: "task-without-requirement", severity: "warning", file: "tasks.md", line: 3, params: { task: "T3" } },
+    { rule: "criterion-without-evidence", severity: "info", file: "spec.md", line: 9, params: { id: "DEF-02" } },
+  ],
+  warnings: [{ scope: "projects.acme_lab.lint", key: "unknwon-id", code: "unknown_rule", value: "off" }],
+};
+const TEXT = "# SPEC-11\n\nlinha\n";
+const handlers: Record<string, (...a: unknown[]) => unknown> = {
+  getConfig: () => config,
+  getWatchStatus: () => ({ repos: 1, native: 1, polled: 0, pollIntervalMs: 3000, fallbacks: [] }),
+  listProjects: () => projects,
+  getSpec: () => detail,
+  readFile: (_id, file) => ({ name: file, kind: "markdown", size: TEXT.length, text: TEXT, large: false }),
+  referencesAt: () => [],
+  lintSummary: () => [{ instanceId: 10, specId: 5, errors: report.problems.filter((p) => p.severity === "error").length, warnings: report.problems.filter((p) => p.severity === "warning").length }],
+  lintSpec: () => report,
+  orphanTemps: () => [],
+};
+let lintChanged: ((e: { payload: { instanceIds: number[] } }) => void) | null = null;
+vi.mock("../../lib/ipc", () => ({
+  asCmdError: (e: unknown) => (typeof e === "object" && e !== null && "code" in e ? e : { code: "x", message: String(e) }),
+  commands: new Proxy({}, { get: (_, name: string) => async (...a: unknown[]) => handlers[name]?.(...a) ?? null }),
+  events: new Proxy(
+    {},
+    {
+      get: (_, name: string) => ({
+        listen: async (cb: (e: { payload: { instanceIds: number[] } }) => void) => {
+          if (name === "lintChanged") lintChanged = cb;
+          return () => undefined;
+        },
+      }),
+    },
+  ),
+}));
+vi.mock("../../lib/markdown/highlight", () => ({ highlight: async () => null, cachedHighlight: () => undefined, canHighlight: () => false }));
+
+const { App } = await import("../../App");
+const { useSpecView } = await import("../spec-view/store");
+const { useWorkspace } = await import("../workspace/store");
+
+afterEach(cleanup);
+
+describe("structure problems", () => {
+  it("count errors and warnings only, open at the line, and follow lint://changed", async () => {
+    useWorkspace.setState({ selectedSpecId: 5 });
+    render(<App />);
+    // Header (a button) and sidebar (an image) show 1 error and 1 warning; information does not count.
+    await waitFor(() => expect(screen.getAllByLabelText("1 erro(s) e 1 aviso(s) de estrutura")).toHaveLength(2));
+    fireEvent.click(screen.getByRole("button", { name: "1 erro(s) e 1 aviso(s) de estrutura" }));
+    const panel = await screen.findByRole("region", { name: "Problemas de estrutura" });
+    expect(panel.textContent).toContain("DEF-01 está definido mais de uma vez (a primeira na linha 8)");
+    expect(panel.textContent).toContain("informação · criterion-without-evidence · spec.md:9");
+    expect(panel.textContent).toContain('regra desconhecida "unknwon-id"');
+    fireEvent.click(screen.getByRole("button", { name: /T3 não tem o campo Requirement/ }));
+    await waitFor(() => expect(useSpecView.getState().file).toBe("tasks.md"));
+
+    // The scan thread linted again after a change: the panel and the counts follow.
+    report = { problems: report.problems.filter((p) => p.rule !== "duplicate-id"), warnings: [] };
+    await act(async () => lintChanged?.({ payload: { instanceIds: [10] } }));
+    await waitFor(() => expect(screen.queryByText(/DEF-01 está definido/)).toBeNull());
+    await waitFor(() => expect(screen.getAllByLabelText("0 erro(s) e 1 aviso(s) de estrutura")).toHaveLength(2));
+  });
+});

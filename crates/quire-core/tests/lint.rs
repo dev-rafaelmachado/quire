@@ -217,7 +217,13 @@ fn messages_have_an_english_text() {
     let f = Fixtures::new();
     let lab = f.lab();
     let dir = lab.join(".specs").join("features").join("spec-11-defects");
-    for p in lint_dir(&dir, &lab, &Preset::exban()) {
+    let problems = lint_dir(&dir, &lab, &Preset::exban());
+    let far = problems
+        .iter()
+        .find(|p| p.params.get("key").map(String::as_str) == Some("src/catalog.rs:999"))
+        .unwrap();
+    assert_eq!(far.params.get("lines").map(String::as_str), Some("8"));
+    for p in problems {
         let m = lint::message_en(&p);
         assert!(!m.is_empty() && !m.contains("{}"), "{m}");
     }

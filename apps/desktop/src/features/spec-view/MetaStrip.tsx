@@ -3,7 +3,9 @@ import { t } from "../../lib/i18n";
 import { commands, type SpecDetail } from "../../lib/ipc";
 import { Chip, type Tone } from "../../ui";
 import { useReferences } from "../references/store";
-import { issueUrl } from "./labels";
+import { displayed, issueUrl } from "./labels";
+import { ProblemBadge } from "../problems/ProblemsPanel";
+import { useProblems } from "../problems/store";
 
 function statusTone(part: string): Tone {
   if (/conclu|aprovad|pass|done/i.test(part)) return "ok";
@@ -18,7 +20,7 @@ export function MetaStrip({ detail }: { detail: SpecDetail }) {
   const fields = detail.header.filter((f) => !["status", "issue"].includes(f.key.toLowerCase()));
   const status = detail.header.find((f) => f.key.toLowerCase() === "status");
   const parts = status ? status.text.split(/\s+·\s+/).filter(Boolean) : [];
-  if (parts.length === 0 && fields.length === 0 && !url && !key) return null;
+  const instanceId = displayed(detail)?.id;
   return (
     <div aria-label={t("specView.metaLabel")} role="group" className="flex min-h-12 flex-none flex-wrap items-center gap-2.5 border-b border-line px-6 py-2">
       {parts.map((p, i) => {
@@ -46,6 +48,14 @@ export function MetaStrip({ detail }: { detail: SpecDetail }) {
           <ExternalLink aria-hidden="true" className="size-3" />
         </a>
       ) : null}
+      <span className="flex-1" />
+      <ProblemBadge
+        instanceId={instanceId}
+        onClick={() => {
+          useReferences.getState().closePanel();
+          useProblems.getState().setOpen(true);
+        }}
+      />
       {key ? (
         // Other specs that cite this one (REF-05).
         <button

@@ -29,6 +29,8 @@ import { displayed } from "./labels";
 import { MetaStrip } from "./MetaStrip";
 import { OTHERS, registerScroller, useSpecView } from "./store";
 import { Tabs } from "./Tabs";
+import { ProblemsPanel } from "../problems/ProblemsPanel";
+import { useProblems } from "../problems/store";
 
 /** File chooser of the "outros" tab. */
 function OthersBar() {
@@ -274,9 +276,10 @@ export function SpecView() {
 }
 
 /** Which right column the open tab uses (design README: 248-320 px, contextual). */
-export function useRightColumn(): { kind: "tasks" | "lessons" | "outline" | "references" | null; width: 248 | 320 } {
+export function useRightColumn(): { kind: "tasks" | "lessons" | "outline" | "references" | "problems" | null; width: 248 | 320 } {
   const tab = useSpecView((s) => s.tab);
   const panel = useReferences((s) => s.panel !== null);
+  const problems = useProblems((s) => s.open);
   const hasOutline = useSpecView((s) => s.outline.length > 0);
   const structured = useTasks((s) => s.view?.structured ?? false);
   const lessons = useLogs((s) => s.lessons);
@@ -284,6 +287,7 @@ export function useRightColumn(): { kind: "tasks" | "lessons" | "outline" | "ref
   const editing = useEditor((s) => s.mode !== "read" && s.buffer !== null && s.buffer.locked === null);
   if (editing) return { kind: null, width: 248 };
   if (panel) return { kind: "references", width: 320 };
+  if (problems) return { kind: "problems", width: 320 };
   if (tab === "tasks.md") return { kind: structured ? "tasks" : hasOutline ? "outline" : null, width: structured ? 320 : 248 };
   if (tab === "gates.jsonl") return { kind: lessons ? "lessons" : null, width: 320 };
   if (tab === "lessons.jsonl") return { kind: null, width: 248 };
@@ -296,6 +300,7 @@ export function SpecRight() {
   const lessons = useLogs((s) => s.lessons);
   const selectTab = useSpecView((s) => s.selectTab);
   if (kind === "references") return <ReferencesPanel />;
+  if (kind === "problems") return <ProblemsPanel />;
   if (kind === "tasks") return <TaskDetailPanel />;
   if (kind === "lessons" && lessons) return <LessonsAside lessons={lessons} onOpen={() => guard(() => selectTab("lessons.jsonl"))} />;
   return <SpecOutline />;

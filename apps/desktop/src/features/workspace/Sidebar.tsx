@@ -7,6 +7,7 @@ import { filterProjects, specState, specTitle, type SpecState, type StatusFilter
 import { ScanFooter } from "./ScanFooter";
 import { guard } from "../unsaved/store";
 import { useWorkspace } from "./store";
+import { ProblemBadge } from "../problems/ProblemsPanel";
 
 const STATE_LABEL = {
   complete: "specState.complete",
@@ -43,6 +44,7 @@ function SpecRow({ spec, selected, highlighted, onSelect }: { spec: SpecSummary;
         ) : (
           <span className="flex-1" />
         )}
+        <ProblemBadge instanceId={spec.instances[spec.defaultIndex]?.id} />
         {spec.versionsBadge ? (
           <span className="flex items-center gap-[3px] text-[11px] text-faint" aria-label={t("sidebar.versions", { n: spec.versionsBadge })}>
             <Layers aria-hidden="true" className="size-3" />

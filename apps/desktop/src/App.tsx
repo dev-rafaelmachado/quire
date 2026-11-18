@@ -24,6 +24,7 @@ import { SearchPanel } from "./features/search/SearchPanel";
 import { Palette, usePaletteShortcut } from "./features/palette/Palette";
 import { useSearch } from "./features/search/store";
 import { installNavigationKeys, useNavigation } from "./features/navigation/store";
+import { useProblemUpdates } from "./features/problems/store";
 
 export function App() {
   // Subscribing here re-renders the whole tree when the language changes (no restart).
@@ -73,6 +74,8 @@ export function App() {
   // Closing the window with unsaved changes asks first (SAV-06).
   useEffect(() => onWindowClose(hasUnsaved, (close) => guard(close)), []);
   useCliNavigation();
+  // Lint counts and the open copy's problems (LNT-04, LNT-05).
+  useProblemUpdates();
   // Alt+←/→ and the mouse side buttons (REF-07).
   useEffect(() => installNavigationKeys(window), []);
   const canBack = useNavigation((s) => s.back.length > 0);

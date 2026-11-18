@@ -256,7 +256,18 @@ pub(super) fn run(input: &SpecInput, preset: &Preset) -> Vec<Found> {
                     Rule::BrokenReference,
                     (*name).to_owned(),
                     o.line,
-                    params(&[("key", o.key.clone()), ("reason", b.code().to_owned())]),
+                    params(&[
+                        ("key", o.key.clone()),
+                        ("reason", b.code().to_owned()),
+                        // The file's length, for "past the end of the file (N lines)".
+                        (
+                            "lines",
+                            match b {
+                                refs::Broken::LineOutOfRange { lines } => lines.to_string(),
+                                _ => String::new(),
+                            },
+                        ),
+                    ]),
                 ));
             }
         }
