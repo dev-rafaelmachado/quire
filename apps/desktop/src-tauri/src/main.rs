@@ -88,16 +88,16 @@ fn on_second_instance(app: &tauri::AppHandle, argv: Vec<String>, cwd: String) {
     }
 }
 
-/// `quire lint …` runs here and exits, before anything of the app exists: no window, no
-/// single-instance (so a running app never receives it), no index (LNT-07, TD-30). `None` for
-/// every other call.
-fn lint_before_tauri(
+/// `quire lint …`, help, version and argument errors are answered here and the process exits,
+/// before anything of the app exists: no window, no single-instance (so a running app never
+/// receives them), no index (LNT-07, CLI-05, TD-30). `None` for the calls that open the app.
+fn answer_before_tauri(
     args: &[std::ffi::OsString],
     env: &quire_cli::lint::Env,
     out: &mut dyn std::io::Write,
     err: &mut dyn std::io::Write,
 ) -> Option<i32> {
-    quire_cli::lint_entry(args, env, out, err)
+    quire_cli::answer_before_app(args, env, out, err)
 }
 
 #[cfg(not(test))]
@@ -106,7 +106,7 @@ fn main() {
     use tauri_plugin_cli::CliExt;
 
     let args: Vec<std::ffi::OsString> = std::env::args_os().collect();
-    if let Some(code) = lint_before_tauri(
+    if let Some(code) = answer_before_tauri(
         &args,
         &quire_cli::lint::Env::current(),
         &mut std::io::stdout(),
@@ -1610,7 +1610,14 @@ mod tests {
         cli::interpret(&app.cli().matches_from(argv).unwrap(), cwd)
     }
 
-    /// What the app prints for a command line on Linux (setup in `run`): text and exit code,
+    /// The lines of a help text in order, for comparisons that ignore the subcommand order.
+    fn sorted_lines(text: &str) -> Vec<String> {
+        let mut lines: Vec<String> = text.lines().map(str::to_owned).collect();
+        lines.sort();
+        lines
+    }
+
+    /// What the plugin prints for a command line (the setup in `run`): text and exit code,
     /// `None` when it would go on to open the window.
     fn app_answer(app: &tauri::App<MockRuntime>, args: &[&str]) -> Option<(String, i32)> {
         use tauri_plugin_cli::CliExt;
@@ -1668,7 +1675,13 @@ mod tests {
             // The mock app may carry another package name; the helper always says `quire`.
             let ours = app_answer(&app, &args)
                 .map(|(t, c)| (t.replace(&format!("Usage: {name}"), "Usage: quire"), c));
-            assert_eq!(helper, ours, "{args:?}");
+            // tauri-plugin-cli keeps subcommands in a HashMap, so its help lists them in any
+            // order; the app answers help through the helper's code, in a fixed order.
+            assert_eq!(
+                helper.map(|(t, c)| (sorted_lines(&t), c)),
+                ours.map(|(t, c)| (sorted_lines(&t), c)),
+                "{args:?}"
+            );
         }
         // The version comes from the same tauri.conf.json.
         let conf: Value = serde_json::from_str(
@@ -1721,7 +1734,7 @@ mod tests {
                 .map(Into::into)
                 .collect();
             let (mut a_out, mut a_err) = (Vec::new(), Vec::new());
-            let app = lint_before_tauri(&argv, &env, &mut a_out, &mut a_err);
+            let app = answer_before_tauri(&argv, &env, &mut a_out, &mut a_err);
             let (mut h_out, mut h_err) = (Vec::new(), Vec::new());
             let helper = quire_cli::run_with(
                 &argv,
@@ -1734,21 +1747,28 @@ mod tests {
             assert_eq!(app, Some(helper), "{args:?}");
             assert_eq!((a_out, a_err), (h_out, h_err), "{args:?}");
         }
-        // Every other call goes on to Tauri untouched.
-        for args in [
-            vec![],
-            vec!["."],
-            vec!["open", "ACME-142"],
-            vec!["--help"],
-            vec!["./lint"],
-        ] {
+        // Help and errors are answered there too; the calls that open the app go on to Tauri.
+        let (mut out, mut err) = (Vec::new(), Vec::new());
+        let help = ["quire".into(), "--help".into()];
+        assert_eq!(
+            answer_before_tauri(&help, &env, &mut out, &mut err),
+            Some(0)
+        );
+        assert!(String::from_utf8_lossy(&out).contains("Usage: quire"));
+        let (mut out, mut err) = (Vec::new(), Vec::new());
+        let bogus = ["quire".into(), "--bogus".into()];
+        assert_eq!(
+            answer_before_tauri(&bogus, &env, &mut out, &mut err),
+            Some(2)
+        );
+        for args in [vec![], vec!["."], vec!["open", "ACME-142"], vec!["./lint"]] {
             let argv: Vec<std::ffi::OsString> = std::iter::once("quire")
                 .chain(args.iter().copied())
                 .map(Into::into)
                 .collect();
             let (mut out, mut err) = (Vec::new(), Vec::new());
             assert_eq!(
-                lint_before_tauri(&argv, &env, &mut out, &mut err),
+                answer_before_tauri(&argv, &env, &mut out, &mut err),
                 None,
                 "{args:?}"
             );

@@ -188,25 +188,22 @@ pub fn app_path(helper: &Path) -> Option<std::path::PathBuf> {
     (!same).then_some(app)
 }
 
-/// `quire lint …` for the app's `main`, before Tauri is built (TD-30): `Some(code)` after
-/// answering a lint call (help and argument errors included), `None` for every other call,
-/// which the app handles as before. Nothing of the app is touched: no window, no
-/// single-instance, no index.
-pub fn lint_entry(
+/// The app's `main`, before Tauri is built (TD-30): answers what needs no window from the same
+/// grammar and code as this helper (`quire lint`, help, version and argument errors) and
+/// returns `Some(code)`; `None` for the calls that open the app. Nothing of the app is touched:
+/// no window, no single-instance, no index. Answering help here also keeps its subcommands in
+/// a fixed order (tauri-plugin-cli keeps them in a `HashMap`).
+pub fn answer_before_app(
     args: &[OsString],
     env: &lint::Env,
     out: &mut dyn std::io::Write,
     err: &mut dyn std::io::Write,
 ) -> Option<i32> {
-    if args.get(1).is_none_or(|a| a != "lint") {
-        return None;
+    match decide(args) {
+        Outcome::Lint(a) => Some(lint::run(&a, env, out, err)),
+        Outcome::Print { text, code } => Some(print(&text, code, out, err)),
+        Outcome::Launch(_) => None,
     }
-    Some(match decide(args) {
-        Outcome::Lint(a) => lint::run(&a, env, out, err),
-        Outcome::Print { text, code } => print(&text, code, out, err),
-        // A `lint` that clap read as something else cannot happen; leave it to the app.
-        Outcome::Launch(_) => return None,
-    })
 }
 
 fn print(text: &str, code: i32, out: &mut dyn std::io::Write, err: &mut dyn std::io::Write) -> i32 {
