@@ -265,3 +265,17 @@ fn lint_the_quire_specs() {
         }
     }
 }
+
+#[test]
+fn the_same_problem_twice_on_a_line_is_listed_once() {
+    let (_tmp, dir) = spec(&[(
+        "spec.md",
+        "# X-1\n\nVer `src/nada.rs:1` e de novo `src/nada.rs:1`, e `src/outro.rs:2`.\n",
+    )]);
+    let root = dir.ancestors().nth(3).unwrap().to_path_buf();
+    let got: Vec<String> = lint_dir(&dir, &root, &Preset::generic())
+        .into_iter()
+        .map(|p| p.params["key"].clone())
+        .collect();
+    assert_eq!(got, ["src/nada.rs:1", "src/outro.rs:2"]);
+}

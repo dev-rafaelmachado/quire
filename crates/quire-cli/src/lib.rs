@@ -7,6 +7,8 @@
 //! embedded at build time, and the command is built the way tauri-plugin-cli builds it, so the
 //! two never diverge (a test in the desktop shell compares them).
 
+pub mod lint;
+
 use std::ffi::OsString;
 use std::path::Path;
 
@@ -51,6 +53,9 @@ struct ArgConf {
     takes_value: bool,
     #[serde(default)]
     required: bool,
+    #[serde(default)]
+    multiple: bool,
+    possible_values: Option<Vec<String>>,
     description: Option<String>,
 }
 
@@ -69,11 +74,16 @@ fn arg(a: &ArgConf) -> Arg {
     if let Some(d) = &a.description {
         arg = arg.help(d.clone());
     }
-    arg = arg.action(if a.takes_value {
+    arg = arg.action(if a.multiple {
+        ArgAction::Append
+    } else if a.takes_value {
         ArgAction::Set
     } else {
         ArgAction::Count
     });
+    if let Some(values) = &a.possible_values {
+        arg = arg.value_parser(clap::builder::PossibleValuesParser::new(values.clone()));
+    }
     if let Some(i) = a.index {
         arg = arg.index(i);
     }
@@ -124,6 +134,8 @@ pub enum Outcome {
     Print { text: String, code: i32 },
     /// A valid call: start the app with these arguments (program name excluded).
     Launch(Vec<OsString>),
+    /// `quire lint …`: runs here, in this process, without the app (LNT-07, TD-30).
+    Lint(lint::LintArgs),
 }
 
 /// Decides like the app does on Linux (`main.rs` setup): help and version on stdout with 0,
@@ -141,7 +153,10 @@ pub fn decide(args: &[OsString]) -> Outcome {
     // The user typed `quire`: never show `quire-cli` or the full path of the helper.
     let argv = std::iter::once(OsString::from(NAME)).chain(args.iter().skip(1).cloned());
     match cmd.try_get_matches_from(argv) {
-        Ok(_) => Outcome::Launch(args.iter().skip(1).cloned().collect()),
+        Ok(m) => match m.subcommand() {
+            Some(("lint", sub)) => Outcome::Lint(lint::LintArgs::from_matches(sub)),
+            _ => Outcome::Launch(args.iter().skip(1).cloned().collect()),
+        },
         Err(e) => match e.kind() {
             ErrorKind::DisplayHelp => Outcome::Print {
                 text: e.to_string(),
@@ -165,8 +180,38 @@ pub fn app_path(helper: &Path) -> Option<std::path::PathBuf> {
     helper.parent().map(|dir| dir.join(name))
 }
 
-/// Runs the helper: prints, or starts the app through `launch(app, args)` and returns at once.
-/// Returns the exit code.
+/// `quire lint …` for the app's `main`, before Tauri is built (TD-30): `Some(code)` after
+/// answering a lint call (help and argument errors included), `None` for every other call,
+/// which the app handles as before. Nothing of the app is touched: no window, no
+/// single-instance, no index.
+pub fn lint_entry(
+    args: &[OsString],
+    env: &lint::Env,
+    out: &mut dyn std::io::Write,
+    err: &mut dyn std::io::Write,
+) -> Option<i32> {
+    if args.get(1).is_none_or(|a| a != "lint") {
+        return None;
+    }
+    Some(match decide(args) {
+        Outcome::Lint(a) => lint::run(&a, env, out, err),
+        Outcome::Print { text, code } => print(&text, code, out, err),
+        // A `lint` that clap read as something else cannot happen; leave it to the app.
+        Outcome::Launch(_) => return None,
+    })
+}
+
+fn print(text: &str, code: i32, out: &mut dyn std::io::Write, err: &mut dyn std::io::Write) -> i32 {
+    let _ = if code == 0 {
+        writeln!(out, "{text}")
+    } else {
+        writeln!(err, "{text}")
+    };
+    code
+}
+
+/// Runs the helper: prints, runs the lint, or starts the app through `launch(app, args)` and
+/// returns at once. Returns the exit code.
 pub fn run(
     args: &[OsString],
     helper: &Path,
@@ -174,7 +219,20 @@ pub fn run(
     out: &mut dyn std::io::Write,
     err: &mut dyn std::io::Write,
 ) -> i32 {
+    run_with(args, helper, &lint::Env::current(), launch, out, err)
+}
+
+/// [`run`] with the environment of the lint given (tests).
+pub fn run_with(
+    args: &[OsString],
+    helper: &Path,
+    env: &lint::Env,
+    launch: impl FnOnce(&Path, &[OsString]) -> std::io::Result<()>,
+    out: &mut dyn std::io::Write,
+    err: &mut dyn std::io::Write,
+) -> i32 {
     match decide(args) {
+        Outcome::Lint(a) => lint::run(&a, env, out, err),
         Outcome::Print { text, code } => {
             let _ = if code == 0 {
                 writeln!(out, "{text}")

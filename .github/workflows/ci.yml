@@ -73,6 +73,39 @@ jobs:
         shell: bash
         run: cargo run --release -p quire-core --example rename_spike -- "$RUNNER_TEMP"
 
+      # LNT-07, T15: `quire lint` exit codes on generated fixtures, with no user configuration
+      # (QUIRE_CONFIG names a file that does not exist, which means the defaults).
+      - name: quire lint smoke (T15)
+        shell: bash
+        env:
+          QUIRE_CONFIG: ${{ runner.temp }}/no-config.toml
+        run: |
+          cargo build -p quire-cli
+          bin="$PWD/target/debug/quire-cli"
+          ws="$RUNNER_TEMP/lint-fixtures"
+          rm -rf "$ws" && mkdir -p "$ws"
+          scripts/make-fixtures.sh "$ws" > /dev/null
+          cd "$ws/lab/acme_lab"
+          expect() { local want=$1; shift; set +e; "$bin" lint "$@" > /dev/null 2>&1; local got=$?; set -e
+            if [ "$got" -ne "$want" ]; then echo "quire lint $* exited $got, expected $want"; exit 1; fi
+            echo "quire lint $*: $got"; }
+          expect 0 .specs/features/spec-10-clean
+          expect 1
+          expect 1 --format json .specs/features/spec-11-defects
+          expect 0 --preset generic .specs/features/spec-12-collide
+          expect 2 --format xml
+          expect 2 --preset nope
+          expect 3 does-not-exist
+          [ -z "$(git status --porcelain)" ] || { echo "quire lint changed the repository"; git status; exit 1; }
+
+      # OSS-08: the Quire's own specs. Informative until the author makes it blocking.
+      - name: quire lint on the Quire's own specs (informative)
+        continue-on-error: true
+        shell: bash
+        env:
+          QUIRE_CONFIG: ${{ runner.temp }}/no-config.toml
+        run: target/debug/quire-cli lint .specs --fail-on warning
+
       # DEB-06, TD-20: the console helper answers in the terminal through bin\quire.cmd, in cmd
       # and in PowerShell, with the same exit codes as the app on Linux.
       - name: console helper (Windows)
@@ -100,6 +133,31 @@ jobs:
           cmd /c "`"$cmdFile`" . 2>nul"
           if ($LASTEXITCODE -ne 1) { throw "cmd . without the app exited $LASTEXITCODE" }
           Write-Output "pwsh and cmd: --help, --version ($version) exit 0; --bogus exit 2; '.' without the app exit 1"
+          # LNT-07: `quire lint` runs in the helper, in both shells, with the same codes.
+          $ws = Join-Path $env:RUNNER_TEMP 'lint-fixtures-cmd'
+          New-Item -ItemType Directory -Force $ws | Out-Null
+          & 'C:\Program Files\Git\bin\bash.exe' scripts/make-fixtures.sh ($ws -replace '\\', '/') | Out-Null
+          if ($LASTEXITCODE -ne 0) { throw "make-fixtures.sh exited $LASTEXITCODE" }
+          $env:QUIRE_CONFIG = Join-Path $env:RUNNER_TEMP 'no-config.toml'
+          Push-Location (Join-Path $ws 'lab\acme_lab')
+          $cases = @(
+            @{ args = '.specs\features\spec-10-clean'; code = 0 },
+            @{ args = ''; code = 1 },
+            @{ args = '--format json'; code = 1 },
+            @{ args = '--format xml'; code = 2 },
+            @{ args = 'does-not-exist'; code = 3 }
+          )
+          foreach ($c in $cases) {
+            $argv = @('lint') + ($c.args -split ' ' | Where-Object { $_ })
+            & $cmdFile @argv *> $null
+            if ($LASTEXITCODE -ne $c.code) { throw "pwsh quire lint $($c.args) exited $LASTEXITCODE, expected $($c.code)" }
+            cmd /c "`"$cmdFile`" lint $($c.args) >nul 2>nul"
+            if ($LASTEXITCODE -ne $c.code) { throw "cmd quire lint $($c.args) exited $LASTEXITCODE, expected $($c.code)" }
+          }
+          $line = (& $cmdFile lint .specs\features\spec-11-defects 2>$null | Select-Object -First 1)
+          if ($line -notmatch '^\.specs/features/spec-11-defects/spec\.md:9: info criterion-without-evidence ') { throw "unexpected line: $line" }
+          Pop-Location
+          Write-Output "pwsh and cmd: quire lint exit codes 0, 1, 2 and 3 as on Linux"
           # The runner ends a pwsh step with the last native exit code (1, expected above).
           exit 0
 

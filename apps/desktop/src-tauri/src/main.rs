@@ -88,11 +88,32 @@ fn on_second_instance(app: &tauri::AppHandle, argv: Vec<String>, cwd: String) {
     }
 }
 
+/// `quire lint …` runs here and exits, before anything of the app exists: no window, no
+/// single-instance (so a running app never receives it), no index (LNT-07, TD-30). `None` for
+/// every other call.
+fn lint_before_tauri(
+    args: &[std::ffi::OsString],
+    env: &quire_cli::lint::Env,
+    out: &mut dyn std::io::Write,
+    err: &mut dyn std::io::Write,
+) -> Option<i32> {
+    quire_cli::lint_entry(args, env, out, err)
+}
+
 #[cfg(not(test))]
 fn main() {
     use tauri::Manager;
     use tauri_plugin_cli::CliExt;
 
+    let args: Vec<std::ffi::OsString> = std::env::args_os().collect();
+    if let Some(code) = lint_before_tauri(
+        &args,
+        &quire_cli::lint::Env::current(),
+        &mut std::io::stdout(),
+        &mut std::io::stderr(),
+    ) {
+        std::process::exit(code);
+    }
     let builder = specta_builder();
     let state = match state::AppState::load() {
         Ok(s) => s,
@@ -1625,6 +1646,11 @@ mod tests {
             vec![],
             vec!["."],
             vec!["open", "ACME-142"],
+            vec!["lint", "--help"],
+            vec!["help", "lint"],
+            vec!["lint", "--format", "xml"],
+            vec!["lint", "--fail-on"],
+            vec!["lint", "a", "b", "--format", "json", "--fail-on", "warning"],
         ] {
             let argv: Vec<std::ffi::OsString> = std::iter::once("quire")
                 .chain(args.iter().copied())
@@ -1636,6 +1662,8 @@ mod tests {
                     assert_eq!(rest, argv[1..].to_vec());
                     None
                 }
+                // Runs in the helper; the app runs it before Tauri (see the next test).
+                quire_cli::Outcome::Lint(_) => None,
             };
             // The mock app may carry another package name; the helper always says `quire`.
             let ours = app_answer(&app, &args)
@@ -1654,6 +1682,78 @@ mod tests {
                 code: 0
             }
         );
+    }
+
+    #[test]
+    fn quire_lint_runs_before_the_app_and_answers_like_the_helper() {
+        // LNT-07, TD-30: the app's `main` answers `lint` before Tauri, so a running instance
+        // never receives it; its output and code are the console helper's, byte for byte.
+        let tmp = tempfile::tempdir().unwrap();
+        let ws = tmp.path().join("ws");
+        std::fs::create_dir_all(&ws).unwrap();
+        let script = manifest_dir().join("../../../scripts/make-fixtures.sh");
+        let bash = if cfg!(windows) && Path::new(r"C:\Program Files\Git\bin\bash.exe").exists() {
+            std::path::PathBuf::from(r"C:\Program Files\Git\bin\bash.exe")
+        } else {
+            std::path::PathBuf::from("bash")
+        };
+        let built = std::process::Command::new(bash)
+            .arg(&script)
+            .arg(&ws)
+            .output()
+            .unwrap();
+        assert!(built.status.success());
+        let env = quire_cli::lint::Env {
+            cwd: ws.join("lab").join("acme_lab"),
+            config_var: Some(tmp.path().join("none.toml").into()),
+            default_config: None,
+        };
+        for args in [
+            vec!["lint"],
+            vec!["lint", ".specs/features/spec-10-clean"],
+            vec!["lint", "--format", "json", "--fail-on", "warning"],
+            vec!["lint", "--format", "xml"],
+            vec!["lint", "--help"],
+            vec!["lint", "nope"],
+        ] {
+            let argv: Vec<std::ffi::OsString> = std::iter::once("quire")
+                .chain(args.iter().copied())
+                .map(Into::into)
+                .collect();
+            let (mut a_out, mut a_err) = (Vec::new(), Vec::new());
+            let app = lint_before_tauri(&argv, &env, &mut a_out, &mut a_err);
+            let (mut h_out, mut h_err) = (Vec::new(), Vec::new());
+            let helper = quire_cli::run_with(
+                &argv,
+                Path::new("quire-cli"),
+                &env,
+                |_, _| panic!("lint must not start the app"),
+                &mut h_out,
+                &mut h_err,
+            );
+            assert_eq!(app, Some(helper), "{args:?}");
+            assert_eq!((a_out, a_err), (h_out, h_err), "{args:?}");
+        }
+        // Every other call goes on to Tauri untouched.
+        for args in [
+            vec![],
+            vec!["."],
+            vec!["open", "ACME-142"],
+            vec!["--help"],
+            vec!["./lint"],
+        ] {
+            let argv: Vec<std::ffi::OsString> = std::iter::once("quire")
+                .chain(args.iter().copied())
+                .map(Into::into)
+                .collect();
+            let (mut out, mut err) = (Vec::new(), Vec::new());
+            assert_eq!(
+                lint_before_tauri(&argv, &env, &mut out, &mut err),
+                None,
+                "{args:?}"
+            );
+            assert!(out.is_empty() && err.is_empty());
+        }
     }
 
     #[test]

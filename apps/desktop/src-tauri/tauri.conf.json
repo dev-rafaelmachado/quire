@@ -59,6 +59,46 @@
               "description": "Chave da issue ou caminho."
             }
           ]
+        },
+        "lint": {
+          "description": "Confere a estrutura das specs sob os caminhos, sem abrir janela e sem escrever nada. Sai com 0 sem problemas no limite, 1 com problemas, 2 para erro de uso e 3 quando não consegue ler o caminho ou a config.",
+          "args": [
+            {
+              "name": "path",
+              "index": 1,
+              "takesValue": true,
+              "multiple": true,
+              "description": "Pastas ou arquivos a conferir (padrão: o diretório atual)."
+            },
+            {
+              "name": "format",
+              "takesValue": true,
+              "possibleValues": [
+                "text",
+                "json"
+              ],
+              "description": "Formato da saída: text (uma linha por problema) ou json."
+            },
+            {
+              "name": "fail-on",
+              "takesValue": true,
+              "possibleValues": [
+                "error",
+                "warning"
+              ],
+              "description": "Severidade mínima que faz sair com 1 (padrão: error)."
+            },
+            {
+              "name": "preset",
+              "takesValue": true,
+              "description": "Preset a usar em vez do configurado ou detectado."
+            },
+            {
+              "name": "config",
+              "takesValue": true,
+              "description": "Arquivo config.toml a ler em vez do padrão."
+            }
+          ]
         }
       }
     }

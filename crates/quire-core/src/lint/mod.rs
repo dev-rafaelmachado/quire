@@ -189,7 +189,11 @@ pub fn lint(input: &SpecInput, preset: &crate::preset::Preset, levels: &Levels) 
             })
         })
         .collect();
-    out.sort_by(|a, b| (&a.file, a.line, a.rule).cmp(&(&b.file, b.line, b.rule)));
+    out.sort_by(|a, b| {
+        (&a.file, a.line, a.rule, &a.params).cmp(&(&b.file, b.line, b.rule, &b.params))
+    });
+    // The same reference twice on one line is one problem.
+    out.dedup();
     out
 }
 
