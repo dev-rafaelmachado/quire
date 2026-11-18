@@ -77,7 +77,7 @@ T22 → T25 → T9 → T10 → T26 → T11 → T12
 ```
 
 - [x] T22: Fixtures de referências, defeitos de lint e histórico git (0d56ecc)
-- [ ] T25: `STATE.md` sintético com os três casos de definição de `AD-xxx`
+- [x] T25: `STATE.md` sintético com os três casos de definição de `AD-xxx` (6e4bcea)
 - [ ] T9: Gramática de referências no preset, extração e resolução no núcleo
 - [ ] T10: Referências no índice (esquema v3) e comandos
 - [ ] T26: Cadeia até a evidência no núcleo e comandos de `arquivo:linha`

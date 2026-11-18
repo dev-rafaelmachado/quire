@@ -1,6 +1,6 @@
 # QUIRE v0.3 — Referências, lint, histórico e export
 
-**Status:** Aprovada (decisões Q1–Q10 de 2026-11-16); Bloco 1 (núcleo) em execução sem feedback de uso, por decisão do autor · 1 de 8 fases completas · branch `feat/v0-3` · 6/28 tarefas
+**Status:** Aprovada (decisões Q1–Q10 de 2026-11-16); Bloco 1 (núcleo) em execução sem feedback de uso, por decisão do autor · 1 de 8 fases completas · branch `feat/v0-3` · 7/28 tarefas
 **Spec:** `spec.md` · **Design:** `design.md` · **Tarefas:** `tasks.md` · **Idioma:** pt-BR
 
 ## Em uma frase
@@ -71,14 +71,14 @@ Seguir um critério da spec até a tarefa, a evidência, o gate e o diff do comm
 |---|---|---|
 | 0: Dívidas da v0.2 | quire | 1/4 |
 | 1: Spikes | quire | 4/4 |
-| 2: Referências e navegação | quire | 1/7 |
+| 2: Referências e navegação | quire | 2/7 |
 | 3: Lint | quire | 0/5 |
 | 4: Histórico e diff via git | quire | 0/3 |
 | 5: Export | quire | 0/2 |
 | 6: Criar arquivo ausente | quire | 0/2 |
 | 7: Fechamento da v0.3 | quire | 0/1 |
 
-**Total:** 6/28 tarefas
+**Total:** 7/28 tarefas
 <!-- progress:end -->
 
 ## Onde parou
@@ -87,7 +87,7 @@ Seguir um critério da spec até a tarefa, a evidência, o gate e o diff do comm
 - **Concluídas (`[x]`):** T2
 - **Em andamento:** nenhuma
 - **Aguardando o autor:** revisão visual da T3 e da T4 (capturas refeitas ao fim do Bloco 1); T1 (rodadas no WSL); bloco "Feedback de uso" (a execução segue sem ele, por decisão do autor)
-- **Próximo passo:** T25 (`STATE.md` sintético com os três casos de definição)
+- **Próximo passo:** T9 (gramática de referências, extração e resolução no núcleo)
 - **Pré-requisitos vindos da v0.2:** nenhum bloqueante; a v0.3 segue em paralelo (Q9). Ficam na v0.2: revisões visuais, roteiro E2E, roteiro de teclas mortas e IME, `quire .` no Windows, orçamento de memória da T6 e a decisão de publicar a `v0.2.0-rc.1` ou fechar a `v0.2.0`
 - **Bloqueios:** nenhum. A T1 (WSL) continua com o autor e não bloqueia (Q7)
 - **Arquivos sem commit:** nenhum
@@ -274,3 +274,4 @@ Num clone raso (`--depth 1`), o log da pasta lista 1 commit, e `rev-parse --is-s
 - 2026-11-17 · T7 · spike do export (5ff2f4c); gate verde. Números em "Medições". **Decisões:** HTML pelo TD-33 confirmado (0,9 s a frio e 0,2–0,3 s depois; 258 KB; 0 script e 0 recurso remoto; Mermaid com `htmlLabels: false`, sem `foreignObject` e com o mesmo layout); PDF por **contêiner de impressão no próprio webview** + `print()` do Tauri (no Linux, `PrintOperation::run_dialog` do `wry` 0.57.2; no Windows, `window.print()`), com as fontes do app incorporadas no PDF; títulos agrupados com o bloco seguinte em `div.keep`, porque o WebKitGTK ignora `break-after: avoid` (5 títulos órfãos sem o agrupamento, nenhum com ele); sem número de página (o WebKit não implementa as margens de `@page`). Design atualizado (seção Export). Dependência nova: `hast-util-to-html` ^9.0.6, que já estava no lockfile como dependência indireta. A pasta `spike-export` e os scripts `spike-export:*` saem na T20. Nota: no locale pt-BR o nome da impressora de arquivo do GTK é traduzido; o spike roda com `LANG=C.UTF-8`. **NÃO VERIFICADO:** WebView2 inteiro e o diálogo do GTK pelo `print()` na janela real (clique humano)
 - 2026-11-17 · T8 · spike do custo do lint (e1f48d9); gate verde. Números em "Medições": uma spec p95 de 0,5 ms (0,86 ms em disco), 300 specs em 140 ms numa thread, +6 MB. **Decisão:** lint da abertura inteiro, numa thread de fundo, depois da primeira varredura; lint incremental só da spec afetada na reconciliação. Orçamento da LNT-08 confirmado. Fase 1 (spikes) concluída
 - 2026-11-17 · T22 · fixtures da v0.3 (0d56ecc); gate verde. **Decisão de forma:** em vez de mexer nos dois repositórios do `projects/` (que mudaria as contagens dos testes da v0.1 e da v0.2: listas de specs da varredura, do modelo e do CLI), as fixtures novas ficam num terceiro repositório, **`acme_lab`**, gerado em `<out>/lab/`, um segundo caminho de varredura. Conteúdo: `spec-10-clean` (zero problemas; o script faz os commits `(T1)` e `(T2)` tocando a pasta da spec e escreve os hashes curtos no `tasks.md` e os completos no `gates.jsonl`, num quarto commit); `spec-11-defects` (um defeito por regra da LNT-02, 12 no total, listados com regra, severidade, arquivo e linha em `fixtures/templates/acme_lab/expected-lint.json`); `spec-12-collide` (define `TOK-01` de novo); tokens de texto corrido que não são requisitos (`TD-12`, `PRG-02`, `BILL-31`, `TD-07`, `DEF-99`); `STATE.md` com `AD-001`. A mesma chave em dois projetos continua sendo a `acme-200`. Hashes determinísticos (duas gerações dão o mesmo `0fa5b15` no HEAD). Teste novo `tests/lab.rs` (hashes reais, `head` dos gates, linhas do `expected-lint.json` existentes, `lab/` fora do `projects/`, repositório limpo). Um teste existente foi ajustado: `overlapping_scan_paths_do_not_duplicate_instances` varre a raiz das fixtures, que agora tem o `lab/`; a referência passou a incluir o `lab/` dos dois lados, com a mesma igualdade estrita. `fixtures/README.md` atualizado. Os textos da spec citam o `expected-lint.json` "ao lado"; ele está no template do `acme_lab`, fora das pastas de spec, para não virar arquivo de nenhuma spec
+- 2026-11-17 · T25 · `STATE.md` sintético (6e4bcea); gate verde. `acme_gateway/.specs/STATE.md` reescrito: `AD-001` em título (linha 6), `AD-002` no começo de item de lista depois de negrito (`- **AD-002:**`, linha 12), `AD-003` na primeira célula de uma linha de tabela (linha 19); usos em item que não começa pelo ID, em célula que não é a primeira e no meio de frase; `AD-001` definido de novo na linha 26; `AD-009` dentro de bloco cercado. Citações acrescentadas em `acme-170-rate-limit/design.md` (`AD-002`, `AD-003`, `AD-004` inexistente) e em `acme-142-service-tokens/notes.md` (`AD-001`). `fixtures/templates/acme_gateway/expected-refs.json` (na raiz do repositório de fixture, fora das pastas de spec, como o `expected-lint.json`) lista definições, usos, o indefinido e o ignorado; teste novo confere cada linha contra o workspace gerado e que os três formatos estão presentes. Nada nos testes da v0.1 e da v0.2 dependia do texto antigo do `STATE.md`
