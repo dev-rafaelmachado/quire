@@ -48,6 +48,7 @@ function detail(over: Partial<SpecDetail> = {}): SpecDetail {
       { key: "Idioma", value: "pt-BR", text: "pt-BR", url: null, line: 4 },
     ],
     headerFiles: ["spec.md", "summary.md"],
+    missingFiles: [],
     ...over,
   };
 }

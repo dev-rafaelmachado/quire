@@ -174,6 +174,7 @@ struct RawPreset {
     decision_pattern: Option<Spanned<String>>,
     file_line: Option<bool>,
     lint: Option<BTreeMap<String, toml::Value>>,
+    templates: Option<BTreeMap<String, String>>,
 }
 
 /// 1-based line and column of a byte offset.
@@ -280,6 +281,11 @@ impl Config {
             }
             if let Some(b) = rp.file_line {
                 p.file_line = b;
+            }
+            if let Some(t) = &rp.templates {
+                for (file, text) in t {
+                    p.templates.insert(file.clone(), text.clone());
+                }
             }
             presets.insert(name.clone(), p);
         }

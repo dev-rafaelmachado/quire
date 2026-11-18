@@ -45,6 +45,8 @@ pub struct Preset {
     /// Shape of id-like tokens in prose (`ACME-142`, `TOK-01`, `TD-12`), classified at query time
     /// (TD-39). Used only when the preset reads requirement ids or issue keys.
     pub token_pattern: Option<Regex>,
+    /// Templates of the Markdown primary files, by name (NEW-02, TD-36).
+    pub templates: std::collections::BTreeMap<String, String>,
 }
 
 impl PartialEq for Preset {
@@ -59,6 +61,7 @@ impl PartialEq for Preset {
             && re(&self.decision_pattern) == re(&other.decision_pattern)
             && self.file_line == other.file_line
             && re(&self.token_pattern) == re(&other.token_pattern)
+            && self.templates == other.templates
     }
 }
 
@@ -93,6 +96,7 @@ impl Preset {
             decision_pattern: None,
             file_line: true,
             token_pattern: regex(TOKEN_PATTERN),
+            templates: std::collections::BTreeMap::new(),
         }
     }
 
@@ -110,6 +114,7 @@ impl Preset {
             decision_pattern: regex(r"AD-\d{3}"),
             file_line: true,
             token_pattern: regex(TOKEN_PATTERN),
+            templates: crate::template::exban_templates(),
         }
     }
 

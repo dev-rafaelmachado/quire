@@ -43,6 +43,7 @@ fn specta_builder() -> tauri_specta::Builder<Rt> {
             edit::toggle_task::<Rt>,
             edit::orphan_temps,
             edit::remove_orphan_temp,
+            edit::create_spec_file::<Rt>,
             search::search,
             references::references_at,
             references::referenced_by,
@@ -920,6 +921,101 @@ mod tests {
         .unwrap_err();
         assert_eq!(outside["code"], "invalid_path");
         invoke(&webview, "history_cancel", json!({ "callId": 99 })).unwrap();
+    }
+
+    #[test]
+    fn a_missing_primary_file_is_created_from_the_template() {
+        // NEW-02, NEW-03 over IPC on the lab: spec-12-collide only has spec.md.
+        let config = "scan_paths = [\"ws/lab\"]\n[projects.acme_lab]\npreset = \"exban\"\n";
+        let (app, webview, tmp) = app_on_fixtures_with("create", config);
+        scan_and_wait(&app, &webview);
+        let list = invoke(&webview, "list_projects", json!({})).unwrap();
+        let id = instance_at(&list, "lab/acme_lab/.specs/features/spec-12-collide");
+        let spec_id = list[0]["specs"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|s| s["folder"] == "spec-12-collide")
+            .unwrap()["id"]
+            .clone();
+        let detail = invoke(
+            &webview,
+            "get_spec",
+            json!({ "specId": spec_id, "instanceId": id }),
+        )
+        .unwrap();
+        assert_eq!(
+            detail["missingFiles"],
+            json!(["design.md", "tasks.md", "summary.md", "validation.md"])
+        );
+
+        let created = invoke(
+            &webview,
+            "create_spec_file",
+            json!({ "instanceId": id, "name": "validation.md" }),
+        )
+        .unwrap();
+        assert!(
+            created["text"]
+                .as_str()
+                .unwrap()
+                .starts_with("# SPEC-12 — Mesmo ID em outra spec\n"),
+            "{created}"
+        );
+        assert_eq!(created["locked"], Value::Null);
+        let file = tmp
+            .path()
+            .join("ws/lab/acme_lab/.specs/features/spec-12-collide/validation.md");
+        let written = std::fs::read(&file).unwrap();
+        // The list and the index see the new file within 2 s, with no reload cycle.
+        let took = wait_for("validation.md in the tabs", Duration::from_secs(2), || {
+            let d = invoke(
+                &webview,
+                "get_spec",
+                json!({ "specId": spec_id, "instanceId": id }),
+            )
+            .unwrap();
+            d["tabs"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|t| t == "validation.md")
+        });
+        eprintln!("created file listed after {} ms", took.as_millis());
+        wait_scan(&app);
+        let lint = invoke(&webview, "lint_spec", json!({ "instanceId": id })).unwrap();
+        assert!(
+            lint["problems"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|p| p["rule"] == "criterion-without-evidence"),
+            "{lint}"
+        );
+
+        // Again: the file exists now and is never replaced.
+        let again = invoke(
+            &webview,
+            "create_spec_file",
+            json!({ "instanceId": id, "name": "validation.md" }),
+        )
+        .unwrap_err();
+        assert_eq!(again["code"], "write_conflict");
+        assert_eq!(std::fs::read(&file).unwrap(), written);
+        for name in ["gates.jsonl", "notes.md", "../x.md"] {
+            let refused = invoke(
+                &webview,
+                "create_spec_file",
+                json!({ "instanceId": id, "name": name }),
+            )
+            .unwrap_err();
+            assert_eq!(refused["code"], "write_refused", "{name}");
+        }
+        assert!(
+            !tmp.path()
+                .join("ws/lab/acme_lab/.specs/features/x.md")
+                .exists()
+        );
     }
 
     #[test]

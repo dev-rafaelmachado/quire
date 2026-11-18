@@ -45,6 +45,7 @@ const detail: SpecDetail = {
   others: [],
   header: [],
   headerFiles: [],
+  missingFiles: [],
 };
 const config: ConfigView = {
   path: "/cfg/config.toml",

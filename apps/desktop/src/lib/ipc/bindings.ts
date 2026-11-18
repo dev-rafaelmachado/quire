@@ -60,6 +60,12 @@ export const commands = {
 	orphanTemps: (instanceId: number, options?: InvokeOptions) => __TAURI_INVOKE<string[]>("orphan_temps", { instanceId }, options),
 	/**  Removes one of them, on an explicit click (SAV-10). */
 	removeOrphanTemp: (instanceId: number, name: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("remove_orphan_temp", { instanceId, name }, options),
+	/**
+	 *  Creates a Markdown primary file the copy lacks, from the preset's template (NEW-02, NEW-03).
+	 *  Never over an existing file: one that appeared meanwhile is a conflict, and the UI opens it.
+	 *  Returns the file as `open_for_edit` would, before the index sees it.
+	 */
+	createSpecFile: (instanceId: number, name: string, options?: InvokeOptions) => __TAURI_INVOKE<EditableFile_Serialize>("create_spec_file", { instanceId, name }, options),
 	search: (input: SearchInput_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<SearchResults_Serialize>("search", { input }, options),
 	/**
 	 *  References of file `file` of an instance, resolved now; `STATE.md` gives the decisions file
@@ -1093,6 +1099,11 @@ export type SpecDetail_Deserialize = {
 	header: HeaderField_Deserialize[],
 	/**  Files whose header block is shown as metadata instead of body text. */
 	headerFiles: string[],
+	/**
+	 *  Markdown primary files of the preset this copy lacks; each can be created from the
+	 *  preset's template (NEW-01).
+	 */
+	missingFiles: string[],
 };
 
 export type SpecDetail_Serialize = {
@@ -1109,6 +1120,11 @@ export type SpecDetail_Serialize = {
 	header: HeaderField_Serialize[],
 	/**  Files whose header block is shown as metadata instead of body text. */
 	headerFiles: string[],
+	/**
+	 *  Markdown primary files of the preset this copy lacks; each can be created from the
+	 *  preset's template (NEW-01).
+	 */
+	missingFiles: string[],
 };
 
 /**  A spec an issue key leads to. */

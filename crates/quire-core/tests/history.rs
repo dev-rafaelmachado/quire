@@ -154,6 +154,22 @@ fn a_commit_against_the_disk_is_compared_by_the_app() {
     assert_eq!(snapshot(&lab.join(".git")), before);
 }
 
+/// Retries while the kernel says "Text file busy": a script written by this test can still be
+/// open in a child that another test thread is forking at that moment (ETXTBSY). Test-only: the
+/// app never writes executables.
+#[cfg(unix)]
+fn retry_busy<T>(f: impl Fn() -> Result<T, HistoryError>) -> Result<T, HistoryError> {
+    for _ in 0..50 {
+        match f() {
+            Err(HistoryError::Failed(m)) if m.contains("Text file busy") => {
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            other => return other,
+        }
+    }
+    f()
+}
+
 #[cfg(unix)]
 fn script(path: &Path, body: &str) {
     use std::os::unix::fs::PermissionsExt;
@@ -183,12 +199,20 @@ fn a_hostile_repository_config_runs_nothing() {
     // Control (Unix): without the hardening, plain git runs the hostile commands.
     #[cfg(unix)]
     {
-        let _ = Command::new("git")
-            .arg("-C")
-            .arg(&lab)
-            .args(["diff", "HEAD~1", "HEAD"])
-            .stdout(Stdio::null())
-            .status();
+        // Retried: the hook can hit "Text file busy" while another test thread forks.
+        for _ in 0..50 {
+            let _ = Command::new("git")
+                .arg("-C")
+                .arg(&lab)
+                .args(["diff", "HEAD~1", "HEAD"])
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .status();
+            if sentinel.exists() {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
         assert!(
             sentinel.exists(),
             "the control must show the config would run"
@@ -261,10 +285,10 @@ fn a_slow_git_is_stopped_and_leaves_no_process() {
         .with_binary(&fake)
         .with_timeout(Duration::from_millis(300));
     let c = Cancel::default();
-    let page = h.log(tmp.path(), "a", 0, &c).unwrap();
+    let page = retry_busy(|| h.log(tmp.path(), "a", 0, &c)).unwrap();
     assert!(page.partial && page.commits.is_empty());
     assert!(matches!(
-        h.files_at(tmp.path(), "abc1234", &["a".into()], &c),
+        retry_busy(|| h.files_at(tmp.path(), "abc1234", &["a".into()], &c)),
         Err(HistoryError::Timeout { .. })
     ));
     // Cancelling stops a call too.
