@@ -49,7 +49,8 @@ the app, add `<out>/lab` to `scan_paths`.
 | Repo without `origin` | `acme_billing` |
 | Same issue key in two projects (CLI-02) | `acme-200-shared-auth` in both repos |
 | `.specs` inside `node_modules`, `target`, `dist` (must be ignored) | decoys created by the script |
-| Project decisions file | `acme_gateway/.specs/STATE.md`, `acme_lab/.specs/STATE.md` |
+| Project decisions file | `acme_gateway/.specs/STATE.md` (v0.3: `AD-xxx` defined in a heading, at the start of a list item and in the first cell of a table row; uses, a repeated definition and one in a code block; `expected-refs.json` lists them), `acme_lab/.specs/STATE.md`; `acme_billing` has none |
+| Decision cited but never defined (v0.3) | `AD-004` in `acme-170-rate-limit/design.md` |
 | Spec with zero structure lint problems (v0.3) | `acme_lab/.specs/features/spec-10-clean` |
 | One planted defect per lint rule, with the expected list (v0.3) | `acme_lab/.specs/features/spec-11-defects`, `templates/acme_lab/expected-lint.json` |
 | Same requirement id in two specs of one project (v0.3) | `TOK-01` in `spec-10-clean` and `spec-12-collide` |

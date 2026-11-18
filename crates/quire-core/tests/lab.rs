@@ -89,3 +89,44 @@ fn the_lab_stays_outside_the_projects_scan_path() {
     // The generator leaves the lab clean: every change is committed.
     assert_eq!(git(&lab, &["status", "--porcelain"]), "");
 }
+
+#[test]
+fn the_expected_decision_references_match_the_gateway_state_file() {
+    let f = Fixtures::new();
+    let gateway = f.path("projects/acme_gateway");
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../fixtures/templates/acme_gateway/expected-refs.json");
+    let expected: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
+    let line_of = |file: &str, n: u64| -> String {
+        let text = std::fs::read_to_string(gateway.join(file)).unwrap();
+        text.lines().nth(n as usize - 1).unwrap().to_owned()
+    };
+    let state = expected["state"].as_str().unwrap();
+    let forms = ["heading", "list-item", "table-row"];
+    let mut seen_forms = std::collections::BTreeSet::new();
+    for d in expected["definitions"].as_array().unwrap() {
+        let key = d["key"].as_str().unwrap();
+        let line = line_of(state, d["line"].as_u64().unwrap());
+        assert!(line.contains(key), "{d} -> {line}");
+        let form = d["form"].as_str().unwrap();
+        assert!(forms.contains(&form));
+        seen_forms.insert(form);
+    }
+    // The three forms of Q8 are all exercised.
+    assert_eq!(seen_forms.len(), 3);
+    for u in expected["uses"].as_array().unwrap() {
+        let line = line_of(u["file"].as_str().unwrap(), u["line"].as_u64().unwrap());
+        assert!(line.contains(u["key"].as_str().unwrap()), "{u} -> {line}");
+    }
+    for i in expected["ignored"].as_array().unwrap() {
+        let line = line_of(i["file"].as_str().unwrap(), i["line"].as_u64().unwrap());
+        assert!(line.contains(i["key"].as_str().unwrap()), "{i}");
+    }
+    assert!(
+        !f.path("projects/acme_billing")
+            .join(".specs")
+            .join("STATE.md")
+            .exists()
+    );
+}
