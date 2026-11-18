@@ -1,6 +1,6 @@
 # QUIRE v0.3 — Referências, lint, histórico e export
 
-**Status:** Aprovada (decisões Q1–Q10 de 2026-11-16); Bloco 1 (núcleo) em execução sem feedback de uso, por decisão do autor · 0 de 8 fases completas · branch `feat/v0-3` · 3/28 tarefas
+**Status:** Aprovada (decisões Q1–Q10 de 2026-11-16); Bloco 1 (núcleo) em execução sem feedback de uso, por decisão do autor · 0 de 8 fases completas · branch `feat/v0-3` · 4/28 tarefas
 **Spec:** `spec.md` · **Design:** `design.md` · **Tarefas:** `tasks.md` · **Idioma:** pt-BR
 
 ## Em uma frase
@@ -70,7 +70,7 @@ Seguir um critério da spec até a tarefa, a evidência, o gate e o diff do comm
 | Fase | Repositório | Tarefas |
 |---|---|---|
 | 0: Dívidas da v0.2 | quire | 1/4 |
-| 1: Spikes | quire | 2/4 |
+| 1: Spikes | quire | 3/4 |
 | 2: Referências e navegação | quire | 0/7 |
 | 3: Lint | quire | 0/5 |
 | 4: Histórico e diff via git | quire | 0/3 |
@@ -78,7 +78,7 @@ Seguir um critério da spec até a tarefa, a evidência, o gate e o diff do comm
 | 6: Criar arquivo ausente | quire | 0/2 |
 | 7: Fechamento da v0.3 | quire | 0/1 |
 
-**Total:** 3/28 tarefas
+**Total:** 4/28 tarefas
 <!-- progress:end -->
 
 ## Onde parou
@@ -87,7 +87,7 @@ Seguir um critério da spec até a tarefa, a evidência, o gate e o diff do comm
 - **Concluídas (`[x]`):** T2
 - **Em andamento:** nenhuma
 - **Aguardando o autor:** revisão visual da T3 e da T4 (capturas refeitas ao fim do Bloco 1); T1 (rodadas no WSL); bloco "Feedback de uso" (a execução segue sem ele, por decisão do autor)
-- **Próximo passo:** T7 (spike do export: HTML, Mermaid em SVG e PDF no WebKitGTK)
+- **Próximo passo:** T8 (spike do custo do lint)
 - **Pré-requisitos vindos da v0.2:** nenhum bloqueante; a v0.3 segue em paralelo (Q9). Ficam na v0.2: revisões visuais, roteiro E2E, roteiro de teclas mortas e IME, `quire .` no Windows, orçamento de memória da T6 e a decisão de publicar a `v0.2.0-rc.1` ou fechar a `v0.2.0`
 - **Bloqueios:** nenhum. A T1 (WSL) continua com o autor e não bloqueia (Q7)
 - **Arquivos sem commit:** nenhum
@@ -195,7 +195,40 @@ Num clone raso (`--depth 1`), o log da pasta lista 1 commit, e `rev-parse --is-s
 
 ### T7: export, PDF e Mermaid em SVG (EXP-05, EXP-06, EXP-07)
 
-A preencher, por plataforma.
+**Como:** projeto Vite isolado `apps/desktop/src/spike-export/`.
+- **Página:** gera o HTML do export a partir da mesma árvore do modo Ler (`toHast`), com Shiki em estilos embutidos (`github-light`), Mermaid como SVG embutido (tema `default`, `securityLevel: "strict"`, dagre), `hast-util-to-html` e uma folha CSS fixa com regras `@media print`.
+- **Documento:** a spec sintética de 40 KB do spike da v0.1 (6 diagramas válidos e 1 inválido de propósito).
+- **Impressão:** `print.py` usa o **mesmo WebKitGTK 2.54.2 do app** via PyGObject, na saída headless do Hyprland. Ele carrega a página e imprime cada HTML para PDF com uma `WebKit2.PrintOperation`, sem diálogo (impressora "Print to File", A4). Tudo é gravado numa pasta temporária.
+
+| Medida (WebKitGTK, Linux) | Resultado |
+| --- | --- |
+| Gerar o HTML, primeira vez (inclui carregar Shiki e Mermaid) | 856 ms (parse 81, realce 301, Mermaid 460, serialização 8) |
+| Gerar o HTML, depois | 198 a 288 ms (Mermaid 145 a 214 ms) |
+| Tamanho do HTML | 258 KB (40 KB de markdown); 0 `<script>`, 0 `src`/`href` remoto |
+| Mermaid com `htmlLabels: false` × padrão | 0 × 66 `foreignObject`; mesmo layout dos nós, só a quebra de linha dentro de uma caixa muda (páginas 3, 6 e 10 comparadas) |
+| PDF (A4) | 26 páginas, 1,06 MB, ~100 ms por impressão; produtor Skia/PDF |
+| Fontes no PDF | com `@font-face` das fontes do app: Inter e JetBrains Mono incorporadas; sem: Adwaita Sans do sistema. Os rótulos do Mermaid saem em Liberation Sans (fonte padrão do Mermaid) |
+| `break-inside: avoid` em tabelas, código e diagramas | **respeitado**: nenhum desses elementos partido |
+| `break-after: avoid` nos títulos | **ignorado**: 5 títulos órfãos no pé da página ("2.4 Diagrama", "3.4 Diagrama", "5.1 Tabela…") |
+| Título agrupado com o bloco seguinte em `div.keep` com `break-inside: avoid` | **nenhum título órfão**; 28 páginas em vez de 26 |
+| Número de página | indisponível: o WebKit não implementa as margens de `@page` (`@bottom-right`), e a impressão sem diálogo não tem opção para isso |
+
+**Mecanismo de impressão no app** (lido no código do `wry` 0.57.2, usado pelo Tauri 2.12):
+- No Linux, `WebviewWindow::print()` cria uma `webkit2gtk::PrintOperation` e chama `run_dialog`, o diálogo do GTK.
+- No Windows, `print()` faz `eval("window.print()")`.
+- Nos dois casos sai a página inteira do webview.
+
+**Decisão:**
+1. **HTML:** confirmado como no TD-33, dentro de EXP-07 com folga: 0,9 s a frio, 258 KB. O Mermaid do export usa `htmlLabels: false`. A T19 também passa `themeVariables.fontFamily` com a pilha da UI, para os rótulos dos diagramas usarem a mesma fonte; isso não foi medido.
+2. **PDF:** um **contêiner de impressão no próprio webview**, com `@media print` escondendo o resto do app, impresso pelo `print()` do Tauri. Esse caminho tem código conhecido nos dois sistemas, as fontes embutidas do app valem sem nada a mais (EXP-06), e não exige uma segunda janela carregando os recursos.
+3. **Quebras de página:** cada título vai agrupado com o bloco seguinte, porque o WebKit ignora `break-after: avoid`.
+4. **Número de página:** o PDF não tem; documentado na T20.
+5. **PDF no Linux:** disponível.
+
+**NÃO VERIFICADO:**
+- Todo o WebView2: quebras, fontes e o diálogo "Salvar como PDF".
+- O fluxo do diálogo do GTK aberto pelo `print()` do Tauri na janela real, que exige clique humano.
+- A pilha de fontes nos rótulos do Mermaid.
 
 ### T8: lint incremental (LNT-08)
 
@@ -222,3 +255,4 @@ A preencher.
 - 2026-11-17 · autor · **proposta da T5 aprovada.** Aplicado na spec (A2: usos estruturados estritos e tokens de texto corrido classificados na consulta; REF-08 só para usos estruturados; LNT-02 sem "ou texto"; REF-10 com teto de 0,6×; caso de borda novo) e no design (extração com `kind` 1 como token de texto corrido; TD-39 novo, complementando TD-25 a TD-27). Decisão de forma do índice registrada na T5: as referências usam o `fts_docs`/`file_docs` da busca, sem segunda tabela de hashes. O Bloco 1 segue da T5. **Nota:** o `/tmp` da máquina foi limpo entre as sessões; as capturas da T3 e da T4 em `/tmp/quire-shots/v0-3/` se perderam e são refeitas ao fim do Bloco 1
 - 2026-11-17 · T6 · spike do `git` em repositório grande (f683f82); gate verde. Números em "Medições". **Decisão:** HIS-08 confirmada (1ª página p95 de 85 ms com 50 mil commits e de 858 ms com 200 mil commits e a pasta em 1/2.000, sem commit-graph; com commit-graph, ≤ 68 ms; arquivo num commit p95 1,6 ms). Tempo limite de 5 s por chamada mantido; o `log` é lido em fluxo para mostrar o parcial se o limite for atingido; paginação por `--skip`. O `.git` ficou byte a byte igual em todas as rodadas. Design ajustado: `core.fsmonitor=false` em vez do valor vazio. **NÃO VERIFICADO:** disco frio e `git` antigo
 - 2026-11-17 · T6 · **correção de processo:** o commit do spike (`f683f82`) entrou com o `cargo fmt --check` falhando, porque o encadeamento do gate passava por `| head`, que engole o código de saída. A formatação foi corrigida em 30cee06, com o gate verde, e a linha da T6 ganhou os dois hashes. Daqui em diante o gate roda sem pipe e só um gate verde libera o commit
+- 2026-11-17 · T7 · spike do export (5ff2f4c); gate verde. Números em "Medições". **Decisões:** HTML pelo TD-33 confirmado (0,9 s a frio e 0,2–0,3 s depois; 258 KB; 0 script e 0 recurso remoto; Mermaid com `htmlLabels: false`, sem `foreignObject` e com o mesmo layout); PDF por **contêiner de impressão no próprio webview** + `print()` do Tauri (no Linux, `PrintOperation::run_dialog` do `wry` 0.57.2; no Windows, `window.print()`), com as fontes do app incorporadas no PDF; títulos agrupados com o bloco seguinte em `div.keep`, porque o WebKitGTK ignora `break-after: avoid` (5 títulos órfãos sem o agrupamento, nenhum com ele); sem número de página (o WebKit não implementa as margens de `@page`). Design atualizado (seção Export). Dependência nova: `hast-util-to-html` ^9.0.6, que já estava no lockfile como dependência indireta. A pasta `spike-export` e os scripts `spike-export:*` saem na T20. Nota: no locale pt-BR o nome da impressora de arquivo do GTK é traduzido; o spike roda com `LANG=C.UTF-8`. **NÃO VERIFICADO:** WebView2 inteiro e o diálogo do GTK pelo `print()` na janela real (clique humano)
