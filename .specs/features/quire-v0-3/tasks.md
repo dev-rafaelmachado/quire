@@ -121,7 +121,7 @@ T19 → T20
 T28 → T21
 ```
 
-- [ ] T28: Modelos do preset e criação de arquivo ausente no núcleo e no shell
+- [x] T28: Modelos do preset e criação de arquivo ausente no núcleo e no shell (edfb276)
 - [ ] T21: Criar arquivo primário ausente na interface
 
 ### Fase 7: Fechamento da v0.3
