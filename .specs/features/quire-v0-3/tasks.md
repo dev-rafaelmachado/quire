@@ -66,7 +66,7 @@ T5 → T6 → T7 → T8
 ```
 
 - [x] T5: Spike do índice de referências com ~300 specs (43bcdae)
-- [ ] T6: Spike do `git log`/`show`/`cat-file` por pasta em repositório grande
+- [x] T6: Spike do `git log`/`show`/`cat-file` por pasta em repositório grande (f683f82)
 - [ ] T7: Spike do export: PDF no WebKitGTK e no WebView2 e Mermaid em SVG
 - [ ] T8: Spike do custo do lint incremental
 

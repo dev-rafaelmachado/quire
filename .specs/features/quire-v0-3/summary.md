@@ -1,6 +1,6 @@
 # QUIRE v0.3 — Referências, lint, histórico e export
 
-**Status:** Aprovada (decisões Q1–Q10 de 2026-11-16); Bloco 1 (núcleo) em execução sem feedback de uso, por decisão do autor · 0 de 8 fases completas · branch `feat/v0-3` · 2/28 tarefas
+**Status:** Aprovada (decisões Q1–Q10 de 2026-11-16); Bloco 1 (núcleo) em execução sem feedback de uso, por decisão do autor · 0 de 8 fases completas · branch `feat/v0-3` · 3/28 tarefas
 **Spec:** `spec.md` · **Design:** `design.md` · **Tarefas:** `tasks.md` · **Idioma:** pt-BR
 
 ## Em uma frase
@@ -70,7 +70,7 @@ Seguir um critério da spec até a tarefa, a evidência, o gate e o diff do comm
 | Fase | Repositório | Tarefas |
 |---|---|---|
 | 0: Dívidas da v0.2 | quire | 1/4 |
-| 1: Spikes | quire | 1/4 |
+| 1: Spikes | quire | 2/4 |
 | 2: Referências e navegação | quire | 0/7 |
 | 3: Lint | quire | 0/5 |
 | 4: Histórico e diff via git | quire | 0/3 |
@@ -78,7 +78,7 @@ Seguir um critério da spec até a tarefa, a evidência, o gate e o diff do comm
 | 6: Criar arquivo ausente | quire | 0/2 |
 | 7: Fechamento da v0.3 | quire | 0/1 |
 
-**Total:** 2/28 tarefas
+**Total:** 3/28 tarefas
 <!-- progress:end -->
 
 ## Onde parou
@@ -87,7 +87,7 @@ Seguir um critério da spec até a tarefa, a evidência, o gate e o diff do comm
 - **Concluídas (`[x]`):** T2
 - **Em andamento:** nenhuma
 - **Aguardando o autor:** revisão visual da T3 e da T4 (capturas refeitas ao fim do Bloco 1); T1 (rodadas no WSL); bloco "Feedback de uso" (a execução segue sem ele, por decisão do autor)
-- **Próximo passo:** T6 (spike do git em repositório grande)
+- **Próximo passo:** T7 (spike do export: HTML, Mermaid em SVG e PDF no WebKitGTK)
 - **Pré-requisitos vindos da v0.2:** nenhum bloqueante; a v0.3 segue em paralelo (Q9). Ficam na v0.2: revisões visuais, roteiro E2E, roteiro de teclas mortas e IME, `quire .` no Windows, orçamento de memória da T6 e a decisão de publicar a `v0.2.0-rc.1` ou fechar a `v0.2.0`
 - **Bloqueios:** nenhum. A T1 (WSL) continua com o autor e não bloqueia (Q7)
 - **Arquivos sem commit:** nenhum
@@ -176,7 +176,22 @@ Tirar a coluna `col` não muda o tamanho (0,53×). Consultas e reindexação fic
 
 ### T6: `git` em repositório grande (HIS-08)
 
-A preencher.
+**Como:** `cargo run --release -p quire-core --example history_spike -- <commits> <arquivos> <a cada N>`. O exemplo gera um repositório sintético com `git fast-import` numa pasta temporária, faz `gc --aggressive` e mede cada chamada 20 vezes, com o endurecimento do TD-31: `--no-pager`, `core.fsmonitor=false`, `core.untrackedCache=false`, `diff.external=`, `color.ui=false`, `GIT_OPTIONAL_LOCKS=0`, `GIT_TERMINAL_PROMPT=0`, `GIT_PAGER=cat`, `GIT_EDITOR=true`, `GIT_ASKPASS=` e `LC_ALL=C`. Roda duas vezes: sem commit-graph (pior caso) e com `commit-graph --changed-paths` escrito pelo spike na própria cópia. `git` 2.56.1, i5-1235U, repositório em tmpfs (page cache quente).
+
+| Chamada | 50 mil commits, 20 mil arquivos, pasta em 1/200 (44 MiB) — sem / com commit-graph | 200 mil commits, 50 mil arquivos, pasta em 1/2.000 — sem / com commit-graph |
+| --- | --- | --- |
+| `log -n 50 -- <pasta>` (1ª página) | p50 50 / 11 ms, **p95 85 / 13 ms** | p50 486 / 65 ms, **p95 858 / 68 ms** |
+| `log -n 50 --skip=200 -- <pasta>` | p95 240 / 36 ms | p95 2.708 / 143 ms (passa do fim: percorre todo o histórico) |
+| `show <commit>:<spec.md>` | **p95 1,5 / 1,6 ms** | p95 1,6 / 1,5 ms |
+| `cat-file --batch`, 7 arquivos | p95 1,5 / 1,6 ms | p95 1,7 / 1,7 ms |
+| `diff-tree -r --name-status -z` de um commit | p95 3,5 / 4,0 ms | p95 5,7 / 5,7 ms |
+| `diff --name-status` entre dois commits, só a pasta | p95 1,5 / 2,0 ms | p95 1,7 / 1,9 ms |
+| `rev-parse --verify <curto>^{commit}` | p95 1,3 / 1,5 ms | p95 1,3 / 1,5 ms |
+| `.git` byte a byte igual depois de tudo | **sim** (28 arquivos) | **sim** |
+
+Num clone raso (`--depth 1`), o log da pasta lista 1 commit, e `rev-parse --is-shallow-repository` diz `true`: é o sinal para o aviso "histórico truncado".
+
+**Decisão:** o orçamento da HIS-08 está confirmado (1ª página p95 ≤ 1 s mesmo no pior caso medido, sem commit-graph; arquivo num commit p95 ≤ 300 ms com folga de 200×). O **tempo limite fica em 5 s por chamada** (o padrão da v0.1): só a caminhada até o fim de um histórico de 200 mil commits sem commit-graph chegou a 2,7 s. Num repositório maior, o `log` é encerrado no limite e a UI mostra o que já tinha chegado. Por isso o `history` lê a saída do `log` em fluxo e guarda o que recebeu antes de encerrar o processo (HIS-06). A paginação usa `--skip`. As opções `core.fsmonitor=false` e `diff.external=` passaram pelo `git` 2.56.1 sem erro. O `core.fsmonitor=` vazio, previsto no design, foi trocado por `false`, que é inequívoco. **NÃO VERIFICADO:** disco frio (limpar o cache do SO exige root; o repositório ficou em tmpfs) e versões antigas do `git` (CI: Ubuntu e Windows têm as delas).
 
 ### T7: export, PDF e Mermaid em SVG (EXP-05, EXP-06, EXP-07)
 
@@ -205,3 +220,4 @@ A preencher.
 - 2026-11-16 · T5 · spike do índice de referências (43bcdae); gate verde. Números em "Medições". **Latência e reindexação muito abaixo do orçamento** (consultas p95 ≤ 0,10 ms; reindexar um arquivo com FTS e referências p95 5 ms), **tamanho acima** (0,78× o texto com a gramática do design; 0,54× com um registro por token).
 - 2026-11-16 · T5 · **PAROU: o spike contradiz a spec.** A gramática de requisito do `exban` (`[A-Z]{2,5}-\\d{2}`) casa, em texto corrido, com coisas que não são requisito: decisões de design (`TD-12`), IDs reservados de outra spec (`PRG-02`) e chaves de issue com dois dígitos (`BILL-31`). Na varredura das specs reais do Quire, **291 tokens em texto corrido** têm forma de ID e não são definidos na própria spec (23 na v0.1, 123 na v0.2, 145 na v0.3), e **nenhum** nos campos estruturados (`**Requirement**` e primeira coluna do `validation.md`). Na fixture `bill-31-invoice-export`, a própria chave `BILL-31` aparece 9 vezes como "ID não definido". Com a spec como está: a **LNT-02** (`unknown-id` quando "`**Requirement**`, `validation.md` ou texto cita ID que a spec não define; erro") daria 145 erros na spec da v0.3 e 9 na fixture, o que fere a **LNT-06** (fixtures limpas com zero problemas) e o risco de falso positivo que o design trata como alto; a **REF-08** mostraria cada `TD-NN` do design como referência quebrada no modo Ler; e a **A2** ("o ID citado em texto corrido de qualquer `.md`" é uso) e os TD-25 a TD-27 levam a isso. **Proposta para o autor decidir** (muda critério e TD, então não apliquei): (1) em texto corrido, um token com forma de ID (`[A-Z][A-Z0-9]*-\\d+`) é gravado **uma vez** como token e classificado **na consulta**: uso de requisito se a própria spec o define; chave de issue se existe uma spec com essa chave (mesmo projeto primeiro, depois os outros, como na REF-03); e texto comum, sem link, sem estilo de quebrada e sem lint, em qualquer outro caso; (2) nos campos estruturados (`**Requirement**`, primeira coluna da tabela do `validation.md`, `source` de lesson com forma de ID) o uso continua estrito: sem definição, é quebrado (REF-08) e `unknown-id` (LNT-02); (3) LNT-02 sem "ou texto", REF-08 com "ID inexistente" só para usos estruturados, A2 ajustada e um TD novo (TD-39, classificação de tokens na consulta) complementando TD-25 a TD-27; (4) orçamento de tamanho da REF-10 de ≤ 0,5× para **≤ 0,6×** o texto (medido 0,54× num corpus mais denso que uma spec real; latência sobra). A variante proposta foi medida no mesmo spike (`MERGED=1`): 0 usos indefinidos, 0,54× e os mesmos tempos. **Efeito na ordem:** T9, T10, T26, T13 e T27 dependem dessa decisão. T6, T7, T8, T22, T25, T16 e T28 não dependem dela, mas a regra do autor para spike que contradiz o design é parar e avisar antes de seguir, então o Bloco 1 parou aqui
 - 2026-11-17 · autor · **proposta da T5 aprovada.** Aplicado na spec (A2: usos estruturados estritos e tokens de texto corrido classificados na consulta; REF-08 só para usos estruturados; LNT-02 sem "ou texto"; REF-10 com teto de 0,6×; caso de borda novo) e no design (extração com `kind` 1 como token de texto corrido; TD-39 novo, complementando TD-25 a TD-27). Decisão de forma do índice registrada na T5: as referências usam o `fts_docs`/`file_docs` da busca, sem segunda tabela de hashes. O Bloco 1 segue da T5. **Nota:** o `/tmp` da máquina foi limpo entre as sessões; as capturas da T3 e da T4 em `/tmp/quire-shots/v0-3/` se perderam e são refeitas ao fim do Bloco 1
+- 2026-11-17 · T6 · spike do `git` em repositório grande (f683f82); gate verde. Números em "Medições". **Decisão:** HIS-08 confirmada (1ª página p95 de 85 ms com 50 mil commits e de 858 ms com 200 mil commits e a pasta em 1/2.000, sem commit-graph; com commit-graph, ≤ 68 ms; arquivo num commit p95 1,6 ms). Tempo limite de 5 s por chamada mantido; o `log` é lido em fluxo para mostrar o parcial se o limite for atingido; paginação por `--skip`. O `.git` ficou byte a byte igual em todas as rodadas. Design ajustado: `core.fsmonitor=false` em vez do valor vazio. **NÃO VERIFICADO:** disco frio e `git` antigo
