@@ -1,58 +1,91 @@
 # QUIRE v0.3 — Referências, lint, histórico e export
 
-**Status:** Aprovada (decisões Q1–Q10 de 2026-11-16); Bloco 1 (núcleo) em execução sem feedback de uso, por decisão do autor · 1 de 8 fases completas · branch `feat/v0-3` · 14/28 tarefas
+**Status:** Aprovada (decisões Q1–Q10 de 2026-11-16); **Bloco 1 (núcleo) concluído** em 2026-11-18, sem feedback de uso, por decisão do autor; Bloco 2 (interface) não começado · 1 de 8 fases completas · branch `feat/v0-3` · 14/28 tarefas
 **Spec:** `spec.md` · **Design:** `design.md` · **Tarefas:** `tasks.md` · **Idioma:** pt-BR
 
 ## Em uma frase
 
 Seguir um critério da spec até a tarefa, a evidência, o gate e o diff do commit sem sair do Quire, com backlinks pela gramática do preset, lint de estrutura no app e no CI (`quire lint`, com binário avulso para Linux), histórico git somente leitura, export HTML e PDF sem vazamento e criação de arquivo ausente, depois de fechar as dívidas de WSL, SmartScreen do MSI e fontes.
 
-## Relatório do Bloco 1 (2026-11-16, parcial: parado na T5)
+## Relatório do Bloco 1 (2026-11-18)
 
-**O que está pronto** (branch `feat/v0-3`, sem push). Gate de fase verde no último commit: fmt e clippy com `-D warnings`, `cargo test` e 206 testes vitest.
+**O que está pronto** (branch `feat/v0-3`, sem push, 37 commits desde `a27f8d5`). Gate de fase verde no último commit de código (`edfb276`):
+- fmt e clippy com `-D warnings`;
+- 210 testes Rust, mais 4 ignorados de propósito (os de desempenho e o lint das próprias specs);
+- typecheck e 206 testes vitest.
 
 | Tarefa | Estado | Commit |
 | --- | --- | --- |
 | T2: SmartScreen documentado (DEB-12) | `[x]` | `be59b7f` |
 | T3: Inter e JetBrains Mono embutidas (DEB-13) | gate passou, aguardando revisão visual | `77f3ff7` |
 | T4: seção ativa do outline desde o primeiro render (DEB-14) | gate passou, aguardando revisão visual | `1861795` |
-| T5: spike do índice de referências (REF-10) | medido; decisão aguardando o autor | `43bcdae` |
+| T5–T8: spikes (referências, `git`, export, lint) | `[x]` | `43bcdae`, `f683f82`/`30cee06`, `5ff2f4c`, `e1f48d9` |
+| T22, T25: fixtures (laboratório `acme_lab`, `STATE.md` com as três formas) | `[x]` | `0d56ecc`, `6e4bcea` |
+| T9, T10, T26: referências (gramática, índice v3, cadeia até a evidência, `arquivo:linha`) | `[x]` | `16e9a55`, `92b8a4d`, `566c9ab` |
+| T13, T27: lint (motor, regras, config; lint incremental no shell) | `[x]` | `a8ba2d2`, `6566923` |
+| T16: histórico `git` somente leitura | `[x]` | `33b18ed` |
+| T28: modelos e criação de arquivo ausente | `[x]` | `edfb276` |
 
-- **T3:** +190 KB no bundle (teto de 400 KB). Com o fontconfig vazio (nenhuma fonte do sistema), o app renderiza todo o texto nas fontes embutidas. Itálico sintetizado.
-- **T4:** o h1, os títulos dentro de seção recolhida e o topo do arquivo deixaram de confundir o destaque; a primeira seção vem destacada ao abrir.
-- **Antes da T2:** as tarefas mistas foram divididas entre os blocos (T26, T27 e T28; seção "Blocos de execução" do `tasks.md`).
+**Comandos novos no shell:**
+- Referências: `references_at`, `referenced_by`, `evidence_chain`, `locate_file_line` e `open_in_default_app`.
+- Lint: `lint_spec` e `lint_summary`, mais o evento `lint://changed`.
+- Histórico: `history_log`, `history_file`, `history_changes`, `history_commit` e `history_cancel`.
+- Criação: `create_spec_file`; o `SpecDetail` ganhou `missingFiles`.
 
-**Por que parou.** O spike T5 contradiz a spec (sua regra: spike que contradiz o design para a execução).
+Bindings regenerados. Nenhuma interface nova: é tudo para o Bloco 2.
 
-- **Achado:** em texto corrido, a gramática de requisito casa com `TD-NN`, com IDs reservados e com chaves de issue de dois dígitos. Nas specs reais do Quire são 291 desses tokens não definidos na própria spec (145 só na v0.3). Na fixture `bill-31`, a própria chave aparece 9 vezes como ID inexistente. Nenhum aparece em `**Requirement**` nem na tabela do `validation.md`.
-- **Efeito:** com LNT-02 e REF-08 como estão, o lint daria 145 erros na spec da v0.3 e o modo Ler mostraria cada `TD-NN` como link quebrado, o que fere a LNT-06.
-- **Proposta** (Journal, "T5 · PAROU"): token em texto corrido classificado na consulta (requisito se a spec define, chave se existe a spec, texto comum se nada); uso estrito só nos campos estruturados; LNT-02 sem "ou texto"; REF-08 só para usos estruturados; TD-39 novo; orçamento de tamanho da REF-10 de ≤ 0,5× para ≤ 0,6×. A variante foi medida: 0 falsos indefinidos e 0,54× o texto.
+**Decisões dos spikes, com números:**
+- **T5, referências:** consultas com p95 ≤ 0,10 ms e reindexação de um arquivo com p95 de 5 ms. O tamanho ficou em 0,54× o texto. Você aprovou o TD-39 (tokens de texto corrido classificados na consulta) e o teto de 0,6×. No índice real: 300 specs em 335 ms e "Referenciado em" com p95 de 13 ms.
+- **T6, `git`:**
+  - Com 50 mil commits, a primeira página do log leva p95 de 85 ms. Com 200 mil commits e a pasta mudando em 1 de cada 2.000, sem commit-graph, leva 858 ms. Com commit-graph, ≤ 68 ms.
+  - Um arquivo num commit leva 1,6 ms.
+  - O `.git` ficou byte a byte igual. O tempo limite de 5 s está mantido.
+- **T7, export (só WebKitGTK):**
+  - HTML: 0,9 s a frio e 0,2–0,3 s depois, com 258 KB. O Mermaid usa `htmlLabels: false`.
+  - PDF: 26 páginas, 1,06 MB e ~100 ms, com as fontes do app incorporadas.
+  - O WebKit ignora `break-after: avoid`, então cada título vai agrupado com o bloco seguinte. Não há número de página.
+  - A impressão no app vai por um contêiner no próprio webview e o `print()` do Tauri.
+- **T8, lint:** uma spec leva p95 de 0,5 ms e 300 specs levam 140 ms. No app, as 15 cópias das fixtures levam 29 ms, e o evento chega 75 ms depois da mudança.
 
-**Decisões dos spikes, com números:** só a T5 rodou.
+**O que parou e por quê:**
+- A parada da T5 (spike que contradizia a LNT-02) foi resolvida com a sua decisão.
+- Nenhum gate falhou duas vezes pelo mesmo motivo. As falhas foram duas, e cada uma está no Journal:
+  - o `cargo fmt` do spike T6, que passou por um erro de script meu (pipe que engolia o código de saída);
+  - um teste intermitente de ETXTBSY na T28.
+- Nenhum TD antigo mudou; os novos são o TD-39 e os complementos registrados no Journal.
 
-- Consultas de "Referenciado em": p95 ≤ 0,10 ms.
-- Reindexar um arquivo, com FTS e referências: p95 5 ms.
-- Índice completo de 300 specs: +124 ms sobre os 179 ms do FTS.
-- Tabelas de referência: 0,54× o texto (com a proposta).
+**Decidido na implementação, dentro do design** (detalhes no Journal):
+- `arquivo:linha` é lido também dentro de código inline. A extensão começa por letra, para `4.5:1` não virar arquivo. A busca vai da raiz e, se o arquivo não existir lá, da pasta da spec (o `spec.md:233` do `spec-format.md`).
+- No `STATE.md`, a definição exige o ID no começo do título, do item de lista ou da primeira célula.
+- O documento deduplicado do índice usa como chave papel + gramática + conteúdo.
+- O `criterion-without-task` só dispara quando a spec rastreia requisitos em alguma tarefa.
+- O evento de lint leva a lista de cópias (`instanceIds`).
+- As fixtures da v0.3 ficam num terceiro repositório, `acme_lab`, num segundo caminho de varredura, para não mudar os testes da v0.1 e da v0.2.
+
+**Lint das próprias specs do Quire:** a v0.1 tem 1 aviso, a v0.2 tem 2 e a v0.3 tem 7, todos `broken-reference` que de fato não resolvem. Nenhum erro.
 
 **NÃO VERIFICADO:**
+- Textos exatos do SmartScreen (T2).
+- Fontes e PDF no WebView2 (T3, T7).
+- O diálogo de impressão aberto pela janela real (T7).
+- Disco frio no `git` e no lint (T6, T8).
+- `git` antigo.
+- O watcher ignora `.specs/STATE.md`: uma mudança só nele entra na próxima reconciliação (T10, a decidir no Bloco 2).
 
-- Textos exatos do SmartScreen para um `.msi` (T2).
-- Fontes embutidas no WebView2 e na impressão (T3; a impressão vai para a T7).
+**Só o CI do Windows confirma:**
+- os testes de referências, lint e histórico no NTFS: caminhos `C:\`, `file:///C:/` no clone raso, a normalização de `\`;
+- a configuração hostil do `git` sem o passo de controle (os scripts `.sh` como hook);
+- os tempos do lint e do índice.
 
-**Só o CI do Windows confirma:** nada novo deste bloco. A T3 e a T4 são de frontend e passam pelo CI de PR quando houver push.
+O teste do "git" lento é só Unix.
 
-**Ficou para depois:**
-
-- **Ainda no Bloco 1** (não começadas por causa da parada): T6, T7, T8 (spikes); T22, T25 (fixtures); T9, T10, T26 (referências); T13, T27 (lint); T16 (git); T28 (criação de arquivo).
-- **Bloco 2:** T11, T12, T14, T15, T24, T17, T18, T19, T20, T21, T23.
+**Ficou para o Bloco 2:** T11 → T12 → T14 → T15 → T24 → T17 → T18 → T19 → T20 → T21 → T23. A T11 é a primeira tarefa de interface.
 
 **Depende de você:**
-
-1. Decidir a proposta da T5.
-2. Revisar as capturas da T3 e da T4 (`/tmp/quire-shots/v0-3/`).
-3. Push da `feat/v0-3`, quando quiser o CI do Windows.
-4. A T1 (rodadas no WSL).
+1. Revisar as capturas da T3 e da T4 em `/tmp/quire-shots/v0-3/` (refeitas em 2026-11-18, nos dois temas e com o fontconfig vazio).
+2. Fazer o push da `feat/v0-3` para o CI do Windows.
+3. A T1, as rodadas no WSL.
+4. O bloco "Feedback de uso", quando houver.
 
 ## Feedback de uso
 
@@ -83,11 +116,11 @@ Seguir um critério da spec até a tarefa, a evidência, o gate e o diff do comm
 
 ## Onde parou
 
-- **Fase / tarefa:** Bloco 1 em execução (Fase 2, núcleo das referências)
-- **Concluídas (`[x]`):** T2
+- **Fase / tarefa:** **Bloco 1 concluído** (Fase 0 menos a T1, spikes e todas as tarefas de núcleo); o Bloco 2 começa pela T11, primeira tarefa de interface
+- **Concluídas (`[x]`):** T2, T5, T6, T7, T8, T22, T25, T9, T10, T26, T13, T27, T16, T28
 - **Em andamento:** nenhuma
-- **Aguardando o autor:** revisão visual da T3 e da T4 (capturas refeitas ao fim do Bloco 1); T1 (rodadas no WSL); bloco "Feedback de uso" (a execução segue sem ele, por decisão do autor)
-- **Próximo passo:** fim do Bloco 1: relatório; o Bloco 2 começa pela T11
+- **Aguardando o autor:** revisão visual da T3 e da T4 (`/tmp/quire-shots/v0-3/`); T1 (rodadas no WSL); push para o CI do Windows; bloco "Feedback de uso"
+- **Próximo passo:** Bloco 2, quando o autor pedir: T11 → T12 → T14 → T15 → T24 → T17 → T18 → T19 → T20 → T21 → T23
 - **Pré-requisitos vindos da v0.2:** nenhum bloqueante; a v0.3 segue em paralelo (Q9). Ficam na v0.2: revisões visuais, roteiro E2E, roteiro de teclas mortas e IME, `quire .` no Windows, orçamento de memória da T6 e a decisão de publicar a `v0.2.0-rc.1` ou fechar a `v0.2.0`
 - **Bloqueios:** nenhum. A T1 (WSL) continua com o autor e não bloqueia (Q7)
 - **Arquivos sem commit:** nenhum
@@ -282,3 +315,4 @@ Num clone raso (`--depth 1`), o log da pasta lista 1 commit, e `rev-parse --is-s
 - 2026-11-17 · T27 · lint incremental no shell (6566923); gate verde. Módulo `lint_view` no shell: `after_scan` roda na thread da varredura logo depois do `run_scan`, pega a lista de cópias no índice e **solta a trava antes de lintar**; numa varredura completa linta todas as cópias, numa varredura por mudança só as pastas que mudaram; guarda contagens por cópia (`LintCache` no `AppState`, só erro e aviso; informação não conta) e emite `lint://changed` com as cópias. **Desvio de forma do design:** o evento leva `instanceIds` (lista de cópias), e não `{ spec }`, porque uma varredura completa linta todas de uma vez e as cópias divergentes de uma spec têm problemas diferentes. Comandos `lint_spec` (problemas de uma cópia e os avisos de config que o lint ignorou para ela; atualiza a contagem) e `lint_summary`. Bindings regenerados. **Medido no teste do shell** (build de debug, fixtures com o laboratório, 15 cópias): lint de tudo **29 ms**; `lint://changed` **75 ms** depois do pedido de varredura de uma pasta (orçamento LNT-05: 1 s). A primeira medida deu 359 ms: `refs::extract` recompilava as regex de link e de caminho a cada arquivo; agora são estáticas (`OnceLock`), como a de tarefa do lint. `list_projects` não espera o lint: o lint roda depois da reconciliação e sem a trava do índice. **NÃO VERIFICADO:** o mesmo tempo no Windows (CI)
 - 2026-11-18 · T16 · `git` somente leitura e comandos de histórico (33b18ed); gate verde. `quire-core::history`: lista fechada (`log`, `show`, `cat-file`, `diff-tree`, `diff`, `rev-parse`, `ls-tree`; teste prova que `commit`, `checkout`, `reset`, `fetch`, `gc`, `status` e `add` são recusados antes de rodar), endurecimento do TD-31 (com `core.fsmonitor=false`, decidido na T6) e remoção de `GIT_DIR`/`GIT_WORK_TREE`/`GIT_INDEX_FILE`/`GIT_EXTERNAL_DIFF` do ambiente, hash validado (4 a 40 dígitos hexadecimais) e caminho validado (relativo, sem `..`, sem raiz, sem `-` no começo, depois de `--`), teto de 16 MB, tempo limite de 5 s, cancelamento por `Cancel`. `log` paginado (50 por página, `--skip`), com `partial` quando o tempo limite corta a caminhada (o último registro incompleto é descartado) e `shallow`; `resolve` distingue não encontrado de ambíguo (`rev-parse --disambiguate` + `cat-file --batch-check`, só commits); `files_at` por `cat-file --batch`; `changes` entre dois commits por `diff --name-status` e **commit × disco lido pelo app** (`ls-tree` + `cat-file` contra os arquivos no disco, com CRLF/LF dobrados, para um checkout CRLF de um arquivo LF não aparecer como mudança); `commit` com metadados, arquivos e o antes/depois dos arquivos da pasta (raiz: antes vazio). **Testes de integração (8):** todas as operações no histórico real do laboratório com o `.git` byte a byte igual; commit × disco; **configuração hostil** (`core.fsmonitor`, `diff.external`, `diff.x.textconv` com `.gitattributes`, `core.pager`) com **passo de controle** que mostra o `git` comum criando o arquivo-sentinela, e o módulo não criando; validação antes de chamar o `git` (binário inexistente daria outro erro); fora de repositório; "git" que dorme além do limite (parcial no `log`, erro tipado nos outros, cancelamento, e nenhum processo sobrando, conferido em `/proc`); clone raso; prefixo ambíguo entre 1.500 commits e paginação. Shell: `history_log`, `history_file` (só nome de arquivo da pasta), `history_changes`, `history_commit` e `history_cancel`, com `callId` registrado no `AppState` e o `git` em `spawn_blocking`; teste pelo IPC no laboratório (o hash curto do `tasks.md` abre o commit da T1). **Só o CI do Windows confirma:** os caminhos `file:///C:/` do clone raso, o `core.fsmonitor` apontando para um script `.sh` (no Windows o teste não tem o passo de controle) e o teste do processo lento, que é só Unix
 - 2026-11-18 · T28 · modelos do preset e criação de arquivo ausente no núcleo e no shell (edfb276); gate verde. `quire-core::template`: modelos do `exban` (`spec.md` com o título e as dez seções fixas do `spec-format.md`; `summary.md` com `Em uma frase`, `Fases` e os marcadores de progresso vazios, `Onde parou` e `Journal`; `validation.md` com o cabeçalho da tabela de critérios e as seções fixas; `design.md` e `tasks.md` só com o título), `{key}` e `{title}` preenchidos (o título vem do traço do primeiro título do `spec.md`, senão do nome da pasta sem a chave), sobrescrita por arquivo em `[presets.X.templates]`; `missing_files` (só `.md` primários de presets por nome; o `generic` não tem nenhum); `create_missing` pela escrita exclusiva do pipeline da v0.2 (`save_with` com `Expect::Absent`). Recusas (NEW-03): nome que não é de um componente, JSONL, não `.md`, não primário, sem modelo, pasta de spec inexistente; arquivo existente ou criado no meio-tempo vira `write_conflict` e fica intacto byte a byte; classe bloqueada vira `write_unreliable_fs` (teste com um `Fs` que se diz `WslUnc`); pasta sem permissão não cria nada. Shell: `SpecDetail.missingFiles` e `create_spec_file`, que devolve o arquivo como o `open_for_edit` e pede a reconciliação da pasta; teste pelo IPC na `spec-12-collide` (cria o `validation.md` com `# SPEC-12 — Mesmo ID em outra spec`, aba visível em 26 ms, lint já com `criterion-without-evidence`, conflito na segunda vez, recusas). Quatro testes do frontend ganharam `missingFiles: []` no `SpecDetail` de mentira (o campo é obrigatório no tipo gerado). **Gate falhou uma vez, corrigido:** o teste do "git" lento falhou com "Text file busy" (ETXTBSY): o script executável gravado pelo teste pode estar aberto num filho que outra thread de teste está criando; os testes que executam scripts gravados por eles agora repetem a chamada só nesse erro. O app nunca grava executáveis
+- 2026-11-18 · fim do Bloco 1 · relatório no topo. Capturas da T3 e da T4 refeitas em `/tmp/quire-shots/v0-3/` (o `/tmp` tinha sido limpo); a saída headless foi recriada com escala 2 e voltou para 1 (`hl.monitor`) antes das capturas. Gate de fase verde no último commit de código (`edfb276`)
