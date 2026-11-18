@@ -4,6 +4,7 @@ import { type CliOpen, commands, events } from "../../lib/ipc";
 import { useSpecView } from "../spec-view/store";
 import { guard } from "../unsaved/store";
 import { useWorkspace } from "./store";
+import { remember } from "../navigation/store";
 
 /** Applies navigation asked on the command line (CLI-01..04). */
 export function applyCliOpen(open: CliOpen): void {
@@ -13,6 +14,7 @@ export function applyCliOpen(open: CliOpen): void {
   if (open.kind !== "pick") ws.setPick(null);
   switch (open.kind) {
     case "spec": {
+      remember();
       const instanceId = open.instanceId ?? null;
       const file = open.file ?? null;
       if (instanceId !== null) {

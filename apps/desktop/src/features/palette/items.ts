@@ -7,6 +7,7 @@ import { OTHERS, useSpecView } from "../spec-view/store";
 import { guard } from "../unsaved/store";
 import { specTitle } from "../workspace/model";
 import { useWorkspace } from "../workspace/store";
+import { remember } from "../navigation/store";
 
 export interface PaletteItem {
   id: string;
@@ -38,6 +39,7 @@ export function paletteItems(): PaletteItem[] {
         ],
         run: () =>
           guard(() => {
+            remember();
             useSearch.getState().setOpen(false);
             ws.setPrefsOpen(false);
             ws.select(s.id);

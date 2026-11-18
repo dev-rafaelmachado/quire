@@ -73,6 +73,13 @@ function capped(list: Location[], l: Location): Location[] {
   return [...list, l].slice(-LIMIT);
 }
 
+/** Pushes where the reader is before another navigation takes them away (search results, the
+ *  palette, the command line); the caller already passed the guard. */
+export function remember(): void {
+  const from = here();
+  if (from) useNavigation.setState((s) => ({ back: capped(s.back, from), forward: [] }));
+}
+
 export const useNavigation = create<NavigationState>((set, get) => ({
   back: [],
   forward: [],
