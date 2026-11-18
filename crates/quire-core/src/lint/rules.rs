@@ -4,6 +4,7 @@
 //! tokens never produce a problem (TD-39); only structured uses do.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::OnceLock;
 
 use regex::Regex;
 
@@ -110,11 +111,14 @@ pub(super) fn run(input: &SpecInput, preset: &Preset) -> Vec<Found> {
                 .flat_map(|p| p.tasks.iter().map(|t| t.id.as_str()))
                 .chain(doc.details.iter().map(|d| d.id.as_str()))
                 .collect();
-            let task_ref = Regex::new(r"\bT\d+\b").ok();
+            static TASK_REF: OnceLock<Option<Regex>> = OnceLock::new();
+            let task_ref = TASK_REF
+                .get_or_init(|| Regex::new(r"\bT\d+\b").ok())
+                .as_ref();
             for d in &doc.details {
                 let has = |name: &str| d.fields.iter().any(|f| f.name == name);
                 if let (Some(re), Some(f)) =
-                    (&task_ref, d.fields.iter().find(|f| f.name == "Depende de"))
+                    (task_ref, d.fields.iter().find(|f| f.name == "Depende de"))
                 {
                     for dep in re.find_iter(&f.text).map(|m| m.as_str()) {
                         if !known.contains(dep) {

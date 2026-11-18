@@ -15,6 +15,7 @@
 
 use std::collections::BTreeMap;
 use std::path::{Component, Path, PathBuf};
+use std::sync::OnceLock;
 
 use regex::Regex;
 
@@ -216,8 +217,12 @@ fn definition_start(line: &str) -> Option<usize> {
     None
 }
 
-fn link_regex() -> Option<Regex> {
-    Regex::new(r#"\]\(\s*(?:<([^>\n]+)>|([^)\s]+))(?:\s+"[^"]*")?\s*\)"#).ok()
+/// Compiled once per process: building these regexes per file made the lint of a whole
+/// workspace slow in debug builds.
+fn link_regex() -> Option<&'static Regex> {
+    static RE: OnceLock<Option<Regex>> = OnceLock::new();
+    RE.get_or_init(|| Regex::new(r#"\]\(\s*(?:<([^>\n]+)>|([^)\s]+))(?:\s+"[^"]*")?\s*\)"#).ok())
+        .as_ref()
 }
 
 /// `path:line` and the URLs to skip while looking for it.
@@ -226,12 +231,16 @@ struct PathGrammar {
     url: Regex,
 }
 
-fn file_line_regex() -> Option<PathGrammar> {
-    Some(PathGrammar {
-        // The extension starts with a letter: `4.5:1` (a contrast ratio) is not a path.
-        path: Regex::new(r"([\w.\-/\\]+\.[A-Za-z][A-Za-z0-9]*):(\d+)").ok()?,
-        url: Regex::new(r"[A-Za-z][A-Za-z0-9+.\-]*://\S+").ok()?,
+fn file_line_regex() -> Option<&'static PathGrammar> {
+    static RE: OnceLock<Option<PathGrammar>> = OnceLock::new();
+    RE.get_or_init(|| {
+        Some(PathGrammar {
+            // The extension starts with a letter: `4.5:1` (a contrast ratio) is not a path.
+            path: Regex::new(r"([\w.\-/\\]+\.[A-Za-z][A-Za-z0-9]*):(\d+)").ok()?,
+            url: Regex::new(r"[A-Za-z][A-Za-z0-9+.\-]*://\S+").ok()?,
+        })
     })
+    .as_ref()
 }
 
 /// `path:line` citations in `text` (byte offset, normalized key). URLs are skipped.
@@ -300,7 +309,7 @@ pub fn extract(text: &str, role: FileRole, grammar: &ReferenceGrammar<'_>) -> Ve
         hidden.extend(code.iter().copied());
         let prose = mask(line, &hidden);
         // `path:line` in prose and in inline code.
-        if let Some(re) = &paths {
+        if let Some(re) = paths {
             let code_text = mask(line, &comments);
             for (col, key) in file_lines(re, &code_text) {
                 out.push(Occurrence {
@@ -312,7 +321,7 @@ pub fn extract(text: &str, role: FileRole, grammar: &ReferenceGrammar<'_>) -> Ve
                 });
             }
         }
-        if let Some(re) = &links {
+        if let Some(re) = links {
             for c in re.captures_iter(&prose) {
                 let Some(m) = c.get(1).or_else(|| c.get(2)) else {
                     continue;
@@ -411,7 +420,7 @@ pub fn extract_lessons(jsonl: &str, grammar: &ReferenceGrammar<'_>) -> Vec<Occur
                 line: i + 1,
                 col: 0,
             });
-        } else if let Some(re) = &paths {
+        } else if let Some(re) = paths {
             // Only a source that is a citation by itself, not one mentioned in a sentence.
             if let Some((_, key)) = file_lines(re, source)
                 .into_iter()

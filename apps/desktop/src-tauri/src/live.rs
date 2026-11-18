@@ -82,6 +82,7 @@ pub fn request_scan<R: Runtime>(app: &AppHandle<R>, changed: Vec<PathBuf>) -> st
                     .runs
                     .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
                 run_scan(&app);
+                crate::lint_view::after_scan(&app, &dirs.iter().cloned().collect::<Vec<_>>());
                 if !dirs.is_empty() {
                     let spec_dirs = dirs.iter().map(|d| d.display().to_string()).collect();
                     let _ = SpecChanged { spec_dirs }.emit(&app);

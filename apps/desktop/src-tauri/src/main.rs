@@ -6,6 +6,7 @@ mod cli_delivery;
 mod commands;
 mod edit;
 mod events;
+mod lint_view;
 mod live;
 mod references;
 mod search;
@@ -47,13 +48,16 @@ fn specta_builder() -> tauri_specta::Builder<Rt> {
             references::evidence_chain,
             references::locate_file_line,
             references::open_in_default_app::<Rt>,
+            lint_view::lint_spec,
+            lint_view::lint_summary,
         ])
         .events(tauri_specta::collect_events![
             events::ScanProgress,
             events::SpecsChanged,
             events::SpecChanged,
             events::WatchStatus,
-            events::CliNavigate
+            events::CliNavigate,
+            lint_view::LintChanged
         ])
 }
 
@@ -716,6 +720,110 @@ mod tests {
         )
         .unwrap_err();
         assert_eq!(refused["code"], "outside_repo");
+    }
+
+    #[test]
+    fn lint_counts_after_the_scan_and_relints_only_the_changed_spec() {
+        // LNT-04, LNT-05, LNT-08 over IPC, with the v0.3 lab as a second scan path.
+        use std::sync::{Arc, Mutex};
+        use tauri::Listener;
+        let config = "scan_paths = [\"ws/projects\", \"ws/lab\"]\n[projects.acme_gateway]\npreset = \"exban\"\n[projects.acme_billing]\npreset = \"exban\"\n[projects.acme_lab]\npreset = \"exban\"\n";
+        let (app, webview, tmp) = app_on_fixtures_with("lint", config);
+        scan_and_wait(&app, &webview);
+        let list = invoke(&webview, "list_projects", json!({})).unwrap();
+        let defects = instance_at(&list, "lab/acme_lab/.specs/features/spec-11-defects");
+        let clean = instance_at(&list, "lab/acme_lab/.specs/features/spec-10-clean");
+        let summary = invoke(&webview, "lint_summary", json!({})).unwrap();
+        let of = |id: u64| {
+            summary
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|c| c["instanceId"] == id)
+                .cloned()
+                .unwrap()
+        };
+        // spec-11: 3 errors and 8 warnings; its one info (criterion-without-evidence) does not count.
+        assert_eq!(
+            (
+                of(defects)["errors"].as_u64(),
+                of(defects)["warnings"].as_u64()
+            ),
+            (Some(3), Some(8))
+        );
+        assert_eq!(
+            (of(clean)["errors"].as_u64(), of(clean)["warnings"].as_u64()),
+            (Some(0), Some(0))
+        );
+        // Every copy seen by the scan was linted.
+        let instances: usize = list
+            .as_array()
+            .unwrap()
+            .iter()
+            .flat_map(|p| p["specs"].as_array().unwrap())
+            .map(|s| s["instances"].as_array().unwrap().len())
+            .sum();
+        assert_eq!(summary.as_array().unwrap().len(), instances);
+
+        // The lint of the whole workspace, timed (LNT-08; it runs after the index is released).
+        let t0 = Instant::now();
+        lint_view::after_scan(app.handle(), &[]);
+        eprintln!(
+            "lint of {instances} copies: {} ms",
+            t0.elapsed().as_millis()
+        );
+
+        // Fix the duplicate id: only spec-11 is linted again, and the problem is gone.
+        let seen: Arc<Mutex<Vec<Vec<u64>>>> = Arc::default();
+        let sink = seen.clone();
+        app.listen("lint://changed", move |e| {
+            let v: Value = serde_json::from_str(e.payload()).unwrap();
+            let ids = v["instanceIds"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|x| x.as_u64().unwrap())
+                .collect();
+            sink.lock().unwrap().push(ids);
+        });
+        let dir = tmp
+            .path()
+            .join("ws")
+            .join("lab")
+            .join("acme_lab")
+            .join(".specs")
+            .join("features")
+            .join("spec-11-defects");
+        let spec = dir.join("spec.md");
+        let text = std::fs::read_to_string(&spec).unwrap().replace(
+            "4. QUANDO a entrada se repete ENTÃO o sistema DEVE avisar. <!-- DEF-01 -->\n",
+            "",
+        );
+        std::fs::write(&spec, text).unwrap();
+        live::request_scan(app.handle(), vec![dir]).unwrap();
+        let took = wait_for(
+            "lint://changed for spec-11",
+            Duration::from_secs(10),
+            || !seen.lock().unwrap().is_empty(),
+        );
+        assert_eq!(
+            seen.lock().unwrap()[0],
+            [defects],
+            "only the changed copy is linted again"
+        );
+        eprintln!(
+            "lint://changed {} ms after the scan request",
+            took.as_millis()
+        );
+        let report = invoke(&webview, "lint_spec", json!({ "instanceId": defects })).unwrap();
+        let rules: Vec<&str> = report["problems"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|p| p["rule"].as_str().unwrap())
+            .collect();
+        assert!(!rules.contains(&"duplicate-id"), "{rules:?}");
+        assert!(rules.contains(&"unknown-id"));
     }
 
     #[test]

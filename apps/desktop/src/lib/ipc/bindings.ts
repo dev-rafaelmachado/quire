@@ -78,11 +78,16 @@ export const commands = {
 	 *  opener is reached.
 	 */
 	openInDefaultApp: (instanceId: number, path: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("open_in_default_app", { instanceId, path }, options),
+	/**  Problems of one copy, read from disk now (LNT-04); also refreshes its count. */
+	lintSpec: (instanceId: number, options?: InvokeOptions) => __TAURI_INVOKE<LintReport_Serialize>("lint_spec", { instanceId }, options),
+	/**  Error and warning counts of every copy linted so far (LNT-04). */
+	lintSummary: (options?: InvokeOptions) => __TAURI_INVOKE<LintCount[]>("lint_summary", undefined, options),
 };
 
 /** Events */
 export const events = {
 	cliOpen: makeEvent<CliNavigate_Serialize, CliNavigate_Deserialize>("cli://open"),
+	lintChanged: makeEvent<LintChanged, LintChanged>("lint://changed"),
 	scanProgress: makeEvent<ScanProgress_Serialize, ScanProgress_Deserialize>("scan://progress"),
 	specChanged: makeEvent<SpecChanged, SpecChanged>("spec://changed"),
 	specsChanged: makeEvent<SpecsChanged, SpecsChanged>("specs://changed"),
@@ -491,6 +496,59 @@ export type LessonsView_Serialize = {
 	skippedLines: number[],
 };
 
+/**  The lint of these copies changed; the UI asks again (LNT-05). */
+export type LintChanged = {
+	instanceIds: number[],
+};
+
+/**  Errors and warnings of one copy; information does not count (LNT-04). */
+export type LintCount = {
+	instanceId: number,
+	specId: number,
+	errors: number,
+	warnings: number,
+};
+
+/**  Problems of one copy, and the `config.toml` entries the lint ignored for it. */
+export type LintReport = LintReport_Serialize | LintReport_Deserialize;
+
+/**  Problems of one copy, and the `config.toml` entries the lint ignored for it. */
+export type LintReport_Deserialize = {
+	problems: Problem[],
+	warnings: LintWarning_Deserialize[],
+};
+
+/**  Problems of one copy, and the `config.toml` entries the lint ignored for it. */
+export type LintReport_Serialize = {
+	problems: Problem[],
+	warnings: LintWarning_Serialize[],
+};
+
+/**  A `config.toml` entry the lint ignored. */
+export type LintWarning = LintWarning_Serialize | LintWarning_Deserialize;
+
+/**  A `config.toml` entry the lint ignored. */
+export type LintWarning_Deserialize = {
+	/**  Where, as written in TOML, e.g. `projects.acme_gateway.lint`. */
+	scope: string,
+	key: string,
+	/**  `unknown_rule` or `unknown_level`. */
+	code: string,
+	/**  The value, when it is text. */
+	value?: string | null,
+};
+
+/**  A `config.toml` entry the lint ignored. */
+export type LintWarning_Serialize = {
+	/**  Where, as written in TOML, e.g. `projects.acme_gateway.lint`. */
+	scope: string,
+	key: string,
+	/**  `unknown_rule` or `unknown_level`. */
+	code: string,
+	/**  The value, when it is text. */
+	value: string | null,
+};
+
 export type ListFilter = ListFilter_Serialize | ListFilter_Deserialize;
 
 export type ListFilter_Deserialize = {
@@ -541,6 +599,17 @@ export type Phase_Serialize = {
 	diagram: string[][],
 	tasks: Task_Serialize[],
 	line: number,
+};
+
+/**  One problem: where, which rule, how severe, and the parameters of its message. */
+export type Problem = {
+	rule: Rule,
+	severity: Severity,
+	/**  File name in the spec folder. */
+	file: string,
+	line: number,
+	/**  Message parameters, e.g. `id`, `task`, `reason`. */
+	params: { [key in string]: string },
 };
 
 export type ProjectConfigView = ProjectConfigView_Serialize | ProjectConfigView_Deserialize;
@@ -700,6 +769,9 @@ export type ResolvedRef_Serialize = {
 	col: number,
 	target: RefTarget_Serialize,
 };
+
+/**  The rules of LNT-02, with stable names. */
+export type Rule = "duplicate-id" | "unknown-id" | "unknown-dependency" | "criterion-without-task" | "task-without-requirement" | "task-without-done-when" | "broken-reference" | "dead-link" | "progress-mismatch" | "criterion-without-evidence";
 
 export type SaveInput = SaveInput_Serialize | SaveInput_Deserialize;
 
@@ -909,6 +981,9 @@ export type SettingsInput_Serialize = {
 	language: string | null,
 	projects: ProjectConfigView_Serialize[],
 };
+
+/**  How much a problem matters (LNT-03). `Off` silences a rule. */
+export type Severity = "error" | "warning" | "info" | "off";
 
 /**  Files of these spec folders changed on disk (WAT-01); the index is already updated. */
 export type SpecChanged = {
