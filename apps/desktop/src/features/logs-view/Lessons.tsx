@@ -1,8 +1,14 @@
 import type { Lesson, LessonsView } from "../../lib/ipc";
+import { commands, type RefTarget } from "../../lib/ipc";
 import { t } from "../../lib/i18n";
 import { Chip, type Tone } from "../../ui";
 import { SkippedNotice } from "./GatesPanel";
 import { useReferences } from "../references/store";
+import { useSpecView } from "../spec-view/store";
+import { displayed } from "../spec-view/labels";
+import { useNavigation } from "../navigation/store";
+import { CodeRef } from "../references/CodeRef";
+import { useEffect, useState } from "react";
 
 function signalTone(signal: string | null): Tone {
   if (!signal) return "neutral";
@@ -36,6 +42,9 @@ function LessonCard({ lesson }: { lesson: Lesson }) {
         >
           {lesson.source}
         </button>
+      ) : lesson.source && /:\d+$/.test(lesson.source.trim()) ? (
+        // A path:line: the spec's own file opens in its tab; code gets the actions (REF-09).
+        <LessonPath source={lesson.source.trim()} />
       ) : lesson.source ? (
         <span className="font-code text-xs text-acc" title={t("logs.source", { source: lesson.source })}>
           {lesson.source}
@@ -87,5 +96,51 @@ export function LessonsAside({ lessons, onOpen }: { lessons: LessonsView; onOpen
         <LessonCards lessons={lessons.lessons} />
       </div>
     </section>
+  );
+}
+
+/** A lesson source that is a `path:line`, located by the backend. */
+function LessonPath({ source }: { source: string }) {
+  const [target, setTarget] = useState<RefTarget | null>(null);
+  const detail = useSpecView((s) => s.detail);
+  const specId = useSpecView((s) => s.specId);
+  const instanceId = detail ? displayed(detail)?.id : undefined;
+  useEffect(() => {
+    if (instanceId === undefined) return;
+    let live = true;
+    commands
+      .locateFileLine(instanceId, source)
+      .then((t) => live && setTarget(t ?? null))
+      .catch(() => undefined);
+    return () => {
+      live = false;
+    };
+  }, [instanceId, source]);
+  if (target?.kind === "file" && target.specFile !== null && specId !== null) {
+    const file = target.specFile;
+    return (
+      <button
+        type="button"
+        className="self-start font-code text-xs text-acc underline"
+        title={t("logs.source", { source })}
+        onClick={() => useNavigation.getState().goTo({ specId, instanceId: instanceId ?? null, file, line: target.lines[0] ?? null, anchor: null })}
+      >
+        {source}
+      </button>
+    );
+  }
+  if (target?.kind === "file" && target.path !== null) {
+    return (
+      <span className="self-start font-code text-xs">
+        <CodeRef path={target.path} line={target.lines[0] ?? null}>
+          {source}
+        </CodeRef>
+      </span>
+    );
+  }
+  return (
+    <span className="font-code text-xs text-acc" title={t("logs.source", { source })}>
+      {source}
+    </span>
   );
 }

@@ -416,6 +416,23 @@ export const ptBR = {
     close: "Fechar painel de citações",
     openState: "Abrir .specs/STATE.md no aplicativo padrão",
     citedBy: "Specs que citam {key}",
+    chain: {
+      title: "Da spec à evidência",
+      done: "concluída",
+      pending: "pendente",
+      gap: {
+        no_tasks_file: "A spec não tem tasks.md.",
+        no_task: "Nenhuma tarefa cita este critério.",
+        no_commit: "As tarefas deste critério ainda não têm hash de commit.",
+        no_gate: "Nenhum gate testou os commits destas tarefas.",
+      },
+    },
+    code: {
+      menu: "{path}: abrir ou copiar",
+      open: "Abrir no aplicativo padrão",
+      copy: "Copiar {path}",
+      copied: "{path} copiado",
+    },
   },
   navigation: {
     back: "Voltar (Alt+←)",

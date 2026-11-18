@@ -6,7 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ConfigView, ProjectSummary, RefTarget, RefUse, ResolvedRef, SpecDetail } from "../../lib/ipc";
 
 const SPEC = "# ACME-142 — Tokens\n\n## Histórias\n\n1. QUANDO a ENTÃO b. <!-- TOK-01 -->\n2. QUANDO c ENTÃO d. <!-- TOK-02 -->\n";
-const TASKS = "# Tarefas\n\nA T1 cobre TOK-01 e segue a AD-009.\n";
+const TASKS = "# Tarefas\n\nA T1 cobre TOK-01 e segue a AD-009.\n\nCódigo em `src/a.rs:3`.\n";
 
 const instance = {
   id: 10,
@@ -69,6 +69,7 @@ const refs: Record<string, ResolvedRef[]> = {
   "tasks.md": [
     { key: "TOK-01", definition: false, line: 3, col: 0, target: target("requirement", { lines: [5] }) },
     { key: "AD-009", definition: false, line: 3, col: 0, target: target("broken", { broken: "missing_definition" }) },
+    { key: "src/a.rs:3", definition: false, line: 5, col: 0, target: target("file", { path: "src/a.rs", lines: [3] }) },
   ],
 };
 const uses: RefUse[] = [
@@ -76,6 +77,7 @@ const uses: RefUse[] = [
   { specId: 5, instanceId: 10, folder: "acme-142-service-tokens", issueKey: "ACME-142", project: "acme_gateway", otherProject: false, file: "tasks.md", line: 3, definition: false, text: "A T1 cobre TOK-01" },
 ];
 
+const opened = vi.fn();
 const handlers: Record<string, (...a: unknown[]) => unknown> = {
   getConfig: () => config,
   getWatchStatus: () => ({ repos: 1, native: 1, polled: 0, pollIntervalMs: 3000, fallbacks: [] }),
@@ -87,6 +89,14 @@ const handlers: Record<string, (...a: unknown[]) => unknown> = {
   },
   referencesAt: (_id, file) => refs[file as string] ?? [],
   referencedBy: () => uses,
+  evidenceChain: () => ({
+    id: "TOK-01",
+    tasks: [{ id: "T1", title: "Listar tokens", done: true, commits: ["abc1234"], line: 3 }],
+    validation: [{ line: 5, result: "lista", evidence: "`src/a.rs:3`", status: "PASS" }],
+    gates: [{ line: 1, commit: "abc1234", run: { ts: null, repo: null, level: "fase", cmd: null, cwd: null, head: "abc1234ff", exit: 0, status: "pass", duration_s: null, tail: [] } }],
+    gap: null,
+  }),
+  openInDefaultApp: (...a) => opened(...a),
   openForEdit: (_id, name) => ({ name, text: name === "tasks.md" ? TASKS : SPEC, format: { bom: false, eol: "lf", mixed: false, finalNewline: true }, fingerprint: "1-a", locked: null, readOnly: false }),
   orphanTemps: () => [],
 };
@@ -169,5 +179,28 @@ describe("references in the Ler mode", () => {
     fireEvent.click(screen.getByRole("button", { name: "Cancelar" }));
     expect(useSpecView.getState().file).toBe("spec.md");
     expect(useNavigation.getState().back).toHaveLength(1);
+  });
+
+  it("a criterion's chain leads to its task (REF-06)", async () => {
+    const link = await openTasks();
+    fireEvent.click(link);
+    fireEvent.click(await screen.findByRole("button", { name: "Ver onde TOK-01 é citado" }));
+    const chain = await screen.findByRole("region", { name: "Da spec à evidência" });
+    expect(chain.textContent).toContain("T1 Listar tokens");
+    expect(chain.textContent).toContain("validation.md:5");
+    expect(chain.textContent).toContain("gates.jsonl:1");
+    fireEvent.click(screen.getByRole("button", { name: /T1 Listar tokens/ }));
+    await waitFor(() => expect(useSpecView.getState().file).toBe("tasks.md"));
+  });
+
+  it("a path of code offers to open or copy it (REF-09)", async () => {
+    opened.mockReset();
+    await openTasks();
+    fireEvent.click(await screen.findByRole("button", { name: "src/a.rs:3: abrir ou copiar" }));
+    const menu = screen.getByRole("menu");
+    expect(menu.textContent).toContain("Copiar src/a.rs:3");
+    fireEvent.click(screen.getByRole("menuitem", { name: "Abrir no aplicativo padrão" }));
+    await waitFor(() => expect(opened).toHaveBeenCalledWith(10, "src/a.rs"));
+    expect(useSpecView.getState().file).toBe("tasks.md");
   });
 });

@@ -4,7 +4,9 @@
 import { X } from "lucide-react";
 import { t } from "../../lib/i18n";
 import { commands, type RefUse } from "../../lib/ipc";
-import { ErrorText, IconButton } from "../../ui";
+import { cx, ErrorText, IconButton } from "../../ui";
+import { displayed } from "../spec-view/labels";
+import { useSpecView } from "../spec-view/store";
 import { useNavigation } from "../navigation/store";
 import { useReferences } from "./store";
 
@@ -41,6 +43,7 @@ export function ReferencesPanel() {
   const uses = useReferences((s) => s.uses);
   const loading = useReferences((s) => s.loading);
   const error = useReferences((s) => s.error);
+  const chain = useReferences((s) => s.chain);
   const close = useReferences((s) => s.closePanel);
   const goTo = useNavigation((s) => s.goTo);
   if (!panel) return null;
@@ -72,7 +75,9 @@ export function ReferencesPanel() {
           <p className="px-3 text-[13px] text-muted">{t("references.loading")}</p>
         ) : error ? (
           <ErrorText error={error} />
-        ) : uses && uses.length === 0 ? (
+        ) : null}
+        {panel.mode === "uses" && !loading && chain ? <ChainView /> : null}
+        {panel.mode === "choose" || loading || error ? null : uses && uses.length === 0 ? (
           <p className="px-3 text-[13px] text-muted">{t("references.none")}</p>
         ) : (
           groups(uses ?? []).map((g) => (
@@ -124,6 +129,47 @@ export function ReferencesPanel() {
           ))
         )}
       </div>
+    </section>
+  );
+}
+
+/** From the criterion to the evidence (REF-06): its tasks, its validation row and the gates of
+ *  the task commits; says where the chain stops. Every link leads to its line. */
+function ChainView() {
+  const chain = useReferences((s) => s.chain);
+  const goTo = useNavigation((s) => s.goTo);
+  const specId = useSpecView((s) => s.specId);
+  const instanceId = useSpecView((s) => (s.detail ? (displayed(s.detail)?.id ?? null) : null));
+  if (!chain || specId === null) return null;
+  const go = (file: string, line: number | null) => goTo({ specId, instanceId, file, line, anchor: null });
+  const row = "block w-full rounded-[var(--radius-md)] px-3 py-1.5 text-left text-[12.5px] hover:bg-raise";
+  return (
+    <section aria-label={t("references.chain.title")} className="mb-4 rounded-[var(--radius-lg)] border border-line bg-panel py-2">
+      <h3 className="m-0 px-3 pb-1 text-[11px] font-semibold tracking-[.04em] text-faint uppercase">{t("references.chain.title")}</h3>
+      {chain.tasks.map((task) => (
+        <button key={task.id} type="button" className={row} onClick={() => go("tasks.md", task.line)}>
+          <span className="font-mono text-[11.5px] text-acc">{task.id}</span> {task.title}
+          <span className={cx("ml-1 text-[11px]", task.done ? "text-ok" : "text-muted")}>· {t(task.done ? "references.chain.done" : "references.chain.pending")}</span>
+          {task.commits.length > 0 ? <span className="ml-1 font-mono text-[11px] text-faint">· {task.commits.join(", ")}</span> : null}
+        </button>
+      ))}
+      {chain.validation.map((v) => (
+        <button key={v.line} type="button" className={row} onClick={() => go("validation.md", v.line)}>
+          <span className="font-mono text-[11.5px] text-acc">validation.md:{v.line}</span>
+          <span className="ml-1 text-[11px] text-muted">· {v.status}</span>
+          <span className="block truncate text-muted">{v.evidence || v.result}</span>
+        </button>
+      ))}
+      {chain.gates.map((g) => (
+        <button key={g.line} type="button" className={row} onClick={() => go("gates.jsonl", null)}>
+          <span className="font-mono text-[11.5px] text-acc">gates.jsonl:{g.line}</span>
+          <span className={cx("ml-1 text-[11px]", g.run.status === "fail" ? "text-warn" : "text-ok")}>
+            · {g.run.level ?? ""} {g.run.status ?? ""}
+          </span>
+          <span className="ml-1 font-mono text-[11px] text-faint">· {g.commit}</span>
+        </button>
+      ))}
+      {chain.gap ? <p className="m-0 px-3 pt-1 text-[12px] text-muted">{t(`references.chain.gap.${chain.gap}` as "references.chain.gap.no_task")}</p> : null}
     </section>
   );
 }

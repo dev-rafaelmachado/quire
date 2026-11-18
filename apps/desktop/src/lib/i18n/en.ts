@@ -418,6 +418,23 @@ export const en: Catalog = {
     close: "Close the citations panel",
     openState: "Open .specs/STATE.md in the default application",
     citedBy: "Specs that cite {key}",
+    chain: {
+      title: "From the spec to the evidence",
+      done: "done",
+      pending: "pending",
+      gap: {
+        no_tasks_file: "The spec has no tasks.md.",
+        no_task: "No task cites this criterion.",
+        no_commit: "The tasks of this criterion have no commit hash yet.",
+        no_gate: "No gate tested the commits of these tasks.",
+      },
+    },
+    code: {
+      menu: "{path}: open or copy",
+      open: "Open in the default application",
+      copy: "Copy {path}",
+      copied: "{path} copied",
+    },
   },
   navigation: {
     back: "Back (Alt+←)",

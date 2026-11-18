@@ -2,7 +2,7 @@
 // index resolves; this store only asks and follows. A broken reference never navigates; an issue
 // key with several specs never opens one by itself (REF-03).
 import { create } from "zustand";
-import { asCmdError, type CmdError, commands, type RefUse, type ResolvedRef, type SpecLink, type UsedKind } from "../../lib/ipc";
+import { asCmdError, type CmdError, commands, type EvidenceChain, type RefUse, type ResolvedRef, type SpecLink, type UsedKind } from "../../lib/ipc";
 import { useNavigation } from "../navigation/store";
 import { displayed } from "../spec-view/labels";
 import { useSpecView } from "../spec-view/store";
@@ -21,6 +21,8 @@ interface ReferencesState {
   clear: () => void;
   panel: Panel | null;
   uses: RefUse[] | null;
+  /** From the criterion to its tasks, validation row and gates (REF-06). */
+  chain: EvidenceChain | null;
   loading: boolean;
   error: CmdError | null;
   showUses: (kind: UsedKind, key: string) => Promise<void>;
@@ -60,22 +62,26 @@ export const useReferences = create<ReferencesState>((set, get) => ({
   },
   panel: null,
   uses: null,
+  chain: null,
   loading: false,
   error: null,
   showUses: async (kind, key) => {
     const at = open();
     if (!at) return;
-    set({ panel: { mode: "uses", kind, key, instanceId: at.instanceId }, uses: null, loading: true, error: null });
+    set({ panel: { mode: "uses", kind, key, instanceId: at.instanceId }, uses: null, chain: null, loading: true, error: null });
     try {
-      const found = await commands.referencedBy({ instanceId: at.instanceId, kind, key });
+      const [found, chain] = await Promise.all([
+        commands.referencedBy({ instanceId: at.instanceId, kind, key }),
+        kind === "requirement" ? commands.evidenceChain(at.instanceId, key).catch(() => null) : Promise.resolve(null),
+      ]);
       const uses = Array.isArray(found) ? found : [];
       const p = get().panel;
-      if (p?.mode === "uses" && p.key === key && p.kind === kind) set({ uses, loading: false });
+      if (p?.mode === "uses" && p.key === key && p.kind === kind) set({ uses, chain: chain ?? null, loading: false });
     } catch (e) {
       set({ loading: false, error: asCmdError(e) });
     }
   },
-  closePanel: () => set({ panel: null, uses: null, loading: false, error: null }),
+  closePanel: () => set({ panel: null, uses: null, chain: null, loading: false, error: null }),
   followRequirement: async (id) => {
     const at = open();
     if (!at) return;

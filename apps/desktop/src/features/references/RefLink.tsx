@@ -3,6 +3,7 @@
 import { createContext, type MouseEvent, type ReactNode, useContext } from "react";
 import { t } from "../../lib/i18n";
 import type { ResolvedRef } from "../../lib/ipc";
+import { CodeRef } from "./CodeRef";
 
 export interface RefsValue {
   byKey: ReadonlyMap<string, ResolvedRef>;
@@ -35,12 +36,12 @@ export function RefSpan({ refKey, children }: { refKey: string; children: ReactN
       </span>
     );
   }
-  if (ref.target.kind === "file" && ref.target.specFile === null) {
-    // A path in the repository, outside the spec folder: actions come with T12 (REF-09).
+  if (ref.target.kind === "file" && ref.target.specFile === null && ref.target.path !== null) {
+    // A path in the repository, outside the spec folder (REF-09).
     return (
-      <span className="ref-code" title={ref.key}>
+      <CodeRef path={ref.target.path} line={ref.target.lines[0] ?? null}>
         {children}
-      </span>
+      </CodeRef>
     );
   }
   const label =
