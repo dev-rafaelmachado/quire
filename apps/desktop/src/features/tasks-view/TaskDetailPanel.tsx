@@ -64,7 +64,7 @@ export function TaskDetailPanel() {
             {t(mark === "done" ? "tasks.taskDone" : mark === "next" ? "tasks.taskNext" : "tasks.taskPending")}
           </Chip>
           {commits.map((hash) => (
-            <CommitChip key={hash} hash={hash} />
+            <CommitChip key={hash} hash={hash} open />
           ))}
         </div>
         {task?.note ? (

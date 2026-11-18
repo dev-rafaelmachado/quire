@@ -6,6 +6,9 @@ import type { PhaseView, Task, TasksView } from "../../lib/ipc";
 import { Chip, ChipList, cx, ErrorText, IconButton, ProgressBar, Segmented, type BarTone, type Tone } from "../../ui";
 import { fieldText, markOf, nextTaskId, phaseKey, type TaskMark } from "./model";
 import { type TaskFilter, useTasks } from "./store";
+import { useHistory } from "../history/store";
+import { displayed } from "../spec-view/labels";
+import { useSpecView } from "../spec-view/store";
 
 const STATE = {
   complete: { label: "tasks.phaseComplete", tone: "ok", bar: "ok" },
@@ -22,14 +25,24 @@ function MarkIcon({ mark }: { mark: TaskMark }) {
   return <Circle role="img" aria-label={label} className="size-4 flex-none text-faint" />;
 }
 
-/** Short commit hash of a task line. */
-export function CommitChip({ hash }: { hash: string }) {
+/** Short commit hash of a task. With `open`, a button that opens the commit (HIS-04); inside
+ *  the task row, which is itself a button, it stays a label. */
+export function CommitChip({ hash, open = false }: { hash: string; open?: boolean }) {
+  const chip = (
+    <Chip tone="acc" mono>
+      {hash}
+    </Chip>
+  );
+  if (!open) return <span title={t("tasks.commit", { hash })}>{chip}</span>;
+  const onClick = () => {
+    const d = useSpecView.getState().detail;
+    const id = d ? displayed(d)?.id : undefined;
+    if (id !== undefined) void useHistory.getState().openCommit(id, hash);
+  };
   return (
-    <span title={t("tasks.commit", { hash })}>
-      <Chip tone="acc" mono>
-        {hash}
-      </Chip>
-    </span>
+    <button type="button" className="rounded-[var(--radius-sm)]" title={t("tasks.commit", { hash })} aria-label={t("history.commitLabel", { hash })} onClick={onClick}>
+      {chip}
+    </button>
   );
 }
 

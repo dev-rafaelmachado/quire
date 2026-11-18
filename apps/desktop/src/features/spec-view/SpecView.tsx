@@ -31,6 +31,8 @@ import { OTHERS, registerScroller, useSpecView } from "./store";
 import { Tabs } from "./Tabs";
 import { ProblemsPanel } from "../problems/ProblemsPanel";
 import { useProblems } from "../problems/store";
+import { HistoryView } from "../history/HistoryView";
+import { useHistory } from "../history/store";
 
 /** File chooser of the "outros" tab. */
 function OthersBar() {
@@ -64,6 +66,12 @@ const NO_REFS: ResolvedRef[] = [];
 export function SpecView() {
   const detail = useSpecView((s) => s.detail);
   const tab = useSpecView((s) => s.tab);
+  const historyOpen = useHistory((s) => s.open);
+  const shownInstance = detail ? displayed(detail)?.id : undefined;
+  // Another tab, copy or spec leaves the history; its running git calls are cancelled (HIS-06).
+  useEffect(() => {
+    if (useHistory.getState().open) useHistory.getState().close();
+  }, [tab, shownInstance]);
   const counts = useSpecView((s) => s.counts);
   const selectTab = useSpecView((s) => s.selectTab);
   const doc = useSpecView((s) => s.doc);
@@ -222,6 +230,15 @@ export function SpecView() {
     );
   }
 
+  if (detail && historyOpen) {
+    return (
+      <>
+        {tabs}
+        <HistoryView />
+      </>
+    );
+  }
+
   if (detail && onLogs && (tab === "gates.jsonl" ? logsGates : logsLessons)) {
     return (
       <>
@@ -280,12 +297,13 @@ export function useRightColumn(): { kind: "tasks" | "lessons" | "outline" | "ref
   const tab = useSpecView((s) => s.tab);
   const panel = useReferences((s) => s.panel !== null);
   const problems = useProblems((s) => s.open);
+  const history = useHistory((s) => s.open);
   const hasOutline = useSpecView((s) => s.outline.length > 0);
   const structured = useTasks((s) => s.view?.structured ?? false);
   const lessons = useLogs((s) => s.lessons);
   // Editar and Dividir use the whole width; the outline navigates the Ler view.
   const editing = useEditor((s) => s.mode !== "read" && s.buffer !== null && s.buffer.locked === null);
-  if (editing) return { kind: null, width: 248 };
+  if (editing || history) return { kind: null, width: 248 };
   if (panel) return { kind: "references", width: 320 };
   if (problems) return { kind: "problems", width: 320 };
   if (tab === "tasks.md") return { kind: structured ? "tasks" : hasOutline ? "outline" : null, width: structured ? 320 : 248 };

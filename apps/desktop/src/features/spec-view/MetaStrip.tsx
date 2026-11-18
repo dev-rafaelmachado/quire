@@ -1,4 +1,4 @@
-import { Check, ExternalLink } from "lucide-react";
+import { Check, ExternalLink, History } from "lucide-react";
 import { t } from "../../lib/i18n";
 import { commands, type SpecDetail } from "../../lib/ipc";
 import { Chip, type Tone } from "../../ui";
@@ -6,6 +6,7 @@ import { useReferences } from "../references/store";
 import { displayed, issueUrl } from "./labels";
 import { ProblemBadge } from "../problems/ProblemsPanel";
 import { useProblems } from "../problems/store";
+import { useHistory } from "../history/store";
 
 function statusTone(part: string): Tone {
   if (/conclu|aprovad|pass|done/i.test(part)) return "ok";
@@ -56,6 +57,18 @@ export function MetaStrip({ detail }: { detail: SpecDetail }) {
           useProblems.getState().setOpen(true);
         }}
       />
+      {instanceId !== undefined ? (
+        // The commits that touched the spec folder (HIS-01).
+        <button
+          type="button"
+          className="inline-flex items-center gap-1 text-[12px] text-muted underline hover:text-acc"
+          aria-label={t("history.openLabel")}
+          onClick={() => void useHistory.getState().show(instanceId)}
+        >
+          <History aria-hidden="true" className="size-3.5" />
+          {t("history.open")}
+        </button>
+      ) : null}
       {key ? (
         // Other specs that cite this one (REF-05).
         <button

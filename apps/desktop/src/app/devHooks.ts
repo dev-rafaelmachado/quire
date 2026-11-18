@@ -5,6 +5,8 @@ import { currentEditor } from "../features/editor/EditorPane";
 import type { EditorHandle } from "../features/editor/codemirror";
 import { useEditor } from "../features/editor/store";
 import { useConflict } from "../features/conflict/store";
+import { useHistory } from "../features/history/store";
+import { displayed } from "../features/spec-view/labels";
 import { useProblems } from "../features/problems/store";
 import { useReferences } from "../features/references/store";
 import { useSpecView } from "../features/spec-view/store";
@@ -48,10 +50,26 @@ function problemsHook(): void {
   });
 }
 
+/** `?history=1` opens the history once the spec is on screen; `?commit=<hash>` opens a commit. */
+function historyHook(): void {
+  const history = devParam("history");
+  const hash = devParam("commit");
+  if (history === null && hash === null) return;
+  const unsubscribe = useSpecView.subscribe((s) => {
+    if (!s.detail || s.doc === null) return;
+    const id = displayed(s.detail)?.id;
+    if (id === undefined) return;
+    unsubscribe();
+    // After the tab settles: a tab change closes the history.
+    setTimeout(() => void (hash ? useHistory.getState().openCommit(id, hash) : useHistory.getState().show(id)), 300);
+  });
+}
+
 /** `?demo=conflict` and `?demo=notice`: an edit in memory and a pretend change on disk. */
 export function startDevHooks(): void {
   usesHook();
   problemsHook();
+  historyHook();
   const demo = devParam("demo");
   if (demo !== "conflict" && demo !== "notice") return;
   const unsubscribe = useEditor.subscribe((s) => {
