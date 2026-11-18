@@ -2,6 +2,7 @@ import type { Lesson, LessonsView } from "../../lib/ipc";
 import { t } from "../../lib/i18n";
 import { Chip, type Tone } from "../../ui";
 import { SkippedNotice } from "./GatesPanel";
+import { useReferences } from "../references/store";
 
 function signalTone(signal: string | null): Tone {
   if (!signal) return "neutral";
@@ -24,7 +25,18 @@ function LessonCard({ lesson }: { lesson: Lesson }) {
         {lesson.scope ? <span className="font-code text-[11px] text-faint">{lesson.scope}</span> : null}
       </div>
       {lesson.text ? <p className="m-0 text-[13px] leading-relaxed">{lesson.text}</p> : null}
-      {lesson.source ? (
+      {lesson.source && /^[A-Z]{2,5}-\d{2}$/.test(lesson.source.trim()) ? (
+        // A requirement id leads to its criterion (REF-04).
+        <button
+          type="button"
+          className="self-start font-code text-xs text-acc underline"
+          aria-label={t("references.follow", { key: lesson.source.trim() })}
+          title={t("logs.source", { source: lesson.source })}
+          onClick={() => void useReferences.getState().followRequirement(lesson.source?.trim() ?? "")}
+        >
+          {lesson.source}
+        </button>
+      ) : lesson.source ? (
         <span className="font-code text-xs text-acc" title={t("logs.source", { source: lesson.source })}>
           {lesson.source}
         </span>

@@ -5,6 +5,7 @@ import { Chip } from "../../ui";
 import { CommitChip, NoteBadge } from "./TasksPanel";
 import { dependsOn, fieldItems, fieldList, fieldText, markOf, nextTaskId } from "./model";
 import { useTasks } from "./store";
+import { useReferences } from "../references/store";
 
 /** Renders `code` spans of a plain detail line. */
 function InlineCode({ text }: { text: string }) {
@@ -98,9 +99,19 @@ export function TaskDetailPanel() {
           <Field label={t("tasks.requirement")}>
             <div className="flex flex-wrap gap-1">
               {reqs.map((r) => (
-                <Chip key={r} tone="acc" mono>
-                  {r}
-                </Chip>
+                // A requirement leads to its criterion in spec.md (REF-04).
+                <button
+                  key={r}
+                  type="button"
+                  aria-label={t("references.follow", { key: r })}
+                  title={t("references.follow", { key: r })}
+                  className="rounded-[var(--radius-sm)] focus-visible:outline-2 focus-visible:outline-acc"
+                  onClick={() => void useReferences.getState().followRequirement(r)}
+                >
+                  <Chip tone="acc" mono>
+                    {r}
+                  </Chip>
+                </button>
               ))}
             </div>
           </Field>

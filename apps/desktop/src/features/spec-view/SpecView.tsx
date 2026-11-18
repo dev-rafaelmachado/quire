@@ -1,6 +1,12 @@
-import { useCallback, useEffect, useRef } from "react";
+import { useCallback, useEffect, useMemo, useRef } from "react";
 import { t } from "../../lib/i18n";
+import type { ResolvedRef } from "../../lib/ipc";
 import { Outline } from "../../lib/markdown/Outline";
+import { slug } from "../../lib/markdown/pipeline";
+import { annotateDoc, usesByKey } from "../references/annotate";
+import { ReferencesPanel } from "../references/ReferencesPanel";
+import { RefsContext, type RefsValue } from "../references/RefLink";
+import { useReferences } from "../references/store";
 import { cx, ErrorText } from "../../ui";
 import { GatesPanel } from "../logs-view/GatesPanel";
 import { LessonsAside, LessonsPanel } from "../logs-view/Lessons";
@@ -21,7 +27,7 @@ import { useActiveSection } from "./activeSection";
 import { FileView } from "./FileView";
 import { displayed } from "./labels";
 import { MetaStrip } from "./MetaStrip";
-import { OTHERS, useSpecView } from "./store";
+import { OTHERS, registerScroller, useSpecView } from "./store";
 import { Tabs } from "./Tabs";
 
 /** File chooser of the "outros" tab. */
@@ -49,6 +55,8 @@ function OthersBar() {
     </div>
   );
 }
+
+const NO_REFS: ResolvedRef[] = [];
 
 /** Center column: the rendered file of the open spec. */
 export function SpecView() {
@@ -86,6 +94,58 @@ export function SpecView() {
     if (!scrollRequest || !active) return;
     document.getElementById(active)?.scrollIntoView({ block: "start" });
   }, [scrollRequest, active]);
+
+  // Navigation registers where the reader is (REF-07).
+  useEffect(() => {
+    registerScroller(scroller.current);
+    return () => registerScroller(null);
+  });
+
+  // References of the open Markdown file, resolved by the index (REF-04, REF-08).
+  const refsInstance = detail ? displayed(detail)?.id : undefined;
+  useEffect(() => {
+    if (refsInstance !== undefined && file !== null && content?.kind === "markdown") void useReferences.getState().load(refsInstance, file);
+  }, [refsInstance, file, content]);
+  const refs = useReferences((s) => (s.instanceId === refsInstance && s.file === file ? s.refs : NO_REFS));
+  const shownDoc = useMemo(() => (doc && refs.length > 0 ? annotateDoc(doc, refs) : doc), [doc, refs]);
+  const refsValue = useMemo<RefsValue>(
+    () => ({
+      byKey: usesByKey(refs),
+      follow: (r) => useReferences.getState().follow(r),
+      showUses: (key) => void useReferences.getState().showUses("requirement", key),
+    }),
+    [refs],
+  );
+
+  // A followed reference or a remembered place: the line (highlighted), the heading of an
+  // anchor or the scroll position, once the file is on screen (REF-04, REF-07).
+  const flashLine = useSpecView((s) => s.flashLine);
+  const anchor = useSpecView((s) => s.anchor);
+  const scrollTo = useSpecView((s) => s.scrollTo);
+  useEffect(() => {
+    const el = scroller.current;
+    if (!el || !shownDoc) return;
+    if (flashLine === null && anchor === null && scrollTo === null) return;
+    useSpecView.getState().requestPosition({});
+    if (scrollTo !== null) el.scrollTop = scrollTo;
+    if (anchor !== null) {
+      const id = `h-${slug(anchor)}`;
+      if (document.getElementById(id)) navigate(id);
+    }
+    if (flashLine !== null) {
+      const nodes = [...el.querySelectorAll<HTMLElement>(".md [data-src]")];
+      const exact = nodes.filter((n) => Number(n.dataset["src"]) === flashLine);
+      const target = exact.at(-1) ?? nodes.filter((n) => Number(n.dataset["src"]) <= flashLine).at(-1);
+      if (!target) return;
+      const heading = target.closest("section")?.querySelector<HTMLElement>(".md-heading[id]");
+      if (heading?.id) navigate(heading.id);
+      requestAnimationFrame(() => {
+        target.scrollIntoView?.({ block: "center" });
+        target.classList.add("ref-flash");
+        window.setTimeout(() => target.classList.remove("ref-flash"), 1600);
+      });
+    }
+  }, [shownDoc, flashLine, anchor, scrollTo, scrollRequest, navigate]);
 
   // A search result: scroll to its section and highlight the terms (SRC-06).
   const pendingLine = useSpecView((s) => s.pendingLine);
@@ -199,7 +259,11 @@ export function SpecView() {
               <ErrorText error={error} />
             </p>
           ) : null}
-          {content ? <FileView content={content} doc={doc} collapsed={collapsed} onToggle={toggle} /> : null}
+          {content ? (
+            <RefsContext.Provider value={refsValue}>
+              <FileView content={content} doc={shownDoc} collapsed={collapsed} onToggle={toggle} />
+            </RefsContext.Provider>
+          ) : null}
           {detail && detail.tabs.length === 0 && detail.others.length === 0 ? (
             <p className="m-0 text-muted">{t("specView.noFiles")}</p>
           ) : null}
@@ -210,14 +274,16 @@ export function SpecView() {
 }
 
 /** Which right column the open tab uses (design README: 248-320 px, contextual). */
-export function useRightColumn(): { kind: "tasks" | "lessons" | "outline" | null; width: 248 | 320 } {
+export function useRightColumn(): { kind: "tasks" | "lessons" | "outline" | "references" | null; width: 248 | 320 } {
   const tab = useSpecView((s) => s.tab);
+  const panel = useReferences((s) => s.panel !== null);
   const hasOutline = useSpecView((s) => s.outline.length > 0);
   const structured = useTasks((s) => s.view?.structured ?? false);
   const lessons = useLogs((s) => s.lessons);
   // Editar and Dividir use the whole width; the outline navigates the Ler view.
   const editing = useEditor((s) => s.mode !== "read" && s.buffer !== null && s.buffer.locked === null);
   if (editing) return { kind: null, width: 248 };
+  if (panel) return { kind: "references", width: 320 };
   if (tab === "tasks.md") return { kind: structured ? "tasks" : hasOutline ? "outline" : null, width: structured ? 320 : 248 };
   if (tab === "gates.jsonl") return { kind: lessons ? "lessons" : null, width: 320 };
   if (tab === "lessons.jsonl") return { kind: null, width: 248 };
@@ -229,6 +295,7 @@ export function SpecRight() {
   const { kind } = useRightColumn();
   const lessons = useLogs((s) => s.lessons);
   const selectTab = useSpecView((s) => s.selectTab);
+  if (kind === "references") return <ReferencesPanel />;
   if (kind === "tasks") return <TaskDetailPanel />;
   if (kind === "lessons" && lessons) return <LessonsAside lessons={lessons} onOpen={() => guard(() => selectTab("lessons.jsonl"))} />;
   return <SpecOutline />;

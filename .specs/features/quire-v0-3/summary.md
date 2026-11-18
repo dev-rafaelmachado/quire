@@ -1,6 +1,6 @@
 # QUIRE v0.3 — Referências, lint, histórico e export
 
-**Status:** Aprovada (decisões Q1–Q10 de 2026-11-16); **Bloco 1 (núcleo) concluído** em 2026-11-18, sem feedback de uso, por decisão do autor; Bloco 2 (interface) não começado · 1 de 8 fases completas · branch `feat/v0-3` · 16/28 tarefas
+**Status:** Aprovada (decisões Q1–Q10 de 2026-11-16); **Bloco 1 (núcleo) concluído** em 2026-11-18, sem feedback de uso, por decisão do autor; Bloco 2 (interface) em execução · 1 de 8 fases completas · branch `feat/v0-3` · 16/28 tarefas
 **Spec:** `spec.md` · **Design:** `design.md` · **Tarefas:** `tasks.md` · **Idioma:** pt-BR
 
 ## Em uma frase

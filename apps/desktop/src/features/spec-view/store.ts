@@ -35,6 +35,14 @@ interface SpecViewState {
   /** Source line of a section to scroll to once the file is rendered (search, SRC-06). */
   pendingLine: number | null;
   requestLine: (line: number | null) => void;
+  /** Line to scroll to and highlight once the file is rendered (a followed reference, REF-04). */
+  flashLine: number | null;
+  /** Heading anchor to scroll to once the file is rendered (a link with `#anchor`). */
+  anchor: string | null;
+  /** Scroll position to restore once the file is rendered (back and forward, REF-07). */
+  scrollTo: number | null;
+  /** Asks for the position of a navigation; `null` fields clear it. */
+  requestPosition: (p: { line?: number | null; anchor?: string | null; scrollTop?: number | null }) => void;
   /** Shows a file of the open spec: its tab, or the "outros" tab on that file. */
   showFile: (file: string) => Promise<void>;
   /** Message about a change made outside the app (WAT-04). */
@@ -98,6 +106,10 @@ export const useSpecView = create<SpecViewState>((set, get) => ({
   requestedTab: null,
   pendingLine: null,
   requestLine: (pendingLine) => set({ pendingLine }),
+  flashLine: null,
+  anchor: null,
+  scrollTo: null,
+  requestPosition: ({ line = null, anchor = null, scrollTop = null }) => set({ flashLine: line, anchor, scrollTo: scrollTop }),
   notice: null,
   setNotice: (notice) => set({ notice }),
   open: async (specId) => {
@@ -212,3 +224,13 @@ export const useSpecView = create<SpecViewState>((set, get) => ({
     set({ collapsed: next, active: id, scrollRequest: scrollRequest + 1 });
   },
 }));
+
+/** The scroll area of the center column, registered by the view: navigation reads its position
+ *  before leaving a file (REF-07). */
+let scroller: HTMLElement | null = null;
+export function registerScroller(el: HTMLElement | null): void {
+  scroller = el;
+}
+export function currentScrollTop(): number | null {
+  return scroller ? scroller.scrollTop : null;
+}

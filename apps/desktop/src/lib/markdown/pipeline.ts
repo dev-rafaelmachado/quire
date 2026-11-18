@@ -18,7 +18,19 @@ export function toHast(md: string, mapLine: (line: number) => number = (l) => l)
       node.properties = { ...node.properties, dataLine: mapLine(node.position.start.line) };
     }
   }
+  markSource(root, mapLine);
   return root;
+}
+
+/** Every element also gets `data-src`, its own first source line (list items, table rows):
+ *  references (REF-04) put the id chip and the highlight on the exact line. `data-line` stays
+ *  on top-level blocks only, which the split view aligns. */
+function markSource(node: Root | Element, mapLine: (line: number) => number): void {
+  for (const child of node.children) {
+    if (child.type !== "element") continue;
+    if (child.position) child.properties = { ...child.properties, dataSrc: mapLine(child.position.start.line) };
+    markSource(child, mapLine);
+  }
 }
 
 export function textOf(node: RootContent | ElementContent | Root): string {
@@ -55,7 +67,8 @@ function headingDepth(node: RootContent): number | null {
   return m ? Number(m[1]) : null;
 }
 
-function slug(text: string): string {
+/** Heading slug without the `h-` prefix; `quire_core::refs::slug` gives the same. */
+export function slug(text: string): string {
   return (
     text
       .normalize("NFD")

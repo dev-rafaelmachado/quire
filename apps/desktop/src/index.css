@@ -248,3 +248,64 @@
   background-color: var(--warn-bg);
   color: var(--text);
 }
+
+/* References in the Ler mode (REF-04, REF-05, REF-08). Links use the accent and are real
+   buttons; broken references are underlined in the warning color with the reason for screen
+   readers; the id chip of a criterion opens "Referenciado em". */
+.md .ref-link {
+  display: inline;
+  padding: 0;
+  border: 0;
+  background: none;
+  font: inherit;
+  color: var(--acc);
+  text-decoration: underline;
+  text-decoration-thickness: 1px;
+  text-underline-offset: 2px;
+  cursor: pointer;
+}
+.md .ref-link:hover {
+  text-decoration-thickness: 2px;
+}
+.md .ref-link:focus-visible,
+.md .ref-def:focus-visible {
+  outline: 2px solid var(--acc);
+  outline-offset: 1px;
+  border-radius: 2px;
+}
+.md .ref-broken {
+  color: var(--warn);
+  text-decoration: underline wavy;
+  text-decoration-color: var(--warn);
+  text-underline-offset: 3px;
+  cursor: help;
+}
+.md .ref-code {
+  text-decoration: underline dotted;
+  text-decoration-color: var(--faint);
+  text-underline-offset: 3px;
+}
+.md .ref-def {
+  display: inline-block;
+  margin-left: 4px;
+  padding: 0 6px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  background: var(--raise);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  line-height: 18px;
+  color: var(--muted);
+  vertical-align: 1px;
+  cursor: pointer;
+}
+.md .ref-def:hover {
+  color: var(--acc);
+  border-color: var(--acc);
+}
+.md .ref-flash {
+  background: var(--acc-bg);
+  box-shadow: 0 0 0 4px var(--acc-bg);
+  border-radius: 2px;
+  transition: background 0.4s;
+}

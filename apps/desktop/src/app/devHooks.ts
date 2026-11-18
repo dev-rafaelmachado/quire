@@ -5,6 +5,8 @@ import { currentEditor } from "../features/editor/EditorPane";
 import type { EditorHandle } from "../features/editor/codemirror";
 import { useEditor } from "../features/editor/store";
 import { useConflict } from "../features/conflict/store";
+import { useReferences } from "../features/references/store";
+import { useSpecView } from "../features/spec-view/store";
 import { guard } from "../features/unsaved/store";
 import { devParam } from "../lib/devParams";
 import { setWindowTitle } from "../lib/window";
@@ -24,8 +26,20 @@ export function onEditorReady(h: EditorHandle, mountedAt: number): void {
   }
 }
 
+/** `?uses=<ID>`: opens "Referenciado em" for a requirement once the spec is on screen. */
+function usesHook(): void {
+  const key = devParam("uses");
+  if (!key) return;
+  const unsubscribe = useSpecView.subscribe((s) => {
+    if (!s.detail || s.doc === null) return;
+    unsubscribe();
+    void useReferences.getState().showUses("requirement", key);
+  });
+}
+
 /** `?demo=conflict` and `?demo=notice`: an edit in memory and a pretend change on disk. */
 export function startDevHooks(): void {
+  usesHook();
   const demo = devParam("demo");
   if (demo !== "conflict" && demo !== "notice") return;
   const unsubscribe = useEditor.subscribe((s) => {

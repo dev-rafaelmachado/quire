@@ -1,4 +1,4 @@
-import { Layers, Moon, Search, SlidersHorizontal, Sun } from "lucide-react";
+import { ArrowLeft, ArrowRight, Layers, Moon, Search, SlidersHorizontal, Sun } from "lucide-react";
 import type { ReactNode } from "react";
 import { t } from "../lib/i18n";
 import { IconButton } from "../ui";
@@ -11,9 +11,11 @@ interface TopBarProps {
   actions?: ReactNode;
   onPreferences?: () => void;
   onSearch?: () => void;
+  /** Back and forward (REF-07); a direction is disabled when there is nowhere to go. */
+  navigation?: { canBack: boolean; canForward: boolean; onBack: () => void; onForward: () => void };
 }
 
-export function TopBar({ crumbs, actions, onPreferences, onSearch }: TopBarProps) {
+export function TopBar({ crumbs, actions, onPreferences, onSearch, navigation }: TopBarProps) {
   const theme = useTheme((s) => s.theme);
   const toggle = useTheme((s) => s.toggle);
   return (
@@ -22,6 +24,24 @@ export function TopBar({ crumbs, actions, onPreferences, onSearch }: TopBarProps
         <Layers aria-hidden="true" className="size-[18px] text-acc" />
         <span className="text-sm font-semibold tracking-tight">{t("app.name")}</span>
       </div>
+      {navigation ? (
+        <div className="flex flex-none items-center gap-0.5">
+          <IconButton
+            label={t("navigation.back")}
+            icon={<ArrowLeft className="size-4" />}
+            disabled={!navigation.canBack}
+            className="disabled:opacity-40 disabled:hover:bg-transparent"
+            onClick={navigation.onBack}
+          />
+          <IconButton
+            label={t("navigation.forward")}
+            icon={<ArrowRight className="size-4" />}
+            disabled={!navigation.canForward}
+            className="disabled:opacity-40 disabled:hover:bg-transparent"
+            onClick={navigation.onForward}
+          />
+        </div>
+      ) : null}
       {crumbs ? (
         <nav aria-label={t("topbar.breadcrumb")} className="flex min-w-0 items-center gap-2 whitespace-nowrap">
           <span className="truncate text-muted">{crumbs.project}</span>

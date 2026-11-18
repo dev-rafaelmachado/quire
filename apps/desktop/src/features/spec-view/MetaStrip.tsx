@@ -2,6 +2,7 @@ import { Check, ExternalLink } from "lucide-react";
 import { t } from "../../lib/i18n";
 import { commands, type SpecDetail } from "../../lib/ipc";
 import { Chip, type Tone } from "../../ui";
+import { useReferences } from "../references/store";
 import { issueUrl } from "./labels";
 
 function statusTone(part: string): Tone {
@@ -17,7 +18,7 @@ export function MetaStrip({ detail }: { detail: SpecDetail }) {
   const fields = detail.header.filter((f) => !["status", "issue"].includes(f.key.toLowerCase()));
   const status = detail.header.find((f) => f.key.toLowerCase() === "status");
   const parts = status ? status.text.split(/\s+·\s+/).filter(Boolean) : [];
-  if (parts.length === 0 && fields.length === 0 && !url) return null;
+  if (parts.length === 0 && fields.length === 0 && !url && !key) return null;
   return (
     <div aria-label={t("specView.metaLabel")} role="group" className="flex min-h-12 flex-none flex-wrap items-center gap-2.5 border-b border-line px-6 py-2">
       {parts.map((p, i) => {
@@ -44,6 +45,16 @@ export function MetaStrip({ detail }: { detail: SpecDetail }) {
           {key ?? url}
           <ExternalLink aria-hidden="true" className="size-3" />
         </a>
+      ) : null}
+      {key ? (
+        // Other specs that cite this one (REF-05).
+        <button
+          type="button"
+          className="text-[12px] text-muted underline hover:text-acc"
+          onClick={() => void useReferences.getState().showUses("issueKey", key)}
+        >
+          {t("references.citedBy", { key })}
+        </button>
       ) : null}
     </div>
   );

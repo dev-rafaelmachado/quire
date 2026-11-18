@@ -23,11 +23,24 @@ import type {
   TaskDetail,
   Task_Serialize,
   TasksView_Serialize,
+  ResolvedRef_Serialize,
+  RefTarget_Serialize,
+  RefUse_Serialize,
+  SpecLink_Serialize,
+  EvidenceChain_Serialize,
+  ChainGate_Serialize,
+  LintReport_Serialize,
+  LintWarning_Serialize,
+  CommitDetail_Serialize,
+  Change_Serialize,
+  FileVersions_Serialize,
+  EditableFile_Serialize,
 } from "./bindings";
 
 export { commands, events } from "./bindings";
 export type { CmdError, Eol, FileKind, InstanceKind, ListFilter, PhaseState, ScanPhase, SettingsInput, TextFormat, WatchStatus } from "./bindings";
 export type { CliOpen_Serialize as CliOpen } from "./bindings";
+export type { TargetKind, UsedKind, ChainTask, ChainValidation, LintCount, Problem, Rule, Severity, Commit, LogPage, ChangeStatus } from "./bindings";
 
 export type ConfigView = ConfigView_Serialize;
 export type ProjectSummary = ProjectSummary_Serialize;
@@ -49,6 +62,18 @@ export type ScanProgress = ScanProgress_Serialize;
 export type SearchResults = SearchResults_Serialize;
 export type SearchGroup = SearchGroup_Serialize;
 export type { SearchHit };
+export type ResolvedRef = ResolvedRef_Serialize;
+export type RefTarget = RefTarget_Serialize;
+export type RefUse = RefUse_Serialize;
+export type SpecLink = SpecLink_Serialize;
+export type EvidenceChain = EvidenceChain_Serialize;
+export type ChainGate = ChainGate_Serialize;
+export type LintReport = LintReport_Serialize;
+export type LintWarning = LintWarning_Serialize;
+export type CommitDetail = CommitDetail_Serialize;
+export type Change = Change_Serialize;
+export type FileVersions = FileVersions_Serialize;
+export type EditableFile = EditableFile_Serialize;
 
 /** Narrows a rejected command promise to the typed error the Rust side returns. */
 export function asCmdError(e: unknown): CmdError {

@@ -23,6 +23,7 @@ import { ConflictDialog } from "./features/conflict/ConflictDialog";
 import { SearchPanel } from "./features/search/SearchPanel";
 import { Palette, usePaletteShortcut } from "./features/palette/Palette";
 import { useSearch } from "./features/search/store";
+import { installNavigationKeys, useNavigation } from "./features/navigation/store";
 
 export function App() {
   // Subscribing here re-renders the whole tree when the language changes (no restart).
@@ -72,6 +73,10 @@ export function App() {
   // Closing the window with unsaved changes asks first (SAV-06).
   useEffect(() => onWindowClose(hasUnsaved, (close) => guard(close)), []);
   useCliNavigation();
+  // Alt+←/→ and the mouse side buttons (REF-07).
+  useEffect(() => installNavigationKeys(window), []);
+  const canBack = useNavigation((s) => s.back.length > 0);
+  const canForward = useNavigation((s) => s.forward.length > 0);
 
   useEffect(() => {
     void open(selectedSpecId);
@@ -85,6 +90,12 @@ export function App() {
           actions={selected && !showPrefs && !searchOpen ? <InstanceBadge /> : null}
           onPreferences={() => guard(() => setPrefsOpen(!prefsOpen))}
           onSearch={() => (searchOpen ? useSearch.getState().setOpen(false) : guard(() => useSearch.getState().setOpen(true)))}
+          navigation={{
+            canBack,
+            canForward,
+            onBack: () => useNavigation.getState().goBack(),
+            onForward: () => useNavigation.getState().goForward(),
+          }}
         />
       }
       side={<Sidebar />}
