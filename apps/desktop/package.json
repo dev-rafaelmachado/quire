@@ -13,7 +13,9 @@
     "spike:build": "vite build -c src/spike/vite.config.ts",
     "spike:preview": "vite preview -c src/spike/vite.config.ts",
     "spike-editor:build": "vite build -c src/spike-editor/vite.config.ts",
-    "spike-editor:preview": "vite preview -c src/spike-editor/vite.config.ts"
+    "spike-editor:preview": "vite preview -c src/spike-editor/vite.config.ts",
+    "spike-export:build": "vite build -c src/spike-export/vite.config.ts",
+    "spike-export:preview": "vite preview -c src/spike-export/vite.config.ts"
   },
   "dependencies": {
     "@codemirror/commands": "^6.11.1",
@@ -26,6 +28,7 @@
     "@lezer/highlight": "^1.2.5",
     "@lezer/markdown": "^1.8.1",
     "@tauri-apps/api": "^2.12.4",
+    "hast-util-to-html": "^9.0.6",
     "hast-util-to-jsx-runtime": "^2.3.7",
     "lucide-react": "^1.73.0",
     "mermaid": "^12.3.0",

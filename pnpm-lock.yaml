@@ -207,6 +207,9 @@ importers:
       '@tauri-apps/api':
         specifier: ^2.12.4
         version: 2.12.4
+      hast-util-to-html:
+        specifier: ^9.0.6
+        version: 9.0.6
       hast-util-to-jsx-runtime:
         specifier: ^2.3.7
         version: 2.3.7

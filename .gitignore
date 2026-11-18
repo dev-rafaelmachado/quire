@@ -3,6 +3,7 @@ node_modules/
 dist/
 dist-spike/
 dist-spike-editor/
+dist-spike-export/
 target/
 .vite/
 *.log
