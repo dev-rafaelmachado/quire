@@ -9,6 +9,7 @@ pub mod fingerprint;
 pub mod fs_kind;
 pub mod git;
 pub mod index;
+pub mod lint;
 pub mod model;
 pub mod parse;
 pub mod preset;

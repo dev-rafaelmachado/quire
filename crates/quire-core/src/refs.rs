@@ -228,7 +228,8 @@ struct PathGrammar {
 
 fn file_line_regex() -> Option<PathGrammar> {
     Some(PathGrammar {
-        path: Regex::new(r"([\w.\-/\\]+\.[A-Za-z0-9]+):(\d+)").ok()?,
+        // The extension starts with a letter: `4.5:1` (a contrast ratio) is not a path.
+        path: Regex::new(r"([\w.\-/\\]+\.[A-Za-z][A-Za-z0-9]*):(\d+)").ok()?,
         url: Regex::new(r"[A-Za-z][A-Za-z0-9+.\-]*://\S+").ok()?,
     })
 }
@@ -593,6 +594,28 @@ pub fn resolve_file_line(repo_root: &Path, key: &str) -> Result<(PathBuf, usize)
     Ok((file, line))
 }
 
+/// A `path:line` from the repository root (A5) or, when no such file exists there, from the
+/// spec folder: lessons cite `spec.md:233` (docs/spec-format.md). Never outside the root.
+pub fn resolve_file_line_in(
+    repo_root: &Path,
+    spec_dir: &Path,
+    key: &str,
+) -> Result<(PathBuf, usize), Broken> {
+    match resolve_file_line(repo_root, key) {
+        Err(Broken::MissingFile) => {
+            let rel = spec_dir
+                .strip_prefix(repo_root)
+                .map_err(|_| Broken::MissingFile)?;
+            let local = format!("{}/{key}", rel.to_string_lossy().replace('\\', "/"));
+            match resolve_file_line(repo_root, &local) {
+                Err(Broken::MissingFile | Broken::OutsideRepo) => Err(Broken::MissingFile),
+                other => other,
+            }
+        }
+        other => other,
+    }
+}
+
 /// A relative link from `from_file`, kept inside `repo_root`: the target file and anchor.
 pub fn resolve_link(
     repo_root: &Path,
@@ -783,6 +806,51 @@ mod tests {
         assert_eq!(
             keys(&o, RefKind::FileLine, Role::Use),
             [("src/main.ts:12".into(), 1), ("src/main.ts:12".into(), 1)]
+        );
+        // Numbers are not paths: a contrast ratio, a version, a time.
+        let o = extract(
+            "Contraste 4.5:1, versão 1.2:3 e 10:30.\n",
+            FileRole::Other,
+            &g,
+        );
+        assert!(keys(&o, RefKind::FileLine, Role::Use).is_empty(), "{o:?}");
+    }
+
+    #[test]
+    fn bare_spec_files_resolve_from_the_spec_folder() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        std::fs::create_dir_all(root.join("src")).unwrap();
+        std::fs::write(root.join("src").join("a.rs"), "1\n").unwrap();
+        let spec = root.join(".specs").join("features").join("x-1-a");
+        std::fs::create_dir_all(&spec).unwrap();
+        std::fs::write(spec.join("spec.md"), "1\n2\n").unwrap();
+        let (file, line) = resolve_file_line_in(root, &spec, "spec.md:2").unwrap();
+        assert_eq!(line, 2);
+        assert_eq!(
+            file.parent()
+                .unwrap()
+                .file_name()
+                .unwrap()
+                .to_str()
+                .unwrap(),
+            "x-1-a"
+        );
+        assert_eq!(
+            resolve_file_line_in(root, &spec, "spec.md:9"),
+            Err(Broken::LineOutOfRange { lines: 2 })
+        );
+        assert_eq!(
+            resolve_file_line_in(root, &spec, "src/a.rs:1").map(|r| r.1),
+            Ok(1)
+        );
+        assert_eq!(
+            resolve_file_line_in(root, &spec, "missing.md:1"),
+            Err(Broken::MissingFile)
+        );
+        assert_eq!(
+            resolve_file_line_in(root, &spec, "../../../../x.rs:1"),
+            Err(Broken::OutsideRepo)
         );
     }
 
