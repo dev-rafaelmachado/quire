@@ -82,7 +82,7 @@ T22 → T25 → T9 → T10 → T26 → T11 → T12
 - [x] T10: Referências no índice (esquema v3) e comandos (92b8a4d)
 - [x] T26: Cadeia até a evidência no núcleo e comandos de `arquivo:linha` (566c9ab)
 - [ ] T11: Links no modo Ler, "Referenciado em" e voltar/avançar (8198ad0, 988b173) (gate passou, aguardando revisão visual)
-- [ ] T12: Cadeia até a evidência e `arquivo:linha` clicável na interface
+- [ ] T12: Cadeia até a evidência e `arquivo:linha` clicável na interface (6cf5f6e) (gate passou, aguardando revisão visual)
 
 ### Fase 3: Lint
 
