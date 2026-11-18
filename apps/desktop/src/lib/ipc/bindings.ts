@@ -61,6 +61,13 @@ export const commands = {
 	/**  Removes one of them, on an explicit click (SAV-10). */
 	removeOrphanTemp: (instanceId: number, name: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("remove_orphan_temp", { instanceId, name }, options),
 	search: (input: SearchInput_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<SearchResults_Serialize>("search", { input }, options),
+	/**
+	 *  References of file `file` of an instance, resolved now; `STATE.md` gives the decisions file
+	 *  of the instance's repository.
+	 */
+	referencesAt: (instanceId: number, file: string, options?: InvokeOptions) => __TAURI_INVOKE<ResolvedRef_Serialize[]>("references_at", { instanceId, file }, options),
+	/**  "Referenciado em" (REF-05). */
+	referencedBy: (input: ReferencedByInput, options?: InvokeOptions) => __TAURI_INVOKE<RefUse_Serialize[]>("referenced_by", { input }, options),
 };
 
 /** Events */
@@ -533,6 +540,98 @@ export type ProjectSummary_Serialize = {
 	specs: SpecSummary_Serialize[],
 };
 
+export type RefTarget = RefTarget_Serialize | RefTarget_Deserialize;
+
+export type RefTarget_Deserialize = {
+	kind: TargetKind,
+	lines: number[],
+	specs: SpecLink_Deserialize[],
+	path?: string | null,
+	specFile?: string | null,
+	anchor?: string | null,
+	/**  [`Broken::code`] when `kind` is `broken`. */
+	broken?: string | null,
+	/**  Lines of the target file, for `line_out_of_range`. */
+	fileLines?: number | null,
+};
+
+export type RefTarget_Serialize = {
+	kind: TargetKind,
+	lines: number[],
+	specs: SpecLink_Serialize[],
+	path: string | null,
+	specFile: string | null,
+	anchor: string | null,
+	/**  [`Broken::code`] when `kind` is `broken`. */
+	broken: string | null,
+	/**  Lines of the target file, for `line_out_of_range`. */
+	fileLines: number | null,
+};
+
+/**  One place where something is defined or cited. */
+export type RefUse = RefUse_Serialize | RefUse_Deserialize;
+
+/**  One place where something is defined or cited. */
+export type RefUse_Deserialize = {
+	/**  `None` for `STATE.md`, which belongs to no spec. */
+	specId?: number | null,
+	instanceId?: number | null,
+	folder?: string | null,
+	issueKey?: string | null,
+	project: string,
+	otherProject: boolean,
+	/**  File name in the spec folder, or `.specs/STATE.md`. */
+	file: string,
+	line: number,
+	definition: boolean,
+	/**  The cited line, trimmed (at most 200 characters). */
+	text: string,
+};
+
+/**  One place where something is defined or cited. */
+export type RefUse_Serialize = {
+	/**  `None` for `STATE.md`, which belongs to no spec. */
+	specId: number | null,
+	instanceId: number | null,
+	folder: string | null,
+	issueKey: string | null,
+	project: string,
+	otherProject: boolean,
+	/**  File name in the spec folder, or `.specs/STATE.md`. */
+	file: string,
+	line: number,
+	definition: boolean,
+	/**  The cited line, trimmed (at most 200 characters). */
+	text: string,
+};
+
+export type ReferencedByInput = {
+	instanceId: number,
+	kind: UsedKind,
+	key: string,
+};
+
+/**  A reference of a file with its destination (REF-04, REF-08). */
+export type ResolvedRef = ResolvedRef_Serialize | ResolvedRef_Deserialize;
+
+/**  A reference of a file with its destination (REF-04, REF-08). */
+export type ResolvedRef_Deserialize = {
+	key: string,
+	definition: boolean,
+	line: number,
+	col: number,
+	target: RefTarget_Deserialize,
+};
+
+/**  A reference of a file with its destination (REF-04, REF-08). */
+export type ResolvedRef_Serialize = {
+	key: string,
+	definition: boolean,
+	line: number,
+	col: number,
+	target: RefTarget_Serialize,
+};
+
 export type SaveInput = SaveInput_Serialize | SaveInput_Deserialize;
 
 export type SaveInput_Deserialize = {
@@ -781,6 +880,35 @@ export type SpecDetail_Serialize = {
 	headerFiles: string[],
 };
 
+/**  A spec an issue key leads to. */
+export type SpecLink = SpecLink_Serialize | SpecLink_Deserialize;
+
+/**  A spec an issue key leads to. */
+export type SpecLink_Deserialize = {
+	specId: number,
+	/**  The copy to open: the most recently modified one (DUP-04). */
+	instanceId: number,
+	projectId: number,
+	project: string,
+	folder: string,
+	issueKey?: string | null,
+	/**  In another project than the citing spec (REF-05). */
+	otherProject: boolean,
+};
+
+/**  A spec an issue key leads to. */
+export type SpecLink_Serialize = {
+	specId: number,
+	/**  The copy to open: the most recently modified one (DUP-04). */
+	instanceId: number,
+	projectId: number,
+	project: string,
+	folder: string,
+	issueKey: string | null,
+	/**  In another project than the citing spec (REF-05). */
+	otherProject: boolean,
+};
+
 export type SpecSummary = SpecSummary_Serialize | SpecSummary_Deserialize;
 
 export type SpecSummary_Deserialize = {
@@ -809,6 +937,24 @@ export type SpecSummary_Serialize = {
 
 /**  The list in the index changed; the sidebar should call `list_projects` again. */
 export type SpecsChanged = null;
+
+/**  What a reference leads to (REF-04, REF-08). */
+export type TargetKind = 
+/**  A requirement of this spec: `lines` in its `spec.md`. */
+"requirement" | 
+/**  Specs with this issue key: `specs`, the citing project first; never one picked silently. */
+"specs" | 
+/**  A decision: `lines` in the `STATE.md` of the instance's repository. */
+"decision" | 
+/**
+ *  A file: `path` from the repository root, with `line` or `anchor`; `specFile` when it is a
+ *  file of the same spec folder (opens in its tab).
+ */
+"file" | 
+/**  A prose token that is not a reference (TD-39): plain text. */
+"text" | 
+/**  Does not resolve; `broken` says why. */
+"broken";
 
 export type Task = Task_Serialize | Task_Deserialize;
 
@@ -903,6 +1049,15 @@ export type TextFormat = {
 	/**  Ends with a line ending (informative: the text itself carries it). */
 	finalNewline: boolean,
 };
+
+/**  What "Referenciado em" is asked for (REF-05). */
+export type UsedKind = 
+/**  A requirement id of the instance's spec. */
+"requirement" | 
+/**  A decision of the instance's repository. */
+"decision" | 
+/**  The issue key of a spec: the other specs that cite it. */
+"issueKey";
 
 /**  What the file watcher is doing (status bar; WAT-03). */
 export type WatchStatus = {

@@ -7,6 +7,7 @@ mod commands;
 mod edit;
 mod events;
 mod live;
+mod references;
 mod search;
 mod state;
 
@@ -41,6 +42,8 @@ fn specta_builder() -> tauri_specta::Builder<Rt> {
             edit::orphan_temps,
             edit::remove_orphan_temp,
             search::search,
+            references::references_at,
+            references::referenced_by,
         ])
         .events(tauri_specta::collect_events![
             events::ScanProgress,
@@ -568,6 +571,85 @@ mod tests {
         .unwrap();
         assert_eq!(detail["spec"]["versionsBadge"], json!(copies));
         assert!(t0.elapsed() < Duration::from_secs(2), "{:?}", t0.elapsed());
+    }
+
+    /// Instance id of the copy whose folder ends with `suffix` (path separators normalized).
+    fn instance_at(list: &Value, suffix: &str) -> u64 {
+        for p in list.as_array().unwrap() {
+            for s in p["specs"].as_array().unwrap() {
+                for i in s["instances"].as_array().unwrap() {
+                    let path = i["path"].as_str().unwrap().replace('\\', "/");
+                    if path.ends_with(suffix) {
+                        return i["id"].as_u64().unwrap();
+                    }
+                }
+            }
+        }
+        panic!("no instance ending with {suffix}");
+    }
+
+    #[test]
+    fn references_over_ipc_stay_in_their_spec_and_list_citing_specs() {
+        // REF-03..REF-05, REF-08 over IPC, with the v0.3 lab as a second scan path.
+        let config = "scan_paths = [\"ws/projects\", \"ws/lab\"]\n[projects.acme_gateway]\npreset = \"exban\"\n[projects.acme_billing]\npreset = \"exban\"\n[projects.acme_lab]\npreset = \"exban\"\n";
+        let (app, webview, _tmp) = app_on_fixtures_with("references", config);
+        scan_and_wait(&app, &webview);
+        let list = invoke(&webview, "list_projects", json!({})).unwrap();
+        for spec in ["spec-10-clean", "spec-12-collide"] {
+            let id = instance_at(&list, &format!("lab/acme_lab/.specs/features/{spec}"));
+            let uses = invoke(
+                &webview,
+                "referenced_by",
+                json!({ "input": { "instanceId": id, "kind": "requirement", "key": "TOK-01" } }),
+            )
+            .unwrap();
+            let uses = uses.as_array().unwrap();
+            assert!(!uses.is_empty());
+            assert!(uses.iter().all(|u| u["folder"] == spec), "{spec}: {uses:?}");
+        }
+        let acme = instance_at(
+            &list,
+            "projects/acme_gateway/.specs/features/acme-142-service-tokens",
+        );
+        let citing = invoke(
+            &webview,
+            "referenced_by",
+            json!({ "input": { "instanceId": acme, "kind": "issueKey", "key": "ACME-142" } }),
+        )
+        .unwrap();
+        let from_lab: Vec<&Value> = citing
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|u| u["folder"] == "spec-12-collide")
+            .collect();
+        assert_eq!(from_lab.len(), 1, "{citing}");
+        assert_eq!(
+            (
+                from_lab[0]["project"].as_str(),
+                from_lab[0]["otherProject"].as_bool()
+            ),
+            (Some("acme_lab"), Some(true))
+        );
+
+        let defects = instance_at(&list, "lab/acme_lab/.specs/features/spec-11-defects");
+        let refs = invoke(
+            &webview,
+            "references_at",
+            json!({ "instanceId": defects, "file": "spec.md" }),
+        )
+        .unwrap();
+        let find = |k: &str| {
+            refs.as_array()
+                .unwrap()
+                .iter()
+                .find(|r| r["key"] == k)
+                .unwrap()
+                .clone()
+        };
+        assert_eq!(find("AD-099")["target"]["broken"], "missing_definition");
+        assert_eq!(find("TD-07")["target"]["kind"], "text");
+        assert_eq!(find("falta.md")["target"]["kind"], "broken");
     }
 
     #[test]
