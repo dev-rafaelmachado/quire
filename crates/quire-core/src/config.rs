@@ -157,6 +157,8 @@ struct RawPreset {
     tasks: Option<Spanned<String>>,
     id_pattern: Option<Spanned<String>>,
     issue_key_pattern: Option<Spanned<String>>,
+    decision_pattern: Option<Spanned<String>>,
+    file_line: Option<bool>,
 }
 
 /// 1-based line and column of a byte offset.
@@ -253,6 +255,12 @@ impl Config {
             }
             if let Some(r) = compile(text, &rp.issue_key_pattern, "issue_key_pattern")? {
                 p.issue_key_pattern = r;
+            }
+            if let Some(r) = compile(text, &rp.decision_pattern, "decision_pattern")? {
+                p.decision_pattern = r;
+            }
+            if let Some(b) = rp.file_line {
+                p.file_line = b;
             }
             presets.insert(name.clone(), p);
         }
