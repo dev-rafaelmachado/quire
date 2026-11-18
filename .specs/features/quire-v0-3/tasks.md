@@ -113,7 +113,7 @@ T19 → T20
 ```
 
 - [ ] T19: Export HTML estático com verificação de vazamento (e45a94a) (gate passou, aguardando revisão visual e o diálogo de salvar à mão)
-- [ ] T20: Export PDF
+- [ ] T20: Export PDF (0f9fd1e) (gate passou, aguardando revisão do PDF e o diálogo de impressão à mão)
 
 ### Fase 6: Criar arquivo ausente
 
