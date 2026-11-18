@@ -102,7 +102,7 @@ T13 → T27 → T14 → T15 → T24
 T16 → T17 → T18
 ```
 
-- [ ] T16: `git` somente leitura no núcleo e comandos de histórico
+- [x] T16: `git` somente leitura no núcleo e comandos de histórico (33b18ed)
 - [ ] T17: Painel de histórico, arquivo no commit, diff e commit da tarefa
 - [ ] T18: Comparar instâncias
 
