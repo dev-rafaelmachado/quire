@@ -13,9 +13,7 @@
     "spike:build": "vite build -c src/spike/vite.config.ts",
     "spike:preview": "vite preview -c src/spike/vite.config.ts",
     "spike-editor:build": "vite build -c src/spike-editor/vite.config.ts",
-    "spike-editor:preview": "vite preview -c src/spike-editor/vite.config.ts",
-    "spike-export:build": "vite build -c src/spike-export/vite.config.ts",
-    "spike-export:preview": "vite preview -c src/spike-export/vite.config.ts"
+    "spike-editor:preview": "vite preview -c src/spike-editor/vite.config.ts"
   },
   "dependencies": {
     "@codemirror/commands": "^6.11.1",

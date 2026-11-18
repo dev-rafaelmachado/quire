@@ -51,6 +51,17 @@ export function ExportDialog() {
               <Button onClick={() => void confirm()}>{t("export.anyway")}</Button>
             </div>
           </div>
+        ) : phase === "printed" ? (
+          <div className="flex flex-col gap-3 text-[13px]">
+            <p role="status" className="m-0 rounded-[var(--radius-md)] bg-ok-bg px-3 py-2 text-ok">
+              {t("export.printed")}
+            </p>
+            <div className="flex justify-end">
+              <Button ref={first as Ref<HTMLButtonElement>} onClick={close}>
+                {t("export.close")}
+              </Button>
+            </div>
+          </div>
         ) : phase === "done" ? (
           <div className="flex flex-col gap-3 text-[13px]">
             <p role="status" className="m-0 rounded-[var(--radius-md)] bg-ok-bg px-3 py-2 text-ok">
@@ -96,7 +107,10 @@ export function ExportDialog() {
               <Button variant="ghost" onClick={close} disabled={busy}>
                 {t("export.cancel")}
               </Button>
-              <Button onClick={() => void run()} disabled={busy || chosen === 0}>
+              <Button onClick={() => void run("pdf")} disabled={busy || chosen === 0}>
+                {t("export.pdf")}
+              </Button>
+              <Button onClick={() => void run("html")} disabled={busy || chosen === 0}>
                 {t("export.html")}
               </Button>
             </div>

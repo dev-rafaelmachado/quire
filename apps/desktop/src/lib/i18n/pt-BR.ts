@@ -259,6 +259,7 @@ export const ptBR = {
     months: "jan,fev,mar,abr,mai,jun,jul,ago,set,out,nov,dez",
   },
   errors: {
+    print_unavailable: "a impressão não está disponível nesta plataforma; o export HTML continua",
     export_dialog: "não foi possível abrir o diálogo de salvar",
     git_missing: "o git não está instalado ou não está no PATH",
     not_a_repository: "a pasta não está num repositório git",
@@ -525,6 +526,8 @@ export const ptBR = {
     note: "Um arquivo HTML único, com tema claro, diagramas e código embutidos, sem JavaScript e sem nada da internet. gates.jsonl e lessons.jsonl ficam de fora.",
     unsaved: "Há alterações não salvas: o export usa o que está em disco.",
     html: "Exportar HTML",
+    pdf: "Imprimir ou salvar PDF",
+    printed: "O diálogo de impressão do sistema foi aberto. Para um PDF, escolha \"Imprimir em arquivo\" (Linux) ou \"Salvar como PDF\" (Windows). O PDF não tem número de página.",
     cancel: "Cancelar",
     close: "Fechar",
     building: "Gerando o HTML…",

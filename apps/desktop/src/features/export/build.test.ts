@@ -4,7 +4,7 @@ import { cpSync, mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs"
 import { homedir, tmpdir, userInfo } from "node:os";
 import { join, resolve } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
-import { buildExport, type ExportDeps, type ExportMeta, sanitizeSvg } from "./build";
+import { buildExport, type ExportDeps, type ExportMeta, sanitizeSvg, sizeSvg } from "./build";
 
 const REPO = resolve(__dirname, "../../../../..");
 const TEMPLATE = join(REPO, "fixtures/templates/acme_gateway/.specs/features/acme-142-service-tokens");
@@ -124,5 +124,11 @@ describe("HTML export", () => {
   it("removes what could run or reach out from a diagram", () => {
     const svg = sanitizeSvg('<svg onload="x()"><style>@import url("//a.b/c.css"); .k{fill:url(#g)}</style><a xlink:href="https://a.b">l</a><script>1</script></svg>');
     expect(svg).toBe('<svg><style> .k{fill:url(#g)}</style><a>l</a></svg>');
+  });
+
+  it("gives a diagram its size from the viewBox", () => {
+    const svg = '<svg id="m" width="100%" xmlns="http://www.w3.org/2000/svg" style="max-width: 236.4px;" viewBox="0 0 236.3671875 567"><g/></svg>';
+    expect(sizeSvg(svg)).toBe('<svg width="237" height="567" id="m" xmlns="http://www.w3.org/2000/svg" style="max-width: 236.4px;" viewBox="0 0 236.3671875 567"><g/></svg>');
+    expect(sizeSvg("<svg><g/></svg>")).toBe("<svg><g/></svg>");
   });
 });

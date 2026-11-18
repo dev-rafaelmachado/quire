@@ -8,13 +8,15 @@ import { slug } from "../../lib/markdown/pipeline";
 import { displayed } from "../spec-view/labels";
 import { buildExport, type ExportMeta } from "./build";
 import { appDeps } from "./deps";
+import { mountPrint } from "./print";
 
 export interface ExportChoice {
   name: string;
   checked: boolean;
 }
 
-type Phase = "choose" | "building" | "leaks" | "saving" | "done";
+type Phase = "choose" | "building" | "leaks" | "saving" | "done" | "printed";
+export type ExportFormat = "html" | "pdf";
 
 interface ExportState {
   open: boolean;
@@ -30,13 +32,14 @@ interface ExportState {
   show: (detail: SpecDetail) => void;
   toggle: (name: string) => void;
   close: () => void;
-  run: () => Promise<void>;
+  run: (format?: ExportFormat) => Promise<void>;
   /** "Exportar mesmo assim" after the leak list. */
   confirm: () => Promise<void>;
 }
 
 let detailOf: SpecDetail | null = null;
 let html: string | null = null;
+let format: ExportFormat = "html";
 
 /** EXP-08: only Markdown files; JSONL logs and other files are never offered. */
 export function exportChoices(detail: SpecDetail): ExportChoice[] {
@@ -75,7 +78,20 @@ function metaOf(detail: SpecDetail): ExportMeta {
 }
 
 export const useExport = create<ExportState>((set, get) => {
+  /** PDF (EXP-05): the export goes to the print container and the system dialog opens. */
+  const print = async () => {
+    if (!html) return;
+    set({ phase: "saving", error: null });
+    try {
+      mountPrint(html);
+      await commands.exportPrint();
+      set({ phase: "printed" });
+    } catch (e) {
+      set({ phase: "choose", error: asCmdError(e) });
+    }
+  };
   const save = async () => {
+    if (format === "pdf") return print();
     if (!html || !detailOf) return;
     set({ phase: "saving", error: null });
     try {
@@ -107,7 +123,8 @@ export const useExport = create<ExportState>((set, get) => {
       html = null;
       set({ open: false, phase: "choose", leaks: [], saved: null, error: null });
     },
-    run: async () => {
+    run: async (asked = "html") => {
+      format = asked;
       const { instanceId, files } = get();
       const detail = detailOf;
       if (instanceId === null || !detail) return;

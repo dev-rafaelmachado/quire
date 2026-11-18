@@ -49,6 +49,7 @@ let leaks: unknown[] = [];
 let savedAs: string | null = "ACME-142-tokens-de-servico.html";
 const exportSave = vi.fn(async () => savedAs);
 const exportCheck = vi.fn(async () => leaks);
+const exportPrint = vi.fn(async () => null);
 const handlers: Record<string, (...a: unknown[]) => unknown> = {
   getConfig: () => config,
   getWatchStatus: () => ({ repos: 1, native: 1, polled: 0, pollIntervalMs: 3000, fallbacks: [] }),
@@ -59,6 +60,7 @@ const handlers: Record<string, (...a: unknown[]) => unknown> = {
   orphanTemps: () => [],
   exportCheck: (...a) => exportCheck(...(a as [])),
   exportSave: (...a) => exportSave(...(a as [])),
+  exportPrint: () => exportPrint(),
 };
 vi.mock("../../lib/ipc", () => ({
   asCmdError: (e: unknown) => (typeof e === "object" && e !== null && "code" in e ? e : { code: "x", message: String(e) }),
@@ -84,6 +86,7 @@ beforeEach(() => {
   savedAs = "ACME-142-tokens-de-servico.html";
   exportSave.mockClear();
   exportCheck.mockClear();
+  exportPrint.mockClear();
 });
 afterEach(() => {
   useExport.getState().close();
@@ -137,5 +140,16 @@ describe("export dialog", () => {
     await waitFor(() => expect(exportSave).toHaveBeenCalledTimes(1));
     expect(await within(dialog).findByRole("button", { name: "Exportar HTML" })).toBeTruthy();
     expect(within(dialog).queryByRole("status")).toBeNull();
+  });
+
+  it("PDF: checks for local paths, fills the print container and opens the system dialog (EXP-05)", async () => {
+    const dialog = await openDialog();
+    fireEvent.click(within(dialog).getByRole("button", { name: "Imprimir ou salvar PDF" }));
+    await waitFor(() => expect(exportPrint).toHaveBeenCalledTimes(1));
+    expect(exportCheck).toHaveBeenCalledTimes(1);
+    expect(exportSave).not.toHaveBeenCalled();
+    const box = document.getElementById("quire-print");
+    expect(box?.textContent).toContain("Corpo da spec.");
+    expect((await within(dialog).findByRole("status")).textContent).toContain("Imprimir em arquivo");
   });
 });

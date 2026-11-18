@@ -228,6 +228,15 @@ pub async fn export_save<R: Runtime>(
     Ok(path.file_name().map(|n| n.to_string_lossy().into_owned()))
 }
 
+/// Opens the system's print dialog for the page, whose print container holds the export
+/// (EXP-05, TD-34). The PDF is written by that dialog ("Imprimir em arquivo", "Salvar como
+/// PDF"), never by the app.
+#[tauri::command]
+#[specta::specta]
+pub async fn export_print<R: Runtime>(window: tauri::WebviewWindow<R>) -> Result<(), CmdError> {
+    window.print().map_err(|e| err("print_unavailable", e))
+}
+
 /// An image of the spec folder as a `data:` URL, for the export (TD-33); `None` for anything
 /// that is not a known image of the folder or is larger than 2 MB.
 #[tauri::command]

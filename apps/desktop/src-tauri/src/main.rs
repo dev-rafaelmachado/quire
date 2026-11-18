@@ -33,6 +33,7 @@ fn specta_builder() -> tauri_specta::Builder<Rt> {
             export_view::export_check,
             export_view::export_save::<Rt>,
             export_view::export_image,
+            export_view::export_print::<Rt>,
             commands::list_projects,
             commands::get_spec,
             commands::read_file,

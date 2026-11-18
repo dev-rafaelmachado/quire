@@ -261,6 +261,7 @@ export const en: Catalog = {
     months: "Jan,Feb,Mar,Apr,May,Jun,Jul,Aug,Sep,Oct,Nov,Dec",
   },
   errors: {
+    print_unavailable: "printing is not available on this platform; the HTML export still is",
     export_dialog: "could not open the save dialog",
     git_missing: "git is not installed or not on the PATH",
     not_a_repository: "the folder is not in a git repository",
@@ -527,6 +528,8 @@ export const en: Catalog = {
     note: "A single HTML file, in the light theme, with diagrams and code inside, no JavaScript and nothing from the internet. gates.jsonl and lessons.jsonl are left out.",
     unsaved: "There are unsaved changes: the export uses what is on disk.",
     html: "Export HTML",
+    pdf: "Print or save as PDF",
+    printed: "The system's print dialog is open. For a PDF, pick \"Print to File\" (Linux) or \"Save as PDF\" (Windows). The PDF has no page numbers.",
     cancel: "Cancel",
     close: "Close",
     building: "Building the HTML…",

@@ -58,7 +58,7 @@ th, td { border: 1px solid var(--line); padding: 6px 10px; text-align: left; ver
 th { background: var(--code); }
 img { max-width: 100%; }
 figure.mermaid { margin: 16px 0; text-align: center; }
-figure.mermaid svg { max-width: 100%; height: auto; }
+figure.mermaid svg { max-width: 100% !important; height: auto; }
 .file-ref { font-family: ${MONO_FONT}; font-size: 13px; }
 @page { size: A4; margin: 16mm 14mm; }
 @media print {
@@ -69,6 +69,10 @@ figure.mermaid svg { max-width: 100%; height: auto; }
   pre, table, figure.mermaid, blockquote, .keep { break-inside: avoid; page-break-inside: avoid; }
   pre { white-space: pre-wrap; overflow: visible; }
   table { display: table; }
+  /* WebKit can still leave a heading behind a diagram (T20): a group with a diagram is one
+     unbreakable box, and a diagram never grows past a page. */
+  .keep:has(> figure.mermaid) { display: inline-block; width: 100%; }
+  figure.mermaid svg { max-height: 230mm; }
 }
 `;
 
@@ -160,7 +164,7 @@ async function rewrite(parent: Root | Element, prefix: string, exported: Readonl
       const code = codeOf(node);
       if (code?.lang === "mermaid") {
         try {
-          const svg = sanitizeSvg(await deps.mermaid(code.code));
+          const svg = sizeSvg(sanitizeSvg(await deps.mermaid(code.code)));
           parent.children[i] = el("figure", { className: ["mermaid"] }, [{ type: "raw", value: svg } as unknown as ElementContent]);
         } catch (e) {
           parent.children[i] = el("pre", {}, [text(`${meta.labels.diagramError}: ${e instanceof Error ? e.message : String(e)}\n\n${code.code}`)]);
@@ -189,6 +193,20 @@ export function sanitizeSvg(svg: string): string {
     .replace(/@import[^;]*;/gi, "")
     .replace(/url\(\s*(['"]?)(?:https?:)?\/\/[^)]*\)/gi, "none")
     .replace(/\s(?:xlink:)?href\s*=\s*("|')(?:https?:)?\/\/[^"']*\1/gi, "");
+}
+
+/** Gives a diagram its size from the `viewBox` (`width`/`height` attributes; CSS still caps it
+ *  at the column width). Mermaid writes `width="100%"` and no height, and WebKit then decides
+ *  page breaks before it knows how tall the diagram is, leaving its heading behind (T20). */
+export function sizeSvg(svg: string): string {
+  const box = /<svg\b[^>]*\bviewBox="\s*[-\d.]+[\s,]+[-\d.]+[\s,]+([\d.]+)[\s,]+([\d.]+)\s*"/.exec(svg);
+  if (!box) return svg;
+  const [, w, h] = box;
+  return svg.replace(/<svg\b[^>]*>/, (open) =>
+    open
+      .replace(/\s(width|height)="[^"]*"/g, "")
+      .replace(/^<svg/, `<svg width="${Math.ceil(Number(w))}" height="${Math.ceil(Number(h))}"`),
+  );
 }
 
 /** WebKit ignores `break-after: avoid`: each heading is kept with the block after it (T7). */

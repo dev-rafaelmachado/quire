@@ -43,6 +43,12 @@ export const commands = {
 	 *  that is not a known image of the folder or is larger than 2 MB.
 	 */
 	exportImage: (instanceId: number, name: string, options?: InvokeOptions) => __TAURI_INVOKE<string | null>("export_image", { instanceId, name }, options),
+	/**
+	 *  Opens the system's print dialog for the page, whose print container holds the export
+	 *  (EXP-05, TD-34). The PDF is written by that dialog ("Imprimir em arquivo", "Salvar como
+	 *  PDF"), never by the app.
+	 */
+	exportPrint: (options?: InvokeOptions) => __TAURI_INVOKE<null>("export_print", undefined, options),
 	/**  Projects and specs from the index cache (fast, IDX-03). */
 	listProjects: (filter: ListFilter_Deserialize | null, options?: InvokeOptions) => __TAURI_INVOKE<ProjectSummary_Serialize[]>("list_projects", { filter }, options),
 	/**  One spec with the requested instance, or the default one (DUP-04). */
