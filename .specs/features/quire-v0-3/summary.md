@@ -1,6 +1,6 @@
 # QUIRE v0.3 — Referências, lint, histórico e export
 
-**Status:** Aprovada (decisões Q1–Q10 de 2026-11-16); Bloco 1 (núcleo) em execução sem feedback de uso, por decisão do autor · 0 de 8 fases completas · branch `feat/v0-3` · 4/28 tarefas
+**Status:** Aprovada (decisões Q1–Q10 de 2026-11-16); Bloco 1 (núcleo) em execução sem feedback de uso, por decisão do autor · 1 de 8 fases completas · branch `feat/v0-3` · 5/28 tarefas
 **Spec:** `spec.md` · **Design:** `design.md` · **Tarefas:** `tasks.md` · **Idioma:** pt-BR
 
 ## Em uma frase
@@ -70,7 +70,7 @@ Seguir um critério da spec até a tarefa, a evidência, o gate e o diff do comm
 | Fase | Repositório | Tarefas |
 |---|---|---|
 | 0: Dívidas da v0.2 | quire | 1/4 |
-| 1: Spikes | quire | 3/4 |
+| 1: Spikes | quire | 4/4 |
 | 2: Referências e navegação | quire | 0/7 |
 | 3: Lint | quire | 0/5 |
 | 4: Histórico e diff via git | quire | 0/3 |
@@ -78,16 +78,16 @@ Seguir um critério da spec até a tarefa, a evidência, o gate e o diff do comm
 | 6: Criar arquivo ausente | quire | 0/2 |
 | 7: Fechamento da v0.3 | quire | 0/1 |
 
-**Total:** 4/28 tarefas
+**Total:** 5/28 tarefas
 <!-- progress:end -->
 
 ## Onde parou
 
-- **Fase / tarefa:** Bloco 1 em execução (spikes)
+- **Fase / tarefa:** Bloco 1 em execução (Fase 2, núcleo das referências)
 - **Concluídas (`[x]`):** T2
 - **Em andamento:** nenhuma
 - **Aguardando o autor:** revisão visual da T3 e da T4 (capturas refeitas ao fim do Bloco 1); T1 (rodadas no WSL); bloco "Feedback de uso" (a execução segue sem ele, por decisão do autor)
-- **Próximo passo:** T8 (spike do custo do lint)
+- **Próximo passo:** T22 (fixtures de referências, defeitos de lint e histórico git)
 - **Pré-requisitos vindos da v0.2:** nenhum bloqueante; a v0.3 segue em paralelo (Q9). Ficam na v0.2: revisões visuais, roteiro E2E, roteiro de teclas mortas e IME, `quire .` no Windows, orçamento de memória da T6 e a decisão de publicar a `v0.2.0-rc.1` ou fechar a `v0.2.0`
 - **Bloqueios:** nenhum. A T1 (WSL) continua com o autor e não bloqueia (Q7)
 - **Arquivos sem commit:** nenhum
@@ -232,7 +232,23 @@ Num clone raso (`--depth 1`), o log da pasta lista 1 commit, e `rev-parse --is-s
 
 ### T8: lint incremental (LNT-08)
 
-A preencher.
+**Como:** `cargo run --release -p quire-core --example lint_spike`. O exemplo grava num tempdir 10 repositórios com 30 specs cada (7 arquivos por spec, `STATE.md` e 30 arquivos de código por repositório) e roda um protótipo das regras da LNT-02, já com a decisão da T5 (usos estruturados estritos). O protótipo lê tudo do disco e usa os parsers reais (`parse::ids`, `parse::tasks`, `parse::summary_progress`), como o `quire lint` e o app farão, sem índice. Os defeitos estão plantados (requisito ausente, dependência inexistente, progresso divergente, `AD-xxx` sem definição, `arquivo:linha` além do fim, critério sem evidência).
+
+| Medida | tmpfs | disco (btrfs, cache quente) |
+| --- | --- | --- |
+| Primeira spec (regexes compiladas, `STATE.md` lido) | 1,90 ms | 2,10 ms |
+| Uma spec, quente | p50 0,45 ms, **p95 0,50 ms** | p50 0,54 ms, **p95 0,86 ms** |
+| 300 specs em sequência | **140 ms** | 145 ms |
+| 300 specs em 12 threads | 41 ms | 37 ms |
+| Memória de pico | +6 MB (3 → 9 MB) | igual |
+
+**Decisão:**
+- O orçamento da LNT-08 está confirmado com folga de 60× por spec e de 14× para o workspace.
+- **Na abertura**, o lint roda inteiro, em sequência, numa thread de fundo, depois da primeira varredura. Não precisa de paralelismo nem de lint só sob demanda.
+- **Na reconciliação**, o lint refaz só a spec afetada.
+- Os `arquivo:linha` contam as linhas do arquivo de destino uma vez por spec. Os `STATE.md` são lidos uma vez por repositório em cada passada.
+
+**NÃO VERIFICADO:** disco frio.
 
 ## Journal
 
@@ -256,3 +272,4 @@ A preencher.
 - 2026-11-17 · T6 · spike do `git` em repositório grande (f683f82); gate verde. Números em "Medições". **Decisão:** HIS-08 confirmada (1ª página p95 de 85 ms com 50 mil commits e de 858 ms com 200 mil commits e a pasta em 1/2.000, sem commit-graph; com commit-graph, ≤ 68 ms; arquivo num commit p95 1,6 ms). Tempo limite de 5 s por chamada mantido; o `log` é lido em fluxo para mostrar o parcial se o limite for atingido; paginação por `--skip`. O `.git` ficou byte a byte igual em todas as rodadas. Design ajustado: `core.fsmonitor=false` em vez do valor vazio. **NÃO VERIFICADO:** disco frio e `git` antigo
 - 2026-11-17 · T6 · **correção de processo:** o commit do spike (`f683f82`) entrou com o `cargo fmt --check` falhando, porque o encadeamento do gate passava por `| head`, que engole o código de saída. A formatação foi corrigida em 30cee06, com o gate verde, e a linha da T6 ganhou os dois hashes. Daqui em diante o gate roda sem pipe e só um gate verde libera o commit
 - 2026-11-17 · T7 · spike do export (5ff2f4c); gate verde. Números em "Medições". **Decisões:** HTML pelo TD-33 confirmado (0,9 s a frio e 0,2–0,3 s depois; 258 KB; 0 script e 0 recurso remoto; Mermaid com `htmlLabels: false`, sem `foreignObject` e com o mesmo layout); PDF por **contêiner de impressão no próprio webview** + `print()` do Tauri (no Linux, `PrintOperation::run_dialog` do `wry` 0.57.2; no Windows, `window.print()`), com as fontes do app incorporadas no PDF; títulos agrupados com o bloco seguinte em `div.keep`, porque o WebKitGTK ignora `break-after: avoid` (5 títulos órfãos sem o agrupamento, nenhum com ele); sem número de página (o WebKit não implementa as margens de `@page`). Design atualizado (seção Export). Dependência nova: `hast-util-to-html` ^9.0.6, que já estava no lockfile como dependência indireta. A pasta `spike-export` e os scripts `spike-export:*` saem na T20. Nota: no locale pt-BR o nome da impressora de arquivo do GTK é traduzido; o spike roda com `LANG=C.UTF-8`. **NÃO VERIFICADO:** WebView2 inteiro e o diálogo do GTK pelo `print()` na janela real (clique humano)
+- 2026-11-17 · T8 · spike do custo do lint (e1f48d9); gate verde. Números em "Medições": uma spec p95 de 0,5 ms (0,86 ms em disco), 300 specs em 140 ms numa thread, +6 MB. **Decisão:** lint da abertura inteiro, numa thread de fundo, depois da primeira varredura; lint incremental só da spec afetada na reconciliação. Orçamento da LNT-08 confirmado. Fase 1 (spikes) concluída
