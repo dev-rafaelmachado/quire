@@ -58,6 +58,33 @@ The installer is **not code-signed**, so Windows shows a Microsoft Defender Smar
 
 It installs `quire-cli.exe` next to `quire.exe` and a `bin\quire.cmd` that it adds to the system `PATH`, so `quire --help`, `quire .` and `quire open …` work from `cmd` and PowerShell (open a new terminal after installing). The app itself starts detached, so the terminal is free at once.
 
+### `quire lint` for CI (standalone Linux binary)
+
+Each release also carries `quire-cli-<version>-x86_64-unknown-linux-gnu.tar.gz`: a single `quire` binary that runs only `quire lint`, without WebKit or GTK, for CI runners and servers. It needs only the base system libraries and glibc 2.35 or newer (Ubuntu 22.04, Debian 12, Fedora 36 and later). Called with anything that opens the app (`quire`, `quire .`, `quire open …`), it says that it only carries the lint and exits with 1.
+
+```bash
+VERSION=0.3.0
+base=https://github.com/dev-rafaelmachado/quire/releases/download/v$VERSION
+file=quire-cli-$VERSION-x86_64-unknown-linux-gnu.tar.gz
+curl -fsSL -O "$base/$file" -O "$base/$file.sha256"
+sha256sum -c "$file.sha256"                  # must print: OK
+tar -xzf "$file" quire && ./quire lint --help
+```
+
+In GitHub Actions:
+
+```yaml
+- name: Lint the specs
+  run: |
+    VERSION=0.3.0
+    base=https://github.com/dev-rafaelmachado/quire/releases/download/v$VERSION
+    file=quire-cli-$VERSION-x86_64-unknown-linux-gnu.tar.gz
+    curl -fsSL -O "$base/$file" -O "$base/$file.sha256"
+    sha256sum -c "$file.sha256"
+    tar -xzf "$file" quire
+    ./quire lint .specs --fail-on warning      # or --format json for a report
+```
+
 ### From source
 
 See [CONTRIBUTING.md](CONTRIBUTING.md) for the toolchain, then:
@@ -76,8 +103,16 @@ quire .                    open the spec of the current folder or worktree
 quire open ACME-142        open the spec whose folder starts with acme-142
                            (found in more than one project: you pick)
 quire open <path>          open the spec folder, or the spec on that file's tab
+quire lint [path…]         check the structure of the specs under the paths (default: here)
+                           without a window and without writing anything:
+                           --format text|json, --fail-on error|warning,
+                           --preset <name>, --config <file>
+                           exit 0 (nothing at the threshold), 1 (problems),
+                           2 (usage error), 3 (path or config unreadable)
 quire --help | --version
 ```
+
+`quire lint` prints one line per problem, `path:line: severity rule message`, and on stderr the preset it used for each repository: `--preset`, else the project's preset in `config.toml`, else the one detected from the folders, else `generic`. On Windows it runs in the `quire.cmd` console helper, with the same output and exit codes.
 
 | Keys | Action |
 | --- | --- |

@@ -161,6 +161,30 @@ jobs:
           # The runner ends a pwsh step with the last native exit code (1, expected above).
           exit 0
 
+  # PKG-01, TD-38: the standalone quire-cli builds and passes its tests on a runner without the
+  # Tauri system dependencies (no libwebkit2gtk), and needs only the base system libraries.
+  cli-only:
+    name: quire-cli without Tauri dependencies (ubuntu-22.04)
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: No WebKitGTK on this runner
+        run: |
+          if pkg-config --exists webkit2gtk-4.1 2>/dev/null; then echo "webkit2gtk-4.1 is installed"; exit 1; fi
+
+      - name: Build and test quire-cli alone
+        run: |
+          cargo build --release --locked -p quire-cli
+          cargo test --locked -p quire-cli
+
+      - name: Check the dynamic libraries
+        run: scripts/check-cli-libs.sh target/release/quire-cli 2.35
+
   # DEB-06, TD-20: the MSI installs quire-cli.exe and bin\quire.cmd and puts only bin on the
   # PATH; `quire --version` must answer in a fresh shell after a silent install.
   msi:

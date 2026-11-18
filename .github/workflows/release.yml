@@ -1,7 +1,8 @@
 # Builds the installers when a version tag is pushed (OSS-04) and attaches them to a draft
-# GitHub release: Linux .AppImage and .deb, Windows .msi. A tag with a suffix (v0.2.0-rc.1)
-# makes a pre-release; the installers carry the numeric version of tauri.conf.json, since the
-# MSI accepts only numbers. The release always stays a draft: publishing is manual.
+# GitHub release: Linux .AppImage and .deb, Windows .msi, and the standalone quire-cli for
+# Linux x86_64 (PKG-01, TD-38). A tag with a suffix (v0.2.0-rc.1) makes a pre-release; the
+# installers carry the numeric version of tauri.conf.json, since the MSI accepts only numbers.
+# The release always stays a draft: publishing is manual.
 name: Release
 
 on:
@@ -71,3 +72,64 @@ jobs:
           releaseBody: See CHANGELOG.md for what changed, README.md for installation and docs/e2e.md for the test script.
           releaseDraft: true
           prerelease: ${{ contains(github.ref_name, '-') }}
+
+  # PKG-01, TD-38: `quire lint` for CI runners, without WebKit. Built on the same glibc as the
+  # AppImage and without the Tauri system dependencies, which proves the crate does not pull
+  # them; the closed list of libraries is checked before anything is attached.
+  cli-linux:
+    name: quire-cli (x86_64-unknown-linux-gnu)
+    runs-on: ubuntu-22.04
+    # The draft release exists once the Tauri job has created it.
+    needs: build
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Build
+        run: cargo build --release --locked -p quire-cli
+
+      - name: Check the dynamic libraries
+        run: scripts/check-cli-libs.sh target/release/quire-cli 2.35
+
+      - name: Smoke test on generated fixtures
+        env:
+          QUIRE_CONFIG: ${{ runner.temp }}/no-config.toml
+        run: |
+          stage="$RUNNER_TEMP/standalone"
+          mkdir -p "$stage"
+          cp target/release/quire-cli "$stage/quire"
+          "$stage/quire" --version
+          ws="$RUNNER_TEMP/fixtures"
+          mkdir -p "$ws"
+          scripts/make-fixtures.sh "$ws" > /dev/null
+          cd "$ws/lab/acme_lab"
+          set +e
+          "$stage/quire" lint .specs/features/spec-10-clean; clean=$?
+          "$stage/quire" lint > /dev/null; defects=$?
+          "$stage/quire" . 2> /dev/null; opens=$?
+          set -e
+          echo "clean $clean, defects $defects, open $opens"
+          [ "$clean" -eq 0 ] && [ "$defects" -eq 1 ] && [ "$opens" -eq 1 ]
+
+      - name: Package
+        id: package
+        run: |
+          version=$(target/release/quire-cli --version | sed 's/^quire //')
+          name="quire-cli-$version-x86_64-unknown-linux-gnu.tar.gz"
+          stage="$RUNNER_TEMP/package"
+          mkdir -p "$stage"
+          cp target/release/quire-cli "$stage/quire"
+          cp LICENSE "$stage/"
+          tar -czf "$name" -C "$stage" quire LICENSE
+          sha256sum "$name" > "$name.sha256"
+          cat "$name.sha256"
+          echo "name=$name" >> "$GITHUB_OUTPUT"
+
+      - name: Attach to the draft release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          NAME: ${{ steps.package.outputs.name }}
+        run: gh release upload "$GITHUB_REF_NAME" "$NAME" "$NAME.sha256" --clobber

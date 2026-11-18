@@ -175,9 +175,17 @@ pub fn decide(args: &[OsString]) -> Outcome {
 }
 
 /// The app binary next to the helper (`quire.exe` on Windows).
+///
+/// `None` when that neighbour is the helper itself: the standalone Linux binary is this helper
+/// renamed `quire` (TD-38), and starting it again would loop.
 pub fn app_path(helper: &Path) -> Option<std::path::PathBuf> {
     let name = if cfg!(windows) { "quire.exe" } else { "quire" };
-    helper.parent().map(|dir| dir.join(name))
+    let app = helper.parent().map(|dir| dir.join(name))?;
+    let same = match (app.canonicalize(), helper.canonicalize()) {
+        (Ok(a), Ok(h)) => a == h,
+        _ => false,
+    };
+    (!same).then_some(app)
 }
 
 /// `quire lint …` for the app's `main`, before Tauri is built (TD-30): `Some(code)` after
@@ -250,9 +258,10 @@ pub fn run_with(
                 }
             },
             _ => {
+                // PKG-02: the standalone binary carries only the lint.
                 let _ = writeln!(
                     err,
-                    "{NAME}: the Quire app was not found next to {}",
+                    "{NAME}: the Quire app was not found next to {}; this binary only runs `quire lint` (see `quire lint --help`)",
                     helper.display()
                 );
                 1
@@ -355,6 +364,21 @@ mod tests {
             seen,
             Some((app.clone(), vec!["open".into(), "ACME-142".into()]))
         );
+
+        // The standalone binary: the helper itself is named like the app. It never starts
+        // itself; it explains that it only runs the lint (PKG-02, TD-38).
+        let standalone = app.clone();
+        let mut err = Vec::new();
+        let code = run(
+            &os(&["."]),
+            &standalone,
+            |_, _| panic!("must not launch itself"),
+            &mut out,
+            &mut err,
+        );
+        assert_eq!(code, 1);
+        assert!(String::from_utf8_lossy(&err).contains("only runs `quire lint`"));
+        assert_eq!(app_path(&standalone), None);
 
         // Help goes to stdout and launches nothing.
         let mut out = Vec::new();
