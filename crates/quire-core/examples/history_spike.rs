@@ -85,7 +85,11 @@ fn stream(commits: usize, files: usize, every: usize) -> Vec<u8> {
         for path in touched {
             out.extend_from_slice(format!("M 100644 inline {path}\n").as_bytes());
             let body = format!("# {path}\n\nrevision {c} line {}\n", rng.next());
-            data(&mut out, body.repeat(if path.starts_with(SPEC) { 40 } else { 2 }).as_bytes());
+            data(
+                &mut out,
+                body.repeat(if path.starts_with(SPEC) { 40 } else { 2 })
+                    .as_bytes(),
+            );
         }
         out.push(b'\n');
     }
@@ -93,8 +97,16 @@ fn stream(commits: usize, files: usize, every: usize) -> Vec<u8> {
 }
 
 fn run(dir: &Path, args: &[&str]) -> String {
-    let out = Command::new("git").current_dir(dir).args(args).output().unwrap();
-    assert!(out.status.success(), "git {args:?}: {}", String::from_utf8_lossy(&out.stderr));
+    let out = Command::new("git")
+        .current_dir(dir)
+        .args(args)
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "git {args:?}: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
     String::from_utf8(out.stdout).unwrap()
 }
 
@@ -134,7 +146,11 @@ fn timed(dir: &Path, args: &[&str], stdin: Option<&[u8]>) -> (f64, usize) {
         child.stdin.take().unwrap().write_all(bytes).unwrap();
     }
     let out = child.wait_with_output().unwrap();
-    assert!(out.status.success(), "git {args:?}: {}", String::from_utf8_lossy(&out.stderr));
+    assert!(
+        out.status.success(),
+        "git {args:?}: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
     (t.elapsed().as_secs_f64() * 1000.0, out.stdout.len())
 }
 
@@ -161,7 +177,10 @@ fn snapshot(git_dir: &Path) -> BTreeMap<PathBuf, u128> {
             if p.is_dir() {
                 stack.push(p);
             } else {
-                out.insert(p.clone(), xxhash_rust::xxh3::xxh3_128(&std::fs::read(&p).unwrap()));
+                out.insert(
+                    p.clone(),
+                    xxhash_rust::xxh3::xxh3_128(&std::fs::read(&p).unwrap()),
+                );
             }
         }
     }
@@ -191,29 +210,105 @@ fn report(label: &str, dir: &Path) {
     let spec_commits = run(dir, &["log", "--format=%H", "--", SPEC]);
     let mid = spec_commits.lines().nth(30).unwrap().to_owned();
     let short = &mid[..7];
-    let batch: String = SPEC_FILES.iter().map(|n| format!("{mid}:{SPEC}{n}\n")).collect();
+    let batch: String = SPEC_FILES
+        .iter()
+        .map(|n| format!("{mid}:{SPEC}{n}\n"))
+        .collect();
 
     println!("\n## {label}");
     let rows: Vec<(&str, (f64, f64, usize))> = vec![
-        ("log page 1 (50 commits of the spec folder)", measure(dir, &as_strs(&page1), None)),
-        ("log page 5 (--skip=200)", measure(dir, &as_strs(&page5), None)),
-        ("show <commit>:<spec.md>", measure(dir, &["show", &format!("{mid}:{SPEC}spec.md")], None)),
-        ("cat-file --batch, 7 files", measure(dir, &["cat-file", "--batch"], Some(batch.as_bytes()))),
-        ("diff-tree -r --name-status -z (one commit)", measure(dir, &["diff-tree", "-r", "--name-status", "-z", "--no-commit-id", "--root", &mid], None)),
-        ("diff --name-status, HEAD vs a spec commit, spec folder", measure(dir, &["diff", "--name-status", "-z", "--no-ext-diff", "--no-textconv", &mid, &head, "--", SPEC], None)),
-        ("rev-parse --verify <short>^{commit}", measure(dir, &["rev-parse", "--verify", "--quiet", &format!("{short}^{{commit}}")], None)),
+        (
+            "log page 1 (50 commits of the spec folder)",
+            measure(dir, &as_strs(&page1), None),
+        ),
+        (
+            "log page 5 (--skip=200)",
+            measure(dir, &as_strs(&page5), None),
+        ),
+        (
+            "show <commit>:<spec.md>",
+            measure(dir, &["show", &format!("{mid}:{SPEC}spec.md")], None),
+        ),
+        (
+            "cat-file --batch, 7 files",
+            measure(dir, &["cat-file", "--batch"], Some(batch.as_bytes())),
+        ),
+        (
+            "diff-tree -r --name-status -z (one commit)",
+            measure(
+                dir,
+                &[
+                    "diff-tree",
+                    "-r",
+                    "--name-status",
+                    "-z",
+                    "--no-commit-id",
+                    "--root",
+                    &mid,
+                ],
+                None,
+            ),
+        ),
+        (
+            "diff --name-status, HEAD vs a spec commit, spec folder",
+            measure(
+                dir,
+                &[
+                    "diff",
+                    "--name-status",
+                    "-z",
+                    "--no-ext-diff",
+                    "--no-textconv",
+                    &mid,
+                    &head,
+                    "--",
+                    SPEC,
+                ],
+                None,
+            ),
+        ),
+        (
+            "rev-parse --verify <short>^{commit}",
+            measure(
+                dir,
+                &[
+                    "rev-parse",
+                    "--verify",
+                    "--quiet",
+                    &format!("{short}^{{commit}}"),
+                ],
+                None,
+            ),
+        ),
     ];
     for (name, (p50, p95, bytes)) in rows {
         println!("{name}: p50 {p50:.1} ms, p95 {p95:.1} ms, {bytes} bytes");
     }
     let after = snapshot(&dir.join(".git"));
-    let changed: Vec<_> = after.iter().filter(|(p, h)| before.get(*p) != Some(h)).map(|(p, _)| p.clone()).collect();
-    let gone: Vec<_> = before.keys().filter(|p| !after.contains_key(*p)).cloned().collect();
-    println!(".git unchanged: {} ({} files; changed {:?}, removed {:?})", changed.is_empty() && gone.is_empty(), after.len(), changed, gone);
+    let changed: Vec<_> = after
+        .iter()
+        .filter(|(p, h)| before.get(*p) != Some(h))
+        .map(|(p, _)| p.clone())
+        .collect();
+    let gone: Vec<_> = before
+        .keys()
+        .filter(|p| !after.contains_key(*p))
+        .cloned()
+        .collect();
+    println!(
+        ".git unchanged: {} ({} files; changed {:?}, removed {:?})",
+        changed.is_empty() && gone.is_empty(),
+        after.len(),
+        changed,
+        gone
+    );
 }
 
 fn main() {
-    let args: Vec<usize> = std::env::args().skip(1).filter_map(|a| a.parse().ok()).collect();
+    let args: Vec<usize> = std::env::args()
+        .skip(1)
+        .filter_map(|a| a.parse().ok())
+        .collect();
     let commits = *args.first().unwrap_or(&50_000);
     let files = *args.get(1).unwrap_or(&20_000);
     let every = *args.get(2).unwrap_or(&200);
@@ -238,20 +333,40 @@ fn main() {
         "{} — {commits} commits, {files} files, spec folder in 1/{every} commits; built in {:.0} s; {}",
         run(&repo, &["--version"]).trim(),
         t.elapsed().as_secs_f64(),
-        size.lines().find(|l| l.starts_with("size-pack")).unwrap_or("")
+        size.lines()
+            .find(|l| l.starts_with("size-pack"))
+            .unwrap_or("")
     );
     // The spike's own repository has no commit-graph unless gc wrote one; remove it for the
     // worst case, then write one with changed-path filters for the second run.
     let _ = std::fs::remove_file(repo.join(".git/objects/info/commit-graph"));
     let _ = std::fs::remove_dir_all(repo.join(".git/objects/info/commit-graphs"));
     report("without commit-graph", &repo);
-    run(&repo, &["commit-graph", "write", "--reachable", "--changed-paths"]);
+    run(
+        &repo,
+        &["commit-graph", "write", "--reachable", "--changed-paths"],
+    );
     report("with commit-graph --changed-paths", &repo);
 
     // Shallow clone (depth 1): what the history shows when the history is not there.
     let shallow = tmp.path().join("shallow");
-    run(tmp.path(), &["clone", "-q", "--depth", "1", &format!("file://{}", repo.display()), shallow.to_str().unwrap()]);
-    let n = run(&shallow, &["log", "--format=%H", "--", SPEC]).lines().count();
+    run(
+        tmp.path(),
+        &[
+            "clone",
+            "-q",
+            "--depth",
+            "1",
+            &format!("file://{}", repo.display()),
+            shallow.to_str().unwrap(),
+        ],
+    );
+    let n = run(&shallow, &["log", "--format=%H", "--", SPEC])
+        .lines()
+        .count();
     let is_shallow = run(&shallow, &["rev-parse", "--is-shallow-repository"]);
-    println!("\n## shallow clone (--depth 1): log of the spec folder lists {n} commit(s); is-shallow-repository = {}", is_shallow.trim());
+    println!(
+        "\n## shallow clone (--depth 1): log of the spec folder lists {n} commit(s); is-shallow-repository = {}",
+        is_shallow.trim()
+    );
 }
