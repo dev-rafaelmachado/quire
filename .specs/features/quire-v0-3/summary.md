@@ -1,6 +1,6 @@
 # QUIRE v0.3 — Referências, lint, histórico e export
 
-**Status:** Aprovada (decisões Q1–Q10 de 2026-11-16); **Bloco 1 (núcleo) concluído** em 2026-11-18, sem feedback de uso, por decisão do autor; Bloco 2 (interface) não começado · 1 de 8 fases completas · branch `feat/v0-3` · 14/28 tarefas
+**Status:** Aprovada (decisões Q1–Q10 de 2026-11-16); **Bloco 1 (núcleo) concluído** em 2026-11-18, sem feedback de uso, por decisão do autor; Bloco 2 (interface) não começado · 1 de 8 fases completas · branch `feat/v0-3` · 16/28 tarefas
 **Spec:** `spec.md` · **Design:** `design.md` · **Tarefas:** `tasks.md` · **Idioma:** pt-BR
 
 ## Em uma frase
@@ -89,7 +89,7 @@ O teste do "git" lento é só Unix.
 
 ## Feedback de uso
 
-**Aguardando feedback de uso.** Por decisão do autor (Q10), a execução da v0.3 só começa depois do uso real da `v0.2.0-rc.1`. Preencha abaixo; um item que mude o escopo volta para a `spec.md` antes da T1.
+**Feedback de uso: ok, sem mudança de escopo** (autor, 2026-11-18, ao revisar o Bloco 1). A execução do Bloco 1 tinha começado antes, por decisão do autor (2026-11-16, risco aceito); com este retorno, o Bloco 2 segue sem mudar a spec. Os campos abaixo ficam para o uso da v0.3.
 
 - **Período e ambiente de uso** (sistema, quantos projetos e specs, com ou sem agente escrevendo junto):
 - **O que mais atrapalhou:**
@@ -102,7 +102,7 @@ O teste do "git" lento é só Unix.
 <!-- progress:start -->
 | Fase | Repositório | Tarefas |
 |---|---|---|
-| 0: Dívidas da v0.2 | quire | 1/4 |
+| 0: Dívidas da v0.2 | quire | 3/4 |
 | 1: Spikes | quire | 4/4 |
 | 2: Referências e navegação | quire | 5/7 |
 | 3: Lint | quire | 2/5 |
@@ -111,16 +111,16 @@ O teste do "git" lento é só Unix.
 | 6: Criar arquivo ausente | quire | 1/2 |
 | 7: Fechamento da v0.3 | quire | 0/1 |
 
-**Total:** 14/28 tarefas
+**Total:** 16/28 tarefas
 <!-- progress:end -->
 
 ## Onde parou
 
-- **Fase / tarefa:** **Bloco 1 concluído** (Fase 0 menos a T1, spikes e todas as tarefas de núcleo); o Bloco 2 começa pela T11, primeira tarefa de interface
-- **Concluídas (`[x]`):** T2, T5, T6, T7, T8, T22, T25, T9, T10, T26, T13, T27, T16, T28
+- **Fase / tarefa:** Bloco 2 em execução (T11)
+- **Concluídas (`[x]`):** T2, T3, T4, T5, T6, T7, T8, T22, T25, T9, T10, T26, T13, T27, T16, T28
 - **Em andamento:** nenhuma
-- **Aguardando o autor:** revisão visual da T3 e da T4 (`/tmp/quire-shots/v0-3/`); T1 (rodadas no WSL); push para o CI do Windows; bloco "Feedback de uso"
-- **Próximo passo:** Bloco 2, quando o autor pedir: T11 → T12 → T14 → T15 → T24 → T17 → T18 → T19 → T20 → T21 → T23
+- **Aguardando o autor:** T1 (rodadas no WSL); push para o CI do Windows
+- **Próximo passo:** T11 (links no modo Ler, "Referenciado em" e voltar/avançar)
 - **Pré-requisitos vindos da v0.2:** nenhum bloqueante; a v0.3 segue em paralelo (Q9). Ficam na v0.2: revisões visuais, roteiro E2E, roteiro de teclas mortas e IME, `quire .` no Windows, orçamento de memória da T6 e a decisão de publicar a `v0.2.0-rc.1` ou fechar a `v0.2.0`
 - **Bloqueios:** nenhum. A T1 (WSL) continua com o autor e não bloqueia (Q7)
 - **Arquivos sem commit:** nenhum
@@ -316,3 +316,4 @@ Num clone raso (`--depth 1`), o log da pasta lista 1 commit, e `rev-parse --is-s
 - 2026-11-18 · T16 · `git` somente leitura e comandos de histórico (33b18ed); gate verde. `quire-core::history`: lista fechada (`log`, `show`, `cat-file`, `diff-tree`, `diff`, `rev-parse`, `ls-tree`; teste prova que `commit`, `checkout`, `reset`, `fetch`, `gc`, `status` e `add` são recusados antes de rodar), endurecimento do TD-31 (com `core.fsmonitor=false`, decidido na T6) e remoção de `GIT_DIR`/`GIT_WORK_TREE`/`GIT_INDEX_FILE`/`GIT_EXTERNAL_DIFF` do ambiente, hash validado (4 a 40 dígitos hexadecimais) e caminho validado (relativo, sem `..`, sem raiz, sem `-` no começo, depois de `--`), teto de 16 MB, tempo limite de 5 s, cancelamento por `Cancel`. `log` paginado (50 por página, `--skip`), com `partial` quando o tempo limite corta a caminhada (o último registro incompleto é descartado) e `shallow`; `resolve` distingue não encontrado de ambíguo (`rev-parse --disambiguate` + `cat-file --batch-check`, só commits); `files_at` por `cat-file --batch`; `changes` entre dois commits por `diff --name-status` e **commit × disco lido pelo app** (`ls-tree` + `cat-file` contra os arquivos no disco, com CRLF/LF dobrados, para um checkout CRLF de um arquivo LF não aparecer como mudança); `commit` com metadados, arquivos e o antes/depois dos arquivos da pasta (raiz: antes vazio). **Testes de integração (8):** todas as operações no histórico real do laboratório com o `.git` byte a byte igual; commit × disco; **configuração hostil** (`core.fsmonitor`, `diff.external`, `diff.x.textconv` com `.gitattributes`, `core.pager`) com **passo de controle** que mostra o `git` comum criando o arquivo-sentinela, e o módulo não criando; validação antes de chamar o `git` (binário inexistente daria outro erro); fora de repositório; "git" que dorme além do limite (parcial no `log`, erro tipado nos outros, cancelamento, e nenhum processo sobrando, conferido em `/proc`); clone raso; prefixo ambíguo entre 1.500 commits e paginação. Shell: `history_log`, `history_file` (só nome de arquivo da pasta), `history_changes`, `history_commit` e `history_cancel`, com `callId` registrado no `AppState` e o `git` em `spawn_blocking`; teste pelo IPC no laboratório (o hash curto do `tasks.md` abre o commit da T1). **Só o CI do Windows confirma:** os caminhos `file:///C:/` do clone raso, o `core.fsmonitor` apontando para um script `.sh` (no Windows o teste não tem o passo de controle) e o teste do processo lento, que é só Unix
 - 2026-11-18 · T28 · modelos do preset e criação de arquivo ausente no núcleo e no shell (edfb276); gate verde. `quire-core::template`: modelos do `exban` (`spec.md` com o título e as dez seções fixas do `spec-format.md`; `summary.md` com `Em uma frase`, `Fases` e os marcadores de progresso vazios, `Onde parou` e `Journal`; `validation.md` com o cabeçalho da tabela de critérios e as seções fixas; `design.md` e `tasks.md` só com o título), `{key}` e `{title}` preenchidos (o título vem do traço do primeiro título do `spec.md`, senão do nome da pasta sem a chave), sobrescrita por arquivo em `[presets.X.templates]`; `missing_files` (só `.md` primários de presets por nome; o `generic` não tem nenhum); `create_missing` pela escrita exclusiva do pipeline da v0.2 (`save_with` com `Expect::Absent`). Recusas (NEW-03): nome que não é de um componente, JSONL, não `.md`, não primário, sem modelo, pasta de spec inexistente; arquivo existente ou criado no meio-tempo vira `write_conflict` e fica intacto byte a byte; classe bloqueada vira `write_unreliable_fs` (teste com um `Fs` que se diz `WslUnc`); pasta sem permissão não cria nada. Shell: `SpecDetail.missingFiles` e `create_spec_file`, que devolve o arquivo como o `open_for_edit` e pede a reconciliação da pasta; teste pelo IPC na `spec-12-collide` (cria o `validation.md` com `# SPEC-12 — Mesmo ID em outra spec`, aba visível em 26 ms, lint já com `criterion-without-evidence`, conflito na segunda vez, recusas). Quatro testes do frontend ganharam `missingFiles: []` no `SpecDetail` de mentira (o campo é obrigatório no tipo gerado). **Gate falhou uma vez, corrigido:** o teste do "git" lento falhou com "Text file busy" (ETXTBSY): o script executável gravado pelo teste pode estar aberto num filho que outra thread de teste está criando; os testes que executam scripts gravados por eles agora repetem a chamada só nesse erro. O app nunca grava executáveis
 - 2026-11-18 · fim do Bloco 1 · relatório no topo. Capturas da T3 e da T4 refeitas em `/tmp/quire-shots/v0-3/` (o `/tmp` tinha sido limpo); a saída headless foi recriada com escala 2 e voltou para 1 (`hl.monitor`) antes das capturas. Gate de fase verde no último commit de código (`edfb276`)
+- 2026-11-18 · autor · **revisão do Bloco 1 aprovada e feedback de uso ok** (sem mudança de escopo). T3 e T4 marcadas `[x]` (revisão visual feita pelo autor sobre as capturas de 2026-11-18). Pedido do autor: finalizar a v0.3, ou seja, executar o Bloco 2 (T11 → T12 → T14 → T15 → T24 → T17 → T18 → T19 → T20 → T21 → T23) e o gate final, com as mesmas regras do Bloco 1; push, PR, tag e a T1 continuam com o autor
