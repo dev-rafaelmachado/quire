@@ -1,0 +1,143 @@
+// @vitest-environment jsdom
+// T18 (HIS-07): "Comparar com a aberta" in the copy picker, on the whole app with a mocked IPC.
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import type { ConfigView, InstanceSummary, ProjectSummary, SpecDetail } from "../../lib/ipc";
+
+const inst = (id: number, path: string, branch: string, kind: "checkout" | "worktree", hash: string): InstanceSummary => ({
+  id,
+  path: `${path}/.specs/features/acme-170-rate-limit`,
+  repoRoot: path,
+  branch,
+  kind,
+  mtimeMs: 1,
+  sameAsDefault: hash === "h1",
+  contentHash: hash,
+  title: "ACME-170 — Limite",
+  status: null,
+  issueUrl: null,
+  progress: null,
+});
+const main = inst(10, "/ws/projects/acme_gateway", "main", "checkout", "h1");
+const wt = inst(11, "/ws/projects/.worktrees/acme-142/acme_gateway", "feat/acme-142", "worktree", "h1");
+const ext = inst(12, "/ws/external/acme-170/acme_gateway", "feat/acme-170-rate-limit", "worktree", "h2");
+const spec = { id: 5, folder: "acme-170-rate-limit", issueKey: "ACME-170", instances: [main, wt, ext], defaultIndex: 0, versionsBadge: 3 };
+const projects: ProjectSummary[] = [
+  { id: 1, key: "k", name: "acme_gateway", alias: null, preset: "exban", suggestedPreset: null, gitWarning: null, specs: [spec] },
+];
+const files: Record<number, Record<string, string | null>> = {
+  10: { "spec.md": "# ACME-170\n", "tasks.md": "- [x] T1: Contador\n- [ ] T2: Resposta 429 com Retry-After\n", "design.md": "# Design\n" },
+  12: {
+    "spec.md": "# ACME-170\n",
+    "tasks.md": "- [x] T1: Contador\n- [x] T2: Resposta 429 com Retry-After (2b3c4d5)\n",
+    "design.md": "# Design\n",
+    "notes.md": "anotação da worktree\n",
+  },
+};
+const detailOf = (id: number): SpecDetail => ({
+  project: { id: 1, name: "acme_gateway", displayName: "acme_gateway", preset: "exban", issueUrlBase: null },
+  spec,
+  instanceIndex: spec.instances.findIndex((i) => i.id === id),
+  files: Object.keys(files[id] ?? files[10]!).map((name) => ({ name, size: 1, mtimeMs: 1, primary: true })),
+  tabs: ["spec.md", "design.md", "tasks.md"],
+  others: [],
+  header: [],
+  headerFiles: [],
+  missingFiles: [],
+});
+const config: ConfigView = {
+  path: "/cfg/config.toml",
+  error: null,
+  scanPaths: ["/ws"],
+  pollIntervalMs: 3000,
+  projects: [],
+  presets: ["exban"],
+  theme: null,
+  language: null,
+  scanPathStatus: [],
+  editable: true,
+};
+const called: string[] = [];
+const handlers: Record<string, (...a: unknown[]) => unknown> = {
+  getConfig: () => config,
+  getWatchStatus: () => ({ repos: 1, native: 1, polled: 0, pollIntervalMs: 3000, fallbacks: [] }),
+  listProjects: () => projects,
+  getSpec: (_spec, id) => detailOf((id as number | null) ?? 10),
+  readFile: (id, name) => {
+    const text = files[id as number]?.[name as string] ?? null;
+    return { name, kind: "markdown", size: text?.length ?? 0, text, large: false };
+  },
+  referencesAt: () => [],
+  orphanTemps: () => [],
+};
+vi.mock("../../lib/ipc", () => ({
+  asCmdError: (e: unknown) => (typeof e === "object" && e !== null && "code" in e ? e : { code: "x", message: String(e) }),
+  commands: new Proxy(
+    {},
+    {
+      get: (_, name: string) => async (...a: unknown[]) => {
+        called.push(name);
+        return handlers[name]?.(...a) ?? null;
+      },
+    },
+  ),
+  events: new Proxy({}, { get: () => ({ listen: async () => () => undefined }) }),
+}));
+vi.mock("../../lib/markdown/highlight", () => ({ highlight: async () => null, cachedHighlight: () => undefined, canHighlight: () => false }));
+vi.mock("../../lib/diff/codemirror", () => ({
+  createDiff: (parent: HTMLElement, after: string, before: string, label: string) => {
+    parent.setAttribute("aria-label", label);
+    parent.textContent = `ANTES[${before}] DEPOIS[${after}]`;
+    return () => undefined;
+  },
+}));
+
+const { App } = await import("../../App");
+const { useWorkspace } = await import("../workspace/store");
+const { useEditor } = await import("../editor/store");
+const { useCompare } = await import("./compare");
+
+afterEach(() => {
+  act(() => useCompare.getState().close());
+  cleanup();
+});
+
+describe("compare copies", () => {
+  it("lists equal, different and one-copy files and diffs them from the disk, without git", async () => {
+    useWorkspace.setState({ selectedSpecId: 5 });
+    render(<App />);
+    fireEvent.click(await screen.findByRole("button", { name: "Trocar instância da spec (3 cópias)" }, { timeout: 5000 }));
+    const picker = screen.getByRole("dialog");
+    expect(within(picker).getByRole("button", { name: "Comparar com a aberta" }).hasAttribute("disabled")).toBe(true);
+    fireEvent.click(within(picker).getByRole("radio", { checked: false, name: /feat\/acme-170-rate-limit/ }));
+    called.length = 0;
+    fireEvent.click(within(picker).getByRole("button", { name: "Comparar com a aberta" }));
+
+    const view = await screen.findByRole("region", { name: "Comparação de cópias da spec" });
+    const list = within(view).getByRole("list", { name: "Arquivos das duas cópias" });
+    await waitFor(() => expect(within(list).getAllByRole("button")).toHaveLength(4));
+    expect(within(list).getAllByRole("button").map((b) => b.textContent)).toEqual(["tasks.md±2", "notes.mdsó na escolhida", "design.md=", "spec.md="]);
+    expect(within(view).getByRole("status").textContent).toBe("1 arquivo(s) divergem, 2 idêntico(s), 1 só numa cópia.");
+    // The first different file is open, the open copy as "before".
+    const diff = await screen.findByLabelText("Diferenças em tasks.md");
+    expect(diff.textContent).toContain("ANTES[- [x] T1: Contador\n- [ ] T2");
+    expect(diff.textContent).toContain("DEPOIS[- [x] T1: Contador\n- [x] T2: Resposta 429 com Retry-After (2b3c4d5)");
+    fireEvent.click(within(list).getByRole("button", { name: /spec\.md/ }));
+    expect(await screen.findByText("spec.md é igual nas duas cópias.")).toBeTruthy();
+    fireEvent.click(within(list).getByRole("button", { name: /notes\.md/ }));
+    expect(await screen.findByText(/notes\.md só existe em feat\/acme-170-rate-limit/)).toBeTruthy();
+    // Only disk reads: no history call, so no git.
+    expect(called.filter((c) => c.startsWith("history"))).toEqual([]);
+    expect(new Set(called)).toEqual(new Set(["getSpec", "readFile"]));
+  });
+
+  it("warns that unsaved changes are not in the comparison", async () => {
+    useWorkspace.setState({ selectedSpecId: 5 });
+    render(<App />);
+    await screen.findByRole("button", { name: "Trocar instância da spec (3 cópias)" }, { timeout: 5000 });
+    act(() => useEditor.setState({ dirty: true }));
+    await act(async () => useCompare.getState().show(5, main, ext));
+    expect((await screen.findByRole("note")).textContent).toContain("a comparação usa o que está em disco");
+    act(() => useEditor.setState({ dirty: false }));
+  });
+});

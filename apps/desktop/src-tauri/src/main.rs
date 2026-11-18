@@ -1777,6 +1777,80 @@ mod tests {
     }
 
     #[test]
+    fn copies_compare_through_get_spec_and_read_file() {
+        // HIS-07, T18: what the comparison reads for each copy (the files of `get_spec` with
+        // that instance and their `read_file` text) is exactly what is in the folder on disk.
+        let (app, webview, _tmp) = app_on_fixtures("compare-copies");
+        scan_and_wait(&app, &webview);
+        let list = invoke(&webview, "list_projects", json!({})).unwrap();
+        let spec = |folder: &str| {
+            list.as_array()
+                .unwrap()
+                .iter()
+                .flat_map(|p| p["specs"].as_array().unwrap())
+                .find(|s| s["folder"] == folder)
+                .unwrap()
+                .clone()
+        };
+        let mut seen = std::collections::BTreeMap::new();
+        for folder in ["acme-142-service-tokens", "acme-170-rate-limit"] {
+            let s = spec(folder);
+            let instances = s["instances"].as_array().unwrap();
+            assert_eq!(instances.len(), 3, "{folder}");
+            for inst in instances {
+                let detail = invoke(
+                    &webview,
+                    "get_spec",
+                    json!({ "specId": s["id"], "instanceId": inst["id"] }),
+                )
+                .unwrap();
+                let dir = PathBuf::from(inst["path"].as_str().unwrap());
+                let mut by_ipc = std::collections::BTreeMap::new();
+                for f in detail["files"].as_array().unwrap() {
+                    let name = f["name"].as_str().unwrap().to_owned();
+                    let read = invoke(
+                        &webview,
+                        "read_file",
+                        json!({ "instanceId": inst["id"], "name": name }),
+                    )
+                    .unwrap();
+                    by_ipc.insert(name, read["text"].as_str().map(str::to_owned));
+                }
+                let by_disk: std::collections::BTreeMap<String, Option<String>> =
+                    std::fs::read_dir(&dir)
+                        .unwrap()
+                        .flatten()
+                        .filter(|e| e.path().is_file())
+                        .map(|e| {
+                            (
+                                e.file_name().to_string_lossy().into_owned(),
+                                std::fs::read_to_string(e.path()).ok(),
+                            )
+                        })
+                        .collect();
+                assert_eq!(by_ipc, by_disk, "{}", dir.display());
+                seen.insert(dir, by_ipc);
+            }
+        }
+        // ACME-170: the external worktree differs from the main checkout in tasks.md only.
+        let pick = |part: &str| {
+            seen.iter()
+                .find(|(d, _)| {
+                    d.ends_with("acme-170-rate-limit")
+                        && d.components().any(|c| c.as_os_str() == part)
+                })
+                .unwrap()
+                .1
+        };
+        let (main, ext) = (pick("projects"), pick("external"));
+        let differ: Vec<&String> = main
+            .keys()
+            .filter(|k| main.get(*k) != ext.get(*k))
+            .collect();
+        assert_eq!(differ, ["tasks.md"]);
+    }
+
+    #[test]
     fn command_line_grammar() {
         let (app, _webview, _tmp) = app_on_fixtures("cli-grammar");
         let cwd = Path::new("/somewhere");

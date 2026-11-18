@@ -5,6 +5,7 @@ import { currentEditor } from "../features/editor/EditorPane";
 import type { EditorHandle } from "../features/editor/codemirror";
 import { useEditor } from "../features/editor/store";
 import { useConflict } from "../features/conflict/store";
+import { useCompare } from "../features/history/compare";
 import { useHistory } from "../features/history/store";
 import { displayed } from "../features/spec-view/labels";
 import { useProblems } from "../features/problems/store";
@@ -65,8 +66,23 @@ function historyHook(): void {
   });
 }
 
+/** `?compare=1`: compares the open copy with the first one that diverges. */
+function compareHook(): void {
+  if (devParam("compare") === null) return;
+  const unsubscribe = useSpecView.subscribe((s) => {
+    if (!s.detail || s.doc === null) return;
+    const shown = displayed(s.detail);
+    const other = s.detail.spec.instances.find((i) => shown && i.contentHash !== shown.contentHash);
+    if (!shown || !other) return;
+    unsubscribe();
+    const specId = s.detail.spec.id;
+    setTimeout(() => void useCompare.getState().show(specId, shown, other), 300);
+  });
+}
+
 /** `?demo=conflict` and `?demo=notice`: an edit in memory and a pretend change on disk. */
 export function startDevHooks(): void {
+  compareHook();
   usesHook();
   problemsHook();
   historyHook();

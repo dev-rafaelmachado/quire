@@ -226,3 +226,113 @@ fn three_hundred_specs_list_from_cache_under_one_second() {
     );
     assert!(t_list.as_secs_f64() < 1.0, "list took {t_list:?}");
 }
+
+/// Files of a folder with their bytes, as the comparison reads them from the disk.
+fn folder_files(dir: &Path) -> std::collections::BTreeMap<String, Vec<u8>> {
+    fs::read_dir(dir)
+        .unwrap()
+        .flatten()
+        .filter(|e| e.path().is_file())
+        .map(|e| {
+            (
+                e.file_name().to_string_lossy().into_owned(),
+                fs::read(e.path()).unwrap(),
+            )
+        })
+        .collect()
+}
+
+/// `= name`, `≠ name`, `< name` (left only) or `> name` (right only), by name.
+fn compare_folders(left: &Path, right: &Path) -> Vec<String> {
+    let (l, r) = (folder_files(left), folder_files(right));
+    let names: std::collections::BTreeSet<&String> = l.keys().chain(r.keys()).collect();
+    names
+        .iter()
+        .map(|n| match (l.get(*n), r.get(*n)) {
+            (Some(a), Some(b)) if a == b => format!("= {n}"),
+            (Some(_), Some(_)) => format!("≠ {n}"),
+            (Some(_), None) => format!("< {n}"),
+            _ => format!("> {n}"),
+        })
+        .collect()
+}
+
+/// HIS-07, T18: the copies of a spec compare from the disk alone. Git only groups them (the
+/// common directory, DUP-01) and finds worktrees outside the scan paths; without it each
+/// worktree is a project of its own, as in v0.1, and the copies are still read without git.
+/// HIS-07, T18: the copies of a spec compare from the disk alone. Git only groups them (the
+/// common directory, DUP-01) and finds worktrees outside the scan paths; without it each
+/// worktree is a project of its own, as in v0.1, and the copies are still read without git.
+#[test]
+fn the_copies_of_a_spec_compare_from_the_disk() {
+    let fx = common::Fixtures::new();
+    let tmp = tempfile::tempdir().unwrap();
+    let config = Config::parse("[projects.acme_gateway]\npreset = \"exban\"\n").unwrap();
+    let copies = |git: &mut GitResolver, db: &str, key: &str| -> Vec<Vec<PathBuf>> {
+        let mut index = Index::open(&tmp.path().join(db)).unwrap();
+        index
+            .reconcile(&[fx.projects()], &config, git, |_| {})
+            .unwrap();
+        index
+            .list()
+            .unwrap()
+            .iter()
+            .flat_map(|p| &p.specs)
+            .filter(|s| s.issue_key.as_deref() == Some(key))
+            .map(|s| s.instances.iter().map(|i| i.path.clone()).collect())
+            .collect()
+    };
+    let under = |p: &PathBuf, dir: &str| p.starts_with(fx.path(dir));
+
+    // ACME-142: three copies (main checkout, worktree in the scan path, external worktree),
+    // all with the same files and bytes.
+    let acme142 = copies(&mut GitResolver::new(), "a.sqlite", "ACME-142");
+    assert_eq!(acme142.len(), 1);
+    let p142 = &acme142[0];
+    assert_eq!(p142.len(), 3, "{p142:#?}");
+    let same = [
+        "= design.md",
+        "= gates.jsonl",
+        "= lessons.jsonl",
+        "= notes.md",
+        "= payload.json",
+        "= spec.md",
+        "= summary.md",
+        "= tasks.md",
+        "= validation.md",
+    ];
+    for (a, b) in [(0, 1), (0, 2), (1, 2)] {
+        assert_eq!(compare_folders(&p142[a], &p142[b]), same);
+    }
+
+    // ACME-170: the external worktree marked T2 done, so only tasks.md differs.
+    let acme170 = copies(&mut GitResolver::new(), "b.sqlite", "ACME-170");
+    let p170 = &acme170[0];
+    let main = p170
+        .iter()
+        .find(|p| under(p, "projects/acme_gateway"))
+        .unwrap();
+    let ext = p170.iter().find(|p| under(p, "external")).unwrap();
+    assert_eq!(
+        compare_folders(main, ext),
+        ["= design.md", "= spec.md", "≠ tasks.md"]
+    );
+    let text = |p: &Path| fs::read_to_string(p.join("tasks.md")).unwrap();
+    assert!(text(ext).contains("- [x] T2: Resposta 429 com Retry-After (2b3c4d5)"));
+    assert!(text(main).contains("- [ ] T2: Resposta 429 com Retry-After"));
+
+    // Without git: no grouping and no external worktree, but every copy in the scan paths is
+    // still found and read from the disk.
+    let without = copies(
+        &mut GitResolver::with_binary("/nonexistent/quire-test-git"),
+        "c.sqlite",
+        "ACME-142",
+    );
+    let mut flat: Vec<&PathBuf> = without.iter().flatten().collect();
+    flat.sort();
+    let mut inside: Vec<&PathBuf> = p142.iter().filter(|p| under(p, "projects")).collect();
+    inside.sort();
+    assert_eq!(inside.len(), 2);
+    assert_eq!(flat, inside);
+    assert_eq!(compare_folders(flat[0], flat[1]), same);
+}

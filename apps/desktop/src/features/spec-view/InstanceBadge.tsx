@@ -7,6 +7,7 @@ import { Button, Chip, cx } from "../../ui";
 import { ago, displayed, shortInstancePath, worktreeName } from "./labels";
 import { guard } from "../unsaved/store";
 import { useSpecView } from "./store";
+import { useCompare } from "../history/compare";
 
 type State = "open" | "diverges" | "identical";
 
@@ -82,6 +83,17 @@ function Popover({ detail, onClose }: { detail: SpecDetail; onClose: () => void 
       <div className="mt-1 flex justify-end gap-2 border-t border-line px-2 pt-2.5 pb-1">
         <Button variant="ghost" onClick={onClose}>
           {t("instances.close")}
+        </Button>
+        <Button
+          disabled={picked === shown.id}
+          onClick={() => {
+            const other = detail.spec.instances.find((i) => i.id === picked);
+            onClose();
+            // HIS-07: from the disk, without git; the open copy is the "before" side.
+            if (other) void useCompare.getState().show(detail.spec.id, shown, other);
+          }}
+        >
+          {t("compare.withOpen")}
         </Button>
         <Button
           disabled={picked === shown.id}
