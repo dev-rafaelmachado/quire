@@ -92,7 +92,7 @@ T13 → T27 → T14 → T15 → T24
 
 - [x] T13: Motor de lint, regras e configuração (a8ba2d2)
 - [x] T27: Lint incremental no shell: comandos e evento (6566923)
-- [ ] T14: Painel de problemas e selos
+- [ ] T14: Painel de problemas e selos (89835aa) (gate passou, aguardando revisão visual)
 - [ ] T15: `quire lint` no CLI
 - [ ] T24: `quire-cli` avulso para Linux na release
 
