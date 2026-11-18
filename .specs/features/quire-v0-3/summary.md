@@ -1,6 +1,6 @@
 # QUIRE v0.3 — Referências, lint, histórico e export
 
-**Status:** Aprovada (decisões Q1–Q10 de 2026-11-16); Bloco 1 (núcleo) em execução sem feedback de uso, por decisão do autor · 0 de 8 fases completas · branch `feat/v0-3` · 1/28 tarefas
+**Status:** Aprovada (decisões Q1–Q10 de 2026-11-16); Bloco 1 (núcleo) em execução sem feedback de uso, por decisão do autor · 0 de 8 fases completas · branch `feat/v0-3` · 2/28 tarefas
 **Spec:** `spec.md` · **Design:** `design.md` · **Tarefas:** `tasks.md` · **Idioma:** pt-BR
 
 ## Em uma frase
@@ -70,7 +70,7 @@ Seguir um critério da spec até a tarefa, a evidência, o gate e o diff do comm
 | Fase | Repositório | Tarefas |
 |---|---|---|
 | 0: Dívidas da v0.2 | quire | 1/4 |
-| 1: Spikes | quire | 0/4 |
+| 1: Spikes | quire | 1/4 |
 | 2: Referências e navegação | quire | 0/7 |
 | 3: Lint | quire | 0/5 |
 | 4: Histórico e diff via git | quire | 0/3 |
@@ -78,18 +78,18 @@ Seguir um critério da spec até a tarefa, a evidência, o gate e o diff do comm
 | 6: Criar arquivo ausente | quire | 0/2 |
 | 7: Fechamento da v0.3 | quire | 0/1 |
 
-**Total:** 1/28 tarefas
+**Total:** 2/28 tarefas
 <!-- progress:end -->
 
 ## Onde parou
 
-- **Fase / tarefa:** Bloco 1 **parado na T5** (spike do índice de referências): o resultado contradiz LNT-02, LNT-06, REF-08 e A2; proposta no Journal, aguardando decisão do autor
+- **Fase / tarefa:** Bloco 1 em execução (spikes)
 - **Concluídas (`[x]`):** T2
-- **Em andamento:** nenhuma (T5 medida, decisão pendente)
-- **Aguardando o autor:** decisão sobre a proposta da T5; revisão visual da T3 e da T4 (`/tmp/quire-shots/v0-3/`); T1 (rodadas no WSL); bloco "Feedback de uso" (a execução seguiu sem ele, por decisão do autor)
-- **Próximo passo:** o autor decide a proposta da T5 (tokens em texto corrido classificados na consulta; uso estrito só em campos estruturados; orçamento de tamanho ≤ 0,6×); depois, aplicar na spec e no design e seguir com T6 → T7 → T8 → T22 → T25 → T9
+- **Em andamento:** nenhuma
+- **Aguardando o autor:** revisão visual da T3 e da T4 (capturas refeitas ao fim do Bloco 1); T1 (rodadas no WSL); bloco "Feedback de uso" (a execução segue sem ele, por decisão do autor)
+- **Próximo passo:** T6 (spike do git em repositório grande)
 - **Pré-requisitos vindos da v0.2:** nenhum bloqueante; a v0.3 segue em paralelo (Q9). Ficam na v0.2: revisões visuais, roteiro E2E, roteiro de teclas mortas e IME, `quire .` no Windows, orçamento de memória da T6 e a decisão de publicar a `v0.2.0-rc.1` ou fechar a `v0.2.0`
-- **Bloqueios:** decisão do autor sobre a T5. A T1 (WSL) continua com o autor e não bloqueia (Q7)
+- **Bloqueios:** nenhum. A T1 (WSL) continua com o autor e não bloqueia (Q7)
 - **Arquivos sem commit:** nenhum
 - **Branch / worktree:** `feat/v0-3`, criada de `main` em `a27f8d5`; sem push, sem PR, sem tag
 
@@ -172,7 +172,7 @@ Tirar a coluna `col` não muda o tamanho (0,53×). Consultas e reindexação fic
 | fixture `bill-31-invoice-export` | 2 | 11 | 9 | 0 | `BILL-31` (a chave de issue da própria spec) |
 | fixture `acme-142-service-tokens` | 4 | 20 | 1 | 0 | `TD-01` |
 
-**Decisão: aguardando o autor** (ver Journal, "T5 contradiz a spec").
+**Decisão (autor, 2026-11-17):** a proposta do spike. Tokens de texto corrido são gravados uma vez e classificados na consulta; os usos estruturados continuam estritos (TD-39, A2, REF-08, LNT-02). O orçamento de tamanho da REF-10 passa a **≤ 0,6×** o texto. A variante proposta é a do esquema real: `kind` 1 passa a ser "token de texto corrido", e as tabelas `refs` reaproveitam o `fts_docs`/`file_docs` do FTS (um documento pode não ter linhas de FTS, como o `lessons.jsonl`), sem uma segunda tabela de hashes.
 
 ### T6: `git` em repositório grande (HIS-08)
 
@@ -204,3 +204,4 @@ A preencher.
 - 2026-11-16 · T4 · seção ativa do outline desde o primeiro render (1861795); gate verde, **aguardando revisão visual**. Causa: o cálculo pegava o último `.md-heading` que passou do topo da área de rolagem; no topo do arquivo nenhum h2 tinha passado (nada destacado), o h1 (fora do outline) podia vencer, e um título dentro de seção recolhida tem `top` 0 e "passava" sempre. Agora `pickActive` (`features/spec-view/activeSection.ts`) considera só títulos do outline e visíveis (com caixa de layout), e sem nenhum que tenha passado escolhe o primeiro visível; o hook `useActiveSection` mede logo no primeiro render e a cada rolagem, servindo também à restauração de rolagem do voltar/avançar (T11). Testes: 4 da função pura (topo, meio, fora do outline e recolhido, sem outline) e 2 do hook com `getBoundingClientRect` simulado (rolagem restaurada no meio → `problema`; topo → `fontes`). Capturas `/tmp/quire-shots/v0-3/T4-outline-first-render-{dark,light}.png`: "Fontes" destacado ao abrir a ACME-142
 - 2026-11-16 · T5 · spike do índice de referências (43bcdae); gate verde. Números em "Medições". **Latência e reindexação muito abaixo do orçamento** (consultas p95 ≤ 0,10 ms; reindexar um arquivo com FTS e referências p95 5 ms), **tamanho acima** (0,78× o texto com a gramática do design; 0,54× com um registro por token).
 - 2026-11-16 · T5 · **PAROU: o spike contradiz a spec.** A gramática de requisito do `exban` (`[A-Z]{2,5}-\\d{2}`) casa, em texto corrido, com coisas que não são requisito: decisões de design (`TD-12`), IDs reservados de outra spec (`PRG-02`) e chaves de issue com dois dígitos (`BILL-31`). Na varredura das specs reais do Quire, **291 tokens em texto corrido** têm forma de ID e não são definidos na própria spec (23 na v0.1, 123 na v0.2, 145 na v0.3), e **nenhum** nos campos estruturados (`**Requirement**` e primeira coluna do `validation.md`). Na fixture `bill-31-invoice-export`, a própria chave `BILL-31` aparece 9 vezes como "ID não definido". Com a spec como está: a **LNT-02** (`unknown-id` quando "`**Requirement**`, `validation.md` ou texto cita ID que a spec não define; erro") daria 145 erros na spec da v0.3 e 9 na fixture, o que fere a **LNT-06** (fixtures limpas com zero problemas) e o risco de falso positivo que o design trata como alto; a **REF-08** mostraria cada `TD-NN` do design como referência quebrada no modo Ler; e a **A2** ("o ID citado em texto corrido de qualquer `.md`" é uso) e os TD-25 a TD-27 levam a isso. **Proposta para o autor decidir** (muda critério e TD, então não apliquei): (1) em texto corrido, um token com forma de ID (`[A-Z][A-Z0-9]*-\\d+`) é gravado **uma vez** como token e classificado **na consulta**: uso de requisito se a própria spec o define; chave de issue se existe uma spec com essa chave (mesmo projeto primeiro, depois os outros, como na REF-03); e texto comum, sem link, sem estilo de quebrada e sem lint, em qualquer outro caso; (2) nos campos estruturados (`**Requirement**`, primeira coluna da tabela do `validation.md`, `source` de lesson com forma de ID) o uso continua estrito: sem definição, é quebrado (REF-08) e `unknown-id` (LNT-02); (3) LNT-02 sem "ou texto", REF-08 com "ID inexistente" só para usos estruturados, A2 ajustada e um TD novo (TD-39, classificação de tokens na consulta) complementando TD-25 a TD-27; (4) orçamento de tamanho da REF-10 de ≤ 0,5× para **≤ 0,6×** o texto (medido 0,54× num corpus mais denso que uma spec real; latência sobra). A variante proposta foi medida no mesmo spike (`MERGED=1`): 0 usos indefinidos, 0,54× e os mesmos tempos. **Efeito na ordem:** T9, T10, T26, T13 e T27 dependem dessa decisão. T6, T7, T8, T22, T25, T16 e T28 não dependem dela, mas a regra do autor para spike que contradiz o design é parar e avisar antes de seguir, então o Bloco 1 parou aqui
+- 2026-11-17 · autor · **proposta da T5 aprovada.** Aplicado na spec (A2: usos estruturados estritos e tokens de texto corrido classificados na consulta; REF-08 só para usos estruturados; LNT-02 sem "ou texto"; REF-10 com teto de 0,6×; caso de borda novo) e no design (extração com `kind` 1 como token de texto corrido; TD-39 novo, complementando TD-25 a TD-27). Decisão de forma do índice registrada na T5: as referências usam o `fts_docs`/`file_docs` da busca, sem segunda tabela de hashes. O Bloco 1 segue da T5. **Nota:** o `/tmp` da máquina foi limpo entre as sessões; as capturas da T3 e da T4 em `/tmp/quire-shots/v0-3/` se perderam e são refeitas ao fim do Bloco 1
