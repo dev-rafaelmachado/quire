@@ -104,7 +104,7 @@ T16 → T17 → T18
 
 - [x] T16: `git` somente leitura no núcleo e comandos de histórico (33b18ed)
 - [ ] T17: Painel de histórico, arquivo no commit, diff e commit da tarefa (a2265f3) (gate passou, aguardando revisão visual)
-- [ ] T18: Comparar instâncias
+- [ ] T18: Comparar instâncias (030a5dd) (gate passou, aguardando revisão visual)
 
 ### Fase 5: Export
 
