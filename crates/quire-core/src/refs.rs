@@ -562,6 +562,17 @@ fn inside(root: &Path, path: &Path) -> Result<(), Broken> {
     }
 }
 
+/// An existing file under the repository root, never outside it (REF-09): what may be opened in
+/// the default application.
+pub fn resolve_repo_file(repo_root: &Path, rel: &str) -> Result<PathBuf, Broken> {
+    let file = under_root(repo_root, rel)?;
+    if !file.is_file() {
+        return Err(Broken::MissingFile);
+    }
+    inside(repo_root, &file)?;
+    Ok(file)
+}
+
 /// A `path:line` key resolved from the repository root (A5, REF-09): the file and the line.
 pub fn resolve_file_line(repo_root: &Path, key: &str) -> Result<(PathBuf, usize), Broken> {
     let (path, line) = key.rsplit_once(':').ok_or(Broken::MissingFile)?;

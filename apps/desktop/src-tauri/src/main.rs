@@ -44,6 +44,9 @@ fn specta_builder() -> tauri_specta::Builder<Rt> {
             search::search,
             references::references_at,
             references::referenced_by,
+            references::evidence_chain,
+            references::locate_file_line,
+            references::open_in_default_app::<Rt>,
         ])
         .events(tauri_specta::collect_events![
             events::ScanProgress,
@@ -650,6 +653,69 @@ mod tests {
         assert_eq!(find("AD-099")["target"]["broken"], "missing_definition");
         assert_eq!(find("TD-07")["target"]["kind"], "text");
         assert_eq!(find("falta.md")["target"]["kind"], "broken");
+
+        // REF-06: TOK-01 of spec-10 leads to T1, its validation row and the gate of its commit.
+        let clean = instance_at(&list, "lab/acme_lab/.specs/features/spec-10-clean");
+        let chain = invoke(
+            &webview,
+            "evidence_chain",
+            json!({ "instanceId": clean, "id": "TOK-01" }),
+        )
+        .unwrap();
+        assert_eq!(chain["tasks"][0]["id"], "T1", "{chain}");
+        assert_eq!(chain["validation"][0]["line"], 5);
+        assert_eq!(chain["gates"].as_array().unwrap().len(), 1);
+        assert_eq!(chain["gap"], Value::Null);
+        let commit = chain["tasks"][0]["commits"][0].as_str().unwrap().to_owned();
+        assert!(
+            chain["gates"][0]["run"]["head"]
+                .as_str()
+                .unwrap()
+                .starts_with(&commit)
+        );
+        let none = invoke(
+            &webview,
+            "evidence_chain",
+            json!({ "instanceId": defects, "id": "DEF-03" }),
+        )
+        .unwrap();
+        assert_eq!(none["gap"], "no_task");
+
+        // REF-09: a path in the spec folder opens its tab; code stays a repository path.
+        let here = invoke(
+            &webview,
+            "locate_file_line",
+            json!({ "instanceId": clean, "key": ".specs/features/spec-10-clean/design.md:3" }),
+        )
+        .unwrap();
+        assert_eq!(
+            (here["specFile"].as_str(), here["lines"][0].as_u64()),
+            (Some("design.md"), Some(3))
+        );
+        let code = invoke(
+            &webview,
+            "locate_file_line",
+            json!({ "instanceId": clean, "key": "src\\catalog.rs:6" }),
+        )
+        .unwrap();
+        assert_eq!(
+            (code["path"].as_str(), code["specFile"].as_str()),
+            (Some("src/catalog.rs"), None)
+        );
+        let far = invoke(
+            &webview,
+            "locate_file_line",
+            json!({ "instanceId": clean, "key": "../../etc/passwd:1" }),
+        )
+        .unwrap();
+        assert_eq!(far["broken"], "outside_repo");
+        let refused = invoke(
+            &webview,
+            "open_in_default_app",
+            json!({ "instanceId": clean, "path": "../../outside.txt" }),
+        )
+        .unwrap_err();
+        assert_eq!(refused["code"], "outside_repo");
     }
 
     #[test]

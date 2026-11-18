@@ -68,6 +68,16 @@ export const commands = {
 	referencesAt: (instanceId: number, file: string, options?: InvokeOptions) => __TAURI_INVOKE<ResolvedRef_Serialize[]>("references_at", { instanceId, file }, options),
 	/**  "Referenciado em" (REF-05). */
 	referencedBy: (input: ReferencedByInput, options?: InvokeOptions) => __TAURI_INVOKE<RefUse_Serialize[]>("referenced_by", { input }, options),
+	/**  From a criterion to its tasks, validation row and gates (REF-06). */
+	evidenceChain: (instanceId: number, id: string, options?: InvokeOptions) => __TAURI_INVOKE<EvidenceChain_Serialize>("evidence_chain", { instanceId, id }, options),
+	/**  Where a `path:line` written in a spec leads (REF-09). */
+	locateFileLine: (instanceId: number, key: string, options?: InvokeOptions) => __TAURI_INVOKE<RefTarget_Serialize>("locate_file_line", { instanceId, key }, options),
+	/**
+	 *  Opens a repository file in the system's default application (REF-09). Only an existing file
+	 *  under the repository root of the instance is accepted; anything else is refused before the
+	 *  opener is reached.
+	 */
+	openInDefaultApp: (instanceId: number, path: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("open_in_default_app", { instanceId, path }, options),
 };
 
 /** Events */
@@ -80,6 +90,39 @@ export const events = {
 };
 
 /* Types */
+export type ChainGate = ChainGate_Serialize | ChainGate_Deserialize;
+
+export type ChainGate_Deserialize = {
+	line: number,
+	/**  The task commit that matched `head`. */
+	commit: string,
+	run: GateRun_Deserialize,
+};
+
+export type ChainGate_Serialize = {
+	line: number,
+	/**  The task commit that matched `head`. */
+	commit: string,
+	run: GateRun_Serialize,
+};
+
+export type ChainTask = {
+	id: string,
+	title: string,
+	done: boolean,
+	commits: string[],
+	/**  Line of the checkbox in `tasks.md`. */
+	line: number,
+};
+
+export type ChainValidation = {
+	line: number,
+	/**  The other cells of the row: result, evidence and status (empty when missing). */
+	result: string,
+	evidence: string,
+	status: string,
+};
+
 /**  Navigation asked on the command line (CLI-01..04). */
 export type CliNavigate = CliNavigate_Serialize | CliNavigate_Deserialize;
 
@@ -211,6 +254,32 @@ export type EditableFile_Serialize = {
 };
 
 export type Eol = "lf" | "crlf";
+
+export type EvidenceChain = EvidenceChain_Serialize | EvidenceChain_Deserialize;
+
+export type EvidenceChain_Deserialize = {
+	id: string,
+	tasks: ChainTask[],
+	validation: ChainValidation[],
+	gates: ChainGate_Deserialize[],
+	/**
+	 *  Why the chain stops early: `no_tasks_file`, `no_task` (no task cites the id),
+	 *  `no_commit` (the tasks have no hash yet) or `no_gate` (no gate tested those commits).
+	 */
+	gap?: string | null,
+};
+
+export type EvidenceChain_Serialize = {
+	id: string,
+	tasks: ChainTask[],
+	validation: ChainValidation[],
+	gates: ChainGate_Serialize[],
+	/**
+	 *  Why the chain stops early: `no_tasks_file`, `no_task` (no task cites the id),
+	 *  `no_commit` (the tasks have no hash yet) or `no_gate` (no gate tested those commits).
+	 */
+	gap: string | null,
+};
 
 export type FileContent = FileContent_Serialize | FileContent_Deserialize;
 

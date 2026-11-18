@@ -4,6 +4,7 @@
 
 pub mod config;
 pub mod error;
+pub mod evidence;
 pub mod fingerprint;
 pub mod fs_kind;
 pub mod git;

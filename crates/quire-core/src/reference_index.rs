@@ -341,6 +341,19 @@ fn file_target(repo_root: &Path, instance_dir: &Path, file: &Path) -> RefTarget 
     t
 }
 
+/// Where a `path:line` written anywhere in a spec leads (REF-09): a file of the spec folder
+/// (`specFile`, opens in its tab) or a repository path, or why it does not resolve.
+pub fn locate_file_line(repo_root: &Path, instance_dir: &Path, key: &str) -> RefTarget {
+    match refs::resolve_file_line(repo_root, &key.replace('\\', "/")) {
+        Ok((file, line)) => {
+            let mut t = file_target(repo_root, instance_dir, &file);
+            t.lines = vec![n32(line)];
+            t
+        }
+        Err(b) => RefTarget::broken(&b),
+    }
+}
+
 /// Every reference of file `name` of an instance, resolved now (REF-03, REF-04, REF-08).
 pub(crate) fn references_in(
     conn: &Connection,
