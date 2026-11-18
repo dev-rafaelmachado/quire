@@ -94,7 +94,7 @@ T13 → T27 → T14 → T15 → T24
 - [x] T27: Lint incremental no shell: comandos e evento (6566923)
 - [ ] T14: Painel de problemas e selos (89835aa) (gate passou, aguardando revisão visual)
 - [ ] T15: `quire lint` no CLI (b121156) (gate passou, aguardando CI do Windows)
-- [ ] T24: `quire-cli` avulso para Linux na release
+- [ ] T24: `quire-cli` avulso para Linux na release (551251e) (gate passou, aguardando CI e a primeira tag)
 
 ### Fase 4: Histórico e diff via git
 
