@@ -543,4 +543,13 @@ export const ptBR = {
     image: "imagem",
     diagramError: "Diagrama inválido",
   },
+  create: {
+    missingTab: "{name} (não existe nesta cópia)",
+    missing: "Este arquivo não existe nesta cópia.",
+    hint: "O Quire cria {file} com o modelo do preset: o título e as seções fixas, sem conteúdo. Nada é gravado até você clicar.",
+    action: "Criar {file}",
+    creating: "Criando…",
+    locked: "Criar está desativado nesta pasta: {reason}.",
+    appeared: "{file} passou a existir enquanto o Quire criava. Nada foi sobrescrito: esta é a versão do disco.",
+  },
 } as const;

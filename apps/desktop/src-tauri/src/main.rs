@@ -49,6 +49,7 @@ fn specta_builder() -> tauri_specta::Builder<Rt> {
             edit::orphan_temps,
             edit::remove_orphan_temp,
             edit::create_spec_file::<Rt>,
+            edit::create_lock,
             search::search,
             references::references_at,
             references::referenced_by,
@@ -977,6 +978,9 @@ mod tests {
             json!(["design.md", "tasks.md", "summary.md", "validation.md"])
         );
 
+        // A local folder: the action is available (NEW-02, TD-22).
+        let lock = invoke(&webview, "create_lock", json!({ "instanceId": id })).unwrap();
+        assert_eq!(lock, Value::Null);
         let created = invoke(
             &webview,
             "create_spec_file",
@@ -995,31 +999,42 @@ mod tests {
             .path()
             .join("ws/lab/acme_lab/.specs/features/spec-12-collide/validation.md");
         let written = std::fs::read(&file).unwrap();
-        // The list and the index see the new file within 2 s, with no reload cycle.
-        let took = wait_for("validation.md in the tabs", Duration::from_secs(2), || {
-            let d = invoke(
-                &webview,
-                "get_spec",
-                json!({ "specId": spec_id, "instanceId": id }),
-            )
-            .unwrap();
-            d["tabs"]
-                .as_array()
-                .unwrap()
-                .iter()
-                .any(|t| t == "validation.md")
-        });
-        eprintln!("created file listed after {} ms", took.as_millis());
-        wait_scan(&app);
-        let lint = invoke(&webview, "lint_spec", json!({ "instanceId": id })).unwrap();
-        assert!(
-            lint["problems"]
-                .as_array()
-                .unwrap()
-                .iter()
-                .any(|p| p["rule"] == "criterion-without-evidence"),
-            "{lint}"
+        // The list, the index and the lint see the new file within 2 s, with no reload cycle
+        // (NEW-04).
+        let took = wait_for(
+            "validation.md in the tabs and the lint",
+            Duration::from_secs(2),
+            || {
+                let d = invoke(
+                    &webview,
+                    "get_spec",
+                    json!({ "specId": spec_id, "instanceId": id }),
+                )
+                .unwrap();
+                let listed = d["tabs"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .any(|t| t == "validation.md")
+                    && d["missingFiles"]
+                        .as_array()
+                        .unwrap()
+                        .iter()
+                        .all(|t| t != "validation.md");
+                let lint = invoke(&webview, "lint_spec", json!({ "instanceId": id })).unwrap();
+                listed
+                    && lint["problems"]
+                        .as_array()
+                        .unwrap()
+                        .iter()
+                        .any(|p| p["rule"] == "criterion-without-evidence")
+            },
         );
+        eprintln!(
+            "created file listed and linted after {} ms",
+            took.as_millis()
+        );
+        wait_scan(&app);
 
         // Again: the file exists now and is never replaced.
         let again = invoke(

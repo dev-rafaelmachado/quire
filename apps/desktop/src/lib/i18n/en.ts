@@ -545,4 +545,13 @@ export const en: Catalog = {
     image: "image",
     diagramError: "Invalid diagram",
   },
+  create: {
+    missingTab: "{name} (missing in this copy)",
+    missing: "This file does not exist in this copy.",
+    hint: "Quire creates {file} from the preset's template: the title and the fixed sections, with no content. Nothing is written until you click.",
+    action: "Create {file}",
+    creating: "Creating…",
+    locked: "Create is disabled in this folder: {reason}.",
+    appeared: "{file} appeared while Quire was creating it. Nothing was overwritten: this is the version on disk.",
+  },
 };

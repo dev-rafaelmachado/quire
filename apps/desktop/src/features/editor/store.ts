@@ -1,6 +1,6 @@
 import { devParam } from "../../lib/devParams";
 import { create } from "zustand";
-import { asCmdError, type CmdError, commands, type TextFormat } from "../../lib/ipc";
+import { asCmdError, type CmdError, commands, type EditableFile, type TextFormat } from "../../lib/ipc";
 
 export type EditMode = "read" | "edit" | "split";
 
@@ -59,6 +59,9 @@ interface EditorState {
   setMode: (mode: EditMode) => void;
   /** Loads what the editor needs for a file of the center column. */
   load: (instanceId: number, name: string) => Promise<void>;
+  /** Starts the editor on a file the app just created (NEW-04): Editar, the template as the
+   *  saved text and base, nothing pending. The next `load` of that file keeps it. */
+  seed: (instanceId: number, file: EditableFile) => void;
   clear: () => void;
   /** Saves the buffer (EDT-05): nothing is written when it is clean. */
   save: (opts?: SaveOptions) => Promise<SaveResult>;
@@ -78,6 +81,8 @@ export function lockByName(name: string): CmdError | null {
 }
 
 let loadSeq = 0;
+/** The file `seed` started the editor on, until its `load` arrives. */
+let seeded: { instanceId: number; name: string } | null = null;
 // `?mode=edit|split` starts in that mode (screenshots and measurements, like `?open=`).
 const URL_MODE: EditMode = (() => {
   const m = devParam("mode");
@@ -117,6 +122,10 @@ export const useEditor = create<EditorState>((set, get) => ({
     set({ mode: mode !== "read" && locked ? "read" : mode, error: null });
   },
   load: async (instanceId, name) => {
+    const keep = seeded !== null && seeded.instanceId === instanceId && seeded.name === name;
+    seeded = null;
+    const current = get().buffer;
+    if (keep && current?.instanceId === instanceId && current.name === name) return;
     const seq = ++loadSeq;
     const byName = lockByName(name);
     const base: Buffer = { instanceId, name, savedText: "", base: null, format: null, readOnly: false, locked: byName };
@@ -153,7 +162,29 @@ export const useEditor = create<EditorState>((set, get) => ({
       set({ buffer: { ...base, locked: asCmdError(e) }, mode: "read" });
     }
   },
+  seed: (instanceId, file) => {
+    loadSeq++;
+    seeded = { instanceId, name: file.name };
+    set({
+      buffer: {
+        instanceId,
+        name: file.name,
+        savedText: file.text ?? "",
+        base: file.fingerprint,
+        format: file.format,
+        readOnly: file.readOnly,
+        locked: file.locked,
+      },
+      mode: file.locked ? "read" : "edit",
+      dirty: false,
+      error: null,
+      confirmingMixed: false,
+      carry: null,
+      savedVersion: get().savedVersion + 1,
+    });
+  },
   clear: () => {
+    seeded = null;
     loadSeq++;
     set({ buffer: null, dirty: false, error: null, confirmingMixed: false, getText: null });
   },

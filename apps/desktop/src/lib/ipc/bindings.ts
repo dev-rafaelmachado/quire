@@ -88,6 +88,12 @@ export const commands = {
 	 *  Returns the file as `open_for_edit` would, before the index sees it.
 	 */
 	createSpecFile: (instanceId: number, name: string, options?: InvokeOptions) => __TAURI_INVOKE<EditableFile_Serialize>("create_spec_file", { instanceId, name }, options),
+	/**
+	 *  Why a missing file cannot be created in this copy, before the click (NEW-02): the class of
+	 *  file system of the spec folder (TD-22). `None` when the action is available; a folder
+	 *  without write permission fails on the click (SAV-04).
+	 */
+	createLock: (instanceId: number, options?: InvokeOptions) => __TAURI_INVOKE<CmdError | null>("create_lock", { instanceId }, options),
 	search: (input: SearchInput_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<SearchResults_Serialize>("search", { input }, options),
 	/**
 	 *  References of file `file` of an instance, resolved now; `STATE.md` gives the decisions file

@@ -1,4 +1,4 @@
-import { FolderOpen } from "lucide-react";
+import { FilePlus, FolderOpen } from "lucide-react";
 import { t } from "../../lib/i18n";
 import type { SpecDetail } from "../../lib/ipc";
 import { cx } from "../../ui";
@@ -29,7 +29,8 @@ function Dot() {
   return <span aria-hidden="true" className="size-1.5 flex-none rounded-full bg-warn" />;
 }
 
-/** One tab per primary file that exists, then "outros" (VIW-01). */
+/** One tab per primary file that exists, the missing Markdown ones (NEW-01), then "outros"
+ *  (VIW-01). */
 export function Tabs({ detail, counts, tab, unsaved = null, onSelect }: TabsProps) {
   const othersUnsaved = unsaved !== null && detail.others.includes(unsaved);
   const tabClass = (selected: boolean) =>
@@ -57,6 +58,24 @@ export function Tabs({ detail, counts, tab, unsaved = null, onSelect }: TabsProp
           </button>
         );
       })}
+      {detail.missingFiles.map((file) => (
+        <button
+          key={file}
+          type="button"
+          role="tab"
+          aria-selected={tab === file}
+          aria-label={t("create.missingTab", { name: tabLabel(file) })}
+          title={t("create.missing")}
+          onClick={() => onSelect(file)}
+          className={cx(
+            "-mb-px flex h-10 flex-none items-center gap-1.5 border-b-2 px-3",
+            tab === file ? "border-acc font-semibold text-text" : "border-transparent font-medium text-faint hover:text-text",
+          )}
+        >
+          <FilePlus aria-hidden="true" className="size-3.5" />
+          {tabLabel(file)}
+        </button>
+      ))}
       {detail.others.length > 0 ? (
         <>
           {detail.tabs.length > 0 ? <span aria-hidden="true" className="mx-2 h-4 w-px flex-none bg-line" /> : null}

@@ -27,7 +27,8 @@ import { useActiveSection } from "./activeSection";
 import { FileView } from "./FileView";
 import { displayed } from "./labels";
 import { MetaStrip } from "./MetaStrip";
-import { OTHERS, registerScroller, useSpecView } from "./store";
+import { MissingFile } from "./MissingFile";
+import { isMissing, OTHERS, registerScroller, useSpecView } from "./store";
 import { Tabs } from "./Tabs";
 import { ProblemsPanel } from "../problems/ProblemsPanel";
 import { useProblems } from "../problems/store";
@@ -248,6 +249,19 @@ export function SpecView() {
       <>
         {tabs}
         <HistoryView />
+      </>
+    );
+  }
+
+  if (detail && isMissing(detail, tab) && tab !== null && instanceId !== undefined) {
+    return (
+      <>
+        {tabs}
+        {orphans}
+        <MetaStrip detail={detail} />
+        <div role="tabpanel" className="min-h-0 flex-1 overflow-y-auto">
+          <MissingFile key={`${instanceId}\u0000${tab}`} instanceId={instanceId} name={tab} />
+        </div>
       </>
     );
   }
