@@ -122,7 +122,7 @@ T28 → T21
 ```
 
 - [x] T28: Modelos do preset e criação de arquivo ausente no núcleo e no shell (edfb276)
-- [ ] T21: Criar arquivo primário ausente na interface
+- [ ] T21: Criar arquivo primário ausente na interface (1ccc2ee) (gate passou, aguardando revisão visual)
 
 ### Fase 7: Fechamento da v0.3
 
