@@ -153,8 +153,74 @@ Os arquivos de formato ficam em `acme_billing/.specs/features/bill-40-refunds/` 
 
 ## v0.3
 
-Roteiro da v0.3 (`.specs/features/quire-v0-3/spec.md`). A T23 completa este roteiro; o passo abaixo vem da T2.
+Roteiro da v0.3 (`.specs/features/quire-v0-3/spec.md`): do critério à evidência e de volta, o lint com um defeito plantado e corrigido no editor, o histórico, a comparação de cópias, o export e a criação de um arquivo ausente. **Sempre sobre um workspace gerado:** `scripts/make-fixtures.sh` recria `fixtures/workspace`, inclusive o repositório `lab/acme_lab` (veja `fixtures/templates/acme_lab/README.md`), que o `fixtures/quire.toml` já inclui. Use o binário de produção:
+
+```bash
+scripts/make-fixtures.sh
+pnpm --filter desktop tauri build --bundles deb
+export QUIRE_CONFIG="$PWD/fixtures/quire.toml" QUIRE_INDEX="$(mktemp -d)/index.sqlite"
+target/release/quire
+```
+
+`LAB` abaixo é `fixtures/workspace/lab/acme_lab/.specs/features`. **Auto:** como na v0.2; "rodado na T23" quando o passo foi executado com o binário de produção no fim da v0.3, sem olho humano.
+
+### Do critério à evidência
 
 | # | Critério | Ação | Esperado | Auto |
 | --- | --- | --- | --- | --- |
-| 75 | DEB-12 | Windows: baixar o `.msi` da página de releases e executá-lo | SmartScreen: "O Windows protegeu o computador" com editor desconhecido; "Mais informações" → "Executar assim mesmo" segue para o instalador, como o README descreve | não (exige Windows e um download real) |
+| 76 | REF-04, REF-07 | Abrir `SPEC-10`, aba tasks, e clicar no chip `TOK-01` da T1; depois Alt+← | Abre a aba spec no critério `TOK-01`, com a linha destacada; Alt+← volta à aba tasks na mesma posição; Alt+→ avança de novo | parcial (`references.test`: "TOK-01 in tasks.md opens spec.md…") |
+| 77 | REF-06 | No critério `TOK-01`, abrir "Onde TOK-01 é citado" | O painel traz "Da spec à evidência": a T1 com estado e hash, a linha do `validation.md` (PASS, `src/catalog.rs:2`) e o gate do hash; um elo ausente diz o que falta ("Nenhum gate testou os commits destas tarefas.") | parcial (`references.test`: "a criterion's chain…") |
+| 78 | REF-09 | Clicar em `src/catalog.rs:2` no `validation.md` | Menu com "Abrir no aplicativo padrão" e "Copiar src/catalog.rs:2"; copiar põe `src/catalog.rs:2` na área de transferência; nada abre sem a escolha | parcial (`references.test`: "a path of code…") |
+| 79 | REF-05, REF-11 | Clicar em `AD-001` no `spec.md` da `SPEC-10`; depois "Specs que citam SPEC-10" | "Referenciado em" lista a definição no `STATE.md` e os usos por arquivo (spec → tasks → validation → lessons → outros), com linha e trecho; a busca da spec lista as outras specs que citam a chave | sim (`references_over_ipc_stay_in_their_spec_and_list_citing_specs`) |
+| 80 | REF-03 | Abrir `SPEC-12` e "Referenciado em" no `TOK-01` dela | Só os usos da `SPEC-12`: o `TOK-01` da `SPEC-10` não aparece (o ID resolve na própria spec) | sim (idem) |
+| 81 | REF-08 | Abrir `SPEC-11`, aba spec, e passar o mouse nas referências das linhas 15 a 18 | Estilo de quebrada; o rótulo diz o motivo (decisão sem definição, linha além do fim, arquivo ou âncora inexistente); o clique não navega | parcial (`references.test`: "a broken reference…") |
+| 82 | REF-07 | Com uma alteração não salva em Editar, Alt+← | Salvar / Descartar / Cancelar; Cancelar mantém o texto e a posição | parcial (`references.test`: "going back with unsaved changes…") |
+
+### Lint
+
+| # | Critério | Ação | Esperado | Auto |
+| --- | --- | --- | --- | --- |
+| 83 | LNT-04, LNT-02 | Abrir `SPEC-11` e o painel de problemas pelo selo da faixa da spec | 3 erros, 8 avisos e 1 informação, os de `fixtures/templates/acme_lab/expected-lint.json`; o selo da sidebar mostra só erros e avisos; o clique abre o arquivo na linha | sim (`lint_counts_after_the_scan_and_relints_only_the_changed_spec`, `problems.test`) |
+| 84 | LNT-05, LNT-01 | Em Editar, apagar a segunda definição duplicada (`spec.md:11`) e salvar | Em até 1 s o `duplicate-id` some do painel e do selo; `git -C fixtures/workspace/lab/acme_lab status` mostra só o `spec.md` alterado | parcial (`problems.test`: "follow lint://changed"; `lint_counts_after_the_scan_and_relints_only_the_changed_spec`) |
+| 85 | LNT-06 | Abrir `SPEC-12` (só tem `spec.md`) | Nenhum problema de tarefa nem de evidência | sim (`expected-lint.json`, `clean`) |
+| 86 | LNT-07 | `target/release/quire lint fixtures/workspace/lab; echo $?` e o mesmo com `--format json`, `--fail-on warning`, `--bogus` e um caminho inexistente | Uma linha `arquivo:linha: severidade regra mensagem` por problema; códigos 1, 1 (JSON válido), 1, 2 e 3; na `SPEC-10` sozinha, 0; nada escrito (`git status` limpo) | sim (`crates/quire-cli/tests/lint.rs`); rodado na T23 |
+| 87 | PKG-01, PKG-02 | Baixar o `quire-cli-<versão>-x86_64-unknown-linux-gnu.tar.gz` da release, conferir o `.sha256`, rodar `./quire lint .specs` e `./quire .` | `sha256sum -c` diz OK; mesma saída e códigos do passo 86; `quire .` diz que o binário só roda o lint e sai com 1 | parcial (`tests/standalone.rs`, `scripts/check-cli-libs.sh`); o artefato da release só existe depois da primeira tag |
+| 88 | OSS-08 | Abrir a execução do CI de um push | Jobs de Linux e Windows verdes; o passo "quire lint (own specs, informative)" mostra os avisos das `.specs` do Quire sem falhar o job | só no CI, depois do push |
+
+### Histórico e comparação
+
+| # | Critério | Ação | Esperado | Auto |
+| --- | --- | --- | --- | --- |
+| 89 | HIS-01 | Abrir `SPEC-10` → "Histórico" | Commits que tocaram a pasta, do `HEAD` da cópia, com hash curto, data, autor e assunto; 50 por página | sim (`history_over_ipc_reads_the_lab_and_finds_task_commits`, `history.test`) |
+| 90 | HIS-02 | Abrir o `spec.md` num commit antigo | Renderizado como no Ler, sem Editar, com a faixa "commit `<hash>` · `<data>`" e "Voltar à versão atual" | parcial (`history.test`) |
+| 91 | HIS-03 | Escolher dois commits; depois um commit e "Comparar com a versão atual" | Diff por linha de cada arquivo da pasta que mudou, do mais antigo para o mais novo | parcial (`history.test`, `a_commit_against_the_disk_is_compared_by_the_app`) |
+| 92 | HIS-04 | Clicar no hash da T1 (aba tasks) e no `head` de um gate (aba gates) | Abre o commit: mensagem, data, autor, arquivos alterados e diff da pasta da spec | parcial (`history.test`: "a task hash opens its commit") |
+| 93 | HIS-05 | Antes e depois dos passos 89 a 92: `git -C fixtures/workspace/lab/acme_lab status --porcelain; ls -la --time-style=full-iso .git/index` | Nada muda: nem o índice, nem `ORIG_HEAD`, nem refs | sim (`the_panel_reads_history_and_leaves_the_repository_untouched`, `a_hostile_repository_config_runs_nothing`) |
+| 94 | HIS-06 | `PATH` sem `git` (`env PATH=/nonexistent target/release/quire`) e "Histórico" | Motivo "o git não está instalado ou não está no PATH"; o resto do app normal | sim (`git` ausente, `outside_a_repository_says_so`) |
+| 95 | HIS-07 | Abrir `ACME-170` → seletor de cópias → "Comparar com a aberta" na cópia `feat/acme-170-rate-limit` | Lista de arquivos (iguais, diferentes, só numa) e o diff do `tasks.md` com a T2 marcada; nenhum `git` roda | sim (`copies_compare_through_get_spec_and_read_file`, `compare-view.test`) |
+
+### Export
+
+| # | Critério | Ação | Esperado | Auto |
+| --- | --- | --- | --- | --- |
+| 96 | EXP-01, EXP-08 | `ACME-142` → "Exportar" | Só os `.md` como opção (os das abas marcados); `gates.jsonl`, `lessons.jsonl` e `.json` não aparecem | sim (`export.test`) |
+| 97 | EXP-02 | Acrescentar `veja ~/notas` ao `spec.md`, salvar e "Exportar HTML" | Antes do diálogo de salvar, a lista do trecho com "pasta pessoal"; Cancelar não grava nada; "Exportar mesmo assim" segue | sim (`export_check_lists_local_paths_and_nothing_else`, `export.test`, `build.test`) |
+| 98 | EXP-04 | Salvar o HTML; exportar de novo para o mesmo nome | O diálogo nativo é o do sistema; sobrescrever pede a confirmação dele; nada fica de temporário na pasta | parcial (`an_export_is_created_or_replaced_atomically`); o diálogo nativo exige clique |
+| 99 | EXP-01, EXP-03 | Desligar a rede e abrir o HTML no Firefox e no Chromium | Tema claro, diagramas e realce de código; links entre arquivos viram âncoras; nenhuma requisição além do próprio arquivo (aba Rede) | parcial (`build.test`); WebKitGTK conferido na T19 |
+| 100 | EXP-05, EXP-06 | "Imprimir ou salvar PDF" → "Imprimir em arquivo" (Linux) ou "Salvar como PDF" (Windows) | PDF A4 com tema claro e fontes embutidas; nenhuma tabela, bloco de código ou diagrama partido quando cabe na página; nenhum título no pé da página; mesmo conteúdo no Windows | parcial (`print.test`); Linux conferido na T20; Windows sem máquina aqui |
+
+### Criar arquivo ausente
+
+| # | Critério | Ação | Esperado | Auto |
+| --- | --- | --- | --- | --- |
+| 101 | NEW-01 | Abrir `SPEC-12` | Abas esmaecidas de `design`, `tasks`, `summary` e `validation`; a de `validation` diz "Este arquivo não existe nesta cópia." e oferece "Criar validation.md"; nada é gravado antes do clique | sim (`create.test`) |
+| 102 | NEW-02, NEW-04 | "Criar validation.md" | Abre em Editar com `# SPEC-12 — Mesmo ID em outra spec` e as seções do modelo, sem ponto de "não salvo" e sem aviso de conflito; em até 2 s a aba fica normal e o painel de problemas passa a apontar os critérios sem evidência (informação) | sim (`a_missing_primary_file_is_created_from_the_template`, `create.test`) |
+| 103 | NEW-02 | Na aba `summary`, rodar `printf '# de fora\n' > $LAB/spec-12-collide/summary.md` e clicar "Criar summary.md" logo depois (se a aba já tiver virado normal, repetir com `design`) | "passou a existir enquanto o Quire criava"; o arquivo fica com `# de fora`, byte a byte | sim (`create.test`, núcleo `template`) |
+| 104 | NEW-02, SAV-11 | Abrir uma spec em `/mnt/c` (WSL) ou `\\wsl$` (Windows) com arquivo ausente | "Criar" desligado com "escrita desativada neste sistema de arquivos" | parcial (`create.test`), sem máquina aqui |
+
+### Instalação
+
+| # | Critério | Ação | Esperado | Auto |
+| --- | --- | --- | --- | --- |
+| 105 | DEB-12 | Windows: baixar o `.msi` da página de releases e executá-lo | SmartScreen: "O Windows protegeu o computador" com editor desconhecido; "Mais informações" → "Executar assim mesmo" segue para o instalador, como o README descreve | não (exige Windows e um download real) |
+| 106 | DEB-13 | Abrir o app com `FONTCONFIG_FILE` apontando para uma configuração sem fontes | Inter e JetBrains Mono nos dois temas e na impressão, sem rede | parcial (`fonts.test`) |

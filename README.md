@@ -4,7 +4,7 @@
 
 Quire is a lightweight, local-first desktop app (Tauri 2) to **read and edit spec-driven folders** (`spec.md`, `design.md`, `tasks.md`, `summary.md`, `validation.md`, `gates.jsonl`, `lessons.jsonl`) across many repositories and git worktrees, in a single place.
 
-**Status:** v0.2 (editing, search and command palette).
+**Status:** v0.3 (references, structure lint, history, export).
 
 ## What it does
 
@@ -17,10 +17,16 @@ Quire is a lightweight, local-first desktop app (Tauri 2) to **read and edit spe
 - **Searches every spec.** Full-text search (accents and case ignored, prefix on the last word) grouped by spec, filtered by project, file or the open spec, straight to the section.
 - **Command palette.** Ctrl+K anywhere: open a spec, switch tab or copy, change mode, save, search (`/` + words), switch theme.
 - **Checks tasks, if you want.** Per project and off by default, the `tasks.md` tab can check and uncheck tasks; only the character between the brackets changes.
+- **Follows references.** Requirement IDs, issue keys, `AD-xxx` decisions and `file:line` are links: from a task to its criterion, from a criterion to the tasks, commits, validation line and gates that back it, and back again with Alt+← / Alt+→. See "References" below.
+- **Checks the structure.** A lint panel per spec (duplicate or unknown IDs, criteria without tasks, broken references, dead links, progress out of sync…), live as files change, and `quire lint` for CI.
+- **Shows the history.** The commits that touched a spec folder, any file as it was in a commit, line diffs between commits or against the disk, and the commit behind a task hash or a gate. Read-only, through your `git`.
+- **Compares copies.** Two worktrees of the same spec side by side: which files are equal, different or only in one, and the line diff, read from disk.
+- **Exports.** A spec to one self-contained HTML file (no script, nothing from the internet) or to PDF through the system print dialog, after a check for paths of your machine in the text.
+- **Creates a missing file.** A primary file the spec lacks (say `validation.md`) gets a tab with "Create", which writes the preset's template and never replaces a file.
 - **Opens from the terminal.** `quire .`, `quire open ACME-142`, `quire open path/to/spec/tasks.md`.
 - **English or Portuguese.** Follows the system language (English for anything else); change it in Preferences.
 
-Everything comes from disk: Quire keeps no state of its own except a disposable index cache and sends nothing over the network. It writes to your specs only when you ask: Save, a choice in the conflict or unsaved-changes dialog, or a task checkbox you turned on.
+Everything comes from disk: Quire keeps no state of its own except a disposable index cache and sends nothing over the network. It writes to your specs only when you ask: Save, a choice in the conflict or unsaved-changes dialog, a task checkbox you turned on, or "Create" on a missing file. The lint, the references and the history never write.
 
 ## Writing: guarantees and limits
 
@@ -30,6 +36,66 @@ Everything comes from disk: Quire keeps no state of its own except a disposable 
 - **No autosave, no drafts.** Unsaved text lives only in memory, with its undo history; leaving a file, switching copies, closing the window or a `quire open` asks Save / Discard / Cancel first. A crash loses unsaved changes; Quire does not keep drafts anywhere.
 - **Where it does not write.** Only `.md` files are editable: `gates.jsonl` and `lessons.jsonl` stay read-only, and so does any file above 2 MB, not in UTF-8 or binary. On `\\wsl$` / `\\wsl.localhost` (Windows reaching into WSL), on DrvFs (`/mnt/c` inside WSL) and on other 9p mounts, editing is off until an atomic rename is verified there; a mapped drive pointing to `\\wsl$` is not recognized and is treated as a local disk.
 - **One copy at a time.** Edits go to the copy on screen (the bar says which branch and worktree) and never spread to the other worktrees.
+- **Creating a file.** "Create `<file>`" exists only for the Markdown primary files of the preset that the copy lacks; it writes the preset's template (title and fixed section headings, `{key}` and `{title}` filled in) by exclusive creation. If the file appeared in the meantime (an agent wrote it), nothing is written and the tab shows the file on disk. It is off where editing is off, and it never creates `gates.jsonl`, `lessons.jsonl` or a new spec folder.
+
+## References
+
+With the `exban` preset, Quire knows four kinds of reference: requirement IDs (`AUTH-01`, defined by the `<!-- AUTH-01 -->` mark of a criterion), issue keys (`ACME-142`), decisions (`AD-001`, defined in the repository's `.specs/STATE.md`) and `file:line` (`src/catalog.rs:12`). The `generic` preset knows only `file:line` and links.
+
+- **Scope.** An ID resolves only inside the same copy of the spec, so `TOK-01` of two specs never mix; a decision resolves in the `STATE.md` of the copy's repository; a `file:line` resolves under the repository root and never outside it.
+- **Click to go.** A resolved reference opens its target: the criterion, the line of a spec file, or, for code, a menu to open it in the default application or copy `path:line`. A broken one (undefined ID, missing file, line past the end) is marked and says why; it does not navigate.
+- **Where is it cited.** The ID chips and "Specs que citam" list every use, by file (spec → tasks → validation → lessons → others), with the line. From a criterion, "Da spec à evidência" shows the tasks that cite it, their commits, the `validation.md` line and the gates that tested those commits, and says which link is missing.
+- **Back and forward.** Alt+← and Alt+→, the mouse side buttons or the arrows at the top return to where you were, with the same tab and scroll.
+
+Plain text never counts: `TD-07` in a sentence is not a reference unless it is a requirement of that spec. A change only in `.specs/STATE.md` is picked up at the next reconciliation of a spec of that repository or by the rescan button, because the watcher does not watch that file.
+
+## Lint
+
+The problems panel (the counters next to the spec's header and in the list) shows each problem with its severity, rule, message and `file:line`; a click opens the file on the line. It reruns for one spec within a second of a change, in the app or outside. Rules and default severities:
+
+| Rule | Default | Fires when |
+| --- | --- | --- |
+| `duplicate-id` | error | an ID is defined twice in `spec.md` |
+| `unknown-id` | error | `**Requirement**` or the first column of `validation.md` cites an ID the spec does not define |
+| `unknown-dependency` | error | `**Depende de**` names a task that does not exist |
+| `criterion-without-task` | warning | no task cites a criterion |
+| `task-without-requirement` | warning | a task section has no `**Requirement**` |
+| `task-without-done-when` | warning | a task section has no `**Pronto quando**` |
+| `broken-reference` | warning | an `AD-xxx` without definition, or a `file:line` to a missing file or past its end |
+| `dead-link` | warning | a relative link to a missing file or anchor |
+| `progress-mismatch` | warning | the progress table of `summary.md` differs from `tasks.md` |
+| `criterion-without-evidence` | info | a criterion has no line in `validation.md`, when that file exists |
+
+A rule that needs a structure the spec does not have stays quiet: no `tasks.md`, no task rules; no `validation.md`, no evidence rule; the `generic` preset runs only `dead-link` and `broken-reference`. Severities (`error`, `warning`, `info`, `off`) are set in `config.toml`, the later scope winning:
+
+```toml
+[presets.exban.lint]
+criterion-without-evidence = "off"
+
+[projects."acme_gateway".lint]
+progress-mismatch = "error"
+
+[projects."acme_gateway".lint.specs."acme-142-service-tokens"]
+dead-link = "off"
+```
+
+An unknown rule or level is reported as a warning of the lint and ignored; it never breaks the file. `quire lint` (see "Use") applies the same rules from the command line, and the standalone binary runs it in CI.
+
+## History
+
+"Histórico" in a spec lists the commits that touched its folder from the copy's `HEAD`, 50 per page. Open any file as it was in a commit (read-only, rendered as in Ler), compare two commits or a commit with the disk, line by line. A task hash in the tasks tab and the `head` of a gate open their commit.
+
+It needs `git` on the `PATH`; without it, or outside a repository, the panel says so and the rest of the app works. Quire runs only read subcommands from a fixed list, with no pager, editor, credential prompt, external diff, `textconv`, `fsmonitor` or optional locks, and never anything that writes to the repository or its index; a slow `git` is stopped after 5 seconds and you can retry.
+
+**Comparing copies.** When a spec has divergent copies, the copy picker offers "Comparar com a aberta": the files of both folders (equal, different, only in one) and the line diff of each. It reads the disk, so unsaved edits are not included, and it does not need `git`.
+
+## Export
+
+"Exportar" turns the open spec into one HTML file: the Markdown files you pick (the tabs by default; `gates.jsonl`, `lessons.jsonl` and non-Markdown files are not offered), with light theme, embedded CSS, Mermaid diagrams as SVG and highlighted code. It uses Inter and JetBrains Mono when the reader has them, and the system fonts otherwise (the fonts are not embedded, to keep the file small). It has no JavaScript and loads nothing from the internet; images of the spec folder are embedded, others become a placeholder. Links between exported files become internal anchors; a link to any other file becomes its name, without the path.
+
+Before anything is written, Quire looks for paths of your machine in the content (the spec folder, the repository root, the config folder, your home folder, your user name) and lists the passages: cancel and edit, or export anyway. The file is saved where you choose in the system dialog, atomically.
+
+**PDF.** "Imprimir ou salvar PDF" opens the system print dialog with the same light layout: choose "Print to File" on Linux or "Microsoft Print to PDF" / "Save as PDF" on Windows. Tables, code blocks and diagrams are not split when they fit on a page, and headings do not end a page. The PDF carries the fonts of the app. Pagination may differ a little between Linux (WebKitGTK) and Windows (WebView2); the content does not.
 
 ## Install
 
@@ -159,7 +225,8 @@ QUIRE_CONFIG="$PWD/fixtures/quire.toml" pnpm --filter desktop tauri dev
 
 ## Docs
 
-- [v0.1 spec, design and tasks](.specs/features/quire-v0-1/) and [v0.2](.specs/features/quire-v0-2/) (this project is built with its own workflow)
+- [v0.1 spec, design and tasks](.specs/features/quire-v0-1/), [v0.2](.specs/features/quire-v0-2/) and [v0.3](.specs/features/quire-v0-3/) (this project is built with its own workflow)
+- [Changelog](CHANGELOG.md)
 - [Spec folder format](docs/spec-format.md) · [Ideation and MoSCoW](docs/ideation/moscow.md) · [Design and wireframes](docs/design/README.md)
 - [End-to-end test script](docs/e2e.md)
 
