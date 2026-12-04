@@ -72,6 +72,15 @@ describe("Sidebar", () => {
     expect(within(group).getByText("Concluído")).toBeTruthy();
   });
 
+  it("shows the git warning of a project as a tooltip", () => {
+    useWorkspace.setState({ projects: [{ ...projects[0]!, gitWarning: "folder is not inside a git repository" }] });
+    render(<Sidebar />);
+    const warning = screen.getByRole("img", {
+      name: "Sem identidade git, projeto agrupado pelo nome da pasta: folder is not inside a git repository",
+    });
+    expect(warning.getAttribute("title")).toBe(warning.getAttribute("aria-label"));
+  });
+
   it("filters by text and by status", () => {
     render(<Sidebar />);
     fireEvent.change(screen.getByLabelText("Filtrar specs"), { target: { value: "170" } });
