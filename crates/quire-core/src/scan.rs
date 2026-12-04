@@ -1,7 +1,7 @@
 //! Discovery of spec folders (`<repo>/.specs/features/<folder>/`) under scan paths.
 //!
-//! The walk respects `.gitignore` and always skips `node_modules`, `target`, `dist` and `.git`
-//! (DSC-01). It runs on the parallel walker of the `ignore` crate (spike T3: 6.6x faster on a
+//! The walk respects `.gitignore` and `.ignore` and always skips `node_modules`, `target`, `dist`
+//! and `.git` (DSC-01). The `.specs` folder itself is found even when `.gitignore` lists it. It runs on the parallel walker of the `ignore` crate (spike T3: 6.6x faster on a
 //! cold cache) and reports each discovery as soon as it is found (DSC-04). Problems with a scan
 //! path are reported for that path only (DSC-05).
 
@@ -173,14 +173,22 @@ fn walk(root: &Path, filter: &SpecFilter<'_>, tx: &mpsc::Sender<Discovery>) {
                     return WalkState::Continue;
                 };
                 let is_dir = entry.file_type().is_some_and(|t| t.is_dir());
-                if is_dir && entry.file_name() == ".specs" {
-                    for d in specs_in(entry.path(), filter) {
+                if !is_dir {
+                    return WalkState::Continue;
+                }
+                // Found from its parent below; nothing inside `.specs` is another repository.
+                if entry.file_name() == ".specs" {
+                    return WalkState::Skip;
+                }
+                // Looked up directly so a `.specs` listed in `.gitignore` is still found: repos
+                // often list it there and track it anyway, and git ignores the listing then.
+                let specs = entry.path().join(".specs");
+                if fs::symlink_metadata(&specs).is_ok_and(|m| m.is_dir()) {
+                    for d in specs_in(&specs, filter) {
                         if tx.send(d).is_err() {
                             return WalkState::Quit;
                         }
                     }
-                    // Nothing inside `.specs` is another repository.
-                    return WalkState::Skip;
                 }
                 WalkState::Continue
             })
@@ -290,6 +298,30 @@ mod tests {
         let (found, _) = run(&[tmp.path().to_path_buf()]);
         assert_eq!(found.len(), 1);
         assert_eq!(found[0].folder, "real");
+    }
+
+    #[test]
+    fn finds_specs_listed_in_gitignore_but_not_inside_ignored_dirs() {
+        let tmp = tempfile::tempdir().unwrap();
+        let repo = tmp.path().join("r");
+        fs::create_dir_all(repo.join(".git")).unwrap();
+        fs::write(repo.join(".gitignore"), ".specs\nbuild/\n").unwrap();
+        touch(&repo.join(".specs/features/real/spec.md"));
+        touch(&repo.join("build/x/.specs/features/decoy/spec.md"));
+        let (found, _) = run(&[tmp.path().to_path_buf()]);
+        let names: Vec<&str> = found.iter().map(|d| d.folder.as_str()).collect();
+        assert_eq!(names, ["real"]);
+    }
+
+    #[test]
+    fn ignore_file_excludes_copies_of_repositories() {
+        let tmp = tempfile::tempdir().unwrap();
+        fs::write(tmp.path().join(".ignore"), ".copies/\n").unwrap();
+        touch(&tmp.path().join(".copies/r/.specs/features/decoy/spec.md"));
+        touch(&tmp.path().join("r/.specs/features/real/spec.md"));
+        let (found, _) = run(&[tmp.path().to_path_buf()]);
+        let names: Vec<&str> = found.iter().map(|d| d.folder.as_str()).collect();
+        assert_eq!(names, ["real"]);
     }
 
     #[test]
