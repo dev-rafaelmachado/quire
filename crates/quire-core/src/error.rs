@@ -44,6 +44,8 @@ impl ScanError {
 pub enum GitError {
     #[error("git is not installed or not on PATH")]
     NotInstalled,
+    #[error("folder is not inside a git repository")]
+    NotARepository,
     #[error("could not run git: {0}")]
     Spawn(String),
     #[error("git {args} timed out after {secs} s")]

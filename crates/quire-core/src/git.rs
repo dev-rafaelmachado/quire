@@ -166,15 +166,23 @@ impl GitResolver {
     }
 
     fn load_repo(&self, repo_root: &Path) -> Result<RepoFacts, GitError> {
-        let out = self.run(
-            repo_root,
-            &[
-                "rev-parse",
-                "--path-format=absolute",
-                "--git-dir",
-                "--git-common-dir",
-            ],
-        )?;
+        let out = self
+            .run(
+                repo_root,
+                &[
+                    "rev-parse",
+                    "--path-format=absolute",
+                    "--git-dir",
+                    "--git-common-dir",
+                ],
+            )
+            .map_err(|e| match e {
+                // `LC_ALL=C` keeps this message stable.
+                GitError::Failed { stderr, .. } if stderr.contains("not a git repository") => {
+                    GitError::NotARepository
+                }
+                e => e,
+            })?;
         let mut lines = out.lines();
         let (Some(git_dir), Some(common_dir)) = (lines.next(), lines.next()) else {
             return Err(GitError::UnexpectedOutput("rev-parse".into()));
@@ -414,7 +422,7 @@ mod tests {
         let id = git.project(tmp.path());
         assert!(matches!(
             id.git_error,
-            Some(GitError::Failed { .. }) | Some(GitError::NotInstalled)
+            Some(GitError::NotARepository) | Some(GitError::NotInstalled)
         ));
         assert_eq!(id.name, folder_name(tmp.path()));
     }
