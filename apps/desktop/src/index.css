@@ -66,6 +66,16 @@
     outline: 2px solid var(--acc);
     outline-offset: 1px;
   }
+  /* JetBrains Mono draws `<!--`, `-->` and `=>` as arrows. Code and diffs show the characters
+     the file has, so every place that uses the code font turns its ligatures off (T17). */
+  code,
+  pre,
+  kbd,
+  samp,
+  .font-code,
+  .cm-scroller {
+    font-variant-ligatures: none;
+  }
 }
 
 /* Rendered markdown (T16), matching wireframe 1: ~736 px reading column, 14 px body. */

@@ -118,6 +118,12 @@ describe("compare copies", () => {
     await waitFor(() => expect(within(list).getAllByRole("button")).toHaveLength(4));
     expect(within(list).getAllByRole("button").map((b) => b.textContent)).toEqual(["tasks.md±2", "notes.mdsó na escolhida", "design.md=", "spec.md="]);
     expect(within(view).getByRole("status").textContent).toBe("1 arquivo(s) divergem, 2 idêntico(s), 1 só numa cópia.");
+    // Before and after name their copies in full: they wrap, never end cut (T18).
+    for (const label of view.querySelectorAll("dd")) {
+      expect(label.className).not.toContain("truncate");
+      expect(label.getAttribute("title")).toBeTruthy();
+    }
+    expect(within(view).getByRole("heading", { level: 2 }).getAttribute("title")).toContain("feat/acme-170-rate-limit");
     // The first different file is open, the open copy as "before".
     const diff = await screen.findByLabelText("Diferenças em tasks.md");
     expect(diff.textContent).toContain("ANTES[- [x] T1: Contador\n- [ ] T2");
