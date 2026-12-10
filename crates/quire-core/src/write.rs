@@ -16,6 +16,7 @@ use std::time::Duration;
 
 use crate::fingerprint::Fingerprint;
 use crate::fs_kind::FsClass;
+use crate::scope::Scope;
 
 /// Files above this size are not editable (A8, confirmed by the T9 spike).
 pub const EDIT_LIMIT_BYTES: usize = 2 * 1024 * 1024;
@@ -146,6 +147,9 @@ pub enum WriteError {
     Refused(String),
     #[error("the symbolic link points to a missing file")]
     BrokenLink,
+    /// The file, or the link to it, leads out of the worktree (C4a, SCP-02).
+    #[error("the file is outside the worktree")]
+    Outside,
     #[error("the file is read-only")]
     ReadOnly,
     #[error("the file belongs to another user")]
@@ -170,6 +174,7 @@ impl WriteError {
         match self {
             Self::Refused(_) => "write_refused",
             Self::BrokenLink => "write_broken_link",
+            Self::Outside => "write_outside_worktree",
             Self::ReadOnly => "write_read_only",
             Self::ForeignOwner => "write_foreign_owner",
             Self::UnreliableFs(_) => "write_unreliable_fs",
@@ -624,18 +629,61 @@ impl Guard for Unchanged {
     }
 }
 
-/// Saves over a file the caller loaded with fingerprint `base` (CNF-02, CNF-03).
+/// Refuses a write whose destination does not lie inside `worktree`, at both checkpoints, then
+/// runs `inner` (C4a, SCP-05). A file that does not exist yet takes the scope of its folder.
+pub struct Within<'a> {
+    pub worktree: &'a Path,
+    pub inner: &'a dyn Guard,
+}
+
+impl Guard for Within<'_> {
+    fn check(&self, at: Checkpoint, target: &Path) -> Result<(), WriteError> {
+        let probe = if fs::symlink_metadata(target).is_ok() {
+            target
+        } else {
+            target.parent().unwrap_or(target)
+        };
+        match crate::scope::check(self.worktree, probe) {
+            Scope::Inside(_) => self.inner.check(at, target),
+            Scope::Outside => Err(WriteError::Outside),
+            Scope::Broken => Err(WriteError::BrokenLink),
+            Scope::Missing => Err(WriteError::Conflict { disk: None }),
+        }
+    }
+}
+
+/// Saves over a file of the worktree `worktree` the caller loaded with fingerprint `base`
+/// (CNF-02, CNF-03).
 pub fn save_over(
+    worktree: &Path,
     target: &Path,
     bytes: &[u8],
     base: &Fingerprint,
 ) -> Result<Fingerprint, WriteError> {
-    save(target, bytes, Expect::Existing, &Unchanged(*base))
+    let inner = Unchanged(*base);
+    save(
+        target,
+        bytes,
+        Expect::Existing,
+        &Within {
+            worktree,
+            inner: &inner,
+        },
+    )
 }
 
-/// Creates a file that must not exist (conflict copy, confirmed re-creation); never replaces.
-pub fn save_new(target: &Path, bytes: &[u8]) -> Result<Fingerprint, WriteError> {
-    save(target, bytes, Expect::Absent, &NoGuard)
+/// Creates a file of the worktree `worktree` that must not exist (conflict copy, confirmed
+/// re-creation); never replaces.
+pub fn save_new(worktree: &Path, target: &Path, bytes: &[u8]) -> Result<Fingerprint, WriteError> {
+    save(
+        target,
+        bytes,
+        Expect::Absent,
+        &Within {
+            worktree,
+            inner: &NoGuard,
+        },
+    )
 }
 
 /// Writes an export to the path the user chose in the save dialog (EXP-04, TD-33): created or
@@ -671,6 +719,7 @@ pub fn conflict_copy_name(name: &str, stamp: &str, n: u32) -> Result<String, Wri
 /// Writes `bytes` as a new conflict copy of `name` in `dir`, with the first free name; never
 /// over an existing file. Returns the name used and the fingerprint written.
 pub fn save_conflict_copy(
+    worktree: &Path,
     dir: &Path,
     name: &str,
     bytes: &[u8],
@@ -678,7 +727,7 @@ pub fn save_conflict_copy(
 ) -> Result<(String, Fingerprint), WriteError> {
     for n in 1..=99 {
         let candidate = conflict_copy_name(name, stamp, n)?;
-        match save_new(&dir.join(&candidate), bytes) {
+        match save_new(worktree, &dir.join(&candidate), bytes) {
             Ok(fp) => return Ok((candidate, fp)),
             Err(WriteError::Conflict { .. }) => continue,
             Err(e) => return Err(e),
@@ -1440,7 +1489,7 @@ mod tests {
         fs::write(&f, b"loaded").unwrap();
         let base = Fingerprint::of(&f).unwrap().unwrap();
         fs::write(&f, b"agent wrote this").unwrap();
-        let r = save_over(&f, b"mine", &base);
+        let r = save_over(d.path(), &f, b"mine", &base);
         assert!(
             matches!(&r, Err(WriteError::Conflict { disk: Some(d) }) if *d == Fingerprint::of_bytes(b"agent wrote this")),
             "{r:?}"
@@ -1488,7 +1537,7 @@ mod tests {
             .unwrap();
         assert_eq!(fs::metadata(&f).unwrap().modified().unwrap(), mtime);
         assert!(matches!(
-            save_over(&f, b"mine", &base),
+            save_over(d.path(), &f, b"mine", &base),
             Err(WriteError::Conflict { .. })
         ));
         assert_eq!(fs::read(&f).unwrap(), b"bbbb");
@@ -1501,7 +1550,7 @@ mod tests {
             .unwrap()
             .set_modified(later)
             .unwrap();
-        let new = save_over(&f, b"mine", &base).unwrap();
+        let new = save_over(d.path(), &f, b"mine", &base).unwrap();
         assert_eq!(fs::read(&f).unwrap(), b"mine");
         assert_eq!(new, Fingerprint::of_bytes(b"mine"));
     }
@@ -1512,12 +1561,12 @@ mod tests {
         let f = d.path().join("spec.md");
         fs::write(&f, b"v1").unwrap();
         let b1 = Fingerprint::of(&f).unwrap().unwrap();
-        let b2 = save_over(&f, b"v2", &b1).unwrap();
-        let b3 = save_over(&f, b"v3", &b2).unwrap();
+        let b2 = save_over(d.path(), &f, b"v2", &b1).unwrap();
+        let b3 = save_over(d.path(), &f, b"v3", &b2).unwrap();
         assert_eq!(Fingerprint::of(&f).unwrap(), Some(b3));
         // The old base no longer matches.
         assert!(matches!(
-            save_over(&f, b"v4", &b1),
+            save_over(d.path(), &f, b"v4", &b1),
             Err(WriteError::Conflict { .. })
         ));
     }
@@ -1527,9 +1576,11 @@ mod tests {
         let d = tmpdir();
         fs::write(d.path().join("spec.md"), b"disk").unwrap();
         let stamp = "20261116-143005";
-        let (n1, _) = save_conflict_copy(d.path(), "spec.md", b"buffer 1", stamp).unwrap();
+        let (n1, _) =
+            save_conflict_copy(d.path(), d.path(), "spec.md", b"buffer 1", stamp).unwrap();
         assert_eq!(n1, "spec.conflito-20261116-143005.md");
-        let (n2, _) = save_conflict_copy(d.path(), "spec.md", b"buffer 2", stamp).unwrap();
+        let (n2, _) =
+            save_conflict_copy(d.path(), d.path(), "spec.md", b"buffer 2", stamp).unwrap();
         assert_eq!(n2, "spec.conflito-20261116-143005-2.md");
         // A file someone else created with the next name is kept.
         fs::write(
@@ -1537,7 +1588,8 @@ mod tests {
             b"theirs",
         )
         .unwrap();
-        let (n4, _) = save_conflict_copy(d.path(), "spec.md", b"buffer 3", stamp).unwrap();
+        let (n4, _) =
+            save_conflict_copy(d.path(), d.path(), "spec.md", b"buffer 3", stamp).unwrap();
         assert_eq!(n4, "spec.conflito-20261116-143005-4.md");
         assert_eq!(fs::read(d.path().join(&n1)).unwrap(), b"buffer 1");
         assert_eq!(
@@ -1585,5 +1637,56 @@ mod tests {
         assert!(waited < IN_USE_WAIT * 3, "{waited:?}");
         assert_eq!(fs::read(&f).unwrap(), b"agent");
         assert!(leftovers(d.path()).is_empty());
+    }
+
+    /// C4a, SCP-02 and SCP-03: a link that leads out of the worktree is never written through,
+    /// a broken link is never followed, and a link that stays inside works as today.
+    #[cfg(unix)]
+    #[test]
+    fn writes_through_links_stay_inside_the_worktree() {
+        use std::os::unix::fs::symlink;
+        let d = tmpdir();
+        let work = d.path().join("work");
+        let away = d.path().join("away");
+        fs::create_dir_all(&work).unwrap();
+        fs::create_dir_all(&away).unwrap();
+        fs::write(work.join("real.md"), b"inside").unwrap();
+        fs::write(away.join("secret.md"), b"outside").unwrap();
+        symlink(work.join("real.md"), work.join("internal.md")).unwrap();
+        symlink(away.join("secret.md"), work.join("external.md")).unwrap();
+        symlink(work.join("nothing.md"), work.join("broken.md")).unwrap();
+
+        let base = Fingerprint::of(&work.join("external.md")).unwrap().unwrap();
+        assert_eq!(
+            save_over(&work, &work.join("external.md"), b"mine", &base),
+            Err(WriteError::Outside)
+        );
+        assert_eq!(fs::read(away.join("secret.md")).unwrap(), b"outside");
+        assert!(leftovers(&away).is_empty());
+
+        let base = Fingerprint::of_bytes(b"x");
+        assert_eq!(
+            save_over(&work, &work.join("broken.md"), b"mine", &base),
+            Err(WriteError::BrokenLink)
+        );
+        assert!(!work.join("nothing.md").exists());
+
+        // A new file in a folder that is a link out of the worktree is refused too.
+        symlink(&away, work.join("assets")).unwrap();
+        assert_eq!(
+            save_new(&work, &work.join("assets/new.md"), b"mine"),
+            Err(WriteError::Outside)
+        );
+        assert!(!away.join("new.md").exists());
+
+        let base = Fingerprint::of(&work.join("internal.md")).unwrap().unwrap();
+        save_over(&work, &work.join("internal.md"), b"mine", &base).unwrap();
+        assert_eq!(fs::read(work.join("real.md")).unwrap(), b"mine");
+        assert!(
+            fs::symlink_metadata(work.join("internal.md"))
+                .unwrap()
+                .file_type()
+                .is_symlink()
+        );
     }
 }

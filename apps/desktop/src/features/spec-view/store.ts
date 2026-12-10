@@ -192,7 +192,7 @@ export const useSpecView = create<SpecViewState>((set, get) => ({
       if (get().specId !== specId) return;
       set(({ chosen }) => ({ detail, chosen: { ...chosen, [specId]: instanceId } }));
       void loadCounts(detail).then((counts) => get().specId === specId && set({ counts }));
-      const keep = tab !== null && (tab === OTHERS ? detail.others.length > 0 : detail.tabs.includes(tab) || detail.missingFiles.includes(tab));
+      const keep = tab !== null && (tab === OTHERS ? detail.others.length + detail.excluded.length > 0 : detail.tabs.includes(tab) || detail.missingFiles.includes(tab));
       await get().selectTab(keep && tab !== null ? tab : (detail.tabs[0] ?? OTHERS));
     } catch (e) {
       set({ error: asCmdError(e) });

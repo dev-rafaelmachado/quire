@@ -1061,6 +1061,89 @@ mod tests {
         );
     }
 
+    /// C4a over IPC: links out of the worktree and broken links are listed apart and never
+    /// read; a link pointed out after the listing is refused at the read (SCP-01 to SCP-04).
+    #[cfg(unix)]
+    #[test]
+    fn links_out_of_the_worktree_are_excluded_and_never_read() {
+        use std::os::unix::fs::symlink;
+        let config = "scan_paths = [\"ws/lab\"]\n[projects.acme_lab]\npreset = \"exban\"\n";
+        let (app, webview, tmp) = app_on_fixtures_with("scope", config);
+        let dir = tmp
+            .path()
+            .join("ws/lab/acme_lab/.specs/features/spec-12-collide");
+        let away = tmp.path().join("away");
+        std::fs::create_dir_all(&away).unwrap();
+        std::fs::write(away.join("design.md"), "# fora\n").unwrap();
+        std::fs::write(away.join("shot.png"), [0x89, b'P', b'N', b'G']).unwrap();
+        symlink(away.join("design.md"), dir.join("design.md")).unwrap();
+        symlink(away.join("shot.png"), dir.join("shot.png")).unwrap();
+        symlink(dir.join("gone.md"), dir.join("tasks.md")).unwrap();
+        symlink(dir.join("spec.md"), dir.join("notes.md")).unwrap();
+        scan_and_wait(&app, &webview);
+
+        let list = invoke(&webview, "list_projects", json!({})).unwrap();
+        let id = instance_at(&list, "lab/acme_lab/.specs/features/spec-12-collide");
+        let spec_id = spec_of(&list, "spec-12-collide").unwrap()["id"].clone();
+        let detail = invoke(
+            &webview,
+            "get_spec",
+            json!({ "specId": spec_id, "instanceId": id }),
+        )
+        .unwrap();
+        assert_eq!(
+            detail["excluded"],
+            json!([
+                { "name": "design.md", "reason": "outside" },
+                { "name": "shot.png", "reason": "outside" },
+                { "name": "tasks.md", "reason": "broken" },
+            ])
+        );
+        let names: Vec<&str> = detail["files"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|f| f["name"].as_str().unwrap())
+            .collect();
+        assert_eq!(names, ["notes.md", "spec.md"]);
+        assert_eq!(
+            detail["missingFiles"],
+            json!(["summary.md", "validation.md"])
+        );
+        for name in ["design.md", "shot.png", "tasks.md"] {
+            let e = invoke(
+                &webview,
+                "read_file",
+                json!({ "instanceId": id, "name": name }),
+            )
+            .unwrap_err();
+            assert_eq!(e["code"], "not_found", "{name}");
+        }
+        // SCP-01: the internal link reads as today.
+        let notes = invoke(
+            &webview,
+            "read_file",
+            json!({ "instanceId": id, "name": "notes.md" }),
+        )
+        .unwrap();
+        assert!(notes["text"].as_str().unwrap().starts_with("# SPEC-12"));
+
+        // SCP-04: pointed out of the worktree after the listing, the read is refused.
+        std::fs::remove_file(dir.join("notes.md")).unwrap();
+        symlink(away.join("design.md"), dir.join("notes.md")).unwrap();
+        let e = invoke(
+            &webview,
+            "read_file",
+            json!({ "instanceId": id, "name": "notes.md" }),
+        )
+        .unwrap_err();
+        assert_eq!(e["code"], "outside_worktree");
+        assert_eq!(
+            std::fs::read_to_string(away.join("design.md")).unwrap(),
+            "# fora\n"
+        );
+    }
+
     #[test]
     fn search_groups_by_spec_and_shows_identical_copies_once() {
         // SRC-04..06 over IPC, on fixtures generated for this test.

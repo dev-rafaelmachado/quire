@@ -170,7 +170,7 @@ pub async fn save_file<R: Runtime>(
             let base = fingerprint_arg(base)?;
             let path = write::editable_path(&info.path, &input.name, &listed(&info))
                 .map_err(|e| write_err(&e))?;
-            write::save_over(&path, &bytes, &base)
+            write::save_over(&info.repo_root, &path, &bytes, &base)
         }
         None => {
             // The file is gone from disk and maybe from the index: the name only has to be a
@@ -178,7 +178,7 @@ pub async fn save_file<R: Runtime>(
             let path =
                 write::editable_path(&info.path, &input.name, std::slice::from_ref(&input.name))
                     .map_err(|e| write_err(&e))?;
-            write::save_new(&path, &bytes)
+            write::save_new(&info.repo_root, &path, &bytes)
         }
     }
     .map_err(|e| write_err(&e))?;
@@ -222,8 +222,8 @@ pub async fn save_copy<R: Runtime>(
             ..format
         },
     );
-    let (copy, fp) =
-        write::save_conflict_copy(&info.path, &name, &bytes, &stamp).map_err(|e| write_err(&e))?;
+    let (copy, fp) = write::save_conflict_copy(&info.repo_root, &info.path, &name, &bytes, &stamp)
+        .map_err(|e| write_err(&e))?;
     after_write(&app, &info);
     Ok(SavedCopy {
         name: copy,
@@ -261,8 +261,9 @@ pub async fn toggle_task<R: Runtime>(
     let path =
         write::editable_path(&info.path, "tasks.md", &listed(&info)).map_err(|e| write_err(&e))?;
     let base = fingerprint_arg(&base)?;
-    let (bytes, _) = tasks_edit::toggle_file(&path, line as usize, &task_id, done, &base)
-        .map_err(|e| err(e.code(), &e))?;
+    let (bytes, _) =
+        tasks_edit::toggle_file(&info.repo_root, &path, line as usize, &task_id, done, &base)
+            .map_err(|e| err(e.code(), &e))?;
     after_write(&app, &info);
     Ok(tasks_view_of(&state, &info, Some(&bytes)))
 }
@@ -329,9 +330,11 @@ pub async fn create_spec_file<R: Runtime>(
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         let preset = config.preset_for(&info.project_name);
         let key = preset.issue_key(&folder);
-        let spec_md = std::fs::read_to_string(info.path.join("spec.md")).ok();
+        let spec_md =
+            quire_core::scope::read_to_string(&info.repo_root, &info.path.join("spec.md"));
         let title = quire_core::template::spec_title(spec_md.as_deref(), &folder, key.as_deref());
         quire_core::template::create_missing(
+            &info.repo_root,
             &info.path,
             preset,
             &name,

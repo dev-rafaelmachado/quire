@@ -66,6 +66,8 @@ function useEdges(strip: RefObject<HTMLDivElement | null>, deps: readonly unknow
  *  (VIW-01). */
 export function Tabs({ detail, counts, tab, unsaved = null, onSelect }: TabsProps) {
   const othersUnsaved = unsaved !== null && detail.others.includes(unsaved);
+  // Links out of the worktree and broken links are listed under "outros", never opened (C4a).
+  const extra = detail.others.length + detail.excluded.length;
   const tabClass = (selected: boolean) =>
     cx(
       // A long file name is cut, never the strip: each tab has a ceiling and its full name in the
@@ -129,20 +131,20 @@ export function Tabs({ detail, counts, tab, unsaved = null, onSelect }: TabsProp
           <span className="min-w-0 truncate">{tabLabel(file)}</span>
         </button>
       ))}
-      {detail.others.length > 0 ? (
+      {extra > 0 ? (
         <>
           {detail.tabs.length > 0 ? <span aria-hidden="true" className="mx-2 h-4 w-px flex-none bg-line" /> : null}
           <button
             type="button"
             role="tab"
             aria-selected={tab === OTHERS}
-            aria-label={`${t("specView.othersLabel")} (${detail.others.length})`}
+            aria-label={`${t("specView.othersLabel")} (${extra})`}
             onClick={() => onSelect(OTHERS)}
             className={tabClass(tab === OTHERS)}
           >
             <FolderOpen aria-hidden="true" className="size-3.5" />
             {t("specView.others")}
-            <span className="font-code text-[11px] text-faint">{detail.others.length}</span>
+            <span className="font-code text-[11px] text-faint">{extra}</span>
             {othersUnsaved ? <Dot /> : null}
           </button>
         </>

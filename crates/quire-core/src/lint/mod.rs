@@ -167,8 +167,15 @@ impl SpecInput {
 /// Larger files are skipped, like the index does (A8).
 pub const MAX_BYTES: u64 = 4 * 1024 * 1024;
 
-/// The text of `path`; `Ok(None)` when it is missing or not a file.
-fn read_text(path: &Path) -> Result<Option<String>, SkipReason> {
+/// The text of `path`; `Ok(None)` when it is missing, not a file, or not a file of the worktree
+/// `root` (a link out of it or a broken link, C4a).
+fn read_text(root: &Path, path: &Path) -> Result<Option<String>, SkipReason> {
+    if !matches!(
+        crate::scope::check(root, path),
+        crate::scope::Scope::Inside(_)
+    ) {
+        return Ok(None);
+    }
     let meta = match std::fs::metadata(path) {
         Ok(m) => m,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
@@ -224,7 +231,7 @@ impl SpecInput {
                         continue;
                     }
                     let path = e.path();
-                    if let Some(text) = keep(path.clone(), read_text(&path)) {
+                    if let Some(text) = keep(path.clone(), read_text(repo_root, &path)) {
                         files.insert(name, text);
                     }
                 }
@@ -237,7 +244,7 @@ impl SpecInput {
             }
         }
         let state_path = repo_root.join(".specs").join("STATE.md");
-        let state = keep(state_path.clone(), read_text(&state_path));
+        let state = keep(state_path.clone(), read_text(repo_root, &state_path));
         Self {
             dir: dir.to_path_buf(),
             repo_root: repo_root.to_path_buf(),

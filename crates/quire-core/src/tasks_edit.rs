@@ -82,28 +82,28 @@ pub fn toggle(bytes: &[u8], line: usize, id: &str, done: bool) -> Result<Vec<u8>
 /// Toggles the task in the file at `path`, which must still be the `tasks.md` the view was
 /// built from (`base`). Returns the new bytes and the fingerprint written.
 pub fn toggle_file(
+    worktree: &Path,
     path: &Path,
     line: usize,
     id: &str,
     done: bool,
     base: &Fingerprint,
 ) -> Result<(Vec<u8>, Fingerprint), ToggleError> {
-    let bytes = std::fs::read(path).map_err(|e| {
-        if e.kind() == std::io::ErrorKind::NotFound {
-            WriteError::Conflict { disk: None }
-        } else {
-            WriteError::Io {
-                step: write::Step::Resolve,
-                message: e.to_string(),
-            }
-        }
+    let bytes = crate::scope::read(worktree, path).map_err(|e| match e {
+        crate::scope::ScopeError::Missing => WriteError::Conflict { disk: None },
+        crate::scope::ScopeError::Outside => WriteError::Outside,
+        crate::scope::ScopeError::Broken => WriteError::BrokenLink,
+        e => WriteError::Io {
+            step: write::Step::Resolve,
+            message: e.to_string(),
+        },
     })?;
     let disk = Fingerprint::of_bytes(&bytes);
     if disk != *base {
         return Err(WriteError::Conflict { disk: Some(disk) }.into());
     }
     let new = toggle(&bytes, line, id, done)?;
-    let fp = write::save_over(path, &new, base)?;
+    let fp = write::save_over(worktree, path, &new, base)?;
     Ok((new, fp))
 }
 
@@ -197,7 +197,7 @@ mod tests {
         // The agent edits tasks.md after the view loaded.
         let agent = DOC.replace("segunda", "segunda (e5f6a7b)");
         std::fs::write(&f, &agent).unwrap();
-        let r = toggle_file(&f, 5, "T1", false, &base);
+        let r = toggle_file(d.path(), &f, 5, "T1", false, &base);
         assert!(
             matches!(r, Err(ToggleError::Write(WriteError::Conflict { .. }))),
             "{r:?}"
@@ -205,7 +205,7 @@ mod tests {
         assert_eq!(std::fs::read_to_string(&f).unwrap(), agent);
         // With the right base, the write happens and returns the next base.
         let base = Fingerprint::of(&f).unwrap().unwrap();
-        let (bytes, fp) = toggle_file(&f, 5, "T1", false, &base).unwrap();
+        let (bytes, fp) = toggle_file(d.path(), &f, 5, "T1", false, &base).unwrap();
         assert_eq!(std::fs::read(&f).unwrap(), bytes);
         assert_eq!(Fingerprint::of(&f).unwrap(), Some(fp));
         assert!(
@@ -235,7 +235,7 @@ mod tests {
             .unwrap()
             .clone();
         let base = Fingerprint::of(&f).unwrap().unwrap();
-        let (bytes, _) = toggle_file(&f, task.line, &task.id, false, &base).unwrap();
+        let (bytes, _) = toggle_file(d.path(), &f, task.line, &task.id, false, &base).unwrap();
         assert_eq!(diff_positions(&original, &bytes).len(), 1, "{}", task.id);
         let after = crate::parse::tasks::tasks(std::str::from_utf8(&bytes).unwrap(), None);
         let t = after.task(&task.id).unwrap();

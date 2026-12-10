@@ -42,6 +42,7 @@ function detail(instanceIndex: number, instances: InstanceSummary[], badge: numb
     files: [],
     tabs: ["spec.md", "tasks.md"],
     others: [],
+    excluded: [],
     header: [],
     headerFiles: [],
     missingFiles: [],

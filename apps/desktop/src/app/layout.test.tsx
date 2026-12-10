@@ -42,6 +42,7 @@ const detail: SpecDetail = {
   files: [],
   tabs: ["spec.md"],
   others: [],
+  excluded: [],
   header: [],
   headerFiles: [],
   missingFiles: [],

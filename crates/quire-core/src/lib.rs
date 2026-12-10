@@ -18,6 +18,7 @@ pub mod preset;
 pub mod reference_index;
 pub mod refs;
 pub mod scan;
+pub mod scope;
 pub mod search;
 pub mod state;
 pub mod tasks_edit;

@@ -12,6 +12,7 @@ const { MetaStrip } = await import("./MetaStrip");
 const { FileView } = await import("./FileView");
 const { InstanceBadge } = await import("./InstanceBadge");
 const { OTHERS, useSpecView } = await import("./store");
+const { OthersBar } = await import("./OthersBar");
 
 function detail(over: Partial<SpecDetail> = {}): SpecDetail {
   return {
@@ -43,6 +44,7 @@ function detail(over: Partial<SpecDetail> = {}): SpecDetail {
     files: [],
     tabs: ["spec.md", "design.md", "tasks.md"],
     others: [],
+    excluded: [],
     header: [
       { key: "Status", value: "Em andamento · 1 de 2 fases", text: "Em andamento · 1 de 2 fases", url: null, line: 3 },
       { key: "Idioma", value: "pt-BR", text: "pt-BR", url: null, line: 4 },
@@ -74,6 +76,39 @@ describe("spec view", () => {
     render(<Tabs detail={detail({ others: ["notes.md", "payload.json"] })} counts={{ gates: 5 }} tab={null} onSelect={onSelect} />);
     fireEvent.click(screen.getByRole("tab", { name: "Outros arquivos (2)" }));
     expect(onSelect).toHaveBeenCalledWith(OTHERS);
+  });
+
+  it("counts links out of the worktree and broken links under 'outros' (C4a)", () => {
+    const excluded = [
+      { name: "design.md", reason: "outside" as const },
+      { name: "tasks.md", reason: "broken" as const },
+    ];
+    render(<Tabs detail={detail({ others: ["notes.md"], excluded })} counts={{}} tab={null} onSelect={() => undefined} />);
+    expect(screen.getByRole("tab", { name: "Outros arquivos (3)" })).toBeTruthy();
+  });
+
+  it("lists excluded entries with their state, never as files to open (C4a, SCP-02, SCP-03)", () => {
+    const show = vi.fn(async () => undefined);
+    useSpecView.setState({
+      detail: detail({
+        others: ["notes.md"],
+        excluded: [
+          { name: "design.md", reason: "outside" },
+          { name: "tasks.md", reason: "broken" },
+        ],
+      }),
+      file: "notes.md",
+      show,
+    });
+    render(<OthersBar />);
+    const bar = screen.getByRole("group", { name: "Arquivos fora do conjunto do preset" });
+    expect(within(bar).getAllByRole("button").map((b) => b.textContent)).toEqual(["notes.md"]);
+    const outside = within(bar).getByText("fora da worktree").parentElement!;
+    expect(outside.textContent).toBe("design.mdfora da worktree");
+    expect(outside.getAttribute("title")).toContain("fora da worktree");
+    expect(within(bar).getByText("link quebrado").parentElement!.textContent).toBe("tasks.mdlink quebrado");
+    fireEvent.click(within(bar).getByText("design.md"));
+    expect(show).not.toHaveBeenCalled();
   });
 
   it("renders header chips and opens the issue from the tracker base (VIW-07)", () => {

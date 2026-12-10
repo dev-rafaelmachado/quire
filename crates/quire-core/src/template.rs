@@ -165,17 +165,19 @@ pub fn creatable<'a>(dir: &Path, preset: &'a Preset, name: &str) -> Result<&'a s
 /// Creates `name` in the spec folder `dir` from the preset's template, never over an existing
 /// file (NEW-02). Returns the text written (LF line ends) and its fingerprint.
 pub fn create_missing(
+    worktree: &Path,
     dir: &Path,
     preset: &Preset,
     name: &str,
     key: &str,
     title: &str,
 ) -> Result<(String, Fingerprint), WriteError> {
-    create_missing_with(&RealFs, dir, preset, name, key, title)
+    create_missing_with(&RealFs, worktree, dir, preset, name, key, title)
 }
 
 pub(crate) fn create_missing_with(
     fs: &dyn Fs,
+    worktree: &Path,
     dir: &Path,
     preset: &Preset,
     name: &str,
@@ -188,7 +190,16 @@ pub(crate) fn create_missing_with(
         return Err(WriteError::Conflict { disk: None });
     }
     let text = render(template, key, title);
-    let fingerprint = write::save_with(fs, &target, text.as_bytes(), Expect::Absent, &NoGuard)?;
+    let fingerprint = write::save_with(
+        fs,
+        &target,
+        text.as_bytes(),
+        Expect::Absent,
+        &write::Within {
+            worktree,
+            inner: &NoGuard,
+        },
+    )?;
     Ok((text, fingerprint))
 }
 
@@ -223,7 +234,7 @@ mod tests {
             "acme-9-tokens",
             Some("ACME-9"),
         );
-        let (text, _) = create_missing(&dir, &p, "validation.md", "ACME-9", &title).unwrap();
+        let (text, _) = create_missing(&dir, &dir, &p, "validation.md", "ACME-9", &title).unwrap();
         assert!(text.starts_with("# ACME-9 — Tokens de serviço\n"));
         assert!(text.contains("## Não verificado") && !text.contains('\r'));
         assert_eq!(
@@ -240,7 +251,7 @@ mod tests {
         std::fs::write(dir.join("validation.md"), "do agente\n").unwrap();
         let p = Preset::exban();
         assert!(matches!(
-            create_missing(&dir, &p, "validation.md", "K", "T"),
+            create_missing(&dir, &dir, &p, "validation.md", "K", "T"),
             Err(WriteError::Conflict { .. })
         ));
         assert_eq!(
@@ -257,7 +268,7 @@ mod tests {
         ] {
             assert!(
                 matches!(
-                    create_missing(&dir, &p, name, "K", "T"),
+                    create_missing(&dir, &dir, &p, name, "K", "T"),
                     Err(WriteError::Refused(_))
                 ),
                 "{name}"
@@ -265,12 +276,12 @@ mod tests {
         }
         let new_folder = dir.parent().unwrap().join("acme-10-new");
         assert!(matches!(
-            create_missing(&new_folder, &p, "spec.md", "K", "T"),
+            create_missing(&dir, &new_folder, &p, "spec.md", "K", "T"),
             Err(WriteError::Refused(_))
         ));
         assert!(!new_folder.exists());
         assert!(matches!(
-            create_missing(&dir, &Preset::generic(), "spec.md", "K", "T"),
+            create_missing(&dir, &dir, &Preset::generic(), "spec.md", "K", "T"),
             Err(WriteError::Refused(_))
         ));
     }
@@ -312,8 +323,8 @@ mod tests {
             }
         }
         let (_tmp, dir) = folder();
-        let e =
-            create_missing_with(&Blocked, &dir, &Preset::exban(), "spec.md", "K", "T").unwrap_err();
+        let e = create_missing_with(&Blocked, &dir, &dir, &Preset::exban(), "spec.md", "K", "T")
+            .unwrap_err();
         assert!(matches!(e, WriteError::UnreliableFs(_)), "{e:?}");
         assert!(!dir.join("spec.md").exists());
     }
@@ -324,7 +335,7 @@ mod tests {
         use std::os::unix::fs::PermissionsExt;
         let (_tmp, dir) = folder();
         std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o555)).unwrap();
-        let result = create_missing(&dir, &Preset::exban(), "spec.md", "K", "T");
+        let result = create_missing(&dir, &dir, &Preset::exban(), "spec.md", "K", "T");
         std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o755)).unwrap();
         assert!(result.is_err());
         assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 0);

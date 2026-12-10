@@ -682,7 +682,7 @@ impl Index {
             if *size > crate::search::MAX_INDEXED_BYTES {
                 continue;
             }
-            let Ok(bytes) = fs::read(d.spec_dir.join(name)) else {
+            let Ok(bytes) = crate::scope::read(&d.repo_root, &d.spec_dir.join(name)) else {
                 continue;
             };
             let Ok(text) = String::from_utf8(bytes) else {
@@ -711,7 +711,7 @@ impl Index {
         let text = fs::metadata(&path)
             .ok()
             .filter(|m| m.is_file() && m.len() <= crate::search::MAX_INDEXED_BYTES)
-            .and_then(|_| fs::read(&path).ok())
+            .and_then(|_| crate::scope::read(repo_root, &path).ok())
             .and_then(|b| String::from_utf8(b).ok());
         let Some(text) = text else {
             self.conn

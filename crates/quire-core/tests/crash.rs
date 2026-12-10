@@ -70,7 +70,7 @@ fn a_crash_before_the_rename_keeps_the_original() {
             .starts_with(b"new content")
     );
     assert_eq!(
-        quire_core::scan::list_files(dir.path()),
+        quire_core::scan::list_files(dir.path(), dir.path()),
         vec!["spec.md".to_owned()]
     );
     write::remove_orphan_temp(dir.path(), &orphans[0]).unwrap();

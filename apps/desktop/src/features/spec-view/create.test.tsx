@@ -29,6 +29,7 @@ const before: SpecDetail = {
   files: ["spec.md", "tasks.md"].map(file),
   tabs: ["spec.md", "tasks.md"],
   others: [],
+  excluded: [],
   header: [],
   headerFiles: ["spec.md", "summary.md"],
   missingFiles: ["design.md", "validation.md"],

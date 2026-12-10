@@ -560,15 +560,12 @@ fn under_root(root: &Path, rel: &str) -> Result<PathBuf, Broken> {
     Ok(out)
 }
 
-/// Rejects a path that leaves `root` through a symbolic link.
+/// Rejects a path that leaves `root` through a symbolic link or a junction (C4a, SCP-05).
 fn inside(root: &Path, path: &Path) -> Result<(), Broken> {
-    let (Ok(r), Ok(p)) = (root.canonicalize(), path.canonicalize()) else {
-        return Err(Broken::MissingFile);
-    };
-    if p.starts_with(&r) {
-        Ok(())
-    } else {
-        Err(Broken::OutsideRepo)
+    match crate::scope::check(root, path) {
+        crate::scope::Scope::Inside(_) => Ok(()),
+        crate::scope::Scope::Outside => Err(Broken::OutsideRepo),
+        crate::scope::Scope::Broken | crate::scope::Scope::Missing => Err(Broken::MissingFile),
     }
 }
 
@@ -594,9 +591,12 @@ pub fn resolve_file_line(repo_root: &Path, key: &str) -> Result<(PathBuf, usize)
         return Err(Broken::MissingFile);
     }
     inside(repo_root, &file)?;
-    let lines = std::fs::read(&file)
+    let lines = crate::scope::read(repo_root, &file)
         .map(|b| String::from_utf8_lossy(&b).lines().count())
-        .map_err(|_| Broken::MissingFile)?;
+        .map_err(|e| match e {
+            crate::scope::ScopeError::Outside => Broken::OutsideRepo,
+            _ => Broken::MissingFile,
+        })?;
     if line == 0 || line > lines {
         return Err(Broken::LineOutOfRange { lines });
     }
@@ -655,7 +655,7 @@ pub fn resolve_link(
             .extension()
             .is_some_and(|e| e.eq_ignore_ascii_case("md"));
         if is_md {
-            let text = std::fs::read_to_string(&file).map_err(|_| Broken::MissingFile)?;
+            let text = crate::scope::read_to_string(repo_root, &file).ok_or(Broken::MissingFile)?;
             if !heading_anchors(&text).iter().any(|h| *h == slug(a)) {
                 return Err(Broken::MissingAnchor);
             }

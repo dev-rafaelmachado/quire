@@ -401,6 +401,22 @@ export type EvidenceChain_Serialize = {
 	gap: string | null,
 };
 
+/**
+ *  A file of the spec folder left out of the spec, never read (C4a): a link out of the
+ *  worktree ("fora da worktree", SCP-02) or a broken link ("link quebrado", SCP-03).
+ */
+export type ExcludedFile = {
+	name: string,
+	reason: Exclusion,
+};
+
+/**  Why a file of a spec folder is left out of the spec (SCP-02, SCP-03). */
+export type Exclusion = 
+/**  "fora da worktree": the link leads out of the worktree. */
+"outside" | 
+/**  "link quebrado": the link points to nothing. */
+"broken";
+
 export type FileContent = FileContent_Serialize | FileContent_Deserialize;
 
 export type FileContent_Deserialize = {
@@ -1197,6 +1213,8 @@ export type SpecDetail_Deserialize = {
 	tabs: string[],
 	/**  Every other file of the folder, for the "outros" tab. */
 	others: string[],
+	/**  Entries of the folder that are not files of the spec, with the reason (C4a). */
+	excluded: ExcludedFile[],
 	/**  `**Chave:** valor` lines of the preset's header files (VIW-07). */
 	header: HeaderField_Deserialize[],
 	/**  Files whose header block is shown as metadata instead of body text. */
@@ -1225,6 +1243,8 @@ export type SpecDetail_Serialize = {
 	tabs: string[],
 	/**  Every other file of the folder, for the "outros" tab. */
 	others: string[],
+	/**  Entries of the folder that are not files of the spec, with the reason (C4a). */
+	excluded: ExcludedFile[],
 	/**  `**Chave:** valor` lines of the preset's header files (VIW-07). */
 	header: HeaderField_Serialize[],
 	/**  Files whose header block is shown as metadata instead of body text. */

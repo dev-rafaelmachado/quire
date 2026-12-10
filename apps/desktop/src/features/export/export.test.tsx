@@ -28,6 +28,7 @@ const detail: SpecDetail = {
   files: ["spec.md", "tasks.md", "gates.jsonl", "lessons.jsonl", "notes.md", "payload.json", "README.MD"].map(file),
   tabs: ["spec.md", "tasks.md", "gates.jsonl", "lessons.jsonl"],
   others: ["notes.md", "payload.json", "README.MD"],
+  excluded: [],
   header: [],
   headerFiles: [],
   missingFiles: [],

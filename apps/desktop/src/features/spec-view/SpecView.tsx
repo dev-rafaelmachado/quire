@@ -7,7 +7,7 @@ import { annotateDoc, usesByKey } from "../references/annotate";
 import { ReferencesPanel } from "../references/ReferencesPanel";
 import { RefsContext, type RefsValue } from "../references/RefLink";
 import { useReferences } from "../references/store";
-import { cx, ErrorText } from "../../ui";
+import { ErrorText } from "../../ui";
 import { GatesPanel } from "../logs-view/GatesPanel";
 import { LogsError } from "../logs-view/LogsError";
 import { LessonsAside, LessonsPanel } from "../logs-view/Lessons";
@@ -31,38 +31,13 @@ import { MetaStrip } from "./MetaStrip";
 import { MissingFile } from "./MissingFile";
 import { isMissing, OTHERS, registerScroller, useSpecView } from "./store";
 import { Tabs } from "./Tabs";
+import { OthersBar } from "./OthersBar";
 import { ProblemsPanel } from "../problems/ProblemsPanel";
 import { useProblems } from "../problems/store";
 import { HistoryView } from "../history/HistoryView";
 import { useHistory } from "../history/store";
 import { CompareView } from "../history/CompareView";
 import { useCompare } from "../history/compare";
-
-/** File chooser of the "outros" tab. */
-function OthersBar() {
-  const detail = useSpecView((s) => s.detail);
-  const file = useSpecView((s) => s.file);
-  const show = useSpecView((s) => s.show);
-  if (!detail) return null;
-  return (
-    <div role="group" aria-label={t("specView.othersFiles")} className="flex flex-none flex-wrap gap-1.5 border-b border-line px-6 py-2">
-      {detail.others.map((name) => (
-        <button
-          key={name}
-          type="button"
-          aria-pressed={name === file}
-          onClick={() => guard(() => show(name))}
-          className={cx(
-            "h-6 rounded-[var(--radius-md)] px-2 font-code text-xs",
-            name === file ? "bg-acc-bg text-acc" : "bg-raise text-muted hover:text-text",
-          )}
-        >
-          {name}
-        </button>
-      ))}
-    </div>
-  );
-}
 
 const NO_REFS: ResolvedRef[] = [];
 
@@ -339,7 +314,7 @@ export function SpecView() {
               <FileView content={content} doc={shownDoc} collapsed={collapsed} onToggle={toggle} />
             </RefsContext.Provider>
           ) : null}
-          {detail && detail.tabs.length === 0 && detail.others.length === 0 ? (
+          {detail && detail.tabs.length === 0 && detail.others.length === 0 && detail.excluded.length === 0 ? (
             <p className="m-0 text-muted">{t("specView.noFiles")}</p>
           ) : null}
         </div>

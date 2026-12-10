@@ -4,7 +4,6 @@
 //! Ids cross the boundary as plain numbers (`u32` in arguments): SQLite row ids of the cache
 //! stay far below that range.
 
-use std::fs;
 use std::path::Path;
 use std::sync::{Mutex, MutexGuard};
 
@@ -13,6 +12,7 @@ use quire_core::git::GitResolver;
 use quire_core::index::{Index, IndexEvent, InstanceInfo, ProjectSummary, SpecSummary};
 use quire_core::parse::{self, GateRun, HeaderField, Lesson, Phase, PhaseState, TaskDetail};
 use quire_core::preset::TasksGrammar;
+use quire_core::scope::{self, Exclusion};
 use quire_core::state::{Blockers, StateVocabulary, StatusTone};
 use serde::{Deserialize, Serialize};
 use specta::Type;
@@ -378,6 +378,15 @@ pub struct FileEntry {
     pub primary: bool,
 }
 
+/// A file of the spec folder left out of the spec, never read (C4a): a link out of the
+/// worktree ("fora da worktree", SCP-02) or a broken link ("link quebrado", SCP-03).
+#[derive(Debug, Clone, Serialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct ExcludedFile {
+    pub name: String,
+    pub reason: Exclusion,
+}
+
 #[derive(Debug, Clone, Serialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub struct SpecDetail {
@@ -390,6 +399,8 @@ pub struct SpecDetail {
     pub tabs: Vec<String>,
     /// Every other file of the folder, for the "outros" tab.
     pub others: Vec<String>,
+    /// Entries of the folder that are not files of the spec, with the reason (C4a).
+    pub excluded: Vec<ExcludedFile>,
     /// `**Chave:** valor` lines of the preset's header files (VIW-07).
     pub header: Vec<HeaderField>,
     /// Files whose header block is shown as metadata instead of body text.
@@ -469,7 +480,7 @@ pub async fn get_spec(
         .collect();
     let mut header = Vec::new();
     for h in preset.header_files.iter().filter(|h| names.contains(h)) {
-        if let Ok(text) = fs::read_to_string(info.path.join(h)) {
+        if let Some(text) = scope::read_to_string(&info.repo_root, &info.path.join(h)) {
             for field in parse::header(&text) {
                 if !header
                     .iter()
@@ -484,9 +495,11 @@ pub async fn get_spec(
     let summary = names
         .iter()
         .any(|n| n == "summary.md")
-        .then(|| fs::read_to_string(info.path.join("summary.md")).ok())
+        .then(|| scope::read_to_string(&info.repo_root, &info.path.join("summary.md")))
         .flatten();
     let status_tone = vocab.status_of(&header);
+    let excluded = quire_core::scan::list(&info.repo_root, &info.path).excluded;
+    let excluded_names: Vec<String> = excluded.iter().map(|(n, _)| n.clone()).collect();
     let blockers = vocab.blockers(summary.as_deref());
     Ok(SpecDetail {
         status_tone,
@@ -515,9 +528,17 @@ pub async fn get_spec(
         instance_index: u32::try_from(instance_index).unwrap_or(0),
         tabs,
         others,
+        excluded: excluded
+            .into_iter()
+            .map(|(name, reason)| ExcludedFile { name, reason })
+            .collect(),
         header,
         header_files: preset.header_files.clone(),
-        missing_files: quire_core::template::missing_files(preset, &names),
+        // An excluded name is taken: "Create" would write through the link.
+        missing_files: quire_core::template::missing_files(preset, &names)
+            .into_iter()
+            .filter(|m| !excluded_names.contains(m))
+            .collect(),
     })
 }
 
@@ -529,7 +550,7 @@ pub(crate) fn instance(state: &AppState, instance_id: u32) -> Result<InstanceInf
 }
 
 /// Reads a file of an instance. Only names recorded for that instance are accepted, so no
-/// path can escape the spec folder.
+/// path can escape the spec folder, and a link is followed only inside the worktree.
 pub(crate) fn read_known(info: &InstanceInfo, name: &str) -> Result<Option<Vec<u8>>, CmdError> {
     if !info.files.iter().any(|f| f.0 == name) || Path::new(name).components().count() != 1 {
         return Err(err(
@@ -537,11 +558,8 @@ pub(crate) fn read_known(info: &InstanceInfo, name: &str) -> Result<Option<Vec<u
             format!("{name} is not a file of this spec"),
         ));
     }
-    match fs::read(info.path.join(name)) {
-        Ok(bytes) => Ok(Some(bytes)),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
-        Err(e) => Err(err("io", e)),
-    }
+    // C4a: the file is read only when it still leads inside the worktree (SCP-02 to SCP-04).
+    scope::read_if_present(&info.repo_root, &info.path.join(name)).map_err(|e| err(e.code(), e))
 }
 
 // ------------------------------------------------------------------ files

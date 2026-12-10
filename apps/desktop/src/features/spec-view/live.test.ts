@@ -30,6 +30,7 @@ const detail = (shown: InstanceSummary): SpecDetail => ({
   files: [],
   tabs: [],
   others: [],
+  excluded: [],
   header: [],
   headerFiles: [],
   missingFiles: [],

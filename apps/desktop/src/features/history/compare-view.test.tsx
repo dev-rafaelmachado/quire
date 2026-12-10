@@ -41,6 +41,7 @@ const detailOf = (id: number): SpecDetail => ({
   files: Object.keys(files[id] ?? files[10]!).map((name) => ({ name, size: 1, mtimeMs: 1, primary: true })),
   tabs: ["spec.md", "design.md", "tasks.md"],
   others: [],
+  excluded: [],
   header: [],
   headerFiles: [],
   missingFiles: [],
