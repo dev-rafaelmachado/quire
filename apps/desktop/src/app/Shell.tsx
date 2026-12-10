@@ -132,6 +132,26 @@ export function Shell({ top, side, main, right, rightWidth = 248, status, overla
     }
   }, [overlay]);
 
+  // Esc closes the panel wherever the focus is in the window: a click on the inert header leaves
+  // it on the body, out of the panel's own handler. It is read in the capture phase, before any
+  // other dialog acts on the key, and left alone while one of them (palette, unsaved changes,
+  // a menu) is open or has the focus.
+  useEffect(() => {
+    if (overlay === null) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== "Escape" || e.defaultPrevented) return;
+      const box = overlay === "side" ? sideRef.current : rightRef.current;
+      const focused = document.activeElement;
+      if (!box || (focused && box.contains(focused))) return;
+      if (focused?.closest('[role="dialog"], [role="alertdialog"], [role="menu"], [role="listbox"]')) return;
+      if ([...document.querySelectorAll('[aria-modal="true"], [role="alertdialog"]')].some((el) => el !== box)) return;
+      e.preventDefault();
+      useColumns.getState().setOpen(null);
+    };
+    window.addEventListener("keydown", onKey, true);
+    return () => window.removeEventListener("keydown", onKey, true);
+  }, [overlay]);
+
   /** Esc closes the panel; Tab stays inside it (the rest of the window is inert). */
   const onPanelKey = (e: ReactKeyboardEvent<HTMLDivElement>) => {
     if (e.key === "Escape" && !e.defaultPrevented) {
@@ -216,7 +236,7 @@ export function Shell({ top, side, main, right, rightWidth = 248, status, overla
           </div>
         ) : null}
         {background ? (
-          <div aria-hidden="true" data-shell-backdrop className="absolute inset-0 z-30 bg-black/30" onMouseDown={() => useColumns.getState().setOpen(null)} />
+          <div aria-hidden="true" data-shell-backdrop className="absolute inset-0 z-30 bg-scrim" onMouseDown={() => useColumns.getState().setOpen(null)} />
         ) : null}
       </div>
       <footer inert={background} className="flex h-7 flex-none items-center gap-3 border-t border-line bg-side px-4 text-xs text-muted">

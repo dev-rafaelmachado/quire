@@ -29,6 +29,7 @@
   --color-err: var(--err);
   --color-err-bg: var(--err-bg);
   --color-code: var(--code);
+  --color-scrim: var(--scrim);
   --font-sans: var(--font-ui);
   --font-code: var(--font-mono);
 }

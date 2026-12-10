@@ -390,6 +390,35 @@ describe("adaptive layout (B7)", () => {
     expect(screen.queryByRole("dialog")).toBeNull();
   });
 
+  it("Esc closes the panel and the drawer even when the focus left them, e.g. after a click on the inert header (LAY-02)", () => {
+    window.innerWidth = 640;
+    renderShell();
+    for (const open of [() => press("B", { ctrl: true, shift: true }), () => press("b", { ctrl: true })]) {
+      open();
+      expect(screen.getByRole("dialog")).toBeTruthy();
+      (document.activeElement as HTMLElement | null)?.blur();
+      expect(document.activeElement).toBe(document.body);
+      press("Escape");
+      expect(screen.queryByRole("dialog")).toBeNull();
+    }
+  });
+
+  it("Esc outside the panel is left to another open dialog (LAY-02)", () => {
+    window.innerWidth = 640;
+    renderShell();
+    press("B", { ctrl: true, shift: true });
+    const other = document.createElement("div");
+    other.setAttribute("role", "dialog");
+    other.setAttribute("aria-modal", "true");
+    const input = document.createElement("input");
+    other.append(input);
+    document.body.append(other);
+    input.focus();
+    press("Escape");
+    expect(screen.getByRole("dialog", { name: "Painel de contexto" })).toBeTruthy();
+    other.remove();
+  });
+
   it("a closed panel is out of the navigation and the accessibility tree; an open one makes the rest inert (LAY-03)", () => {
     window.innerWidth = 640;
     renderShell();
