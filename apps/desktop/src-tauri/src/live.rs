@@ -1,149 +1,247 @@
 //! Keeps the index and the UI in line with the disk: scans requested by the UI or by the
 //! file watcher run one at a time, and the watcher follows the repositories in the index.
+//!
+//! Scheduling is [`ScanQueue`] (C1): the decision to run again or stop is one critical
+//! section, so a request that arrives while the worker is leaving is never lost (WAT-01,
+//! WAT-02). A round that fails, or a watcher that cannot start, puts its reason in
+//! [`WatchStatus::error`]; the next round that succeeds clears it (WAT-03).
 
-use std::collections::BTreeSet;
+use std::collections::VecDeque;
 use std::path::PathBuf;
-use std::sync::atomic::Ordering;
 use std::sync::{Mutex, MutexGuard};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use quire_core::index::Index;
-use quire_core::watch::{self, SpecWatcher, WatchEvent, WatchTarget};
+use quire_core::watch::{
+    self, Requested, ScanBatch, ScanQueue, SpecWatcher, WatchEvent, WatchTarget,
+};
 use tauri::{AppHandle, Manager, Runtime};
 use tauri_specta::Event;
 
 use crate::commands::run_scan;
-use crate::events::{ScanPathError, SpecChanged, WatchStatus};
+use crate::events::{ScanPathError, SpecChanged, StatusError, WatchStatus};
 use crate::state::AppState;
 
 const DEBOUNCE: Duration = Duration::from_millis(150);
-
-#[derive(Default)]
-struct Queue {
-    running: bool,
-    rerun: bool,
-    /// Spec folders reported changed since the last scan started.
-    dirs: BTreeSet<PathBuf>,
-}
+/// Lines kept in the queue's diagnostic log.
+const TIMINGS: usize = 64;
 
 #[derive(Default)]
 pub struct Live {
     /// Reconciliations run so far (tests: no reload cycle after a save, T19).
     #[cfg(test)]
     pub runs: std::sync::atomic::AtomicUsize,
-    queue: Mutex<Queue>,
+    queue: ScanQueue,
     watcher: Mutex<Option<(Vec<WatchTarget>, u64, SpecWatcher)>>,
     pub status: Mutex<WatchStatus>,
+    /// WAT-04: time from the watcher's report to `spec://changed`, newest last.
+    timings: Mutex<VecDeque<String>>,
+    /// Tests: makes the next round fail (WAT-03).
+    #[cfg(test)]
+    fault: Mutex<Option<Fault>>,
+}
+
+/// How the next round fails in tests.
+#[cfg(test)]
+#[derive(Debug, Clone, Copy)]
+pub enum Fault {
+    Error,
+    Panic,
+}
+
+impl Live {
+    /// A scan round is running or about to run (tests wait on it).
+    #[cfg(test)]
+    pub fn busy(&self) -> bool {
+        self.queue.busy()
+    }
+
+    #[cfg(test)]
+    pub fn fail_next_round(&self, fault: Fault) {
+        *lock(&self.fault) = Some(fault);
+    }
 }
 
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
     m.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
-/// Marks the queue idle when the scan thread ends, even by panic.
-struct Running<'a, R: Runtime>(&'a AppHandle<R>);
-
-impl<R: Runtime> Drop for Running<'_, R> {
-    fn drop(&mut self) {
-        let state = self.0.state::<AppState>();
-        lock(&state.live.queue).running = false;
-        state.scanning.store(false, Ordering::SeqCst);
-    }
+/// Requests a reconciliation of the index, with `changed` spec folders to announce. While a
+/// round runs, requests are merged into one next round. `at` is when the watcher reported
+/// the change (`None` for requests from the UI).
+pub fn request_scan<R: Runtime>(app: &AppHandle<R>, changed: Vec<PathBuf>) -> std::io::Result<()> {
+    request(app, changed, None)
 }
 
-/// Requests a reconciliation. While one runs, requests are merged into a single rerun.
-pub fn request_scan<R: Runtime>(app: &AppHandle<R>, changed: Vec<PathBuf>) -> std::io::Result<()> {
+fn request<R: Runtime>(
+    app: &AppHandle<R>,
+    changed: Vec<PathBuf>,
+    at: Option<Instant>,
+) -> std::io::Result<()> {
     let state = app.state::<AppState>();
-    {
-        let mut q = lock(&state.live.queue);
-        q.dirs.extend(changed);
-        if q.running {
-            q.rerun = true;
-            return Ok(());
-        }
-        q.running = true;
-        state.scanning.store(true, Ordering::SeqCst);
-    }
-    let app = app.clone();
+    let Requested::Start(first) = state.live.queue.request(changed, at) else {
+        return Ok(());
+    };
+    let worker = app.clone();
     let spawned = std::thread::Builder::new()
         .name("quire-scan".into())
-        .spawn(move || {
-            let _running = Running(&app);
-            loop {
-                let state = app.state::<AppState>();
-                let dirs = {
-                    let mut q = lock(&state.live.queue);
-                    q.rerun = false;
-                    std::mem::take(&mut q.dirs)
-                };
-                #[cfg(test)]
-                state
-                    .live
-                    .runs
-                    .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-                run_scan(&app);
-                crate::lint_view::after_scan(&app, &dirs.iter().cloned().collect::<Vec<_>>());
-                if !dirs.is_empty() {
-                    let spec_dirs = dirs.iter().map(|d| d.display().to_string()).collect();
-                    let _ = SpecChanged { spec_dirs }.emit(&app);
-                }
-                refresh_watcher(&app);
-                crate::cli_delivery::after_scan(&app);
-                let rerun = lock(&state.live.queue).rerun;
-                if !rerun {
-                    break;
-                }
-            }
-        });
+        .spawn(move || work(&worker, first));
     if let Err(e) = spawned {
-        lock(&state.live.queue).running = false;
-        state.scanning.store(false, Ordering::SeqCst);
+        state.live.queue.abort();
         return Err(e);
     }
     Ok(())
 }
 
-/// Raw events of the running watcher and the batches made of them (diagnostics).
+/// Marks the queue idle and shows the failure if the worker ends without finishing its
+/// rounds (a panic); pending requests stay for the next one.
+struct Unfinished<'a, R: Runtime>(Option<&'a AppHandle<R>>);
+
+impl<R: Runtime> Drop for Unfinished<'_, R> {
+    fn drop(&mut self) {
+        let Some(app) = self.0 else { return };
+        let state = app.state::<AppState>();
+        let mut status = lock(&state.live.status).clone();
+        status.error = Some(StatusError {
+            code: "scan_panicked".to_owned(),
+            message: "the scan stopped unexpectedly".to_owned(),
+        });
+        // Shown before the queue goes idle, so whoever waits for idle sees it.
+        publish(app, status);
+        state.live.queue.abort();
+    }
+}
+
+fn work<R: Runtime>(app: &AppHandle<R>, first: ScanBatch) {
+    let mut guard = Unfinished(Some(app));
+    app.state::<AppState>()
+        .live
+        .queue
+        .drain(first, |batch| round(app, batch));
+    guard.0 = None;
+}
+
+/// One scan round: reconcile, announce the changed folders, follow the repositories.
+fn round<R: Runtime>(app: &AppHandle<R>, batch: ScanBatch) {
+    let state = app.state::<AppState>();
+    #[cfg(test)]
+    state
+        .live
+        .runs
+        .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+    #[cfg(test)]
+    let fault = lock(&state.live.fault).take();
+    #[cfg(test)]
+    if matches!(fault, Some(Fault::Panic)) {
+        panic!("injected scan panic (test)");
+    }
+    let scanned = run_scan(app);
+    #[cfg(test)]
+    let scanned = match fault {
+        Some(Fault::Error) => Err("injected scan failure (test)".to_owned()),
+        _ => scanned,
+    };
+    let dirs: Vec<PathBuf> = batch.dirs.into_iter().collect();
+    crate::lint_view::after_scan(app, &dirs);
+    if !dirs.is_empty() {
+        let spec_dirs = dirs.iter().map(|d| d.display().to_string()).collect();
+        let _ = SpecChanged { spec_dirs }.emit(app);
+        if let Some(since) = batch.since {
+            let mut log = lock(&state.live.timings);
+            if log.len() == TIMINGS {
+                log.pop_front();
+            }
+            log.push_back(format!(
+                "watcher -> spec://changed: {:?} ({} folder(s))",
+                since.elapsed(),
+                dirs.len()
+            ));
+        }
+    }
+    let restarted = refresh_watcher(app);
+    crate::cli_delivery::after_scan(app);
+    let mut status = restarted.unwrap_or_else(|| lock(&state.live.status).clone());
+    status.error = match scanned {
+        Err(message) => Some(StatusError {
+            code: "scan_failed".to_owned(),
+            message,
+        }),
+        Ok(()) => status
+            .fallbacks
+            .iter()
+            .find(|f| f.code == "watch_start")
+            .map(|f| StatusError {
+                code: "watch_start".to_owned(),
+                message: f.message.clone(),
+            }),
+    };
+    publish(app, status);
+}
+
+/// Stores the status and sends `watch://status` when it changed.
+fn publish<R: Runtime>(app: &AppHandle<R>, status: WatchStatus) {
+    let state = app.state::<AppState>();
+    let mut slot = lock(&state.live.status);
+    if *slot == status {
+        return;
+    }
+    *slot = status.clone();
+    drop(slot);
+    let _ = status.emit(app);
+}
+
+/// Raw events of the running watcher and the batches made of them, then the queue timings
+/// (diagnostics).
 #[cfg(test)]
 pub fn raw_events<R: Runtime>(app: &AppHandle<R>) -> Vec<String> {
     let state = app.state::<AppState>();
-    lock(&state.live.watcher)
+    let mut lines = lock(&state.live.watcher)
         .as_ref()
         .map(|(_, _, w)| w.raw_events())
-        .unwrap_or_default()
+        .unwrap_or_default();
+    lines.extend(timings(app));
+    lines
+}
+
+/// WAT-04 measurements: watcher report to `spec://changed`, oldest first.
+#[cfg(test)]
+pub fn timings<R: Runtime>(app: &AppHandle<R>) -> Vec<String> {
+    let state = app.state::<AppState>();
+    lock(&state.live.timings).iter().cloned().collect()
 }
 
 /// Watches the repositories currently in the index; restarts only when the targets change.
-fn refresh_watcher<R: Runtime>(app: &AppHandle<R>) {
+/// Returns the new status when it restarted.
+fn refresh_watcher<R: Runtime>(app: &AppHandle<R>) -> Option<WatchStatus> {
     let state = app.state::<AppState>();
     let config = state
         .config
         .read()
         .unwrap_or_else(std::sync::PoisonError::into_inner)
         .clone();
-    let roots: Vec<PathBuf> = match Index::open(&state.index_path).and_then(|i| i.list()) {
-        Ok(list) => list
-            .iter()
-            .flat_map(|p| {
-                p.specs
-                    .iter()
-                    .flat_map(|s| s.instances.iter().map(|i| i.repo_root.clone()))
-            })
-            .collect(),
-        Err(_) => return,
-    };
+    let roots: Vec<PathBuf> = Index::open(&state.index_path)
+        .and_then(|i| i.list())
+        .ok()?
+        .iter()
+        .flat_map(|p| {
+            p.specs
+                .iter()
+                .flat_map(|s| s.instances.iter().map(|i| i.repo_root.clone()))
+        })
+        .collect();
     let targets = watch::plan(&roots, &config);
     let mut slot = lock(&state.live.watcher);
     if slot
         .as_ref()
         .is_some_and(|(t, ms, _)| *t == targets && *ms == config.poll_interval_ms)
     {
-        return;
+        return None;
     }
     *slot = None; // stop the old watcher before starting the new one
     let handle = app.clone();
     let interval = Duration::from_millis(config.poll_interval_ms);
     let started = SpecWatcher::start(&targets, interval, DEBOUNCE, move |events| {
+        let at = Instant::now();
         let dirs = events
             .into_iter()
             .filter_map(|e| match e {
@@ -151,7 +249,7 @@ fn refresh_watcher<R: Runtime>(app: &AppHandle<R>) {
                 WatchEvent::ListChanged(_) => None,
             })
             .collect();
-        let _ = request_scan(&handle, dirs);
+        let _ = request(&handle, dirs, Some(at));
     });
     let status = match &started {
         Ok(w) => WatchStatus {
@@ -169,6 +267,7 @@ fn refresh_watcher<R: Runtime>(app: &AppHandle<R>) {
                     message: m.clone(),
                 })
                 .collect(),
+            error: None,
         },
         Err(e) => WatchStatus {
             fallbacks: vec![ScanPathError {
@@ -182,7 +281,5 @@ fn refresh_watcher<R: Runtime>(app: &AppHandle<R>) {
     if let Ok(w) = started {
         *slot = Some((targets, config.poll_interval_ms, w));
     }
-    drop(slot);
-    *lock(&state.live.status) = status.clone();
-    let _ = status.emit(app);
+    Some(status)
 }

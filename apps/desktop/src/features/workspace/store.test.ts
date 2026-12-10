@@ -16,7 +16,7 @@ vi.mock("../../lib/ipc", () => ({
       calls.push("listProjects");
       return lists.shift() ?? [];
     },
-    getWatchStatus: async () => ({ repos: 0, native: 0, polled: 0, pollIntervalMs: 3000, fallbacks: [] }),
+    getWatchStatus: async () => ({ repos: 0, native: 0, polled: 0, pollIntervalMs: 3000, fallbacks: [], error: null }),
     startScan: async () => {
       calls.push("startScan");
       return null;

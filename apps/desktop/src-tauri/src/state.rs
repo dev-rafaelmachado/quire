@@ -1,7 +1,6 @@
 //! Shared state of the shell: configuration and the index cache.
 
 use std::path::PathBuf;
-use std::sync::atomic::AtomicBool;
 use std::sync::{Mutex, RwLock};
 
 use quire_core::{Config, Index};
@@ -16,7 +15,6 @@ pub struct AppState {
     pub index_path: PathBuf,
     /// Connection used by queries; reconciliation opens its own (WAL allows both).
     pub index: Mutex<Index>,
-    pub scanning: AtomicBool,
     /// Scan queue and file watcher (T21).
     pub live: crate::live::Live,
     /// Command-line navigation waiting for the index (T22).
@@ -83,7 +81,6 @@ impl AppState {
             config_error,
             index_path,
             index: Mutex::new(index),
-            scanning: AtomicBool::new(false),
             live: crate::live::Live::default(),
             cli: crate::cli_delivery::CliState::default(),
             lint: crate::lint_view::LintCache::default(),

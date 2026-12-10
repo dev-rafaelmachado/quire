@@ -62,6 +62,18 @@ pub struct WatchStatus {
     pub poll_interval_ms: u32,
     /// Paths whose native watch failed and fell back to polling.
     pub fallbacks: Vec<ScanPathError>,
+    /// Why the last scan round or watcher start failed; the next round that succeeds clears
+    /// it (WAT-03).
+    pub error: Option<StatusError>,
+}
+
+/// A failure shown in the status bar. `code` is one of `scan_failed`, `scan_panicked` or
+/// `watch_start`; `message` is the reason as the system gave it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct StatusError {
+    pub code: String,
+    pub message: String,
 }
 
 /// Navigation asked on the command line (CLI-01..04).

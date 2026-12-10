@@ -62,6 +62,9 @@ export const en: Catalog = {
   },
   statusbar: {
     watcherOff: "Watcher off",
+    scanFailed: "Scan failed: {message}",
+    scanPanicked: "The scan stopped unexpectedly",
+    watchStart: "Watcher did not start: {message}",
     watching: { one: "Watching {n} repository", other: "Watching {n} repositories" },
     polling: "polling every {seconds} s in {n}",
     fallbacks: { one: "{n} path without native events", other: "{n} paths without native events" },

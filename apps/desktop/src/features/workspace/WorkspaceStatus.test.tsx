@@ -1,0 +1,54 @@
+// @vitest-environment jsdom
+import { act, cleanup, render, screen } from "@testing-library/react";
+import { afterEach, describe, expect, it } from "vitest";
+import { setLocale } from "../../lib/i18n";
+import type { WatchStatus } from "../../lib/ipc";
+import { useWorkspace } from "./store";
+import { WorkspaceStatus } from "./WorkspaceStatus";
+
+const healthy: WatchStatus = { repos: 3, native: 6, polled: 0, pollIntervalMs: 3000, fallbacks: [], error: null };
+
+afterEach(() => {
+  cleanup();
+  setLocale("pt-BR");
+  useWorkspace.setState({ watch: null });
+});
+
+describe("status bar (WAT-03)", () => {
+  it("shows why a scan failed, then drops it when the next round succeeds", () => {
+    useWorkspace.setState({
+      watch: { ...healthy, error: { code: "scan_failed", message: "database is locked" } },
+    });
+    render(<WorkspaceStatus />);
+    const reason = screen.getByRole("status");
+    expect(reason.textContent).toBe("Falha na varredura: database is locked");
+    expect(reason.parentElement?.getAttribute("title")).toBe("Falha na varredura: database is locked");
+    expect(screen.getByText(/Observando 3 repositórios/)).toBeTruthy();
+
+    act(() => useWorkspace.setState({ watch: healthy }));
+    expect(screen.queryByRole("status")).toBeNull();
+    expect(screen.getByText("Observando 3 repositórios").getAttribute("title")).toBeNull();
+  });
+
+  it("names a watcher that did not start and a scan that stopped, in the UI language", () => {
+    setLocale("en");
+    useWorkspace.setState({
+      watch: {
+        repos: 0,
+        native: 0,
+        polled: 0,
+        pollIntervalMs: 0,
+        fallbacks: [{ path: "", code: "watch_start", message: "inotify limit reached" }],
+        error: { code: "watch_start", message: "inotify limit reached" },
+      },
+    });
+    const { unmount } = render(<WorkspaceStatus />);
+    expect(screen.getByRole("status").textContent).toBe("Watcher did not start: inotify limit reached");
+    expect(screen.getByText(/Watcher off/)).toBeTruthy();
+    unmount();
+
+    useWorkspace.setState({ watch: { ...healthy, error: { code: "scan_panicked", message: "the scan stopped unexpectedly" } } });
+    render(<WorkspaceStatus />);
+    expect(screen.getByRole("status").textContent).toBe("The scan stopped unexpectedly");
+  });
+});

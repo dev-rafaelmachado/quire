@@ -330,7 +330,7 @@ mod tests {
         let state = app.state::<state::AppState>();
         let t0 = Instant::now();
         // The write starts the reconciliation before returning; wait until it is done.
-        while state.scanning.load(std::sync::atomic::Ordering::SeqCst) {
+        while state.live.busy() {
             assert!(
                 t0.elapsed() < Duration::from_secs(60),
                 "scan did not finish"
@@ -1487,7 +1487,7 @@ mod tests {
         invoke(webview, "start_scan", json!({})).unwrap();
         let state = app.state::<state::AppState>();
         let t0 = Instant::now();
-        while state.scanning.load(std::sync::atomic::Ordering::SeqCst) {
+        while state.live.busy() {
             assert!(
                 t0.elapsed() < Duration::from_secs(60),
                 "scan did not finish"
@@ -1524,6 +1524,34 @@ mod tests {
             .iter()
             .flat_map(|p| p["specs"].as_array().cloned().unwrap_or_default())
             .find(|s| s["folder"] == folder)
+    }
+
+    /// WAT-03: a round that fails or panics puts its reason in the watcher status; the next
+    /// request runs (the queue is not stuck) and clears it.
+    #[test]
+    fn a_failed_round_shows_its_reason_and_the_next_one_clears_it() {
+        let (app, webview, _tmp) = app_on_fixtures("scan-error");
+        scan_and_wait(&app, &webview);
+        let state = app.state::<state::AppState>();
+        let status = invoke(&webview, "get_watch_status", json!({})).unwrap();
+        assert_eq!(status["error"], Value::Null, "{status}");
+        for (fault, code) in [
+            (live::Fault::Error, "scan_failed"),
+            (live::Fault::Panic, "scan_panicked"),
+        ] {
+            state.live.fail_next_round(fault);
+            scan_and_wait(&app, &webview);
+            let status = invoke(&webview, "get_watch_status", json!({})).unwrap();
+            assert_eq!(status["error"]["code"], code, "{status}");
+            assert!(
+                !status["error"]["message"].as_str().unwrap().is_empty(),
+                "{status}"
+            );
+            assert!(status["repos"].as_u64().unwrap() > 0, "{status}");
+            scan_and_wait(&app, &webview);
+            let status = invoke(&webview, "get_watch_status", json!({})).unwrap();
+            assert_eq!(status["error"], Value::Null, "{status}");
+        }
     }
 
     #[test]
@@ -1589,6 +1617,10 @@ mod tests {
             },
             raw,
         );
+        // WAT-04: the queue's part, from the watcher's report to `spec://changed`.
+        let timings = live::timings(app.handle());
+        assert!(!timings.is_empty(), "no queue timing recorded{}", raw());
+        eprintln!("WAT-04: {}", timings.join("; "));
 
         // A spec folder created together with its file appears (the folder's content is rescanned).
         let new = gw.join("acme-300-new");

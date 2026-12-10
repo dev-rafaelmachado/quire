@@ -21,7 +21,7 @@ export const commands = {
 	 */
 	startScan: (options?: InvokeOptions) => __TAURI_INVOKE<null>("start_scan", undefined, options),
 	/**  What the file watcher is doing right now (also sent as `watch://status`). */
-	getWatchStatus: (options?: InvokeOptions) => __TAURI_INVOKE<WatchStatus>("get_watch_status", undefined, options),
+	getWatchStatus: (options?: InvokeOptions) => __TAURI_INVOKE<WatchStatus_Serialize>("get_watch_status", undefined, options),
 	/**
 	 *  Navigation asked on the command line that the UI has not handled yet (also sent as
 	 *  `cli://open`); taking it clears it.
@@ -138,7 +138,7 @@ export const events = {
 	scanProgress: makeEvent<ScanProgress_Serialize, ScanProgress_Deserialize>("scan://progress"),
 	specChanged: makeEvent<SpecChanged, SpecChanged>("spec://changed"),
 	specsChanged: makeEvent<SpecsChanged, SpecsChanged>("specs://changed"),
-	watchStatus: makeEvent<WatchStatus, WatchStatus>("watch://status"),
+	watchStatus: makeEvent<WatchStatus_Serialize, WatchStatus_Deserialize>("watch://status"),
 };
 
 /* Types */
@@ -1301,6 +1301,15 @@ export type SpecSummary_Serialize = {
 /**  The list in the index changed; the sidebar should call `list_projects` again. */
 export type SpecsChanged = null;
 
+/**
+ *  A failure shown in the status bar. `code` is one of `scan_failed`, `scan_panicked` or
+ *  `watch_start`; `message` is the reason as the system gave it.
+ */
+export type StatusError = {
+	code: string,
+	message: string,
+};
+
 /**  Tone of the `**Status:**` chip, in precedence order (the first one wins). */
 export type StatusTone = 
 /**  Stopped: blocked, `agente-parou`. */
@@ -1450,7 +1459,10 @@ export type UsedKind =
 "issueKey";
 
 /**  What the file watcher is doing (status bar; WAT-03). */
-export type WatchStatus = {
+export type WatchStatus = WatchStatus_Serialize | WatchStatus_Deserialize;
+
+/**  What the file watcher is doing (status bar; WAT-03). */
+export type WatchStatus_Deserialize = {
 	/**  Repository roots watched. */
 	repos: number,
 	native: number,
@@ -1458,6 +1470,27 @@ export type WatchStatus = {
 	pollIntervalMs: number,
 	/**  Paths whose native watch failed and fell back to polling. */
 	fallbacks: ScanPathError[],
+	/**
+	 *  Why the last scan round or watcher start failed; the next round that succeeds clears
+	 *  it (WAT-03).
+	 */
+	error?: StatusError | null,
+};
+
+/**  What the file watcher is doing (status bar; WAT-03). */
+export type WatchStatus_Serialize = {
+	/**  Repository roots watched. */
+	repos: number,
+	native: number,
+	polled: number,
+	pollIntervalMs: number,
+	/**  Paths whose native watch failed and fell back to polling. */
+	fallbacks: ScanPathError[],
+	/**
+	 *  Why the last scan round or watcher start failed; the next round that succeeds clears
+	 *  it (WAT-03).
+	 */
+	error: StatusError | null,
 };
 
 /* Tauri Specta runtime */

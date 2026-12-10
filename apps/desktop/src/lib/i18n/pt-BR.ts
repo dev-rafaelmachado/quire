@@ -60,6 +60,9 @@ export const ptBR = {
   },
   statusbar: {
     watcherOff: "Watcher desligado",
+    scanFailed: "Falha na varredura: {message}",
+    scanPanicked: "A varredura parou de forma inesperada",
+    watchStart: "Watcher não iniciou: {message}",
     watching: { one: "Observando {n} repositório", other: "Observando {n} repositórios" },
     polling: "polling a cada {seconds} s em {n}",
     fallbacks: { one: "{n} caminho sem eventos nativos", other: "{n} caminhos sem eventos nativos" },

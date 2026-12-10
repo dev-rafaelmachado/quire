@@ -36,10 +36,11 @@ import type {
   Change_Serialize,
   FileVersions_Serialize,
   EditableFile_Serialize,
+  WatchStatus_Serialize,
 } from "./bindings";
 
 export { commands, events } from "./bindings";
-export type { CmdError, Eol, FileKind, GateOutcome, NoteCategory, StatusTone, InstanceKind, ListFilter, PhaseState, ScanPhase, SettingsInput, TextFormat, WatchStatus } from "./bindings";
+export type { CmdError, Eol, FileKind, GateOutcome, NoteCategory, StatusTone, InstanceKind, ListFilter, PhaseState, ScanPhase, SettingsInput, TextFormat, StatusError } from "./bindings";
 export type { CliOpen_Serialize as CliOpen } from "./bindings";
 export type { TargetKind, UsedKind, ChainTask, ChainValidation, LintCount, Problem, Rule, Severity, Commit, LogPage, ChangeStatus, Leak, LeakKind } from "./bindings";
 
@@ -76,6 +77,7 @@ export type CommitDetail = CommitDetail_Serialize;
 export type Change = Change_Serialize;
 export type FileVersions = FileVersions_Serialize;
 export type EditableFile = EditableFile_Serialize;
+export type WatchStatus = WatchStatus_Serialize;
 
 /** Narrows a rejected command promise to the typed error the Rust side returns. */
 export function asCmdError(e: unknown): CmdError {

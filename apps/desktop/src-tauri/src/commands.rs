@@ -255,8 +255,9 @@ pub async fn get_watch_status(state: State<'_, AppState>) -> Result<WatchStatus,
         .clone())
 }
 
-/// One reconciliation; scheduling and the watcher live in `crate::live`.
-pub(crate) fn run_scan<R: Runtime>(app: &AppHandle<R>) {
+/// One reconciliation; scheduling and the watcher live in `crate::live`. The error, if any,
+/// is also in the last `scan://progress` event.
+pub(crate) fn run_scan<R: Runtime>(app: &AppHandle<R>) -> Result<(), String> {
     let state = app.state::<AppState>();
     let config = state
         .config
@@ -302,15 +303,20 @@ pub(crate) fn run_scan<R: Runtime>(app: &AppHandle<R>) {
             },
         )
     });
-    match result {
-        Ok(_) => progress.phase = ScanPhase::Done,
+    let outcome = match result {
+        Ok(_) => {
+            progress.phase = ScanPhase::Done;
+            Ok(())
+        }
         Err(e) => {
             progress.phase = ScanPhase::Failed;
             progress.message = Some(e.to_string());
+            Err(e.to_string())
         }
-    }
+    };
     let _ = progress.emit(app);
     let _ = SpecsChanged.emit(app);
+    outcome
 }
 
 // ------------------------------------------------------------------ list and spec
