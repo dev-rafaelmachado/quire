@@ -13,8 +13,10 @@ export const ptBR = {
   layout: {
     collapseSidebar: "Recolher barra lateral",
     showSidebar: "Mostrar barra lateral",
+    hideSidebar: "Ocultar barra lateral",
     collapseRight: "Recolher painel de contexto",
     showRight: "Mostrar painel de contexto",
+    hideRight: "Ocultar painel de contexto",
     rightPanel: "Painel de contexto",
     closePanel: "Fechar painel",
     withShortcut: "{label} ({keys})",

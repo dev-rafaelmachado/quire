@@ -24,7 +24,8 @@ export function TopBar({ crumbs, actions, onPreferences, onSearch, navigation }:
           below L2 the sidebar is a drawer and the brand takes only its own width. */}
       <div className="flex w-[204px] flex-none items-center gap-2 @max-[800px]:w-auto">
         <Layers aria-hidden="true" className="size-[18px] text-acc" />
-        <span className="text-sm font-semibold tracking-tight">{t("app.name")}</span>
+        {/* Below L2 the wordmark leaves its room to the breadcrumb; the icon stays. */}
+        <span className="text-sm font-semibold tracking-tight @max-[800px]:sr-only">{t("app.name")}</span>
       </div>
       {navigation ? (
         <div className="flex flex-none items-center gap-0.5">
@@ -45,16 +46,19 @@ export function TopBar({ crumbs, actions, onPreferences, onSearch, navigation }:
         </div>
       ) : null}
       {crumbs ? (
-        // The breadcrumb takes the room left by the badge and the buttons, and gives it back first:
-        // the project name shrinks before the spec name (RL-06).
+        // The breadcrumb takes the room left by the badge and the buttons, and the spec name has
+        // priority: the project name gives its width up first (its shrink factor dwarfs the
+        // spec's, so the spec only shrinks once the project is gone), and below L2 (640 px CSS at
+        // 960 px and 150% zoom) it collapses altogether, still read by screen readers and kept in
+        // the spec's tooltip (RL-06).
         <nav aria-label={t("topbar.breadcrumb")} className="flex min-w-0 flex-1 items-center gap-2 whitespace-nowrap">
-          <span className="min-w-0 shrink-[3] truncate text-muted" title={crumbs.project}>
+          <span data-crumb="project" className="min-w-0 shrink-[999] truncate text-muted @max-[800px]:sr-only" title={crumbs.project}>
             {crumbs.project}
           </span>
-          <span aria-hidden="true" className="text-faint">
+          <span aria-hidden="true" className="text-faint @max-[800px]:hidden">
             /
           </span>
-          <span className="min-w-0 truncate font-medium" title={crumbs.spec}>
+          <span data-crumb="spec" className="min-w-0 truncate font-medium" title={`${crumbs.project} / ${crumbs.spec}`}>
             {crumbs.spec}
           </span>
         </nav>

@@ -109,6 +109,7 @@ const { useSpecView } = await import("../features/spec-view/store");
 const { pinDocument } = await import("../features/spec-view/scrollWithin");
 const { Shell } = await import("./Shell");
 const { L1, L2, resetColumns, settled, shortcutColumn, useColumns } = await import("./columns");
+const { TopBar } = await import("./TopBar");
 
 beforeEach(() => {
   resetColumns();
@@ -603,5 +604,104 @@ describe("adaptive layout (B7), docking an open panel", () => {
     expect(document.activeElement).toBe(section);
     expect(useColumns.getState().open).toBeNull();
     expect(setNavigation).not.toHaveBeenCalled();
+  });
+});
+
+// ---------------------------------------------------------------------------------------------
+// T29: polish from rounds 2 and 3 of the lote 1 review.
+
+const toggleOf = (column: "side" | "right") => document.querySelector<HTMLButtonElement>(`header button[aria-controls="shell-${column}"]`) as HTMLButtonElement;
+
+describe("adaptive layout (B7), review polish (T29)", () => {
+  it("an open panel or drawer dims the header and the status bar with the rest of the window, under the panel", () => {
+    window.innerWidth = 640;
+    renderShell();
+    expect(document.querySelector("[data-shell-backdrop]")).toBeNull();
+    for (const [open, box] of [
+      [() => press("B", { ctrl: true, shift: true }), rightBox],
+      [() => press("b", { ctrl: true }), sideBox],
+    ] as const) {
+      open();
+      const backdrop = document.querySelector<HTMLElement>("[data-shell-backdrop]") as HTMLElement;
+      const header = document.querySelector("header") as HTMLElement;
+      const footer = document.querySelector("footer") as HTMLElement;
+      // One backdrop over the whole window, header and status bar included, not just the middle row.
+      expect(backdrop.className.split(" ")).toEqual(expect.arrayContaining(["fixed", "inset-0", "z-30", "bg-scrim"]));
+      expect(backdrop.parentElement?.contains(header)).toBe(true);
+      expect(backdrop.parentElement?.contains(footer)).toBe(true);
+      expect(header.contains(backdrop) || footer.contains(backdrop)).toBe(false);
+      // Header and status bar sit under it (no stacking of their own) and do not respond.
+      for (const el of [header, footer]) {
+        expect(el.hasAttribute("inert")).toBe(true);
+        expect(el.className).not.toMatch(/(^|\s)(z-|relative|absolute|fixed)/);
+      }
+      // The panel stays above the backdrop.
+      expect(box().className.split(" ")).toContain("z-40");
+      // A click on the dimmed header lands on the backdrop and closes the panel.
+      fireEvent.mouseDown(backdrop);
+      expect(screen.queryByRole("dialog")).toBeNull();
+      expect(document.querySelector("[data-shell-backdrop]")).toBeNull();
+    }
+  });
+
+  it.each([
+    ["side", () => press("b", { ctrl: true }), "Mostrar barra lateral", "Ocultar barra lateral", "Ctrl+B"],
+    ["right", () => press("B", { ctrl: true, shift: true }), "Mostrar painel de contexto", "Ocultar painel de contexto", "Ctrl+Shift+B"],
+  ] as const)("the %s toggle says Ocultar while its panel is open, with aria-expanded to match", (column, open, show, hide, keys) => {
+    window.innerWidth = 640;
+    renderShell();
+    const button = toggleOf(column);
+    expect([button.getAttribute("aria-label"), button.getAttribute("aria-expanded"), button.title]).toEqual([show, "false", `${show} (${keys})`]);
+    open();
+    expect(screen.getByRole("dialog")).toBeTruthy();
+    expect([button.getAttribute("aria-label"), button.getAttribute("aria-expanded"), button.title]).toEqual([hide, "true", `${hide} (${keys})`]);
+    press("Escape");
+    expect([button.getAttribute("aria-label"), button.getAttribute("aria-expanded")]).toEqual([show, "false"]);
+  });
+
+  it.each([
+    ["drawer closed by Esc", "side", () => press("b", { ctrl: true }), () => press("Escape")],
+    ["panel closed by Esc", "right", () => press("B", { ctrl: true, shift: true }), () => press("Escape")],
+    ["panel closed by the backdrop", "right", () => press("B", { ctrl: true, shift: true }), () => fireEvent.mouseDown(document.querySelector("[data-shell-backdrop]") as Element)],
+    ["drawer closed by its button", "side", () => press("b", { ctrl: true }), () => fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Fechar painel" }))],
+  ] as const)("opened by its shortcut with the focus on the body, a %s gives the focus to its toggle, never to the body", (_name, column, open, close) => {
+    window.innerWidth = 640;
+    renderShell();
+    (document.activeElement as HTMLElement | null)?.blur();
+    expect(document.activeElement).toBe(document.body);
+    open();
+    expect(screen.getByRole("dialog")).toBeTruthy();
+    close();
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(document.activeElement).toBe(toggleOf(column));
+    expect(toggleOf(column).closest("[inert], [hidden]")).toBeNull();
+  });
+
+  it("at 640 px the breadcrumb gives the spec name priority: the project collapses first", () => {
+    render(
+      <header className="@container">
+        <TopBar crumbs={{ project: "acme-gateway-monorepo", spec: "acme-142-service-tokens" }} />
+      </header>,
+    );
+    const trail = screen.getByRole("navigation", { name: "Localização" });
+    const project = trail.querySelector<HTMLElement>('[data-crumb="project"]') as HTMLElement;
+    const spec = trail.querySelector<HTMLElement>('[data-crumb="spec"]') as HTMLElement;
+    const separator = [...trail.children].find((el) => el.textContent?.trim() === "/") as HTMLElement;
+    const classes = (el: HTMLElement) => el.className.split(" ");
+    // Below L2 (the header is the container, as wide as the window) the project leaves the screen,
+    // still read by screen readers, and the separator goes with it; the spec stays.
+    expect(L2).toBe(800);
+    expect(classes(project)).toContain("@max-[800px]:sr-only");
+    expect(classes(separator)).toContain("@max-[800px]:hidden");
+    expect(spec.className).not.toMatch(/sr-only|hidden/);
+    // Wider, the project gives its width up before the spec shrinks at all.
+    const shrink = (el: HTMLElement) => Number(/(?:^|\s)shrink-\[(\d+)\]/.exec(el.className)?.[1] ?? 1);
+    expect(shrink(project)).toBeGreaterThanOrEqual(100 * shrink(spec));
+    // Nothing is lost: the full trail stays in the spec's tooltip and in the accessible text.
+    expect(spec.title).toBe("acme-gateway-monorepo / acme-142-service-tokens");
+    expect(trail.textContent).toContain("acme-gateway-monorepo");
+    expect(trail.textContent).toContain("acme-142-service-tokens");
+    // The wordmark leaves its room to the trail too; the icon stays.
+    expect(classes(screen.getByText("Quire"))).toContain("@max-[800px]:sr-only");
   });
 });
