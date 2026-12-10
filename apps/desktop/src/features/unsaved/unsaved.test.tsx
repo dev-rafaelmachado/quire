@@ -11,7 +11,7 @@ vi.mock("../../lib/ipc", () => ({
 }));
 
 const { useEditor } = await import("../editor/store");
-const { useUnsaved, guard } = await import("./store");
+const { useUnsaved, guard, confirmLeave } = await import("./store");
 const { UnsavedDialog } = await import("./UnsavedDialog");
 const { Sidebar } = await import("../workspace/Sidebar");
 const { useWorkspace } = await import("../workspace/store");
@@ -56,7 +56,7 @@ const projects: ProjectSummary[] = [
 
 beforeEach(() => {
   saveFile.mockReset();
-  useUnsaved.setState({ pending: null, busy: false, error: null, needsMixed: false });
+  useUnsaved.setState({ pending: null, cancelled: null, busy: false, error: null, needsMixed: false });
   useWorkspace.setState({ projects, loaded: true, selectedSpecId: null, collapsed: {}, text: "", status: "all", highlight: null, pick: null, dismissedSuggestions: {}, config: null, scan: null, error: null });
 });
 afterEach(cleanup);
@@ -78,6 +78,34 @@ describe("unsaved changes guard (SAV-06, SAV-07)", () => {
     expect(next).not.toHaveBeenCalled();
     expect(useEditor.getState().dirty).toBe(true);
     expect(saveFile).not.toHaveBeenCalled();
+  });
+
+  it("confirmLeave says whether the navigation went through (KBD-03)", async () => {
+    useEditor.setState({ dirty: false, buffer: null });
+    const now = vi.fn();
+    await expect(confirmLeave(now)).resolves.toBe(true);
+    expect(now).toHaveBeenCalledOnce();
+
+    dirtyBuffer();
+    const kept = vi.fn();
+    const cancelled = confirmLeave(kept);
+    await useUnsaved.getState().choose("cancel");
+    await expect(cancelled).resolves.toBe(false);
+    expect(kept).not.toHaveBeenCalled();
+
+    const next = vi.fn();
+    const discarded = confirmLeave(next);
+    await useUnsaved.getState().choose("discard");
+    await expect(discarded).resolves.toBe(true);
+    expect(next).toHaveBeenCalledOnce();
+  });
+
+  it("a navigation replaced while on hold counts as cancelled", () => {
+    dirtyBuffer();
+    const onCancel = vi.fn();
+    guard(vi.fn(), onCancel);
+    guard(vi.fn());
+    expect(onCancel).toHaveBeenCalledOnce();
   });
 
   it("Descartar navigates without writing", async () => {
