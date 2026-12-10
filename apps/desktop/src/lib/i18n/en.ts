@@ -352,6 +352,7 @@ export const en: Catalog = {
     edit: "Edit",
     split: "Split",
     save: "Save",
+    saveFailed: "Save failed",
     saving: "Saving…",
     saveShortcut: "Save (Ctrl+S)",
     dirty: "Unsaved changes",

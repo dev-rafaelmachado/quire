@@ -28,6 +28,7 @@ Os wireframes são HTML estático (nomes sintéticos), abertos direto no navegad
 ## Princípios
 
 - **Cor com significado, nunca só cor:** estados usam ícone e texto além da cor (✓, ✕, +, −). Azul e laranja em vez de verde e vermelho nos diffs.
+- **Falha e alerta são cores diferentes:** `--err` (vermelho) só para falhas: gate falho, problema de lint com severidade erro e falha ao salvar. Sempre com ícone de ✕ (ou círculo de erro) e uma palavra ("falho", "erro", "Não foi possível salvar"). Alertas que pedem atenção mas não são falha (arquivo não salvo, quebras de linha mistas, revisão pendente, versões divergentes, avisos de lint) continuam em `--warn`. Exceção ao azul e laranja: diffs nunca usam `--err`; adições e remoções seguem azul e laranja.
 - **Contraste:** texto mínimo 4.5:1 nos dois temas, inclusive os rótulos pequenos.
 - **Bordas de controle:** campos, selects, `Segmented`, checkboxes e rádios usam `--line-strong` (≥ 3:1 sobre `--bg`, `--side`, `--panel`, `--raise` e `--acc-bg`). `--line` fica para divisórias e contornos de painel, que não precisam ser achados para operar.
 - **Alvos e tamanhos:** todo alvo clicável tem pelo menos 24×24 px. Texto corrido tem no mínimo 12 px; 11 px só em chips e rótulos de seção, sempre com peso médio ou semibold.

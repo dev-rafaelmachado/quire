@@ -26,6 +26,8 @@
   --color-ok-bg: var(--ok-bg);
   --color-warn: var(--warn);
   --color-warn-bg: var(--warn-bg);
+  --color-err: var(--err);
+  --color-err-bg: var(--err-bg);
   --color-code: var(--code);
   --font-sans: var(--font-ui);
   --font-code: var(--font-mono);

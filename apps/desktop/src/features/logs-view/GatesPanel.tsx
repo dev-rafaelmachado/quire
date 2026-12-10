@@ -27,7 +27,7 @@ function FailureDetail({ run }: { run: GateRun }) {
       {run.tail.length > 0 ? (
         <pre className="m-0 whitespace-pre-wrap text-text">
           {run.tail.map((line, i) => (
-            <span key={i} className={/fail|error|panick/i.test(line) ? "text-warn" : undefined}>
+            <span key={i} className={/fail|error|panick/i.test(line) ? "text-err" : undefined}>
               {line}
               {"\n"}
             </span>

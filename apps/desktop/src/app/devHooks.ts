@@ -12,15 +12,21 @@ import { displayed } from "../features/spec-view/labels";
 import { useProblems } from "../features/problems/store";
 import { useReferences } from "../features/references/store";
 import { useSpecView } from "../features/spec-view/store";
-import { guard } from "../features/unsaved/store";
+import { guard, useUnsaved } from "../features/unsaved/store";
 import { devParam } from "../lib/devParams";
 import { setWindowTitle } from "../lib/window";
 
-/** Called once the editor is mounted: `?demo=unsaved` and `?bench=type|preview`. */
+/** A failed save shown in memory only (nothing is written): the file is read-only. */
+const READ_ONLY = { code: "write_read_only", message: "" } as const;
+
+/** Called once the editor is mounted: `?demo=unsaved|unsavedfail|savefail` and `?bench=type|preview`. */
 export function onEditorReady(h: EditorHandle, mountedAt: number): void {
-  if (devParam("demo") === "unsaved") {
+  const demo = devParam("demo");
+  if (demo === "unsaved" || demo === "unsavedfail" || demo === "savefail") {
     h.view.dispatch({ changes: { from: h.view.state.doc.length, insert: "\nRascunho ainda não salvo.\n" } });
-    guard(() => undefined);
+    if (demo === "savefail") setTimeout(() => useEditor.setState({ error: READ_ONLY }), 300);
+    else guard(() => undefined);
+    if (demo === "unsavedfail") setTimeout(() => useUnsaved.setState({ error: READ_ONLY }), 300);
   }
   const bench = devParam("bench");
   if (bench === "type" || bench === "preview") {

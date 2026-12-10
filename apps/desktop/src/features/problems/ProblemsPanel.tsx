@@ -1,6 +1,6 @@
 // The problems of the open copy (LNT-04): severity as icon and word, rule, translated message
 // and `file:line`, which opens the file at the line. Information is listed but never counted.
-import { CircleAlert, Info, TriangleAlert, X } from "lucide-react";
+import { CircleX, Info, TriangleAlert, X } from "lucide-react";
 import { t } from "../../lib/i18n";
 import type { Problem, Severity } from "../../lib/ipc";
 import { cx, ErrorText, IconButton } from "../../ui";
@@ -21,7 +21,7 @@ const WARNING_TEXT: Record<string, "problems.unknownRule" | "problems.unknownLev
 };
 
 function SeverityIcon({ severity }: { severity: Severity }) {
-  if (severity === "error") return <CircleAlert aria-hidden="true" className="size-3.5 flex-none text-warn" />;
+  if (severity === "error") return <CircleX aria-hidden="true" className="size-3.5 flex-none text-err" />;
   if (severity === "warning") return <TriangleAlert aria-hidden="true" className="size-3.5 flex-none text-warn" />;
   return <Info aria-hidden="true" className="size-3.5 flex-none text-muted" />;
 }
@@ -34,22 +34,22 @@ export function ProblemBadge({ instanceId, onClick }: { instanceId: number | und
   const body = (
     <>
       {count.errors > 0 ? (
-        <span className="inline-flex items-center gap-0.5">
-          <CircleAlert aria-hidden="true" className="size-3" />
+        <span className="inline-flex items-center gap-0.5 text-err">
+          <CircleX aria-hidden="true" className="size-3" />
           {count.errors}
         </span>
       ) : null}
       {count.warnings > 0 ? (
-        <span className="inline-flex items-center gap-0.5">
+        <span className="inline-flex items-center gap-0.5 text-warn">
           <TriangleAlert aria-hidden="true" className="size-3" />
           {count.warnings}
         </span>
       ) : null}
     </>
   );
-  const cls = "inline-flex flex-none items-center gap-1.5 font-code text-xs text-warn";
+  const cls = "inline-flex flex-none items-center gap-1.5 font-code text-xs";
   return onClick ? (
-    <button type="button" className={cx(cls, "rounded-[var(--radius-sm)] px-1 hover:bg-warn-bg")} aria-label={label} title={label} onClick={onClick}>
+    <button type="button" className={cx(cls, "rounded-[var(--radius-sm)] px-1 hover:bg-raise")} aria-label={label} title={label} onClick={onClick}>
       {body}
     </button>
   ) : (

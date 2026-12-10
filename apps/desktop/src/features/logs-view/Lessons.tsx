@@ -1,3 +1,4 @@
+import { X } from "lucide-react";
 import type { Lesson, LessonsView } from "../../lib/ipc";
 import { commands, type RefTarget } from "../../lib/ipc";
 import { t } from "../../lib/i18n";
@@ -12,7 +13,7 @@ import { useEffect, useState } from "react";
 
 function signalTone(signal: string | null): Tone {
   if (!signal) return "neutral";
-  if (/fail/.test(signal)) return "warn";
+  if (/fail/.test(signal)) return "err";
   if (/gap/.test(signal) && signal.startsWith("ac")) return "acc";
   return "neutral";
 }
@@ -24,7 +25,7 @@ function LessonCard({ lesson }: { lesson: Lesson }) {
       <div className="flex flex-wrap items-center gap-2">
         {lesson.signal ? (
           <span aria-label={t("logs.signal", { signal: lesson.signal })}>
-            <Chip mono tone={signalTone(lesson.signal)}>
+            <Chip mono tone={signalTone(lesson.signal)} icon={signalTone(lesson.signal) === "err" ? <X aria-hidden="true" className="size-3" /> : undefined}>
               {lesson.signal}
             </Chip>
           </span>

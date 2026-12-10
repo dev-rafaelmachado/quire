@@ -10,7 +10,7 @@ export function outcomeText(outcome: GateOutcome): string {
   return t(`logs.outcome.${outcome}`);
 }
 
-const TONE = { passed: "text-ok", failed: "text-warn", unknown: "text-muted" } as const;
+const TONE = { passed: "text-ok", failed: "text-err", unknown: "text-muted" } as const;
 
 export function outcomeTone(outcome: GateOutcome): string {
   return TONE[outcome];
@@ -29,7 +29,7 @@ export function OutcomeChip({ outcome, status }: { outcome: GateOutcome; status?
   const raw = status?.trim();
   return (
     <span title={raw && raw.toLowerCase() !== text.toLowerCase() ? `status: ${raw}` : undefined}>
-      <Chip tone={outcome === "passed" ? "ok" : outcome === "failed" ? "warn" : "neutral"} icon={<OutcomeIcon outcome={outcome} className="size-3" />}>
+      <Chip tone={outcome === "passed" ? "ok" : outcome === "failed" ? "err" : "neutral"} icon={<OutcomeIcon outcome={outcome} className="size-3" />}>
         {text}
       </Chip>
     </span>

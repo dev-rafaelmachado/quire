@@ -350,6 +350,7 @@ export const ptBR = {
     edit: "Editar",
     split: "Dividir",
     save: "Salvar",
+    saveFailed: "Falha ao salvar",
     saving: "Salvando…",
     saveShortcut: "Salvar (Ctrl+S)",
     dirty: "Alterações não salvas",

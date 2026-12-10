@@ -29,12 +29,14 @@ export function contrast(a: string, b: string): number {
 }
 
 // Text/background pairs used by the UI (wireframes 1-4).
-const TEXTS = ["text", "muted", "faint", "acc", "ok", "warn"] as const;
+const TEXTS = ["text", "muted", "faint", "acc", "ok", "warn", "err"] as const;
 const SURFACES = ["bg", "side", "panel", "raise"] as const;
 const TINTED: ReadonlyArray<readonly [string, string]> = [
   ["acc", "acc-bg"],
   ["ok", "ok-bg"],
   ["warn", "warn-bg"],
+  ["err", "err-bg"],
+  ["text", "err-bg"],
   ["text", "code"],
   ["muted", "code"],
   ["faint", "code"],
