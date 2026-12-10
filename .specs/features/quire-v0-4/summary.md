@@ -1,6 +1,6 @@
 # QUIRE v0.4 — Triagem
 
-**Status:** lote 1 aprovado (Iris, rodada 3 sobre e8a78ff); lote 2 em execução · 1 de 5 fases completas · branch `feat/v0-4` · 10/30 tarefas
+**Status:** lote 1 aprovado (Iris, rodada 3 sobre e8a78ff); lote 2 em execução · 1 de 5 fases completas · branch `feat/v0-4` · 10/31 tarefas
 **Spec:** `spec.md` · **Design:** `design.md` · **Tarefas:** `tasks.md` · **Idioma:** pt-BR
 
 ## Em uma frase
@@ -12,18 +12,18 @@ Abrir o Quire e ver, entre projetos e cópias, qual spec precisa do autor e por 
 |---|---|---|
 | 1: Lote 1, habilitadores | quire | 10/10 |
 | 2: Lote 2, núcleo da triagem | quire | 0/7 |
-| 3: Lote 3, Should | quire | 0/8 |
+| 3: Lote 3, Should | quire | 0/9 |
 | 4: Lote 4, Could | quire | 0/3 |
 | 5: Fechamento | quire | 0/2 |
-| **Total** | | **10/30** |
+| **Total** | | **10/31** |
 <!-- progress:end -->
 
 ## Onde parou
 
-- **Fase / tarefa:** Fase 1, T2 (A1b), T3 (C2), T4 (C1), T5 (C4a), T6 (A3a), T7 (B6a) e T8 (B6b) com gate verde, aguardando revisão visual
-- **Concluídas:** T1
-- **Em andamento:** T2 a T8 (revisão visual; matiz do `--err` aguardando a Iris)
-- **Próximo passo:** T9 (B7)
+- **Fase / tarefa:** Fase 2. T29 e T30 integradas com gate verde, aguardando revisão visual; T11 e T14 em execução em worktrees separadas
+- **Concluídas:** T1 a T10 (lote 1)
+- **Em andamento:** T11 (A2a), T14 (A3b); T29 e T30 em revisão visual
+- **Próximo passo:** T12 depois da T11; T15 depois da T14; T13 depois da T12
 - **Bloqueios:** nenhum
 - **Arquivos sem commit:** nenhum
 - **Branch / worktree:** `feat/v0-4`, criada do `a4b00d6` da `feat/v0-3`
@@ -36,7 +36,7 @@ Aprovadas em 2026-12-10, todas sem mudança:
 2. Método e orçamentos do TEC-10 (`design.md`). Cada número volta para aprovação se a primeira medição o mudar.
 3. Limites do B7: coluna direita vira painel abaixo de 1100 px, sidebar vira gaveta abaixo de 800 px.
 4. A3a: 64 MB no total para as bases de diff e 2 MB por arquivo.
-5. Gaveta do B7 (2026-12-10): fica como está. A janela mínima continua em 960 px lógicos, e a gaveta abaixo de 800 px CSS serve ao zoom alto: 960 a 150% dá cerca de 640 px, e a 125% dá 768 px. O roteiro E2E da T27 ganha os casos de 150% e 125%. Pendente: o app ainda não tem zoom de página, então esses casos dependem de um caminho de zoom (ver `design.md`, B7).
+5. Gaveta do B7 (2026-12-10): fica como está. A janela mínima continua em 960 px lógicos, e a gaveta abaixo de 800 px CSS serve ao zoom alto: 960 a 150% dá cerca de 640 px, e a 125% dá 768 px. O roteiro E2E da T27 ganha os casos de 150% e 125%. Caminho de zoom decidido no mesmo dia: o app ganha zoom próprio (T31, no lote 3, como parte do B7), de 80% a 200% em passos de 10%, com `Ctrl+=`, `Ctrl+-` e `Ctrl+0`, controle em Preferências e valor persistido.
 
 ## Pendências herdadas da v0.3
 
@@ -68,3 +68,4 @@ Publicada em 2026-12-10 com ressalva (decisão do autor, opção "publicar com a
 - 2026-12-10 · revisão · Rodada 2 da Iris sobre 0cf2697: lote 1 aprovado com ressalvas, nada bloqueia. Pedidos antes de tirar o PR #6 do rascunho: fundo do painel no escuro, aba cortada sob o "+n" e Esc só com o foco dentro.
 - 2026-12-10 · dev · Ajustes da rodada 2. Token `--scrim` por tema (preto a 55% no escuro, 30% no claro) no fundo do painel e da gaveta; no escuro o fundo ia de `#0e1013` só para cerca de `#0a0b0d`. O Esc fecha painel e gaveta de qualquer foco na janela (ouvinte em captura enquanto um deles está aberto), menos quando outro diálogo ou menu está aberto ou com o foco. A "sobra de separador" que eu tinha relatado junto ao painel era a aba "outros" cortada sob o "+n": a aba que não cabe inteira fica transparente e sem ponteiro (continua focável pelas setas, que a trazem para a vista), o separador antes de "outros" some com ela e o esmaecido da borda para acima da linha inferior, que ele partia. Ressalvas de menor peso viraram T29; o "database is locked" cru virou T30, com investigação de concorrência. A largura mínima da janela não muda até a decisão do autor.
 - 2026-12-10 · revisão · Rodada 3 da Iris sobre e8a78ff: `--scrim`, Esc de qualquer foco e abas inteiras aprovados no app real. Lote 1 aprovado; T2 a T10 fechadas. O PR #6 sai do rascunho; o merge na `main` continua com o autor. Polimento que ficou (cabeçalho e barra de status sem escurecer, trilha a 640 px CSS) está na T29.
+- 2026-12-10 · dev · Lote 2, primeira onda em paralelo (T11, T14, T29 e T30, uma worktree cada; T12, T13 e T15 esperam a dependência). T29 integrada em de72c91: o `--scrim` cobre a janela inteira, com cabeçalho e barra de status `inert`; Mostrar/Ocultar e `aria-expanded` pelo estado; a trilha cede o projeto antes da spec abaixo de 800 px; "Neste arquivo" com foco rotativo; painel aberto por atalho com o foco no `body` devolve o foco ao seu botão. T30 integrada em ccfd965: o texto visto na rodada 2 ("database is locked" sem o prefixo `sqlite:`) era o gancho `?demo=scanfail`; o defeito real só aparece com dois escritores no mesmo índice (outro processo): o `reconcile` abria o lote com `BEGIN` simples e o SQLite devolve "locked" na promoção para escrita sem passar pelo `busy_timeout`, e o `open` apagava o cache em qualquer erro, inclusive ocupado. Agora o lote abre com `BEGIN IMMEDIATE`, ocupado vira `IndexError::Busy` (`index_busy`), o cache ocupado não é apagado e a barra diz "Índice ocupado por outra operação; a próxima varredura tenta de novo". Testes que reproduzem em `crates/quire-core/tests/sqlite_lock.rs`. Ficou de fora: o rodapé da sidebar ainda diz "erro no cache do índice" no caso ocupado (o evento de progresso não leva código), e o `AppState::load()` abre índice e estado local antes da passagem para a instância única. Decisões do autor no mesmo dia: a gaveta fica como está e o app ganha zoom próprio (T31, lote 3).

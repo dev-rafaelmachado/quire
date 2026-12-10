@@ -67,14 +67,14 @@ T14 → T15 → (changed entra em T11/T12)
 - [ ] T13: Retomar de onde parei (A2c)
 - [ ] T14: Marcar o que eu vi (A3b)
 - [ ] T15: O que mudou desde o visto (A3c)
-- [ ] T29: Ressalvas das rodadas 2 e 3 do lote 1 (Iris, `revisao-v0-4-lote1.md`): com painel ou gaveta abertos, o cabeçalho e a barra de status não escurecem sob o `--scrim` e os botões do cabeçalho parecem ativos sem responder; escurecer os dois junto com o fundo (ou mostrá-los desativados); o botão da barra lateral diz "Mostrar" com a gaveta aberta e precisa refletir o estado (Mostrar/Ocultar) e o `aria-expanded`; a 640 px CSS (960 com zoom de 150%) a trilha perde o nome da spec, que deve ter prioridade sobre o do projeto; o painel "Neste arquivo" tem uma parada de Tab por tópico e passa a foco rotativo (uma parada e setas, `useRovingFocus`); ao fechar um painel aberto por atalho com o foco no `body`, o foco volta a um lugar visível
-- [ ] T30: "database is locked" na barra de varredura (rodada 2): investigar se há concorrência real no SQLite (fila do C1 contra o armazenamento do A3a, ou leitura e gravação do índice), com um teste que reproduza; corrigir na origem (`busy_timeout`, WAL ou retry) e mostrar o motivo em pt-BR, não o texto cru do SQLite
+- [ ] T29: Ressalvas das rodadas 2 e 3 do lote 1 (Iris, `revisao-v0-4-lote1.md`): com painel ou gaveta abertos, o cabeçalho e a barra de status não escurecem sob o `--scrim` e os botões do cabeçalho parecem ativos sem responder; escurecer os dois junto com o fundo (ou mostrá-los desativados); o botão da barra lateral diz "Mostrar" com a gaveta aberta e precisa refletir o estado (Mostrar/Ocultar) e o `aria-expanded`; a 640 px CSS (960 com zoom de 150%) a trilha perde o nome da spec, que deve ter prioridade sobre o do projeto; o painel "Neste arquivo" tem uma parada de Tab por tópico e passa a foco rotativo (uma parada e setas, `useRovingFocus`); ao fechar um painel aberto por atalho com o foco no `body`, o foco volta a um lugar visível (de72c91: 7ce0d34, 3459b6b) (gate passou, aguardando revisão visual)
+- [ ] T30: "database is locked" na barra de varredura (rodada 2): investigar se há concorrência real no SQLite (fila do C1 contra o armazenamento do A3a, ou leitura e gravação do índice), com um teste que reproduza; corrigir na origem (`busy_timeout`, WAL ou retry) e mostrar o motivo em pt-BR, não o texto cru do SQLite (ccfd965: d9986bf, d7d5a3e) (gate passou, aguardando revisão visual)
 
 ### Fase 3: Lote 3, Should
 
 ```
 T16 → T17 → T18
-T19   T20   T21   T22   T23
+T19   T20   T21   T22   T23   T31
 ```
 
 - [ ] T16: Faixa de estado no topo da spec (A4)
@@ -85,6 +85,7 @@ T19   T20   T21   T22   T23
 - [ ] T21: Salvar repetido não sobrescreve edição externa (C3)
 - [ ] T22: Interface para links externos (C4b)
 - [ ] T23: Restante da revisão de layout: B1.1, B1.2, B1.3, B1.5, B1.6. Mais as sugestões leves da pré-revisão do lote 1 (Iris): na aba "outros" (T5), o motivo de um arquivo fora da worktree também pelo teclado, não só no `title`, e uma mensagem para o estado vazio; no Estado local (T6), os botões "Esquecer" com cara de botão antes do hover
+- [ ] T31: Zoom do app (parte do B7; decisão do autor de 2026-12-10)
 
 ### Fase 4: Lote 4, Could
 
@@ -98,7 +99,7 @@ T19   T20   T21   T22   T23
 T27 → T28
 ```
 
-- [ ] T27: Cenário integrado de triagem no CI, roteiro E2E, documentação e gate final. O roteiro inclui a janela de 960 px com zoom de 150% (cerca de 640 px CSS: painel e gaveta) e de 125% (768 px CSS: painel e gaveta), para cobrir a gaveta do B7 (decisão do autor de 2026-12-10, em `design.md`)
+- [ ] T27: Cenário integrado de triagem no CI, roteiro E2E, documentação e gate final. O roteiro inclui a janela de 960 px com zoom de 150% (cerca de 640 px CSS: painel e gaveta) e de 125% (768 px CSS: painel e gaveta), para cobrir a gaveta do B7 (decisão do autor de 2026-12-10, em `design.md`), usando o zoom da T31, sem gancho
 - [ ] T28: Validação dos três pacotes da candidata (C6, autor)
 
 ## Detalhamento das tarefas
@@ -263,6 +264,27 @@ T27 → T28
 **Requirement**: CHG-01, CHG-02, CHG-03, CHG-04, CHG-05, CHG-06, CHG-07
 **Pronto quando**:
 - os critérios citados em `Requirement` têm teste ou evidência na tabela de rastreabilidade.
+**Gate**: fase · revisão visual da Iris
+
+### T31: Zoom do app (B7)
+
+**What**: zoom da página pelo app, para que a gaveta e os limites do B7 existam no binário (decisão do autor de 2026-12-10).
+**Onde**: `getCurrentWebview().setZoom()`, com a permissão `core:webview:allow-set-webview-zoom` na capability (não vem em `core:webview:default`); preferência no mesmo lugar das preferências de layout (`navigation.json`); controle em Preferências; aviso na barra de status.
+**Depende de**: T9
+**Requirement**: B7 (LAY), UX-03, UX-12
+**Escopo**:
+- `Ctrl+=` ou `Ctrl++` aumenta, `Ctrl+-` diminui, `Ctrl+0` volta a 100%;
+- faixa de 80% a 200%, em passos de 10%;
+- controle em Preferências com o valor atual;
+- valor persistido entre sessões;
+- indicação breve do nível ao mudar (aviso discreto na barra de status);
+- atalhos próprios, não `zoomHotkeysEnabled`: no Linux e no macOS essa opção injeta um polyfill de 20% por passo (20% a 1000%) e no Windows liga o zoom nativo do WebView2, os dois fora da faixa e dos atalhos daqui;
+- sem colisão com os atalhos da B4 e do CodeMirror.
+**Pronto quando**:
+- a 960 px com 150% a gaveta da sidebar aparece (cerca de 640 px CSS);
+- a 125% o B7 segue os limites aprovados;
+- nada de layout quebrado de 80% a 200% nas larguras da matriz UX-12;
+- o zoom não interfere na exportação HTML e PDF.
 **Gate**: fase · revisão visual da Iris
 
 As tarefas dos lotes 3 a 5 ganham detalhamento quando o lote começar, depois de a spec receber o texto completo dos critérios.
