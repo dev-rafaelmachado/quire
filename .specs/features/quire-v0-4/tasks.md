@@ -44,9 +44,9 @@ T7 → T8
 T9   T10
 ```
 
-- [ ] T1: Convenção de estado e inventário generalizado (A1a)
+- [x] T1: Convenção de estado e inventário generalizado (A1a) (27a0709)
 - [ ] T2: Estado de tarefa e de spec no núcleo (A1b)
-- [ ] T3: Resultado de gate explícito no núcleo (C2)
+- [ ] T3: Resultado de gate explícito no núcleo (C2) (f7a8b16) (gate passou, aguardando revisão visual)
 - [ ] T4: Fila de varredura sem pedido perdido (C1)
 - [ ] T5: Verificação comum de escopo de arquivo (C4a)
 - [ ] T6: Armazenamento local descartável do estado do usuário (A3a)

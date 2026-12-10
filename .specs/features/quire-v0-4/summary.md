@@ -1,6 +1,6 @@
 # QUIRE v0.4 — Triagem
 
-**Status:** backlog aprovado em 2026-12-10; lote 1 em execução · 0 de 5 fases completas · branch `feat/v0-4` · 0/28 tarefas
+**Status:** backlog aprovado em 2026-12-10; lote 1 em execução · 0 de 5 fases completas · branch `feat/v0-4` · 1/28 tarefas
 **Spec:** `spec.md` · **Design:** `design.md` · **Tarefas:** `tasks.md` · **Idioma:** pt-BR
 
 ## Em uma frase
@@ -10,32 +10,36 @@ Abrir o Quire e ver, entre projetos e cópias, qual spec precisa do autor e por 
 <!-- progress:start -->
 | Fase | Repositório | Tarefas |
 |---|---|---|
-| 1: Lote 1, habilitadores | quire | 0/10 |
+| 1: Lote 1, habilitadores | quire | 1/10 |
 | 2: Lote 2, núcleo da triagem | quire | 0/5 |
 | 3: Lote 3, Should | quire | 0/8 |
 | 4: Lote 4, Could | quire | 0/3 |
 | 5: Fechamento | quire | 0/2 |
-| **Total** | | **0/28** |
+| **Total** | | **1/28** |
 <!-- progress:end -->
 
 ## Onde parou
 
-- **Fase / tarefa:** Fase 1, T1 (A1a) escrita e aguardando a aprovação do autor
-- **Concluídas:** nenhuma
-- **Em andamento:** T1
-- **Próximo passo:** T3 (C2) e T4 (C1), que não dependem da aprovação
-- **Bloqueios:** T2 (A1b) espera a aprovação da convenção; os orçamentos do TEC-10 esperam a aprovação do autor antes de T11, T15 e T16 fecharem
+- **Fase / tarefa:** Fase 1, T3 (C2) com gate verde, aguardando a revisão visual dos filtros e marcas de gate
+- **Concluídas:** T1
+- **Em andamento:** T3 (revisão visual)
+- **Próximo passo:** T2 (A1b), liberada pela aprovação da convenção; depois T4 (C1)
+- **Bloqueios:** nenhum
 - **Arquivos sem commit:** nenhum
 - **Branch / worktree:** `feat/v0-4`, criada do `a4b00d6` da `feat/v0-3`
 
-## Decisões pendentes do autor
+## Decisões do autor
 
-1. Aprovar a convenção "Estado e atenção" (`docs/spec-format.md`), inclusive: notas "testes não rodados" e "fechamento pendente" ficam em `other` ou ganham a categoria `unverified`.
-2. Aprovar o método e os orçamentos do TEC-10 (`design.md`).
-3. Aprovar os limites L1 (< 1100 px) e L2 (< 800 px) do B7 (`design.md`).
-4. Aprovar o orçamento global de 64 MB para as bases de diff (A3a).
+Aprovadas em 2026-12-10, todas sem mudança:
+
+1. Convenção "Estado e atenção" (`docs/spec-format.md`). "Testes não rodados" e "fechamento pendente" ficam em `other`; sem categoria `unverified` nesta versão.
+2. Método e orçamentos do TEC-10 (`design.md`). Cada número volta para aprovação se a primeira medição o mudar.
+3. Limites do B7: coluna direita vira painel abaixo de 1100 px, sidebar vira gaveta abaixo de 800 px.
+4. A3a: 64 MB no total para as bases de diff e 2 MB por arquivo.
 
 ## Journal
 
 - 2026-12-10 · dev · Branch `feat/v0-4` criada do `a4b00d6` da `feat/v0-3`. Spec, design e tarefas escritos a partir das user stories v2.
 - 2026-12-10 · dev · T1: inventário generalizado sobre as specs do Quire e um corpus privado no formato `exban`, lido localmente. No corpus privado as notas de tarefa são raras (6 em 1352 tarefas), o estado vem do `Status` e dos gates, e 29 de 52 resumos não têm `Bloqueios` (daí o estado "desconhecido"). Doze resumos escrevem "nenhum" seguido de observação: virou a regra "sem bloqueio com observação". A regra de "concluído" perdia plurais e "revisado pelo"; corrigida antes das contagens.
+- 2026-12-10 · autor · Convenção A1a, TEC-10, limites do B7 e orçamento do A3a aprovados sem mudança. T1 concluída; T2 liberada.
+- 2026-12-10 · dev · T3: o resultado do gate (aprovado, falho, desconhecido) é calculado no núcleo ao ler cada linha, e a ordem R2 também. A interface perdeu `isFail` e as comparações com `status`; um teste de contrato impede que voltem. `get_gates` agora separa arquivo ausente de arquivo ilegível. Sem biblioteca de datas no workspace, o RFC 3339 é lido por um parser pequeno com testes de datas inválidas.

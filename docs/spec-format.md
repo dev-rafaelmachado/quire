@@ -110,7 +110,7 @@ O último gate é o de **data válida** mais recente (`ts` em RFC 3339; sem fuso
 
 ## Estado e atenção
 
-**Status da convenção:** proposta (A1a da v0.4), aguardando aprovação do autor. O parser do núcleo (A1b) só é escrito depois da aprovação e usa exatamente o que estiver aqui.
+**Status da convenção:** aprovada pelo autor em 2026-12-10 (A1a da v0.4), sem mudanças. "Testes não rodados" e "fechamento pendente" ficam em `other`; não há categoria `unverified` nesta versão. O parser do núcleo (A1b) usa exatamente o que está aqui.
 
 A fila "Precisa de mim" lê três fontes de texto livre. Esta seção diz o que o Quire entende em cada uma e o que ele **não** tenta adivinhar. Tudo o que não casa com a convenção fica visível como texto, sem virar sinal.
 
