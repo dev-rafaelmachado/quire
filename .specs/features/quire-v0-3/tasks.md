@@ -54,7 +54,7 @@ T1 (autor, não bloqueia)
 T2 → T3 → T4
 ```
 
-- [ ] T1: Rodadas no WSL e decisão de escrita em `\\wsl$`, DrvFs e 9p
+- [ ] T1: Rodadas no WSL e decisão de escrita em `\\wsl$`, DrvFs e 9p (não testado: a v0.3 sai sem a rodada no WSL, decisão do autor de 2026-12-10; o código fica e o suporte a WSL é anunciado como não verificado)
 - [x] T2: MSI sem assinatura: documentar o SmartScreen (be59b7f)
 - [x] T3: Fontes Inter e JetBrains Mono embutidas (77f3ff7)
 - [x] T4: Seção ativa do outline desde o primeiro render (1861795)

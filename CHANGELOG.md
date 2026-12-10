@@ -41,7 +41,8 @@ References, structure lint, history and export.
 
 Known limits: a change only in `.specs/STATE.md` shows up at the next reconciliation of that
 repository or with the rescan button; the history needs `git` on the `PATH`; the Windows
-installer is still unsigned (see the README for the SmartScreen warning).
+installer is still unsigned (see the README for the SmartScreen warning); WSL support is not
+verified: the code ships, but this release was not tested on a machine with WSL.
 
 ## v0.2.0
 
