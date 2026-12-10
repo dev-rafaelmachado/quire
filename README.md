@@ -116,6 +116,10 @@ mkdir -p ~/.local/bin && mv Quire_0.3.0_amd64.AppImage ~/.local/bin/quire
 
 Quire needs WebKitGTK 4.1 (`libwebkit2gtk-4.1`), present on current desktop distributions.
 
+### WSL
+
+**WSL support is not verified.** The code for WSL (polling on 9p and DrvFs, `\\wsl$` paths kept read-only) ships, but no release has been tested on a machine with WSL. Expect rough edges there and report what you find.
+
 ### Windows
 
 Run the `.msi` from the releases page.

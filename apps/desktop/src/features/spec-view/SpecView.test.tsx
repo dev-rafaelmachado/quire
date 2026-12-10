@@ -163,6 +163,24 @@ describe("spec view", () => {
     expect(screen.getByText("rascunho").closest("span.inline-flex")?.className).toContain("bg-raise");
   });
 
+  it("wraps the actions inside the strip and ends a long one in an ellipsis, never cut (RL-05)", () => {
+    render(<MetaStrip detail={detail()} />);
+    const strip = screen.getByRole("group", { name: "Metadados da spec" });
+    const cited = within(strip).getByRole("button", { name: "Specs que citam ACME-170" });
+    const group = cited.parentElement as HTMLElement;
+    // The group is capped at the strip's width and wraps; a flex-none group ran past the edge.
+    expect(group.className).toContain("max-w-full");
+    expect(group.className).toContain("flex-wrap");
+    expect(group.className).not.toContain("flex-none");
+    // Each action can shrink to an ellipsis and keeps its full name in the tooltip.
+    for (const button of within(group).getAllByRole("button")) {
+      expect(button.className).toContain("min-w-0");
+      expect(button.getAttribute("title")).toBeTruthy();
+      expect(button.className.includes("truncate") || button.querySelector(".truncate") !== null).toBe(true);
+    }
+    expect(cited.getAttribute("title")).toBe("Specs que citam ACME-170");
+  });
+
   it("shows a notice for binaries and a warning for large files (VIW-08)", () => {
     const { rerender } = render(<FileView content={file({ name: "img.png", kind: "binary", text: null })} doc={null} collapsed={new Set()} onToggle={() => {}} />);
     expect(screen.getByText(/img\.png é binário/)).toBeTruthy();

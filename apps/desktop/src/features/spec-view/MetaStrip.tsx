@@ -59,8 +59,10 @@ export function MetaStrip({ detail }: { detail: SpecDetail }) {
           <ExternalLink aria-hidden="true" className="size-3" />
         </a>
       ) : null}
-      {/* The actions stay together at the right end; on a narrow strip they wrap as one group. */}
-      <span className="ml-auto flex flex-none flex-wrap items-center gap-2.5">
+      {/* The actions stay together at the right end. The group never grows past the strip: on a
+          narrow strip they wrap inside it, and an action longer than a whole line ends in an
+          ellipsis with its full name in the tooltip, instead of being cut at the edge (RL-05). */}
+      <span className="ml-auto flex min-w-0 max-w-full flex-wrap items-center gap-x-2.5 gap-y-1">
       <ProblemBadge
         instanceId={instanceId}
         onClick={() => {
@@ -72,28 +74,31 @@ export function MetaStrip({ detail }: { detail: SpecDetail }) {
         // The commits that touched the spec folder (HIS-01).
         <button
           type="button"
-          className="inline-flex items-center gap-1 text-[12px] text-muted underline hover:text-acc"
+          className="inline-flex min-w-0 max-w-full items-center gap-1 text-[12px] text-muted underline hover:text-acc"
           aria-label={t("history.openLabel")}
+          title={t("history.openLabel")}
           onClick={() => void useHistory.getState().show(instanceId)}
         >
-          <History aria-hidden="true" className="size-3.5" />
-          {t("history.open")}
+          <History aria-hidden="true" className="size-3.5 flex-none" />
+          <span className="truncate">{t("history.open")}</span>
         </button>
       ) : null}
       <button
         type="button"
-        className="inline-flex items-center gap-1 text-[12px] text-muted underline hover:text-acc"
+        className="inline-flex min-w-0 max-w-full items-center gap-1 text-[12px] text-muted underline hover:text-acc"
         aria-label={t("export.openLabel")}
+        title={t("export.openLabel")}
         onClick={() => useExport.getState().show(detail)}
       >
-        <FileDown aria-hidden="true" className="size-3.5" />
-        {t("export.open")}
+        <FileDown aria-hidden="true" className="size-3.5 flex-none" />
+        <span className="truncate">{t("export.open")}</span>
       </button>
       {key ? (
         // Other specs that cite this one (REF-05).
         <button
           type="button"
-          className="text-[12px] text-muted underline hover:text-acc"
+          className="min-w-0 max-w-full truncate text-[12px] text-muted underline hover:text-acc"
+          title={t("references.citedBy", { key })}
           onClick={() => void useReferences.getState().showUses("issueKey", key)}
         >
           {t("references.citedBy", { key })}

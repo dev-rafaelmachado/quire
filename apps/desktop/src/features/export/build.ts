@@ -60,6 +60,7 @@ img { max-width: 100%; }
 figure.mermaid { margin: 16px 0; text-align: center; }
 figure.mermaid svg { max-width: 100% !important; height: auto; }
 .file-ref { font-family: ${MONO_FONT}; font-size: 13px; }
+code, pre, kbd, .file-ref, section.file > .file-name { font-variant-ligatures: none; }
 @page { size: A4; margin: 16mm 14mm; }
 @media print {
   body { max-width: none; padding: 0; font-size: 11pt; }

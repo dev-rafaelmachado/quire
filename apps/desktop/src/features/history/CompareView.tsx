@@ -51,7 +51,7 @@ export function CompareView() {
     <section aria-label={t("compare.title")} className="flex min-h-0 flex-1 flex-col">
       <header className="flex items-center gap-2 border-b border-line px-4 py-2">
         <Columns2 aria-hidden="true" className="size-4 text-muted" />
-        <h2 className="m-0 flex-1 truncate text-[13px] font-semibold">
+        <h2 className="m-0 flex-1 truncate text-[13px] font-semibold" title={t("compare.heading", { left: name(left), right: name(right) })}>
           {t("compare.heading", { left: name(left), right: name(right) })}
         </h2>
         <IconButton label={t("compare.close")} icon={<X className="size-4" />} onClick={() => useCompare.getState().close()} />
@@ -63,13 +63,14 @@ export function CompareView() {
       ) : null}
       <div className="flex min-h-0 flex-1">
         <div className="flex w-[300px] flex-none flex-col border-r border-line">
+          {/* Branch and copy wrap instead of being cut: the two names are what tells the copies apart (T18). */}
           <dl className="m-0 border-b border-line px-3 py-2 text-[11.5px]">
             <dt className="text-faint">{t("compare.before")}</dt>
-            <dd className="m-0 mb-1 truncate font-code" title={left.path}>
+            <dd className="m-0 mb-1 font-code [overflow-wrap:anywhere]" title={left.path}>
               {name(left)} · {shortInstancePath(left.repoRoot)}
             </dd>
             <dt className="text-faint">{t("compare.after")}</dt>
-            <dd className="m-0 truncate font-code" title={right.path}>
+            <dd className="m-0 font-code [overflow-wrap:anywhere]" title={right.path}>
               {name(right)} · {shortInstancePath(right.repoRoot)}
             </dd>
           </dl>

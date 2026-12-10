@@ -28,6 +28,14 @@ describe("embedded fonts", () => {
     expect(index).toContain('@import "./ui/fonts.css"');
   });
 
+  it("turn the code font's ligatures off wherever code is shown, so `-->` is not an arrow (T17)", () => {
+    const rule = /([^{}]+)\{\s*font-variant-ligatures:\s*none;?\s*\}/.exec(index.replace(/\/\*[\s\S]*?\*\//g, ""));
+    const selectors = (rule?.[1] ?? "").split(",").map((s) => s.trim());
+    for (const selector of ["code", "pre", ".font-code", ".cm-scroller"]) expect(selectors).toContain(selector);
+    const exported = readFileSync(here("../features/export/build.ts"), "utf8");
+    expect(exported).toMatch(/code, pre, kbd[^{]*\{ font-variant-ligatures: none; \}/);
+  });
+
   it("ship the OFL license next to the files", () => {
     for (const name of ["OFL-Inter.txt", "OFL-JetBrainsMono.txt"]) {
       expect(readFileSync(here(`../assets/fonts/${name}`), "utf8")).toContain("SIL Open Font License, Version 1.1");
