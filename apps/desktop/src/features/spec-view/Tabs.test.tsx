@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { useState } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { SpecDetail } from "../../lib/ipc";
@@ -172,5 +172,100 @@ describe("cancelling a switch with unsaved text (KBD-03)", () => {
     await act(async () => void fireEvent.keyDown(tab(/^spec/), { key: "ArrowRight" }));
     await act(async () => void (await useUnsaved.getState().choose("discard")));
     expect(selected()).toBe("design");
+  });
+});
+
+/** A 960 px window: the strip shows 400 px of 6 tabs of 120 px plus "outros" (RL-07). Each tab
+ *  sits at 16 + 120 × its position, as laid out by the browser. */
+function narrowStrip() {
+  const scroll = new WeakMap<Element, number>();
+  const tabsOf = (el: HTMLElement) => [...(el.closest("[role=tablist]")?.querySelectorAll("[data-tab]") ?? [])];
+  const props: Record<string, PropertyDescriptor> = {
+    clientWidth: { configurable: true, get(this: HTMLElement) { return this.getAttribute("role") === "tablist" ? 400 : 0; } },
+    scrollWidth: { configurable: true, get(this: HTMLElement) { return this.getAttribute("role") === "tablist" ? 16 + 120 * tabsOf(this.firstElementChild as HTMLElement).length + 16 : 0; } },
+    offsetLeft: { configurable: true, get(this: HTMLElement) { return this.dataset["tab"] !== undefined ? 16 + 120 * tabsOf(this).indexOf(this) : 0; } },
+    offsetWidth: { configurable: true, get(this: HTMLElement) { return this.dataset["tab"] !== undefined ? 120 : 0; } },
+    scrollLeft: {
+      configurable: true,
+      get(this: HTMLElement) { return scroll.get(this) ?? 0; },
+      set(this: HTMLElement, v: number) { scroll.set(this, v); },
+    },
+  };
+  const saved = Object.fromEntries(Object.keys(props).map((k) => [k, Object.getOwnPropertyDescriptor(HTMLElement.prototype, k) ?? Object.getOwnPropertyDescriptor(Element.prototype, k)]));
+  Object.defineProperties(HTMLElement.prototype, props);
+  return () => {
+    for (const [k, d] of Object.entries(saved)) {
+      if (d) Object.defineProperty(HTMLElement.prototype, k, d);
+      else delete (HTMLElement.prototype as unknown as Record<string, unknown>)[k];
+    }
+  };
+}
+
+describe("tab strip overflow (RL-07)", () => {
+  let restore = () => undefined as void;
+  beforeEach(() => {
+    restore = narrowStrip();
+  });
+  afterEach(() => restore());
+
+  it("shows a '+n' button that lists the hidden tabs and opens one", async () => {
+    render(<Harness />);
+    const more = screen.getByRole("button", { name: "Mais 4 abas" });
+    expect(more.textContent).toBe("+4");
+    expect(more.getAttribute("aria-haspopup")).toBe("menu");
+    expect(more.getAttribute("aria-expanded")).toBe("false");
+    // 24 px target with a control border.
+    expect(more.className).toContain("h-6");
+    expect(more.className).toContain("min-w-6");
+    expect(more.className).toContain("border-line-strong");
+    fireEvent.click(more);
+    const menu = screen.getByRole("menu", { name: "Abas fora da vista" });
+    const items = within(menu).getAllByRole("menuitemradio");
+    expect(items.map((i) => i.textContent)).toEqual(["summary", "validation", "gates", "Outros arquivos (1)"]);
+    expect(document.activeElement).toBe(items[0]);
+    await act(async () => void fireEvent.click(items[1] as HTMLElement));
+    expect(screen.queryByRole("menu")).toBeNull();
+    expect(selected()).toBe("validation");
+    expect(document.activeElement).toBe(tab(/^validation/));
+  });
+
+  it("is reachable and usable from the keyboard", async () => {
+    render(<Harness />);
+    const more = screen.getByRole("button", { name: "Mais 4 abas" });
+    more.focus();
+    fireEvent.keyDown(more, { key: "ArrowUp" });
+    const items = within(screen.getByRole("menu")).getAllByRole("menuitemradio");
+    expect(document.activeElement).toBe(items[3]);
+    fireEvent.keyDown(items[3] as HTMLElement, { key: "ArrowDown" });
+    expect(document.activeElement).toBe(items[0]);
+    fireEvent.keyDown(items[0] as HTMLElement, { key: "End" });
+    expect(document.activeElement).toBe(items[3]);
+    fireEvent.keyDown(items[3] as HTMLElement, { key: "Escape" });
+    expect(screen.queryByRole("menu")).toBeNull();
+    expect(document.activeElement).toBe(more);
+    // Tab shortcuts stay off while the menu is open.
+    fireEvent.keyDown(more, { key: "ArrowDown" });
+    await act(async () => void fireEvent.keyDown(document.activeElement as HTMLElement, ctrl("3", "Digit3")));
+    expect(selected()).toBe("spec");
+    // A click outside closes it.
+    fireEvent.pointerDown(document.body);
+    expect(screen.queryByRole("menu")).toBeNull();
+  });
+
+  it("scrolls the selected tab into view and lists the ones it pushed out", () => {
+    render(<Harness initial="gates.jsonl" />);
+    const strip = screen.getByRole("tablist");
+    // gates sits at 616..736: the strip scrolls so it and the fade margin fit.
+    expect(strip.scrollLeft).toBe(616 + 120 + 32 - 400);
+    fireEvent.click(screen.getByRole("button", { name: "Mais 4 abas" }));
+    const items = within(screen.getByRole("menu")).getAllByRole("menuitemradio");
+    expect(items.map((i) => i.textContent)).toEqual(["spec", "design", "tasks", "Outros arquivos (1)"]);
+  });
+
+  it("has no button when every tab fits", () => {
+    restore();
+    restore = () => undefined;
+    render(<Harness />);
+    expect(screen.queryByRole("button", { name: /Mais/ })).toBeNull();
   });
 });
