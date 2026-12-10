@@ -12,6 +12,15 @@ export const en: Catalog = {
     themeToDark: "Use dark theme",
     themeToLight: "Use light theme",
   },
+  layout: {
+    collapseSidebar: "Collapse sidebar",
+    showSidebar: "Show sidebar",
+    collapseRight: "Collapse context panel",
+    showRight: "Show context panel",
+    rightPanel: "Context panel",
+    closePanel: "Close panel",
+    withShortcut: "{label} ({keys})",
+  },
   sidebar: {
     title: "Projects",
     region: "Projects and specs",

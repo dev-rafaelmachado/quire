@@ -1,6 +1,7 @@
 import { useEffect } from "react";
 import { EmptyView } from "./app/EmptyView";
 import { Shell } from "./app/Shell";
+import { useColumns } from "./app/columns";
 import { TopBar } from "./app/TopBar";
 import { InstanceBadge } from "./features/spec-view/InstanceBadge";
 import { useLiveUpdates } from "./features/spec-view/live";
@@ -88,6 +89,10 @@ export function App() {
   useEffect(() => {
     void open(selectedSpecId);
   }, [open, selectedSpecId]);
+  // A spec picked in the sidebar drawer of a narrow window closes the drawer (B7).
+  useEffect(() => {
+    if (useColumns.getState().open === "side") useColumns.getState().setOpen(null);
+  }, [selectedSpecId]);
 
   return (
     <Shell
@@ -108,18 +113,22 @@ export function App() {
       side={<Sidebar />}
       main={
         <>
-          <Palette />
-          <UnsavedDialog />
-          <ConflictDialog />
-          <ExportDialog />
           <Notice />
-          <CliPicker />
           {searchOpen ? <SearchPanel /> : showPrefs ? <Preferences config={config} /> : selected ? <SpecView /> : <EmptyView />}
         </>
       }
       right={selected && right.kind && !showPrefs && !searchOpen ? <SpecRight /> : undefined}
       rightWidth={right.width}
       status={<WorkspaceStatus />}
+      overlays={
+        <>
+          <Palette />
+          <UnsavedDialog />
+          <ConflictDialog />
+          <ExportDialog />
+          <CliPicker />
+        </>
+      }
     />
   );
 }
