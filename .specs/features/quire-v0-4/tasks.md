@@ -1,0 +1,288 @@
+# QUIRE v0.4 — Tarefas
+
+## Execução
+
+- Repositório: quire
+- Base: `feat/v0-3` no `a4b00d6` (a v0.3 ainda não está na `main`; a `feat/v0-4` acompanha a `feat/v0-3` por merge até lá)
+- Verificação: full
+- Paralelo: não
+- E2E: manual (roteiro em T27) e cenário integrado de triagem no CI
+- Idioma: pt-BR
+
+## Execution Protocol (MANDATORY -- do not skip)
+
+Siga o `AGENTS.md`. Implemente **uma tarefa por vez, na ordem dos lotes**. Antes de começar uma tarefa, releia os critérios de aceite dos IDs em `Requirement` e o texto completo da story em `v0-4-user-stories.md`. Rode o gate indicado; só depois marque `- [x]` e acrescente o hash curto do commit ao fim da linha. Tarefa de interface só vira `[x]` depois da revisão visual da Iris e da aprovação do autor; até lá a linha leva a nota `(gate passou, aguardando revisão visual)`. Se algo na spec ou no design não funcionar, **pare e registre no `summary.md` (Journal)**; não ajuste o teste ao resultado. Commits em Conventional Commits, em inglês, sem `Co-Authored-By`. Push e PR em rascunho só da `feat/v0-4`; merge, tag e release só com o autor.
+
+---
+
+**Spec**: `.specs/features/quire-v0-4/spec.md`
+**Design**: `.specs/features/quire-v0-4/design.md`
+**Status**: backlog aprovado em 2026-12-10; lote 1 em execução
+
+**Condições obrigatórias da execução:**
+
+1. A T2 (A1b) só começa depois de o autor aprovar a convenção da T1 (STA-05).
+2. A T11 (A2a), a T15 (A3c) e a T16 (A4) só fecham com o orçamento do TEC-10 aprovado pelo autor (`design.md`).
+3. Nenhuma tarefa escreve em pasta de spec fora das gravações explícitas que já existem (TEC-07).
+4. Fixtures sintéticas. As specs privadas usadas na T1 são lidas localmente, fora do repositório; só contagens e padrões generalizados entram aqui (TEC-08).
+5. `quire-core` e `quire-cli` não dependem de Tauri.
+
+## Comandos de gate
+
+- **fase:** `cargo fmt --all --check && cargo clippy --workspace --all-targets -- -D warnings && cargo test --workspace --no-fail-fast && pnpm -r typecheck && pnpm -r test`
+- **final:** o gate de fase + `pnpm --filter desktop build` + `cargo build --workspace --release` + `pnpm --filter desktop tauri build --bundles deb`
+- **e2e:** roteiro manual de T27 sobre `fixtures/workspace`, com o binário de produção
+
+## Plano de execução
+
+### Fase 1: Lote 1, habilitadores
+
+```
+T1 → (autor aprova) → T2
+T3   T4   T5   T6
+T7 → T8
+T9   T10
+```
+
+- [ ] T1: Convenção de estado e inventário generalizado (A1a)
+- [ ] T2: Estado de tarefa e de spec no núcleo (A1b)
+- [ ] T3: Resultado de gate explícito no núcleo (C2)
+- [ ] T4: Fila de varredura sem pedido perdido (C1)
+- [ ] T5: Verificação comum de escopo de arquivo (C4a)
+- [ ] T6: Armazenamento local descartável do estado do usuário (A3a)
+- [ ] T7: `--line-strong` e alvos mínimos (B6a)
+- [ ] T8: Token `--err` (B6b, cobre B1.4)
+- [ ] T9: Layout adaptável (B7, cobre B1.7)
+- [ ] T10: Primitiva de teclado e abas (B4a)
+
+### Fase 2: Lote 2, núcleo da triagem
+
+```
+T11 → T12 → T13
+T14 → T15 → (changed entra em T11/T12)
+```
+
+- [ ] T11: Motor de sinais (A2a)
+- [ ] T12: Tela "Precisa de mim" (A2b)
+- [ ] T13: Retomar de onde parei (A2c)
+- [ ] T14: Marcar o que eu vi (A3b)
+- [ ] T15: O que mudou desde o visto (A3c)
+
+### Fase 3: Lote 3, Should
+
+```
+T16 → T17 → T18
+T19   T20   T21   T22   T23
+```
+
+- [ ] T16: Faixa de estado no topo da spec (A4)
+- [ ] T17: Tasks mais ágeis e sem painel vazio (B3)
+- [ ] T18: Teclado nas tasks e folha de atalhos (B4c)
+- [ ] T19: Busca única na barra superior (B2)
+- [ ] T20: Teclado na sidebar (B4b)
+- [ ] T21: Salvar repetido não sobrescreve edição externa (C3)
+- [ ] T22: Interface para links externos (C4b)
+- [ ] T23: Restante da revisão de layout: B1.1, B1.2, B1.3, B1.5, B1.6
+
+### Fase 4: Lote 4, Could
+
+- [ ] T24: Copiar contexto para o agente (A5)
+- [ ] T25: Lint visível enquanto edito (B5)
+- [ ] T26: Criação atômica em todo "criar exclusivo" (C5)
+
+### Fase 5: Fechamento
+
+```
+T27 → T28
+```
+
+- [ ] T27: Cenário integrado de triagem no CI, roteiro E2E, documentação e gate final
+- [ ] T28: Validação dos três pacotes da candidata (C6, autor)
+
+## Detalhamento das tarefas
+
+### T1: Convenção de estado e inventário generalizado (A1a)
+
+**What**: script de inventário que só imprime contagens; seção "Estado e atenção" em `docs/spec-format.md` com categorias, regra de Bloqueios, precedência, extensão no `config.toml`, frases recomendadas e cobertura.
+**Onde**: `scripts/state-inventory.py`, `docs/spec-format.md`
+**Depende de**: nada
+**Requirement**: STA-01, STA-02, STA-03, STA-04, STA-05, STA-06
+**Pronto quando**:
+- o script lê só as pastas passadas e marca cobertura parcial quando uma falha;
+- o documento não tem caminho, nome, trecho nem identificador real;
+- o autor aprovou a convenção (registrado no Journal).
+**Gate**: fase
+
+### T2: Estado de tarefa e de spec no núcleo (A1b)
+
+**What**: `state.rs` com categoria da nota, Bloqueios e tom do status; vocabulário no preset e no `config.toml`; `MetaStrip` consome o tom.
+**Onde**: `crates/quire-core/src/state.rs`, `preset.rs`, `config.rs`, `parse/tasks.rs`, `lint/` (aviso de regra inválida), `apps/desktop/src/features/spec-view/MetaStrip.tsx`
+**Depende de**: T1 aprovada
+**Requirement**: STA-11, STA-12, STA-13, STA-14, STA-15, STA-16, STA-17
+**Testes**: fixtures `generic` e `exban` com saídas independentes; tabela de frases normalizadas; CRLF, acentos, nota longa, vários trechos.
+**Pronto quando**:
+- as duas fixtures fixam as três saídas independentes;
+- nenhuma tela da interface tem regex própria de status;
+- uma frase inválida no `config.toml` vira aviso do lint de config.
+**Gate**: fase
+
+### T3: Resultado de gate explícito no núcleo (C2)
+
+**What**: `GateOutcome`, contagens de três estados, R2 com data válida, `GatesState` com vazio e ilegível; a aba Gates consome o núcleo.
+**Onde**: `crates/quire-core/src/gate.rs`, `parse/jsonl.rs`, `src-tauri/src/commands.rs` (`get_gates`), `apps/desktop/src/features/logs-view/`
+**Depende de**: nada
+**Requirement**: GAT-01, GAT-02, GAT-03, GAT-04, GAT-05
+**Testes**: tabela de resultado linha a linha; linha truncada fora dos totais e contada uma vez depois de completada; R2 com datas inválidas e empates; vitest dos três filtros; contrato sem `"fail"` na interface.
+**Pronto quando**:
+- a tabela de resultado passa linha a linha;
+- `isFail` some da interface e a aba Gates mostra três contagens;
+- vazio e ilegível aparecem como estados diferentes.
+**Gate**: fase
+
+### T4: Fila de varredura sem pedido perdido (C1)
+
+**What**: `ScanQueue` puro com `request`/`finish` sob um só lock; worker em laço; erro do watcher com motivo na barra de status; medições no log de diagnóstico.
+**Onde**: `src-tauri/src/live.rs`, `src-tauri/src/events.rs`, `crates/quire-core/src/watch.rs`, `apps/desktop/src/features/workspace/WorkspaceStatus.tsx`
+**Depende de**: nada
+**Requirement**: WAT-01, WAT-02, WAT-03, WAT-04
+**Testes**: interlevação por `Barrier` dos dois lados do `finish`; erro e limpeza no pedido seguinte; vitest do motivo na barra.
+**Pronto quando**:
+- o teste de barreira falha no código antigo e passa no novo;
+- o motivo de erro aparece na barra de status e some no pedido seguinte;
+- as duas medições estão no Journal.
+**Gate**: fase
+
+### T5: Verificação comum de escopo de arquivo (C4a)
+
+**What**: `scope::check` e `scope::open_checked`; todos os leitores e escritores passam por ele; estados "fora da worktree" e "link quebrado".
+**Onde**: `crates/quire-core/src/scope.rs`, `refs.rs`, `write.rs`, `scan.rs`, `src-tauri/src/commands.rs`, `edit.rs`, `export_view.rs`
+**Depende de**: nada
+**Requirement**: SCP-01, SCP-02, SCP-03, SCP-04, SCP-05, SCP-06
+**Testes**: links internos, externos e quebrados para Markdown e imagem; troca de destino entre verificar e abrir; junção no Windows (CI).
+**Pronto quando**:
+- um só módulo decide o escopo para leitura, escrita, scan e export;
+- o teste da troca de destino passa;
+- o CI do Windows passa com junção.
+**Gate**: fase
+
+### T6: Armazenamento local descartável (A3a)
+
+**What**: `userstate` com `navigation.json` e `seen.sqlite` ao lado do índice; permissões; limites; esquecer; recriação; seção nas Preferências; README.
+**Onde**: `crates/quire-core/src/userstate/`, `src-tauri/src/state.rs`, `apps/desktop/src/features/preferences/`, `README.md`
+**Depende de**: nada
+**Requirement**: USR-01, USR-02, USR-03, USR-04, USR-05, USR-06, USR-07, USR-08, USR-09
+**Testes**: gravação atômica; permissões `0600`/`0700`; orçamento global e descarte das bases mais antigas; arquivo corrompido e de versão desconhecida; esquecer interrompido; disco cheio simulado; nenhum texto em log.
+**Pronto quando**:
+- os testes de permissão, limite, esquecer e recriação passam;
+- as Preferências mostram o que fica guardado, onde e os limites;
+- o README documenta o armazenamento.
+**Gate**: fase
+
+### T7: `--line-strong` e alvos mínimos (B6a)
+
+**What**: token nos dois temas e nas duas cópias; controles usam o token; alvos de 24 px; tamanhos mínimos de texto.
+**Onde**: `docs/design/tokens.css`, `apps/desktop/src/ui/tokens.css`, `ui/tokens.test.ts`, componentes de controle
+**Depende de**: nada
+**Requirement**: VIS-01, VIS-02, VIS-03, VIS-04, VIS-05
+**Pronto quando**:
+- `tokens.test.ts` cobre os pares de controle a 3:1;
+- capturas para a Iris nos dois temas.
+**Gate**: fase · revisão visual da Iris
+
+### T8: Token `--err` (B6b)
+
+**What**: `--err` e `--err-bg`; gate falho, lint de erro e falha ao salvar usam o token com ✕ e palavra; guia de design atualizado.
+**Onde**: tokens, `docs/design/README.md`, aba Gates, painel de problemas, diálogo de salvar
+**Depende de**: T7
+**Requirement**: ERR-01, ERR-02, ERR-03, ERR-04, ERR-05, ERR-06
+**Pronto quando**:
+- `tokens.test.ts` cobre os pares de `--err`;
+- capturas de cada superfície com erro e alerta lado a lado.
+**Gate**: fase · revisão visual da Iris (matiz)
+
+### T9: Layout adaptável (B7)
+
+**What**: limites L1 (< 1100 px) e L2 (< 800 px), painéis com foco, Esc e `inert`, preferência só por escolha explícita, ultrawide centrado.
+**Onde**: `apps/desktop/src/app/Shell.tsx`, `App.tsx`, `features/spec-view/SpecView.tsx`
+**Depende de**: nada (a persistência usa a T6 quando ela existir; antes disso fica em memória)
+**Requirement**: LAY-01, LAY-02, LAY-03, LAY-04, LAY-05, LAY-06, LAY-07
+**Testes**: cada limite e vizinhos; foco no último controle, Esc e devolução; editor com texto não salvo durante o resize.
+**Pronto quando**:
+- os testes cobrem cada limite e os vizinhos;
+- capturas da matriz UX-12 para a Iris.
+**Gate**: fase · revisão visual da Iris (matriz UX-12)
+
+### T10: Primitiva de teclado e abas (B4a)
+
+**What**: `useRovingFocus`; `Tabs` e `Segmented` com o padrão ARIA; atalhos de aba só no componente ativo; cancelar a troca restaura seleção e foco.
+**Onde**: `apps/desktop/src/ui/roving.ts`, `features/spec-view/Tabs.tsx`, `ui/Segmented.tsx`
+**Depende de**: nada
+**Requirement**: KBD-01, KBD-02, KBD-03, KBD-04, KBD-05
+**Pronto quando**:
+- `Tabs` e `Segmented` usam o hook;
+- os testes de teclado e de cancelamento passam.
+**Gate**: fase
+
+### T11: Motor de sinais (A2a)
+
+**What**: `triage` no núcleo com os oito sinais, agrupamento por R3, ordem, R4 e contadores do TEC-10.
+**Requirement**: TRG-01, TRG-02, TRG-03, TRG-04, TRG-05, TRG-06, TRG-07, TRG-08, TRG-09
+**Pronto quando**:
+- os critérios citados em `Requirement` têm teste ou evidência na tabela de rastreabilidade.
+**Gate**: fase
+
+### T12: Tela "Precisa de mim" (A2b)
+
+**What**: tela inicial com a fila, filtros, estados e teclado.
+**Requirement**: QUE-01, QUE-02, QUE-03, QUE-04, QUE-05, QUE-06, QUE-07, QUE-08
+**Pronto quando**:
+- os critérios citados em `Requirement` têm teste ou evidência na tabela de rastreabilidade.
+**Gate**: fase · revisão visual da Iris
+
+### T13: Retomar de onde parei (A2c)
+
+**What**: "Continuar", recentes e restauração da navegação pelo `navigation.json`.
+**Requirement**: RES-01, RES-02, RES-03, RES-04, RES-05, RES-06, RES-07
+**Pronto quando**:
+- os critérios citados em `Requirement` têm teste ou evidência na tabela de rastreabilidade.
+**Gate**: fase · revisão visual da Iris
+
+### T14: Marcar o que eu vi (A3b)
+
+**What**: marca de visto por cópia, par V1→V2, desfazer.
+**Requirement**: SEEN-01, SEEN-02, SEEN-03, SEEN-04, SEEN-05, SEEN-06, SEEN-07, SEEN-08
+**Pronto quando**:
+- os critérios citados em `Requirement` têm teste ou evidência na tabela de rastreabilidade.
+**Gate**: fase
+
+### T15: O que mudou desde o visto (A3c)
+
+**What**: marca "alterada", "Ver o que mudou" e o sinal `changed`.
+**Requirement**: CHG-01, CHG-02, CHG-03, CHG-04, CHG-05, CHG-06, CHG-07
+**Pronto quando**:
+- os critérios citados em `Requirement` têm teste ou evidência na tabela de rastreabilidade.
+**Gate**: fase · revisão visual da Iris
+
+As tarefas dos lotes 3 a 5 ganham detalhamento quando o lote começar, depois de a spec receber o texto completo dos critérios.
+
+## Rastreabilidade (UX-13)
+
+Cada critério aponta para o teste que o prova ou para a evidência em `evidencias/<Id>/`. Preenchida conforme as tarefas fecham.
+
+| Requisito | Tarefa | Teste ou evidência |
+| --- | --- | --- |
+| STA-01 a STA-06 | T1 | `scripts/state-inventory.py`, `docs/spec-format.md` "Estado e atenção" |
+| STA-11 a STA-17 | T2 | — |
+| GAT-01 a GAT-05 | T3 | — |
+| WAT-01 a WAT-04 | T4 | — |
+| SCP-01 a SCP-06 | T5 | — |
+| USR-01 a USR-09 | T6 | — |
+| VIS-01 a VIS-05 | T7 | — |
+| ERR-01 a ERR-06 | T8 | — |
+| LAY-01 a LAY-07 | T9 | — |
+| KBD-01 a KBD-05 | T10 | — |
+| TRG-01 a TRG-09 | T11 | — |
+| QUE-01 a QUE-08 | T12 | — |
+| RES-01 a RES-07 | T13 | — |
+| SEEN-01 a SEEN-08 | T14 | — |
+| CHG-01 a CHG-07 | T15 | — |

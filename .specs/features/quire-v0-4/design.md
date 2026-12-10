@@ -1,0 +1,207 @@
+# Design: QUIRE v0.4 — Triagem
+
+**Spec:** `spec.md` (mesma pasta)
+**Status:** proposta para o lote 1 e para o método do TEC-10; números de desempenho aguardando aprovação do autor
+
+## Decisões
+
+As decisões do autor estão em `spec.md`. As técnicas estão em "Tech Decisions" (TD-xx) abaixo. Nada aqui muda um critério de aceite; quando o design não couber num critério, o critério é discutido antes.
+
+## Ponto de partida (HEAD `a4b00d6`, lido no código)
+
+| Área | Hoje | Onde |
+| --- | --- | --- |
+| Fila de varredura | `Queue { running, rerun, dirs }`. O worker lê `rerun` numa tomada do lock e o guard `Running` limpa `running` noutra. Um pedido entre as duas se perde até o próximo pedido (C1). | `apps/desktop/src-tauri/src/live.rs:22` |
+| Erros do watcher | `watch_start` vira "Watcher off" sem motivo; erros de tempo de execução do `notify` só vão ao log | `apps/desktop/src-tauri/src/live.rs:162`, `crates/quire-core/src/watch.rs:376`, `apps/desktop/src/features/workspace/WorkspaceStatus.tsx` |
+| Resultado de gate | `GateRun::failed()`: `status == fail`, senão `exit != 0`. Status desconhecido ou registro sem status e sem exit conta como aprovado. A interface repete a regra em `isFail` (diverge para `status: ""`). | `crates/quire-core/src/parse/jsonl.rs:89`, `apps/desktop/src/features/logs-view/store.ts:72` |
+| Último gate | `newest_first` ordena `ts` como texto | `crates/quire-core/src/parse/jsonl.rs:120` |
+| Nota de tarefa | `Task.note: Option<String>` (trechos unidos por ` · `), sem categoria | `crates/quire-core/src/parse/tasks.rs:213` |
+| Bloqueios | não lido em lugar nenhum | — |
+| Tom do status | regex fixa em português na interface | `apps/desktop/src/features/spec-view/MetaStrip.tsx:13` |
+| Escopo de arquivo | só as referências de código checam contenção (canonicalize + prefixo). Leitura, escrita, scan e export seguem links simbólicos sem checar o destino. | `crates/quire-core/src/refs.rs:543`, `crates/quire-core/src/write.rs:385`, `apps/desktop/src-tauri/src/commands.rs:510`, `crates/quire-core/src/scan.rs:237` |
+| Estado do usuário | nenhum persistido; recentes da paleta e projetos recolhidos só em memória | `palette/store.ts`, `workspace/store.ts` |
+| Índice | `dirs::data_dir()/quire/index.sqlite` ou `QUIRE_INDEX` (absoluto, sem `.specs`) | `crates/quire-core/src/index.rs:213`, `apps/desktop/src-tauri/src/state.rs:34` |
+| Tokens | 15 cores por tema, sem `--line-strong` nem `--err`; `tokens.test.ts` confere contraste ≥ 4.5:1 dos pares de texto | `docs/design/tokens.css`, `ui/tokens.test.ts` |
+| Layout | barra 48 px, sidebar 272 px fixa, coluna direita 248 ou 320 px, sem recolher. Janela mínima 960×600. | `app/Shell.tsx`, `tauri.conf.json` |
+| Teclado | abas sem roving tabindex nem setas; `Segmented` é `role="group"` com `aria-pressed` | `spec-view/Tabs.tsx`, `ui/Segmented.tsx` |
+| Escala | `three_hundred_specs_list_from_cache_under_one_second` roda no CI; busca e referências a 300 specs são `#[ignore]` | `crates/quire-core/tests/` |
+
+## Architecture
+
+```mermaid
+graph TD
+  subgraph core[quire-core]
+    parse[parse: tasks, summary, header, jsonl] --> state[state: categoria da nota, bloqueio, tom do status]
+    parse --> gate[gate: resultado e último gate R2]
+    vocab[preset + config: vocabulário] --> state
+    scope[scope: verificação de destino] --> read[leituras, escrita, scan, export]
+    state --> triage[triage: sinais e fila]
+    gate --> triage
+    lint[lint] --> triage
+    seen[userstate: visto, recentes] --> triage
+  end
+  subgraph app[desktop]
+    live[live: fila de varredura] --> triage
+    triage --> queue[tela Precisa de mim]
+    gate --> gates[aba Gates]
+    state --> meta[MetaStrip]
+  end
+```
+
+Toda regra de estado mora no núcleo (P1). A interface recebe valores prontos (`outcome`, `category`, `tone`) pelos bindings gerados.
+
+## Components
+
+### C1: fila de varredura (`live.rs`)
+
+- A lógica da fila sai para um tipo puro `ScanQueue` (sem Tauri), com duas operações sob o mesmo mutex:
+  - `request(dirs) -> Start | Queued`;
+  - `finish() -> Again(dirs) | Idle`. Em `Idle`, `running` vira `false` **na mesma seção** em que se viu `rerun == false` (WAT-02).
+- O worker vira `loop { scan(dirs); match queue.finish() { Again(d) => dirs = d, Idle => break } }`. O guard de pânico continua, mas só age se o worker sair sem passar por `finish`.
+- Teste de interlevação (WAT-01): o worker de teste recebe um gancho `before_finish` que espera numa `Barrier`; o teste faz o pedido nesse ponto e solta a barreira. Sem `sleep`. Um segundo teste usa o mesmo gancho depois do `finish` para cobrir o outro lado.
+- Erro (WAT-03): `WatchStatus` ganha `error: Option<String>`. Falha de `run_scan` ou de início do watcher grava o motivo; a próxima varredura concluída limpa. A barra de status mostra o motivo, não só "Watcher off".
+- Medição (WAT-04): instantes `event_at` (callback do watcher) e `queue_at` (evento `SpecChanged` emitido) registrados no log de diagnóstico; o polling é medido à parte com `PollWatcher` e intervalo configurado.
+
+### C2: resultado de gate (`gate.rs`, novo)
+
+- `enum GateOutcome { Passed, Failed, Unknown }` e `fn outcome(&GateRun) -> GateOutcome`, implementando a tabela das stories literalmente (falha explícita ou `exit != 0` vence; `pass` ou `exit == 0` sem evidência de falha aprova; resto desconhecido). `status` é comparado sem diferenciar maiúsculas e com espaços aparados; `""` conta como ausente.
+- `GateCounts { passed, failed, unknown }` substitui `passes`/`fails`.
+- R2: `fn last_gate(runs, level: Option<&str>)` ordena por data **válida** (RFC 3339 com `chrono`/`time`, já no workspace se houver; senão parse manual de `YYYY-MM-DDTHH:MM:SS[.f]Z|±hh:mm`); empate ou sem data resolve pela posição no arquivo, a última vence.
+- `get_gates` passa a devolver `outcome` por registro e `GatesState::{Missing, Unreadable { reason }, Read { runs, skipped_lines }}` (GAT-05). Linha truncada continua em `skipped_lines`, fora dos totais (GAT-02).
+- `logs-view/store.ts` perde `isFail` e usa `run.outcome` (GAT-04). Um teste de contrato garante que nenhum arquivo da interface compara `status` com `"fail"`.
+
+### A1b: estado de tarefa e de spec (`state.rs`, novo; depois da aprovação)
+
+- `NoteCategory { Blocked, Review, Ci, Other }`, `TaskState { category: Option<NoteCategory>, note: Option<String> }`.
+- `Blockers { None { remark: Option<String> }, Some(String), Unknown }`, lido do `## Onde parou`.
+- `StatusTone { Done, Review, Stopped, Active, Unrecognized }`.
+- Vocabulário: `StateVocabulary { note: BTreeMap<NoteCategory, Vec<String>>, status: … , none_words: … }` no `Preset`, com extensão por `[presets.<p>.state.*]` e `[projects.<p>.state.*]` (o mais específico vence; uma frase inválida vira aviso do lint de config).
+- O `Task` mantém os trechos separados (`notes: Vec<String>`) para que a precedência seja aplicada por trecho; `note` continua existindo para a interface atual.
+- `MetaStrip` passa a receber o `tone` do núcleo (STA-16).
+
+### C4a: verificação de escopo (`scope.rs`, novo)
+
+```rust
+pub enum Scope { Inside(PathBuf), Outside, Broken }
+pub fn check(worktree: &Path, path: &Path) -> Scope
+pub fn open_checked(worktree: &Path, path: &Path) -> Result<(File, PathBuf), ScopeError>
+```
+
+- `check` canonicaliza a raiz e o caminho e exige o prefixo (o mesmo método de `refs.rs`, que passa a usar este módulo). Junções do Windows são resolvidas por `canonicalize`.
+- `open_checked` abre o caminho canônico e confere, pelo arquivo já aberto, que é o mesmo (`dev`/`ino` no Unix, `file_index` no Windows) que foi verificado. Se mudou entre a verificação e a abertura, verifica de novo (SCP-04).
+- Consumidores (SCP-05): `read_known`, `jsonl_text`, `open_for_edit`, `write::resolve`, `scan::list_files`, imagens do export e, depois, triagem, "visto" e contexto copiado.
+- Destino externo: o arquivo aparece na lista com estado "fora da worktree" e não é lido. Link quebrado: estado "link quebrado" (o que `write` já faz para gravação).
+
+### A3a: armazenamento local (`userstate/`, novo)
+
+- **Onde:** `<diretório do índice>/user-state/`, com o índice em `QUIRE_INDEX` ou no padrão. Diretório `0700`, arquivos `0600` no Unix; no Windows herdam a ACL do perfil do usuário (`%APPDATA%`). Documentado no README.
+- **Arquivos:**
+  - `navigation.json`: recentes, última spec, filtros, recolhimentos. Pequeno; gravado com temporário + `fsync` + `rename`.
+  - `seen.sqlite`: marca por arquivo (`identity`, `hash`, `seen_at`) e a base de diff (texto da última versão vista). SQLite com `secure_delete=ON` e `journal_mode=DELETE`.
+- **Esquecer** (USR-06/07): "Esquecer o que vi" fecha a conexão e apaga `seen.sqlite` e seus arquivos de journal, depois recria vazio; "Esquecer o estado" faz o mesmo com `navigation.json`. Um teste interrompe a operação no meio (gancho) e confere que, ao reabrir, não há base antiga legível.
+- **Limites:** só Markdown ≤ 2 MB por arquivo (o limite que o app já usa); orçamento global proposto de **64 MB** de texto de base. Ao estourar, apaga as bases com `seen_at` mais antigo até caber; a marca (hash) fica e a interface diz "diff indisponível".
+- **Primeira execução** (USR-02): a primeira varredura grava só hashes, sem texto, e conta tudo como visto.
+- **Falhas:** arquivo ausente, corrompido (`PRAGMA integrity_check` falho) ou de versão desconhecida (`user_version`) abre vazio, registra "estado local recriado" sem conteúdo e recria. Disco cheio ou sem permissão mantém a versão anterior (a transação não comita) e avisa na barra de status.
+- **Logs:** nenhum texto de base vai para log ou diagnóstico; o erro cita só a identidade.
+
+### B6a e B6b: tokens
+
+- `--line-strong` nos dois temas, escolhido para ≥ 3:1 sobre `--bg`, `--side`, `--panel` e `--raise` e sobre `--acc-bg` (seleção). `tokens.test.ts` ganha uma lista `CONTROL` de pares a 3:1.
+- `--err` e `--err-bg`: matiz vermelho que a Iris aprovar, texto ≥ 4.5:1 sobre os quatro fundos e sobre `--err-bg`, ícone ≥ 3:1. O teste ganha os pares.
+- Alvos mínimos (VIS-03): utilitário `min-h-6 min-w-6` (24 px) nos chips clicáveis, na seta da falha e no fechar nota.
+
+### B7: layout adaptável
+
+Dois limites em pixels CSS (largura de `window.innerWidth`, que já vem ajustada ao zoom; nada é dividido de novo pelo fator de zoom):
+
+| Limite | Valor proposto | Por quê |
+| --- | --- | --- |
+| **L1:** coluna direita vira painel sobreposto | **< 1100 px** | 272 (sidebar) + 320 (coluna larga) + 508 de centro, o mínimo para uma linha de leitura de ~60 caracteres com margens |
+| **L2:** sidebar vira recolhível (gaveta) | **< 800 px** | com a coluna direita já em painel, 272 + 528 de centro; abaixo disso a sidebar fixa espreme o texto. 960 px a 150% dá 640 px, abaixo do limite. |
+
+- Os testes renderizam o `Shell` em 1099, 1100, 1101 e 799, 800, 801 px (UX-03 sem segunda divisão).
+- Painel: `role="dialog"` com `aria-modal="true"` quando sobrepõe; o fundo recebe `inert`. Fechado, sai da árvore (`hidden`). Abre por botão e atalho (`Ctrl+B` para a sidebar e `Ctrl+Alt+B` para a coluna direita, a confirmar contra os atalhos do WebKitGTK); Esc fecha e devolve o foco ao botão que abriu.
+- Só o clique explícito em recolher grava a preferência (`navigation.json`); a largura estreita aplica o modo painel sem tocar a preferência.
+- Ultrawide: o conteúdo central segue a largura máxima de leitura do guia (`max-w` do `MarkdownView`), centrado; a barra superior continua alinhada à sidebar.
+- O resize não desmonta o editor: o `Shell` muda só a forma das colunas, com o mesmo componente filho (LAY-04, teste com texto não salvo).
+
+### B4a: primitiva de teclado
+
+- Hook `useRovingFocus({ orientation, loop, onSelect })` em `ui/roving.ts`: um único `tabIndex=0`, ←/→ (ou ↑/↓), Home, End, seleção acompanha o foco nas abas.
+- `Tabs` e `Segmented` passam a usar o hook; `Segmented` vira `role="radiogroup"` com `role="radio"` e `aria-checked`.
+- `Ctrl+1…5`, `Ctrl+[` e `Ctrl+]` ficam num registro de atalhos que só entrega ao componente ativo. A troca passa pelo `confirmLeave` que já existe para texto não salvo; cancelar restaura seleção e foco (KBD-03).
+
+### A2a: motor de sinais (lote 2, resumo)
+
+- `triage::signals(copy: &CopyInput) -> Vec<Signal>`; cada sinal lê só as suas entradas (TRG-01). `CopyInput` vem do índice mais leituras sob demanda por `scope`.
+- Cache por cópia com a chave `(identity, mtime+tamanho de tasks/summary/gates/lint)`. Uma mudança numa cópia recalcula só ela e as irmãs da mesma spec (para `diverged`).
+- `TriageStats { copies_recomputed, files_read }` exposto ao teste para o contador do TEC-10.
+
+## TEC-10: método e orçamentos propostos
+
+Como pede D2 das stories, o número final de cada story é fixado depois de medir a primeira versão do cálculo, antes de fechar a story. O método fica fixo desde já.
+
+| Item | Valor |
+| --- | --- |
+| Máquina de referência | notebook do autor: Intel Core i5-1235U (12 threads), 32 GB, CachyOS, SSD NVMe, energia na tomada. Medições em outra máquina são marcadas como tal no journal. |
+| Fixture | `synthetic_workspace` estendido: 10 repositórios × 30 specs = **300 specs**, 20 delas com duas worktrees (uma divergente), 200 tarefas e 1 000 registros de gate na maior spec |
+| Build | `--release`, depois de uma execução de aquecimento descartada |
+| Estatística | mediana e p95 de **20** repetições |
+| Onde | teste `#[ignore]` com `--ignored --nocapture` para a latência (registrada no journal); teste normal no CI para os **contadores** |
+
+| Medida | Início → fim | Orçamento proposto (p95) | Contador no CI |
+| --- | --- | --- | --- |
+| A2a abertura a frio | índice aberto → fila completa calculada | ≤ 500 ms | `copies_recomputed == 320` |
+| A2a mudança em uma cópia | evento entregue à fila → fila recalculada (sem o debounce de 150 ms) | ≤ 50 ms | `copies_recomputed == 1 + irmãs da mesma spec` |
+| A2a irmãs afetadas | idem, com a spec que tem duas worktrees | ≤ 50 ms | `== 2` |
+| A3c `changed` no workspace | índice aberto → marcas `changed` de 300 specs | ≤ 150 ms | `files_hashed == 0` quando `mtime` e tamanho não mudaram |
+| A3c abrir spec grande | clique → diff pronto (arquivo de 2 MB) | ≤ 300 ms | — |
+| A4 faixa | spec aberta → faixa com R1, R2 e lint | ≤ 50 ms | `files_read <= 3` |
+
+Se a primeira medição mostrar que um orçamento está longe do real, o design é atualizado com o número medido e a nova proposta vai ao autor antes de a story fechar.
+
+## Data Models
+
+```rust
+pub enum GateOutcome { Passed, Failed, Unknown }
+pub struct GateCounts { pub passed: usize, pub failed: usize, pub unknown: usize }
+pub enum GatesState { Missing, Unreadable { reason: String }, Read { runs: Vec<GateRunView>, skipped_lines: Vec<usize> } }
+
+pub enum NoteCategory { Blocked, Review, Ci, Other }
+pub enum Blockers { None { remark: Option<String> }, Some(String), Unknown }
+pub enum StatusTone { Done, Review, Stopped, Active, Unrecognized }
+
+pub enum Scope { Inside(PathBuf), Outside, Broken }
+
+pub struct CopyIdentity { pub project: String, pub spec: String, pub copy: String } // R3, sem id de linha do índice
+```
+
+## Error Handling
+
+- Toda leitura nova devolve um estado com motivo (`Unreadable`, `Unknown`, `Outside`, `Broken`), nunca um padrão silencioso.
+- Erros do armazenamento local nunca impedem o app de abrir: o estado volta vazio e a barra de status avisa.
+- Erros tipados com `thiserror` no núcleo (TEC-04).
+
+## Tech Decisions
+
+- **TD-01:** fila de varredura como tipo puro testável com gancho de barreira, em vez de testar a thread do Tauri.
+- **TD-02:** `GateOutcome` substitui `failed()`; a interface não decide resultado.
+- **TD-03:** estado do usuário em dois arquivos (JSON pequeno para navegação, SQLite para "visto") ao lado do índice; esquecer = apagar o arquivo, não `DELETE` de linhas, para não deixar versão recuperável na página livre.
+- **TD-04:** `scope::open_checked` confere a identidade do arquivo aberto, cobrindo a troca de destino entre verificar e abrir.
+- **TD-05:** limites de layout em `window.innerWidth` (pixels CSS), sem `devicePixelRatio`.
+- **TD-06:** vocabulário de estado no preset, estendido pelo `config.toml` com a mesma precedência dos outros campos do preset.
+
+## Risks
+
+| Risco | Efeito | Mitigação |
+| --- | --- | --- |
+| A convenção da A1a ser aprovada com mudanças | retrabalho em A1b | A1b só começa depois da aprovação; os outros itens do lote 1 não dependem dela |
+| `secure_delete` não garante apagamento físico em SSD | texto antigo recuperável por perícia de disco | documentado no README; o critério é "não recuperável pelo app nem pelo SQLite" |
+| `inert` no WebKitGTK | foco escapar do painel | verificar a versão do WebKitGTK; senão, armadilha de foco manual |
+| Atalhos `Ctrl+B` em conflito | atalho não chega | conferir no WebKitGTK e no WebView2 antes de fixar (KBD-04) |
+| Orçamentos do TEC-10 sem base | número arbitrário | medir a primeira versão e corrigir a proposta (D2) |
+
+## Não verificado
+
+- Nada deste design foi medido ainda; os orçamentos são propostas.
+- O comportamento de `inert`, dos atalhos e das junções foi lido em documentação, não testado no WebView2 nem no Windows.
