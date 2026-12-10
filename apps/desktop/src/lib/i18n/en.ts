@@ -15,8 +15,10 @@ export const en: Catalog = {
   layout: {
     collapseSidebar: "Collapse sidebar",
     showSidebar: "Show sidebar",
+    hideSidebar: "Hide sidebar",
     collapseRight: "Collapse context panel",
     showRight: "Show context panel",
+    hideRight: "Hide context panel",
     rightPanel: "Context panel",
     closePanel: "Close panel",
     withShortcut: "{label} ({keys})",

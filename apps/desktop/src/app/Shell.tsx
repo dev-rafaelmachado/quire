@@ -127,7 +127,10 @@ export function Shell({ top, side, main, right, rightWidth = 248, status, overla
       // A wider window docked the panel: the focus stays where the reader left it.
       const box = was === "side" ? sideRef.current : rightRef.current;
       if (box && !box.hidden && box.contains(document.activeElement)) return;
-      if (back?.isConnected && !back.closest("[hidden], [inert]")) back.focus({ preventScroll: true });
+      // Opened by its shortcut with nothing focused, the opener is the body: the focus would be
+      // lost with no ring anywhere, so it goes to the panel's toggle button instead.
+      const visible = back !== null && back !== document.body && back.isConnected && !back.closest("[hidden], [inert]");
+      if (visible) back.focus({ preventScroll: true });
       else (was === "side" ? sideButton.current : rightButton.current)?.focus({ preventScroll: true });
     }
   }, [overlay]);
@@ -235,13 +238,16 @@ export function Shell({ top, side, main, right, rightWidth = 248, status, overla
             <aside className="flex min-h-0 flex-1 flex-col overflow-hidden">{right}</aside>
           </div>
         ) : null}
-        {background ? (
-          <div aria-hidden="true" data-shell-backdrop className="absolute inset-0 z-30 bg-scrim" onMouseDown={() => useColumns.getState().setOpen(null)} />
-        ) : null}
       </div>
       <footer inert={background} className="flex h-7 flex-none items-center gap-3 border-t border-line bg-side px-4 text-xs text-muted">
         {status}
       </footer>
+      {/* The backdrop covers the whole window, header and status bar included: they are inert
+          under an open panel, so they dim with the rest and never look clickable. It sits in the
+          root stacking context, under the panel (z-40) and the dialogs (z-50). */}
+      {background ? (
+        <div aria-hidden="true" data-shell-backdrop className="fixed inset-0 z-30 bg-scrim" onMouseDown={() => useColumns.getState().setOpen(null)} />
+      ) : null}
       {overlays}
     </div>
   );
@@ -257,10 +263,11 @@ interface ColumnToggleProps {
 
 /** Collapses or shows a column; named for assistive technology, with its shortcut (LAY-07). */
 function ColumnToggle({ column, mode, controls, buttonRef, onToggle }: ColumnToggleProps) {
+  // Named for what a click does now: collapse a docked column, hide an open panel, show it.
   const label =
     column === "side"
-      ? t(mode === "docked" ? "layout.collapseSidebar" : "layout.showSidebar")
-      : t(mode === "docked" ? "layout.collapseRight" : "layout.showRight");
+      ? t(mode === "docked" ? "layout.collapseSidebar" : mode === "overlay" ? "layout.hideSidebar" : "layout.showSidebar")
+      : t(mode === "docked" ? "layout.collapseRight" : mode === "overlay" ? "layout.hideRight" : "layout.showRight");
   const { keys, aria } = SHORTCUTS[column];
   const Icon = column === "side" ? PanelLeft : PanelRight;
   return (
