@@ -183,10 +183,12 @@ mod tests {
     /// A junction needs no privilege on Windows, unlike a symbolic link (SCP-06).
     #[cfg(windows)]
     fn junction(target: &Path, at: &Path) {
+        // `cmd` reads a `/` in a path as a switch ("Invalid switch - features").
+        let win = |p: &Path| p.to_string_lossy().replace('/', "\\");
         let out = std::process::Command::new("cmd")
             .args(["/C", "mklink", "/J"])
-            .arg(at)
-            .arg(target)
+            .arg(win(at))
+            .arg(win(target))
             .output()
             .unwrap();
         assert!(out.status.success(), "mklink /J failed: {out:?}");
