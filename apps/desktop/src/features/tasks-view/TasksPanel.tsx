@@ -267,7 +267,7 @@ export function TasksPanel({ view }: { view: TasksView }) {
         />
       </div>
       <div className="min-h-0 flex-1 overflow-y-auto">
-        <div className="flex max-w-[860px] flex-col gap-3 px-6 pt-5 pb-24">
+        <div className="mx-auto flex w-full max-w-[860px] flex-col gap-3 px-6 pt-5 pb-24">
           {view.phases.length === 0 ? <p className="m-0 text-muted">{t("tasks.noTasks")}</p> : null}
           {visible.map((p) => {
             const index = view.phases.indexOf(p);

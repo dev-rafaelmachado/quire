@@ -40,7 +40,7 @@ export function SearchPanel() {
   const hits = results ? results.groups.reduce((n, g) => n + g.hits.length, 0) : 0;
   return (
     <div className="min-h-0 flex-1 overflow-y-auto">
-      <div className="flex max-w-[880px] flex-col gap-4 px-10 pt-8 pb-24">
+      <div className="mx-auto flex w-full max-w-[880px] flex-col gap-4 px-10 pt-8 pb-24">
         <div className="flex items-center gap-3">
           <h1 className="m-0 flex-1 text-[22px] font-semibold tracking-tight">{t("search.title")}</h1>
           <IconButton label={t("search.close")} icon={<X className="size-4" />} onClick={() => setOpen(false)} />
