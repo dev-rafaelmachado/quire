@@ -9,7 +9,7 @@ vi.mock("../../lib/ipc", () => ({
   commands: {
     getSpec: (specId: number, instanceId: number | null) => getSpec(specId, instanceId),
     readFile: async (_: number, name: string) => ({ name, kind: "text", size: 1, text: "x", large: false }),
-    getGates: async () => ({ runs: [], counts: { runs: 0, passes: 0, fails: 0 }, skipped: 0, skippedLines: [] }),
+    getGates: async () => ({ missing: true, runs: [], counts: { runs: 0, passed: 0, failed: 0, unknown: 0 }, skipped: 0, skippedLines: [] }),
     getLessons: async () => ({ lessons: [], skipped: 0, skippedLines: [] }),
   },
 }));

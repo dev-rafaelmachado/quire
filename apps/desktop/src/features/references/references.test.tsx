@@ -93,7 +93,7 @@ const handlers: Record<string, (...a: unknown[]) => unknown> = {
     id: "TOK-01",
     tasks: [{ id: "T1", title: "Listar tokens", done: true, commits: ["abc1234"], line: 3 }],
     validation: [{ line: 5, result: "lista", evidence: "`src/a.rs:3`", status: "PASS" }],
-    gates: [{ line: 1, commit: "abc1234", run: { ts: null, repo: null, level: "fase", cmd: null, cwd: null, head: "abc1234ff", exit: 0, status: "pass", duration_s: null, tail: [] } }],
+    gates: [{ line: 1, commit: "abc1234", run: { ts: null, repo: null, level: "fase", cmd: null, cwd: null, head: "abc1234ff", exit: 0, status: "pass", duration_s: null, tail: [], outcome: "passed" } }],
     gap: null,
   }),
   openInDefaultApp: (...a) => opened(...a),

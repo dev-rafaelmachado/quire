@@ -60,7 +60,7 @@ Para o CLI, use o binário gerado pelo `tauri dev` (`target/debug/quire`) com as
 | 25 | TSK-03 | Ver as linhas | Estado, id, título, IDs de requisito e hash curto | sim |
 | 26 | TSK-04 | Clicar em T6 | Painel com onde, depende de, requirement, pronto quando, testes e gate | sim |
 | 27 | TSK-05 | Tentar marcar um checkbox | Não marca; aviso "Quem marca é o agente" | sim |
-| 28 | LOG-01 | Aba gates de `BILL-31` | Tabela da mais recente para a mais antiga; filtros de nível e status; "3 execuções · 2 pass · 1 fail" | sim |
+| 28 | LOG-01 | Aba gates de `BILL-31` | Tabela da mais recente para a mais antiga; filtros de nível e status; "3 execuções · 2 aprovados · 1 falhos · 0 desconhecidos" | sim |
 | 29 | LOG-02 | Ver a execução com falha | `tail`, exit 101 e cwd | sim |
 | 30 | LOG-03 | Aba lessons de `ACME-142` | Sinal, escopo, texto e fonte | sim |
 | 31 | LOG-04 | Aba gates de `BILL-31` | Aviso de 2 linhas ignoradas (linhas 2 e 5) | sim |

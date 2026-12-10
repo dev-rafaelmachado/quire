@@ -86,6 +86,20 @@ Um objeto JSON por linha, append-only:
 
 - `level`: `fase`, `final` ou `e2e`. `status`: `pass` ou `fail`. `head`: sha do commit testado (liga o gate às tarefas pelo hash curto). `tail`: últimas linhas de saída, normalmente só preenchidas em falhas.
 
+O resultado de cada linha é calculado pelo Quire a partir de `status` e `exit`, com uma regra única para a aba Gates, as tarefas e a cadeia de evidência. `status` é comparado sem diferenciar maiúsculas, sem os espaços das pontas, e `""` conta como ausente:
+
+| `status` | `exit` | Resultado |
+| --- | --- | --- |
+| `fail` | qualquer | falho |
+| qualquer | diferente de 0 | falho |
+| `pass` | 0 ou ausente | aprovado |
+| ausente | 0 | aprovado |
+| ausente | ausente | desconhecido |
+| outro valor | 0 | aprovado |
+| outro valor | ausente | desconhecido |
+
+O último gate é o de **data válida** mais recente (`ts` em RFC 3339; sem fuso, lido como UTC). Empate é resolvido pela posição no arquivo, a linha de baixo vence. Uma linha sem data válida fica na posição em que aparece, logo depois da linha anterior. "Por nível" usa a mesma regra dentro de cada `level`. Linha inválida ou truncada fica fora dos totais e aparece no aviso com o número da linha.
+
 ## `lessons.jsonl` (somente leitura)
 
 ```json

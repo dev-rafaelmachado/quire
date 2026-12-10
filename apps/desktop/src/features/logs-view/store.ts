@@ -1,8 +1,8 @@
 import { create } from "zustand";
-import { asCmdError, type CmdError, commands, type GatesView, type LessonsView } from "../../lib/ipc";
+import { asCmdError, type CmdError, commands, type GateOutcome, type GatesView, type LessonsView } from "../../lib/ipc";
 
 export type LevelFilter = "all" | "fase" | "final" | "e2e";
-export type StatusFilter = "all" | "pass" | "fail";
+export type StatusFilter = "all" | GateOutcome;
 
 interface LogsState {
   instanceId: number | null;
@@ -39,7 +39,7 @@ export const useLogs = create<LogsState>((set, get) => ({
       ]);
       if (get().instanceId !== instanceId) return;
       // Failed runs start expanded, like wireframe 3 (LOG-02).
-      const open = new Set((gates?.runs ?? []).flatMap((r, i) => (isFail(r) ? [i] : [])).slice(0, 1));
+      const open = new Set((gates?.runs ?? []).flatMap((r, i) => (r.outcome === "failed" ? [i] : [])).slice(0, 1));
       set({ gates, lessons, open });
     } catch (e) {
       set({ error: asCmdError(e) });
@@ -68,7 +68,3 @@ export const useLogs = create<LogsState>((set, get) => ({
       return { open: next };
     }),
 }));
-
-export function isFail(run: { status: string | null; exit: number | null }): boolean {
-  return run.status ? run.status.toLowerCase() === "fail" : run.exit !== null && run.exit !== 0;
-}

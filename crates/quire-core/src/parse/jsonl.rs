@@ -8,6 +8,8 @@ use serde::de::{DeserializeOwned, Deserializer};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+use crate::gate::GateOutcome;
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct Jsonl<T> {
     pub items: Vec<T>,
@@ -44,86 +46,88 @@ pub fn jsonl<T: DeserializeOwned>(text: &str) -> Jsonl<T> {
     out
 }
 
-/// One line of `gates.jsonl`.
-#[derive(Debug, Clone, Default, PartialEq, Deserialize, Serialize)]
-#[serde(default)]
+/// One line of `gates.jsonl`. The outcome is computed once, when the line is read, by the single
+/// rule of [`crate::gate::outcome`] (GAT-01); no consumer decides pass or fail on its own.
+#[derive(Debug, Clone, Default, PartialEq, Serialize)]
 #[cfg_attr(feature = "specta", derive(specta::Type))]
 pub struct GateRun {
-    #[serde(deserialize_with = "lenient_string")]
     #[cfg_attr(feature = "specta", specta(type = Option<String>))]
     pub ts: Option<String>,
-    #[serde(deserialize_with = "lenient_string")]
     #[cfg_attr(feature = "specta", specta(type = Option<String>))]
     pub repo: Option<String>,
     /// `fase`, `final` or `e2e`.
-    #[serde(deserialize_with = "lenient_string")]
     #[cfg_attr(feature = "specta", specta(type = Option<String>))]
     pub level: Option<String>,
-    #[serde(deserialize_with = "lenient_string")]
     #[cfg_attr(feature = "specta", specta(type = Option<String>))]
     pub cmd: Option<String>,
-    #[serde(deserialize_with = "lenient_string")]
     #[cfg_attr(feature = "specta", specta(type = Option<String>))]
     pub cwd: Option<String>,
     /// Commit tested; links the run to tasks through the short hash.
-    #[serde(deserialize_with = "lenient_string")]
     #[cfg_attr(feature = "specta", specta(type = Option<String>))]
     pub head: Option<String>,
-    #[serde(deserialize_with = "lenient_i64")]
     #[cfg_attr(feature = "specta", specta(type = Option<i32>))]
     pub exit: Option<i64>,
     /// `pass` or `fail`.
-    #[serde(deserialize_with = "lenient_string")]
     #[cfg_attr(feature = "specta", specta(type = Option<String>))]
     pub status: Option<String>,
-    #[serde(deserialize_with = "lenient_f64")]
     #[cfg_attr(feature = "specta", specta(type = Option<f64>))]
     pub duration_s: Option<f64>,
     /// Last output lines, usually only on failures (LOG-02).
-    #[serde(deserialize_with = "lenient_lines")]
     #[cfg_attr(feature = "specta", specta(type = Vec<String>))]
     pub tail: Vec<String>,
+    /// Passed, failed or unknown, from `status` and `exit` (C2).
+    pub outcome: GateOutcome,
 }
 
-impl GateRun {
-    /// Failed when the status says so, or when there is no status and the exit code is not 0.
-    pub fn failed(&self) -> bool {
-        match self.status.as_deref() {
-            Some(s) => s.eq_ignore_ascii_case("fail"),
-            None => self.exit.is_some_and(|e| e != 0),
-        }
+impl<'de> Deserialize<'de> for GateRun {
+    fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        let r = RawGateRun::deserialize(d)?;
+        let mut run = GateRun {
+            ts: r.ts,
+            repo: r.repo,
+            level: r.level,
+            cmd: r.cmd,
+            cwd: r.cwd,
+            head: r.head,
+            exit: r.exit,
+            status: r.status,
+            duration_s: r.duration_s,
+            tail: r.tail,
+            outcome: GateOutcome::Unknown,
+        };
+        run.outcome = crate::gate::outcome(run.status.as_deref(), run.exit);
+        Ok(run)
     }
 }
 
-/// Counts for the gates view header (LOG-01).
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize)]
-#[cfg_attr(feature = "specta", derive(specta::Type))]
-pub struct GateCounts {
-    #[cfg_attr(feature = "specta", specta(type = u32))]
-    pub runs: usize,
-    #[cfg_attr(feature = "specta", specta(type = u32))]
-    pub passes: usize,
-    #[cfg_attr(feature = "specta", specta(type = u32))]
-    pub fails: usize,
-}
-
-pub fn gate_counts(runs: &[GateRun]) -> GateCounts {
-    let fails = runs.iter().filter(|r| r.failed()).count();
-    GateCounts {
-        runs: runs.len(),
-        passes: runs.len() - fails,
-        fails,
-    }
-}
-
-/// Most recent first (LOG-01); runs without timestamp go last, file order kept on ties.
-pub fn newest_first(runs: &mut [GateRun]) {
-    runs.sort_by(|a, b| match (&a.ts, &b.ts) {
-        (Some(x), Some(y)) => y.cmp(x),
-        (Some(_), None) => std::cmp::Ordering::Less,
-        (None, Some(_)) => std::cmp::Ordering::Greater,
-        (None, None) => std::cmp::Ordering::Equal,
-    });
+/// The fields as written; [`GateRun`] adds the outcome.
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct RawGateRun {
+    #[serde(deserialize_with = "lenient_string")]
+    pub ts: Option<String>,
+    #[serde(deserialize_with = "lenient_string")]
+    pub repo: Option<String>,
+    /// `fase`, `final` or `e2e`.
+    #[serde(deserialize_with = "lenient_string")]
+    pub level: Option<String>,
+    #[serde(deserialize_with = "lenient_string")]
+    pub cmd: Option<String>,
+    #[serde(deserialize_with = "lenient_string")]
+    pub cwd: Option<String>,
+    /// Commit tested; links the run to tasks through the short hash.
+    #[serde(deserialize_with = "lenient_string")]
+    pub head: Option<String>,
+    #[serde(deserialize_with = "lenient_i64")]
+    pub exit: Option<i64>,
+    /// `pass` or `fail`.
+    #[serde(deserialize_with = "lenient_string")]
+    pub status: Option<String>,
+    #[serde(deserialize_with = "lenient_f64")]
+    pub duration_s: Option<f64>,
+    /// Last output lines, usually only on failures (LOG-02).
+    #[serde(deserialize_with = "lenient_lines")]
+    pub tail: Vec<String>,
 }
 
 /// One line of `lessons.jsonl` (LOG-03).
@@ -203,14 +207,8 @@ mod tests {
         assert_eq!(r.items.len(), 2);
         assert_eq!(r.skipped, 3);
         assert_eq!(r.skipped_lines, [2, 4, 6]);
-        assert_eq!(
-            gate_counts(&r.items),
-            GateCounts {
-                runs: 2,
-                passes: 1,
-                fails: 1
-            }
-        );
+        let outcomes: Vec<GateOutcome> = r.items.iter().map(|g| g.outcome).collect();
+        assert_eq!(outcomes, [GateOutcome::Passed, GateOutcome::Failed]);
     }
 
     #[test]
@@ -225,31 +223,10 @@ mod tests {
             (Some(2), Some(1.5), Some("7"))
         );
         assert_eq!(g.tail, ["a", "b"]);
-        assert!(g.failed(), "no status, non-zero exit");
+        assert_eq!(g.outcome, GateOutcome::Failed, "no status, non-zero exit");
         let l: Jsonl<Lesson> = jsonl(r#"{"signal":"ac_gap","text":"t","source":null,"new":true}"#);
         assert_eq!(l.items[0].signal.as_deref(), Some("ac_gap"));
         assert_eq!(l.items[0].source, None);
-    }
-
-    #[test]
-    fn sorting_newest_first() {
-        let mut runs: Vec<GateRun> = ["2026-01-02T00:00:00Z", "", "2026-01-03T00:00:00Z"]
-            .iter()
-            .map(|t| GateRun {
-                ts: (!t.is_empty()).then(|| (*t).to_owned()),
-                ..Default::default()
-            })
-            .collect();
-        newest_first(&mut runs);
-        let ts: Vec<Option<&str>> = runs.iter().map(|r| r.ts.as_deref()).collect();
-        assert_eq!(
-            ts,
-            [
-                Some("2026-01-03T00:00:00Z"),
-                Some("2026-01-02T00:00:00Z"),
-                None
-            ]
-        );
     }
 
     #[test]

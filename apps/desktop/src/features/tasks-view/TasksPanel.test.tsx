@@ -146,11 +146,11 @@ describe("tasks view", () => {
     useTasks.setState({
       view: done,
       selected: nextTaskId(done.phases),
-      gates: [{ ts: "2026-11-20T10:00:00Z", repo: null, level: "full", cmd: null, cwd: null, head: "79ae8310ff", exit: 0, status: "pass", duration_s: null, tail: [] }],
+      gates: [{ ts: "2026-11-20T10:00:00Z", repo: null, level: "full", cmd: null, cwd: null, head: "79ae8310ff", exit: 0, status: "pass", duration_s: null, tail: [], outcome: "passed" }],
     });
     render(<TaskDetailPanel />);
     expect(screen.getByText("Todas as tarefas concluídas")).toBeTruthy();
-    expect(screen.getByText("Último gate registrado: full no commit 79ae831, passou.")).toBeTruthy();
+    expect(screen.getByText("Último gate registrado: full no commit 79ae831, aprovado.")).toBeTruthy();
   });
 
   it("filters pending tasks", () => {

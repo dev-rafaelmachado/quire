@@ -1,10 +1,11 @@
-import { AlertTriangle, Check, ChevronDown, ChevronRight, Lock, X } from "lucide-react";
+import { AlertTriangle, ChevronDown, ChevronRight, Lock } from "lucide-react";
 import { Fragment } from "react";
 import { t } from "../../lib/i18n";
 import type { GateRun, GatesView } from "../../lib/ipc";
 import { Chip, Segmented } from "../../ui";
 import { formatDuration, formatWhen, shortPath } from "./format";
-import { isFail, type LevelFilter, type StatusFilter, useLogs } from "./store";
+import { OutcomeChip, OutcomeIcon, outcomeText } from "./outcome";
+import { type LevelFilter, type StatusFilter, useLogs } from "./store";
 import { useHistory } from "../history/store";
 import { displayed } from "../spec-view/labels";
 import { useSpecView } from "../spec-view/store";
@@ -16,18 +17,6 @@ export function SkippedNotice({ file, skipped, lines }: { file: string; skipped:
       <AlertTriangle aria-hidden="true" className="size-4 flex-none" />
       {t("logs.skipped", { n: skipped, file, lines: lines.join(", ") })}
     </p>
-  );
-}
-
-function StatusChip({ run }: { run: GateRun }) {
-  return isFail(run) ? (
-    <Chip tone="warn" icon={<X aria-hidden="true" className="size-3" />}>
-      {run.status ?? t("logs.fail")}
-    </Chip>
-  ) : (
-    <Chip tone="ok" icon={<Check aria-hidden="true" className="size-3" />}>
-      {run.status ?? t("logs.pass")}
-    </Chip>
   );
 }
 
@@ -65,7 +54,7 @@ export function GatesPanel({ gates }: { gates: GatesView }) {
   const rows = gates.runs
     .map((run, index) => ({ run, index }))
     .filter(({ run }) => level === "all" || run.level === level)
-    .filter(({ run }) => status === "all" || (status === "fail") === isFail(run));
+    .filter(({ run }) => status === "all" || run.outcome === status);
   const c = gates.counts;
   return (
     <>
@@ -92,15 +81,18 @@ export function GatesPanel({ gates }: { gates: GatesView }) {
           onChange={setStatus}
           options={[
             { value: "all", label: t("logs.all") },
-            { value: "pass", label: t("logs.pass") },
-            { value: "fail", label: t("logs.fail") },
+            ...(["passed", "failed", "unknown"] as const).map((o) => ({
+              value: o,
+              label: outcomeText(o),
+              icon: <OutcomeIcon outcome={o} className="size-3" />,
+            })),
           ]}
         />
         </span>
         <div className="flex-1" />
         <span className="flex items-center gap-3">
           <span className="text-xs whitespace-nowrap text-muted">
-            {t("logs.counts", { runs: t("logs.runs", { n: c.runs }), passes: c.passes, fails: c.fails })}
+            {t("logs.counts", { runs: t("logs.runs", { n: c.runs }), passed: c.passed, failed: c.failed, unknown: c.unknown })}
           </span>
           <span title={t("logs.readOnlyHint")}>
             <Chip icon={<Lock aria-hidden="true" className="size-3" />}>{t("logs.readOnly")}</Chip>
@@ -109,7 +101,7 @@ export function GatesPanel({ gates }: { gates: GatesView }) {
       </div>
       <SkippedNotice file="gates.jsonl" skipped={gates.skipped} lines={gates.skippedLines} />
       <div className="min-h-0 flex-1 overflow-auto">
-        {gates.runs.length === 0 ? <p className="m-0 px-6 py-4 text-muted">{t("logs.noRuns")}</p> : null}
+        {gates.runs.length === 0 ? <p className="m-0 px-6 py-4 text-muted">{gates.missing ? t("logs.noGates") : t("logs.noRuns")}</p> : null}
         {gates.runs.length > 0 && rows.length === 0 ? <p className="m-0 px-6 py-4 text-muted">{t("logs.noMatch")}</p> : null}
         {rows.length > 0 ? (
           <table className="w-full border-collapse text-[13px]">
@@ -125,7 +117,7 @@ export function GatesPanel({ gates }: { gates: GatesView }) {
             </thead>
             <tbody>
               {rows.map(({ run, index }) => {
-                const fail = isFail(run);
+                const fail = run.outcome === "failed";
                 const expanded = fail && open.has(index);
                 const when = formatWhen(run.ts);
                 return (
@@ -149,7 +141,7 @@ export function GatesPanel({ gates }: { gates: GatesView }) {
                       </td>
                       <td>{run.level ? <Chip>{run.level}</Chip> : null}</td>
                       <td>
-                        <StatusChip run={run} />
+                        <OutcomeChip outcome={run.outcome} status={run.status} />
                       </td>
                       <td className="font-code text-xs text-acc">
                         {run.head ? (

@@ -13,7 +13,7 @@ As decisões do autor estão em `spec.md`. As técnicas estão em "Tech Decision
 | --- | --- | --- |
 | Fila de varredura | `Queue { running, rerun, dirs }`. O worker lê `rerun` numa tomada do lock e o guard `Running` limpa `running` noutra. Um pedido entre as duas se perde até o próximo pedido (C1). | `apps/desktop/src-tauri/src/live.rs:22` |
 | Erros do watcher | `watch_start` vira "Watcher off" sem motivo; erros de tempo de execução do `notify` só vão ao log | `apps/desktop/src-tauri/src/live.rs:162`, `crates/quire-core/src/watch.rs:376`, `apps/desktop/src/features/workspace/WorkspaceStatus.tsx` |
-| Resultado de gate | `GateRun::failed()`: `status == fail`, senão `exit != 0`. Status desconhecido ou registro sem status e sem exit conta como aprovado. A interface repete a regra em `isFail` (diverge para `status: ""`). | `crates/quire-core/src/parse/jsonl.rs:89`, `apps/desktop/src/features/logs-view/store.ts:72` |
+| Resultado de gate | `GateRun::failed()`: `status == fail`, senão `exit != 0`. Status desconhecido ou registro sem status e sem exit conta como aprovado. A interface repete a regra em `isFail` (diverge para `status: ""`). | antes da T3; agora `crates/quire-core/src/gate.rs` |
 | Último gate | `newest_first` ordena `ts` como texto | `crates/quire-core/src/parse/jsonl.rs:120` |
 | Nota de tarefa | `Task.note: Option<String>` (trechos unidos por ` · `), sem categoria | `crates/quire-core/src/parse/tasks.rs:213` |
 | Bloqueios | não lido em lugar nenhum | — |

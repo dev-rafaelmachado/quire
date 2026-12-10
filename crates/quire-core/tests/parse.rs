@@ -5,6 +5,7 @@
 use std::fs;
 use std::path::Path;
 
+use quire_core::gate;
 use quire_core::parse::{self, PhaseState};
 use quire_core::preset::Preset;
 
@@ -143,9 +144,16 @@ fn fixture_jsonl_with_invalid_and_truncated_lines() {
     assert_eq!(gates.items.len(), 3);
     assert_eq!(gates.skipped, 2);
     assert_eq!(gates.skipped_lines, [2, 5]);
-    let counts = parse::gate_counts(&gates.items);
-    assert_eq!((counts.runs, counts.passes, counts.fails), (3, 2, 1));
-    let fail = gates.items.iter().find(|g| g.failed()).unwrap();
+    let counts = gate::gate_counts(&gates.items);
+    assert_eq!(
+        (counts.runs, counts.passed, counts.failed, counts.unknown),
+        (3, 2, 1, 0)
+    );
+    let fail = gates
+        .items
+        .iter()
+        .find(|g| g.outcome == gate::GateOutcome::Failed)
+        .unwrap();
     assert_eq!(fail.exit, Some(101));
     assert_eq!(fail.tail.len(), 2);
     assert_eq!(fail.cwd.as_deref(), Some("/home/dev/acme/acme_billing"));
@@ -159,6 +167,6 @@ fn fixture_jsonl_with_invalid_and_truncated_lines() {
     let ok: parse::Jsonl<parse::GateRun> = parse::jsonl(&read(&format!("{SPEC_DIR}/gates.jsonl")));
     assert_eq!((ok.items.len(), ok.skipped), (5, 0));
     let mut runs = ok.items;
-    parse::newest_first(&mut runs);
+    gate::newest_first(&mut runs);
     assert_eq!(runs[0].level.as_deref(), Some("final"));
 }

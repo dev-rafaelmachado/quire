@@ -7,6 +7,7 @@ import { dependsOn, fieldItems, fieldList, fieldText, gateRunOf, markOf, nextTas
 import { InlineMd, stripMd } from "../../lib/markdown/InlineMd";
 import { useTasks } from "./store";
 import { useReferences } from "../references/store";
+import { outcomeText } from "../logs-view/outcome";
 
 function Field({ label, children }: { label: string; children: ReactNode }) {
   return (
@@ -140,7 +141,7 @@ export function TaskDetailPanel() {
                   {t("tasks.lastGate", {
                     level: gate.level ?? "",
                     hash: gated ?? "",
-                    status: gate.status === "fail" ? t("tasks.gateFail") : t("tasks.gatePass"),
+                    status: outcomeText(gate.outcome),
                   })}
                 </span>
               ) : null}
@@ -160,7 +161,7 @@ export function TaskDetailPanel() {
  *  recorded gate, instead of an empty 320 px column (RL-13). */
 function AllDone() {
   const gates = useTasks((s) => s.gates);
-  // Runs come newest first (`get_gates`).
+  // Runs come newest first by R2 (`get_gates`), so the first is the last gate.
   const last = gates[0];
   return (
     <section aria-label={t("tasks.detail")} className="flex min-h-0 flex-1 flex-col gap-2 px-4 pt-6">
@@ -172,7 +173,7 @@ function AllDone() {
           {t("tasks.lastRun", {
             level: last.level ?? "",
             hash: (last.head ?? "").slice(0, 7),
-            status: last.status === "fail" ? t("tasks.gateFail") : t("tasks.gatePass"),
+            status: outcomeText(last.outcome),
           })}
         </p>
       ) : null}

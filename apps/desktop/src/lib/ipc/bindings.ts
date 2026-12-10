@@ -437,17 +437,27 @@ export type FileVersions_Serialize = {
 	after: string | null,
 };
 
-/**  Counts for the gates view header (LOG-01). */
+/**  Totals for the gates header and filters (GAT-03). Skipped lines are not runs (GAT-02). */
 export type GateCounts = {
 	runs: number,
-	passes: number,
-	fails: number,
+	passed: number,
+	failed: number,
+	unknown: number,
 };
 
-/**  One line of `gates.jsonl`. */
+/**  Result of one gate run. */
+export type GateOutcome = "passed" | "failed" | "unknown";
+
+/**
+ *  One line of `gates.jsonl`. The outcome is computed once, when the line is read, by the single
+ *  rule of [`crate::gate::outcome`] (GAT-01); no consumer decides pass or fail on its own.
+ */
 export type GateRun = GateRun_Serialize | GateRun_Deserialize;
 
-/**  One line of `gates.jsonl`. */
+/**
+ *  One line of `gates.jsonl`. The outcome is computed once, when the line is read, by the single
+ *  rule of [`crate::gate::outcome`] (GAT-01); no consumer decides pass or fail on its own.
+ */
 export type GateRun_Deserialize = {
 	ts?: string | null,
 	repo?: string | null,
@@ -462,10 +472,15 @@ export type GateRun_Deserialize = {
 	status?: string | null,
 	duration_s?: number | null,
 	/**  Last output lines, usually only on failures (LOG-02). */
-	tail?: string[],
+	tail: string[],
+	/**  Passed, failed or unknown, from `status` and `exit` (C2). */
+	outcome: GateOutcome,
 };
 
-/**  One line of `gates.jsonl`. */
+/**
+ *  One line of `gates.jsonl`. The outcome is computed once, when the line is read, by the single
+ *  rule of [`crate::gate::outcome`] (GAT-01); no consumer decides pass or fail on its own.
+ */
 export type GateRun_Serialize = {
 	ts: string | null,
 	repo: string | null,
@@ -481,12 +496,19 @@ export type GateRun_Serialize = {
 	duration_s: number | null,
 	/**  Last output lines, usually only on failures (LOG-02). */
 	tail: string[],
+	/**  Passed, failed or unknown, from `status` and `exit` (C2). */
+	outcome: GateOutcome,
 };
 
 export type GatesView = GatesView_Serialize | GatesView_Deserialize;
 
 export type GatesView_Deserialize = {
-	/**  Most recent first (LOG-01). */
+	/**
+	 *  No `gates.jsonl` in this copy: "no gate recorded", not an error (GAT-05). A file that
+	 *  exists but cannot be read is a `CmdError` instead.
+	 */
+	missing: boolean,
+	/**  Most recent first by R2 (LOG-01), each with its outcome (C2). */
 	runs: GateRun_Deserialize[],
 	counts: GateCounts,
 	/**  Lines that could not be read (LOG-04). */
@@ -495,7 +517,12 @@ export type GatesView_Deserialize = {
 };
 
 export type GatesView_Serialize = {
-	/**  Most recent first (LOG-01). */
+	/**
+	 *  No `gates.jsonl` in this copy: "no gate recorded", not an error (GAT-05). A file that
+	 *  exists but cannot be read is a `CmdError` instead.
+	 */
+	missing: boolean,
+	/**  Most recent first by R2 (LOG-01), each with its outcome (C2). */
 	runs: GateRun_Serialize[],
 	counts: GateCounts,
 	/**  Lines that could not be read (LOG-04). */

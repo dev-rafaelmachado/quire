@@ -2223,9 +2223,11 @@ mod tests {
         assert_eq!(gates["skipped"], 2);
         assert_eq!(
             gates["counts"],
-            json!({ "runs": 3, "passes": 2, "fails": 1 })
+            json!({ "runs": 3, "passed": 2, "failed": 1, "unknown": 0 })
         );
         assert_eq!(gates["runs"][0]["level"], "final", "newest first");
+        assert_eq!(gates["missing"], false);
+        assert_eq!(gates["runs"][0]["outcome"], "passed");
         let lessons = invoke(
             &webview,
             "get_lessons",

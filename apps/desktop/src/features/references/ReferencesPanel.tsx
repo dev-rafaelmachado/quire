@@ -10,6 +10,7 @@ import { displayed } from "../spec-view/labels";
 import { useSpecView } from "../spec-view/store";
 import { useNavigation } from "../navigation/store";
 import { useReferences } from "./store";
+import { OutcomeIcon, outcomeText, outcomeTone } from "../logs-view/outcome";
 
 interface Group {
   key: string;
@@ -164,8 +165,8 @@ function ChainView() {
       {chain.gates.map((g) => (
         <button key={g.line} type="button" className={row} onClick={() => go("gates.jsonl", null)}>
           <span className="font-mono text-[11.5px] text-acc">gates.jsonl:{g.line}</span>
-          <span className={cx("ml-1 text-[11px]", g.run.status === "fail" ? "text-warn" : "text-ok")}>
-            · {g.run.level ?? ""} {g.run.status ?? ""}
+          <span className={cx("ml-1 inline-flex items-center gap-1 text-[11px]", outcomeTone(g.run.outcome))}>
+            · {g.run.level ?? ""} <OutcomeIcon outcome={g.run.outcome} className="size-3" /> {outcomeText(g.run.outcome)}
           </span>
           <span className="ml-1 font-mono text-[11px] text-faint">· {g.commit}</span>
         </button>

@@ -7,6 +7,7 @@ pub mod error;
 pub mod evidence;
 pub mod fingerprint;
 pub mod fs_kind;
+pub mod gate;
 pub mod git;
 pub mod history;
 pub mod index;

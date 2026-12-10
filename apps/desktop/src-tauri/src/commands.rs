@@ -8,11 +8,10 @@ use std::fs;
 use std::path::Path;
 use std::sync::{Mutex, MutexGuard};
 
+use quire_core::gate::{self, GateCounts};
 use quire_core::git::GitResolver;
 use quire_core::index::{Index, IndexEvent, InstanceInfo, ProjectSummary, SpecSummary};
-use quire_core::parse::{
-    self, GateCounts, GateRun, HeaderField, Lesson, Phase, PhaseState, TaskDetail,
-};
+use quire_core::parse::{self, GateRun, HeaderField, Lesson, Phase, PhaseState, TaskDetail};
 use quire_core::preset::TasksGrammar;
 use serde::{Deserialize, Serialize};
 use specta::Type;
@@ -697,7 +696,10 @@ pub(crate) fn tasks_view_of(
 #[derive(Debug, Clone, Serialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub struct GatesView {
-    /// Most recent first (LOG-01).
+    /// No `gates.jsonl` in this copy: "no gate recorded", not an error (GAT-05). A file that
+    /// exists but cannot be read is a `CmdError` instead.
+    pub missing: bool,
+    /// Most recent first by R2 (LOG-01), each with its outcome (C2).
     pub runs: Vec<GateRun>,
     pub counts: GateCounts,
     /// Lines that could not be read (LOG-04).
@@ -713,14 +715,13 @@ pub struct LessonsView {
     pub skipped_lines: Vec<u32>,
 }
 
-fn jsonl_text(state: &AppState, instance_id: u32, name: &str) -> Result<String, CmdError> {
+/// The file's text, or `None` when the copy has no such file.
+fn jsonl_text(state: &AppState, instance_id: u32, name: &str) -> Result<Option<String>, CmdError> {
     let info = instance(state, instance_id)?;
     if !info.files.iter().any(|f| f.0 == name) {
-        return Ok(String::new());
+        return Ok(None);
     }
-    Ok(read_known(&info, name)?
-        .map(|b| String::from_utf8_lossy(&b).into_owned())
-        .unwrap_or_default())
+    Ok(read_known(&info, name)?.map(|b| String::from_utf8_lossy(&b).into_owned()))
 }
 
 fn lines_u32(v: &[usize]) -> Vec<u32> {
@@ -735,12 +736,13 @@ pub async fn get_gates(
     state: State<'_, AppState>,
     instance_id: u32,
 ) -> Result<GatesView, CmdError> {
-    let parsed: parse::Jsonl<GateRun> =
-        parse::jsonl(&jsonl_text(&state, instance_id, "gates.jsonl")?);
+    let text = jsonl_text(&state, instance_id, "gates.jsonl")?;
+    let parsed: parse::Jsonl<GateRun> = parse::jsonl(text.as_deref().unwrap_or_default());
     let mut runs = parsed.items;
-    parse::newest_first(&mut runs);
+    gate::newest_first(&mut runs);
     Ok(GatesView {
-        counts: parse::gate_counts(&runs),
+        missing: text.is_none(),
+        counts: gate::gate_counts(&runs),
         runs,
         skipped: u32::try_from(parsed.skipped).unwrap_or(u32::MAX),
         skipped_lines: lines_u32(&parsed.skipped_lines),
@@ -753,8 +755,11 @@ pub async fn get_lessons(
     state: State<'_, AppState>,
     instance_id: u32,
 ) -> Result<LessonsView, CmdError> {
-    let parsed: parse::Jsonl<Lesson> =
-        parse::jsonl(&jsonl_text(&state, instance_id, "lessons.jsonl")?);
+    let parsed: parse::Jsonl<Lesson> = parse::jsonl(
+        jsonl_text(&state, instance_id, "lessons.jsonl")?
+            .as_deref()
+            .unwrap_or_default(),
+    );
     Ok(LessonsView {
         lessons: parsed.items,
         skipped: u32::try_from(parsed.skipped).unwrap_or(u32::MAX),

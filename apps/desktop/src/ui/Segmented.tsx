@@ -1,8 +1,11 @@
+import type { ReactNode } from "react";
 import { cx } from "./cx";
 
 export interface SegmentOption<V extends string> {
   value: V;
   label: string;
+  /** Drawn before the label; the label stays the text (GAT-03: icon and text). */
+  icon?: ReactNode;
   /** Shown as disabled (with the group's reason nearby, EDT-08). */
   disabled?: boolean;
 }
@@ -30,10 +33,11 @@ export function Segmented<V extends string>({ label, options, value, onChange }:
           disabled={o.disabled}
           onClick={() => onChange(o.value)}
           className={cx(
-            "h-6 rounded-[5px] px-2.5 text-xs font-medium whitespace-nowrap disabled:cursor-not-allowed disabled:opacity-50",
+            "inline-flex h-6 items-center gap-1 rounded-[5px] px-2.5 text-xs font-medium whitespace-nowrap disabled:cursor-not-allowed disabled:opacity-50",
             o.value === value ? "bg-raise text-text" : "text-muted hover:text-text disabled:hover:text-muted",
           )}
         >
+          {o.icon}
           {o.label}
         </button>
       ))}

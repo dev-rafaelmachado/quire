@@ -10,6 +10,7 @@ import { type TaskFilter, useTasks } from "./store";
 import { useHistory } from "../history/store";
 import { displayed } from "../spec-view/labels";
 import { useSpecView } from "../spec-view/store";
+import { OutcomeIcon, outcomeText } from "../logs-view/outcome";
 
 const STATE = {
   complete: { label: "tasks.phaseComplete", tone: "ok", bar: "ok" },
@@ -74,13 +75,8 @@ function GateMark({ task, gate }: { task: Task; gate: string | null }) {
   if (!gate && !ran) return null;
   const level = gate ?? ran?.run.level ?? "";
   if (ran) {
-    const fail = ran.run.status === "fail";
-    const label = t("tasks.gateRun", { level, status: fail ? t("tasks.gateFail") : t("tasks.gatePass") });
-    return fail ? (
-      <X role="img" aria-label={label} className="size-3.5 flex-none text-warn @[520px]:hidden" />
-    ) : (
-      <Check role="img" aria-label={label} className="size-3.5 flex-none text-ok @[520px]:hidden" />
-    );
+    const label = t("tasks.gateRun", { level, status: outcomeText(ran.run.outcome) });
+    return <OutcomeIcon outcome={ran.run.outcome} label={label} className="size-3.5 @[520px]:hidden" />;
   }
   return <span role="img" aria-label={`${t("tasks.gate")} ${level}`} className="size-1.5 flex-none rounded-full bg-faint @[520px]:hidden" />;
 }
