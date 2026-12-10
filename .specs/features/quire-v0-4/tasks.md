@@ -52,8 +52,8 @@ T9   T10
 - [ ] T6: Armazenamento local descartável do estado do usuário (A3a) (20f2b11) (gate passou, aguardando revisão visual)
 - [ ] T7: `--line-strong` e alvos mínimos (B6a) (7025584) (gate passou, aguardando revisão visual)
 - [ ] T8: Token `--err` (B6b, cobre B1.4) (8c6d077) (gate passou, aguardando revisão visual)
-- [ ] T9: Layout adaptável (B7, cobre B1.7). Inclui, da pré-revisão da Iris: a 960 px a barra de abas esconde as últimas abas sem indício; mostrar indicador de excesso ou menu (feito no `Tabs.tsx`, junto com a T10)
-- [ ] T10: Primitiva de teclado e abas (B4a)
+- [ ] T9: Layout adaptável (B7, cobre B1.7). Inclui, da pré-revisão da Iris: a 960 px a barra de abas esconde as últimas abas sem indício; mostrar indicador de excesso ou menu (feito no `Tabs.tsx`, junto com a T10) (77890c4, dcf2ae9, 65a6f15) (gate passou, aguardando revisão visual)
+- [ ] T10: Primitiva de teclado e abas (B4a) (6f6a455, ab92ac2, f30ee64, 66254d2) (gate passou, aguardando revisão visual)
 
 ### Fase 2: Lote 2, núcleo da triagem
 

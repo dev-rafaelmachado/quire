@@ -96,7 +96,7 @@ pub fn open_checked(worktree: &Path, path: &Path) -> Result<(File, PathBuf), Sco
 
 - **Onde:** `<diretório do índice>/user-state/`, com o índice em `QUIRE_INDEX` ou no padrão. Diretório `0700`, arquivos `0600` no Unix; no Windows herdam a ACL do perfil do usuário (`%APPDATA%`). Documentado no README.
 - **Arquivos:**
-  - `navigation.json`: recentes, última spec, filtros, recolhimentos. Pequeno; gravado com temporário + `fsync` + `rename`.
+  - `navigation.json`: recentes, última spec, filtros, recolhimentos e `layout` (`sidebarCollapsed`, `rightCollapsed`, da T9; arquivo antigo sem o campo lê as duas colunas visíveis). Pequeno; gravado com temporário + `fsync` + `rename`.
   - `seen.sqlite`: marca por arquivo (`identity`, `hash`, `seen_at`) e a base de diff (texto da última versão vista). SQLite com `secure_delete=ON` e `journal_mode=DELETE`.
 - **Esquecer** (USR-06/07): "Esquecer o que vi" fecha a conexão e apaga `seen.sqlite` e seus arquivos de journal, depois recria vazio; "Esquecer o estado" faz o mesmo com `navigation.json`. Um teste interrompe a operação no meio (gancho) e confere que, ao reabrir, não há base antiga legível.
 - **Limites:** só Markdown ≤ 2 MB por arquivo (o limite que o app já usa); orçamento global proposto de **64 MB** de texto de base. Ao estourar, apaga as bases com `seen_at` mais antigo até caber; a marca (hash) fica e a interface diz "diff indisponível".
@@ -121,7 +121,7 @@ Dois limites em pixels CSS (largura de `window.innerWidth`, que já vem ajustada
 | **L2:** sidebar vira recolhível (gaveta) | **< 800 px** | com a coluna direita já em painel, 272 + 528 de centro; abaixo disso a sidebar fixa espreme o texto. 960 px a 150% dá 640 px, abaixo do limite. |
 
 - Os testes renderizam o `Shell` em 1099, 1100, 1101 e 799, 800, 801 px (UX-03 sem segunda divisão).
-- Painel: `role="dialog"` com `aria-modal="true"` quando sobrepõe; o fundo recebe `inert`. Fechado, sai da árvore (`hidden`). Abre por botão e atalho (`Ctrl+B` para a sidebar e `Ctrl+Alt+B` para a coluna direita, a confirmar contra os atalhos do WebKitGTK); Esc fecha e devolve o foco ao botão que abriu.
+- Painel: `role="dialog"` com `aria-modal="true"` quando sobrepõe; o fundo recebe `inert`. Fechado, sai da árvore (`hidden`). Abre por botão e atalho (`Ctrl+B` para a sidebar e `Ctrl+Shift+B` para a coluna direita; não `Ctrl+Alt+B`: no Windows o AltGr chega como Ctrl+Alt, e em teclados onde AltGr+B digita um caractere o painel abriria durante a digitação; desktops Linux também reservam Ctrl+Alt+letra. O handler impede o "negrito" do WebKitGTK em conteúdo editável); Esc fecha e devolve o foco ao botão que abriu.
 - Só o clique explícito em recolher grava a preferência (`navigation.json`); a largura estreita aplica o modo painel sem tocar a preferência.
 - Ultrawide: o conteúdo central segue a largura máxima de leitura do guia (`max-w` do `MarkdownView`), centrado; a barra superior continua alinhada à sidebar.
 - O resize não desmonta o editor: o `Shell` muda só a forma das colunas, com o mesmo componente filho (LAY-04, teste com texto não salvo).
