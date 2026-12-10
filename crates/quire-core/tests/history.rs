@@ -316,7 +316,9 @@ fn a_shallow_clone_ends_early() {
     let lab = f.lab();
     let tmp = tempfile::tempdir().unwrap();
     let dest = tmp.path().join("shallow");
-    let src = lab.to_string_lossy().replace('\\', "/");
+    // A canonical Windows path carries the verbatim prefix `\\?\`, which is not valid in a URL.
+    let src = lab.to_string_lossy();
+    let src = src.strip_prefix(r"\\?\").unwrap_or(&src).replace('\\', "/");
     let url = if src.starts_with('/') {
         format!("file://{src}")
     } else {
