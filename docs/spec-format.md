@@ -94,6 +94,139 @@ Um objeto JSON por linha, append-only:
 
 - `signal`: `ac_gap`, `gate_fail`, `spec_precision_gap`, entre outros. `source` pode ser `arquivo:linha`, caminho de código ou um id de requisito (`KEY-08`).
 
+## Estado e atenção
+
+**Status da convenção:** proposta (A1a da v0.4), aguardando aprovação do autor. O parser do núcleo (A1b) só é escrito depois da aprovação e usa exatamente o que estiver aqui.
+
+A fila "Precisa de mim" lê três fontes de texto livre. Esta seção diz o que o Quire entende em cada uma e o que ele **não** tenta adivinhar. Tudo o que não casa com a convenção fica visível como texto, sem virar sinal.
+
+### Fontes
+
+| Fonte | Onde | Unidade |
+| --- | --- | --- |
+| Nota de tarefa | `tasks.md`: parênteses depois dos hashes (`(a1b2c3d) (nota)`) ou entre o id e os dois-pontos (`T4 (nota):`) | tarefa |
+| Bloqueios | `summary.md`, lista `## Onde parou`, campo `Bloqueios` | spec |
+| Status | cabeçalho de `spec.md` ou `summary.md`, campo `**Status:**` | spec |
+
+### Comparação
+
+Antes de casar uma frase, o texto passa por: minúsculas, acentos removidos (`revisão` = `revisao`), espaços repetidos viram um, CRLF vira LF. Uma nota pode ter vários trechos separados por `;`; cada trecho é classificado e a tarefa fica com a categoria de maior precedência. O texto original é sempre preservado e mostrado.
+
+### Categorias da nota de tarefa
+
+| Categoria | Quer dizer | Frases reconhecidas (já normalizadas) | Vira sinal? |
+| --- | --- | --- | --- |
+| `blocked` | bloqueio explícito | `bloqueado`, `bloqueada`, `impedido`, `blocked` | sim (`blocked`) |
+| `review` | espera uma pessoa | `aguardando … revisao`, `pendente … revisao`, `aguardando … aprovacao`, `aguardando … teste … manual`, `a mao`, `aguardando … autor`, `aguardando teste`, `awaiting … review`, `awaiting … approval`, `by hand` | sim (`awaiting-review`) |
+| `ci` | espera uma máquina | `aguardando … ci`, `aguardando … pipeline`, `aguardando … build`, `aguardando … tag`, `aguardando … release`, `falta … ci`, `awaiting … ci` | não; aparece em "Esperando outra coisa" |
+| `other` | qualquer outra coisa | `gate passou`, `medido`, frases não previstas | não; texto visível no detalhe |
+
+`…` é qualquer texto dentro do mesmo trecho (sem cruzar `;`). Exemplo sintético: `(gate passou, aguardando revisão visual)` é um só trecho e cai em `review`; `(medido; orçamento aguardando aprovação do autor)` tem dois trechos, `other` e `review`, e a tarefa fica `review`.
+
+**Precedência** quando há vários trechos: `blocked` > `review` > `ci` > `other`. Quem precisa da pessoa vem antes de quem espera a máquina; o bloqueio explícito vem antes de tudo porque o agente parou.
+
+**Tarefa sem nota:** nenhuma categoria. Tarefa concluída sem commit registrado não gera sinal; o detalhe mostra "não verificável".
+
+**Fora das categorias, por decisão pendente do autor:** notas do tipo `testes não rodados` ou `fechamento pendente` aparecem em tarefas concluídas. A proposta é deixá-las em `other` nesta versão (visíveis, sem sinal). A alternativa é uma quinta categoria `unverified` que alimenta o sinal `done-without-gate`.
+
+### Bloqueios
+
+| O campo diz | Resultado |
+| --- | --- |
+| vazio, `nenhum`, `nenhuma`, `nada`, `none`, `sem bloqueio`, `n/a`, `-`, `—` | sem bloqueio |
+| uma dessas palavras seguida de pontuação ou de complemento (`nenhum. Falta revisar X`, `nenhum para o código`) | sem bloqueio; o complemento aparece como observação |
+| qualquer outro texto | bloqueio, com o texto |
+| campo ausente, sem `## Onde parou` ou sem `summary.md` | **desconhecido** (nunca "sem bloqueio") |
+
+O campo pode vir como `- **Bloqueios:** …` ou `- Bloqueios: …`. Vale a primeira ocorrência na lista.
+
+### Status do cabeçalho
+
+O tom do chip vem do vocabulário do preset. Só o primeiro trecho antes de ` · ` é avaliado.
+
+| Tom | Frases reconhecidas |
+| --- | --- |
+| concluído (ok) | `concluido`, `concluida`, `aprovado`, `verificado`, `publicado`, `revisado pelo …`, `done`, `verified` |
+| espera pessoa (revisão) | `revisao`, `review`, `aguardando teste`, `agente-concluiu` |
+| parado (bloqueio) | `bloqueado`, `blocked`, `agente-parou` |
+| em andamento ou pausado | `em andamento`, `em execucao`, `implementando`, `pausado`, `in progress`, `paused` |
+| neutro | qualquer outro, com o rótulo visível "não reconhecido" |
+
+Precedência: parado > espera pessoa > concluído > em andamento ou pausado. Um status `pausado · agente-concluiu` fica em "espera pessoa".
+
+### Estender o vocabulário
+
+O vocabulário vem do preset e pode ser estendido no `config.toml`, por preset ou por projeto (o mais específico vence; uma regra inválida vira aviso do lint de config e não afeta as outras):
+
+```toml
+[presets.exban.state.note]
+review = ["aguardando homologacao"]
+ci = ["aguardando deploy"]
+
+[projects.meu-projeto.state.note]
+blocked = ["travado"]
+```
+
+As frases são comparadas já normalizadas e casam como trecho contido na nota. Uma frase nova não muda a precedência.
+
+### Frases recomendadas
+
+Para quem escreve specs, inclusive as skills dos agentes. O Quire aceita outras; estas são as que ele sempre entende:
+
+- Esperando pessoa: `(aguardando revisão visual)`, `(aguardando aprovação do autor)`, `(aguardando teste manual)`.
+- Esperando máquina: `(aguardando CI)`.
+- Parado: `(bloqueado: <motivo>)`, e o mesmo motivo em `Bloqueios`.
+- Sem bloqueio: `**Bloqueios:** nenhum`. Observações vão depois de um ponto: `nenhum. <observação>`.
+- Informativo, sem sinal: `(gate passou)`, `(medido)`.
+
+### Cobertura do inventário
+
+Levantado em 2026-12-10 por `scripts/state-inventory.py`, que lê só as pastas indicadas e imprime só contagens, sem caminhos nem texto. Corpus A: as specs do próprio Quire. Corpus B: um conjunto privado de specs no formato `exban`, fora de qualquer repositório; daqui só saem as contagens abaixo.
+
+| | Corpus A | Corpus B |
+| --- | --- | --- |
+| `summary.md` lidos | 3 | 52 |
+| `tasks.md` lidos | 3 | 47 |
+| pastas ilegíveis | 0 | 0 |
+| tarefas concluídas com hash | 51 | 1291 |
+| tarefas concluídas sem hash | 0 | 58 |
+| tarefas pendentes | 31 | 3 |
+
+**Notas de tarefa por categoria (tarefas):**
+
+| Categoria | Corpus A | Corpus B |
+| --- | --- | --- |
+| `review` | 28 | 0 |
+| `ci` | 1 | 0 |
+| `blocked` | 0 | 0 |
+| `other` | 0 | 6 (todas do tipo "testes não rodados" ou "fechamento pendente") |
+| sem nota | 53 | 1346 |
+
+No corpus A, 3 trechos informativos (`medido`, `gate … passaram`) caíram em `other`, mas a tarefa ficou `review` pelo outro trecho da mesma nota. No corpus B as notas são raras: o estado vem do `**Status:**` e dos gates, não das tarefas.
+
+**Bloqueios (specs):**
+
+| Resultado | Corpus A | Corpus B |
+| --- | --- | --- |
+| sem bloqueio (palavra simples) | 1 | 8 |
+| sem bloqueio com observação | 0 | 12 |
+| bloqueio com texto | 2 | 3 |
+| desconhecido (campo ausente) | 0 | 29 |
+
+Mais da metade do corpus B não tem o campo. Conferido à parte: nenhum desses arquivos usa outro formato de campo (sem negrito, tabela ou título); em 9 deles a palavra "bloqueio" só aparece no meio de frases. Por isso "desconhecido" é um estado próprio e nunca vira "sem bloqueio".
+
+**Status do cabeçalho (specs):**
+
+| Tom | Corpus A | Corpus B |
+| --- | --- | --- |
+| espera pessoa | 2 | 26 |
+| concluído | 1 | 7 |
+| pausado | 0 | 6 |
+| parado | 0 | 2 |
+| não reconhecido | 0 | 2 |
+
+**Erros encontrados na conferência manual, por categoria:** concluído deixava de casar plurais (`concluídas`) e `revisado pelo …`; corrigido antes destas contagens. Nenhum erro conhecido em `review`, `ci`, `blocked` e Bloqueios depois da correção. A conferência foi feita por quem escreveu as regras: falso negativo só aparece no uso real (semana de aceite da v0.4).
+
 ## Referências cruzadas que o app deve resolver
 
 - `arquivo:linha` (em validation, lessons, "Fontes"): abre no editor na linha, relativo à raiz do repo da instância.
