@@ -3,7 +3,7 @@ import { t } from "../../lib/i18n";
 import { errorText } from "../../lib/i18n/errors";
 import { Button, Chip, SaveFailure, Segmented } from "../../ui";
 import { useConflict } from "../conflict/store";
-import { guard } from "../unsaved/store";
+import { confirmLeave } from "../unsaved/store";
 import { displayed, worktreeName } from "../spec-view/labels";
 import { useSpecView } from "../spec-view/store";
 import { type EditMode, useEditor } from "./store";
@@ -33,8 +33,9 @@ export function EditBar() {
         <Segmented<EditMode>
           label={t("editor.modeLabel")}
           value={mode}
-          // Leaving Editar/Dividir for Ler drops the editor: same guard as any navigation (SAV-06).
-          onChange={(next) => (next === "read" ? guard(() => setMode(next)) : setMode(next))}
+          // Leaving Editar/Dividir for Ler drops the editor: same guard as any navigation (SAV-06);
+          // cancelling puts the focus back on the current mode (KBD-03).
+          onChange={(next) => (next === "read" ? confirmLeave(() => setMode(next)) : setMode(next))}
           options={[
             { value: "read", label: t("editor.read") },
             { value: "edit", label: t("editor.edit"), disabled: locked !== null },

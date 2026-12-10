@@ -101,7 +101,7 @@ describe("preferences", () => {
     expect(screen.getByText("ainda não salva")).toBeTruthy();
     fireEvent.change(screen.getByLabelText("Apelido de acme_gateway"), { target: { value: "gateway" } });
     fireEvent.change(screen.getByLabelText("Preset de acme_gateway"), { target: { value: "" } });
-    fireEvent.click(within(screen.getByRole("group", { name: "Tema" })).getByRole("button", { name: "Claro" }));
+    fireEvent.click(within(screen.getByRole("radiogroup", { name: "Tema" })).getByRole("radio", { name: "Claro" }));
     fireEvent.click(screen.getByRole("button", { name: "Salvar" }));
     await screen.findByText("Preferências salvas.");
     expect(setConfig).toHaveBeenCalledWith({
@@ -135,11 +135,11 @@ describe("preferences", () => {
   it("switches the language on save without a restart, and System removes it (DEB-10)", async () => {
     setConfig.mockImplementation(async (s: { language: string | null }) => ({ ...config, language: s.language }));
     render(<Preferences config={config} />);
-    fireEvent.click(within(screen.getByRole("group", { name: "Idioma" })).getByRole("button", { name: "English" }));
+    fireEvent.click(within(screen.getByRole("radiogroup", { name: "Idioma" })).getByRole("radio", { name: "English" }));
     fireEvent.click(screen.getByRole("button", { name: "Salvar" }));
     expect(await screen.findByRole("button", { name: "Save" })).toBeTruthy();
     expect(setConfig.mock.calls[0]?.[0]).toMatchObject({ language: "en" });
-    fireEvent.click(within(screen.getByRole("group", { name: "Language" })).getByRole("button", { name: "System" }));
+    fireEvent.click(within(screen.getByRole("radiogroup", { name: "Language" })).getByRole("radio", { name: "System" }));
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
     expect(await screen.findByRole("button", { name: "Salvar" })).toBeTruthy();
     expect(setConfig.mock.calls[1]?.[0]).toMatchObject({ language: null });
@@ -149,8 +149,8 @@ describe("preferences", () => {
     setConfig.mockImplementation(async (s: unknown) => ({ ...config, ...(s as object) }));
     render(<Preferences config={{ ...config, language: "fr" }} />);
     expect(screen.getByText("Idioma desconhecido no config.toml: fr. Usando o do sistema.")).toBeTruthy();
-    const system = within(screen.getByRole("group", { name: "Idioma" })).getByRole("button", { name: "Sistema" });
-    expect(system.getAttribute("aria-pressed")).toBe("true");
+    const system = within(screen.getByRole("radiogroup", { name: "Idioma" })).getByRole("radio", { name: "Sistema" });
+    expect(system.getAttribute("aria-checked")).toBe("true");
     fireEvent.click(screen.getByRole("button", { name: "Salvar" }));
     expect(setConfig.mock.calls[0]?.[0]).toMatchObject({ language: "fr" });
   });

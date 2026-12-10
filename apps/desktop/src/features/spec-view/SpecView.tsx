@@ -18,7 +18,7 @@ import { useTasks } from "../tasks-view/store";
 import { EditBar } from "../editor/EditBar";
 import { SplitView } from "../editor/SplitView";
 import { useEditor } from "../editor/store";
-import { guard } from "../unsaved/store";
+import { confirmLeave, guard } from "../unsaved/store";
 import { clearHighlights, highlightTerms } from "../search/highlight";
 import { useSearch } from "../search/store";
 import { DiskNotice } from "../conflict/DiskNotice";
@@ -97,7 +97,8 @@ export function SpecView() {
 
   // The reading column takes the focus when a spec or tab opens, so PageDown, Home, End and
   // Space scroll it and not the window (RL-08). A field being typed in keeps its focus.
-  // Once per spec and tab: a live reload of the same file does not take the focus back.
+  // Once per spec and tab: a live reload of the same file does not take the focus back. A tab
+  // reached with the arrows keeps the focus, so the next arrow still moves along (KBD-01).
   const specId = detail?.spec.id;
   const focused = useRef<string | null>(null);
   useEffect(() => {
@@ -106,7 +107,7 @@ export function SpecView() {
     if (!el || content === null || focused.current === key) return;
     focused.current = key;
     const now = document.activeElement;
-    if (now instanceof HTMLElement && now !== document.body && (now.isContentEditable || now.matches("input, textarea, select") || now.closest("[role=dialog]"))) return;
+    if (now instanceof HTMLElement && now !== document.body && (now.isContentEditable || now.matches("input, textarea, select") || now.closest("[role=dialog], [role=tablist]"))) return;
     el.focus({ preventScroll: true });
   }, [specId, tab, content]);
 
@@ -222,7 +223,7 @@ export function SpecView() {
   const boundaryKey = `${instanceId ?? ""}\u0000${tab ?? ""}\u0000${file ?? ""}`;
   const reload = useCallback(() => void useSpecView.getState().refresh(), []);
   const orphans = detail && instanceId !== undefined ? <OrphanNotice instanceId={instanceId} version={detail} /> : null;
-  const tabs = detail ? <Tabs detail={detail} counts={counts} tab={tab} unsaved={unsaved} onSelect={(next) => guard(() => selectTab(next))} /> : null;
+  const tabs = detail ? <Tabs detail={detail} counts={counts} tab={tab} unsaved={unsaved} onSelect={(next) => confirmLeave(() => selectTab(next))} /> : null;
   const editing = mode !== "read" && buffer !== null && buffer.name === file && buffer.locked === null && buffer.format !== null;
   if (detail && editing && file !== null) {
     return (

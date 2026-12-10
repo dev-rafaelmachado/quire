@@ -107,7 +107,7 @@ async function editWithoutSaving() {
 }
 
 function modeButton(name: "Ler" | "Editar" | "Dividir") {
-  return within(screen.getByRole("group", { name: "Modo do arquivo" })).getByRole("button", { name });
+  return within(screen.getByRole("radiogroup", { name: "Modo do arquivo" })).getByRole("radio", { name });
 }
 
 beforeEach(() => {
