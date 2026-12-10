@@ -17,17 +17,32 @@ afterEach(() => {
 describe("status bar (WAT-03)", () => {
   it("shows why a scan failed, then drops it when the next round succeeds", () => {
     useWorkspace.setState({
-      watch: { ...healthy, error: { code: "scan_failed", message: "database is locked" } },
+      watch: { ...healthy, error: { code: "scan_failed", message: "sqlite: disk I/O error" } },
     });
     render(<WorkspaceStatus />);
     const reason = screen.getByRole("status");
-    expect(reason.textContent).toBe("Falha na varredura: database is locked");
-    expect(reason.parentElement?.getAttribute("title")).toBe("Falha na varredura: database is locked");
+    expect(reason.textContent).toBe("Falha na varredura: sqlite: disk I/O error");
+    expect(reason.parentElement?.getAttribute("title")).toBe("Falha na varredura: sqlite: disk I/O error");
     expect(screen.getByText(/Observando 3 repositórios/)).toBeTruthy();
 
     act(() => useWorkspace.setState({ watch: healthy }));
     expect(screen.queryByRole("status")).toBeNull();
     expect(screen.getByText("Observando 3 repositórios").getAttribute("title")).toBeNull();
+  });
+
+  it("says the index is busy in the UI language, never SQLite's text (T30)", () => {
+    useWorkspace.setState({
+      watch: { ...healthy, error: { code: "index_busy", message: "index busy: database is locked" } },
+    });
+    const { unmount } = render(<WorkspaceStatus />);
+    const reason = screen.getByRole("status");
+    expect(reason.textContent).toBe("Índice ocupado por outra operação; a próxima varredura tenta de novo");
+    expect(reason.parentElement?.getAttribute("title")).not.toContain("database is locked");
+    unmount();
+
+    setLocale("en");
+    render(<WorkspaceStatus />);
+    expect(screen.getByRole("status").textContent).toBe("Index busy with another operation; the next scan will try again");
   });
 
   it("names a watcher that did not start and a scan that stopped, in the UI language", () => {

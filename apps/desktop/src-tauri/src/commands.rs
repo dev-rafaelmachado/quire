@@ -262,8 +262,9 @@ pub async fn get_watch_status(state: State<'_, AppState>) -> Result<WatchStatus,
 }
 
 /// One reconciliation; scheduling and the watcher live in `crate::live`. The error, if any,
-/// is also in the last `scan://progress` event.
-pub(crate) fn run_scan<R: Runtime>(app: &AppHandle<R>) -> Result<(), String> {
+/// is also in the last `scan://progress` event. Its code is `index_busy` when another
+/// connection kept the cache locked past the busy timeout (T30), `scan_failed` otherwise.
+pub(crate) fn run_scan<R: Runtime>(app: &AppHandle<R>) -> Result<(), CmdError> {
     let state = app.state::<AppState>();
     let config = state
         .config
@@ -317,12 +318,20 @@ pub(crate) fn run_scan<R: Runtime>(app: &AppHandle<R>) -> Result<(), String> {
         Err(e) => {
             progress.phase = ScanPhase::Failed;
             progress.message = Some(e.to_string());
-            Err(e.to_string())
+            Err(scan_error(&e))
         }
     };
     let _ = progress.emit(app);
     let _ = SpecsChanged.emit(app);
     outcome
+}
+
+/// The status bar code of a failed reconciliation (WAT-03, T30).
+pub(crate) fn scan_error(e: &quire_core::IndexError) -> CmdError {
+    match e {
+        quire_core::IndexError::Busy(_) => err(e.code(), e),
+        _ => err("scan_failed", e),
+    }
 }
 
 // ------------------------------------------------------------------ list and spec

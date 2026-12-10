@@ -1398,7 +1398,8 @@ export type SpecSummary_Serialize = {
 export type SpecsChanged = null;
 
 /**
- *  A failure shown in the status bar. `code` is one of `scan_failed`, `scan_panicked` or
+ *  A failure shown in the status bar. `code` is one of `scan_failed`, `index_busy` (another
+ *  connection kept the index locked; the next scan tries again), `scan_panicked` or
  *  `watch_start`; `message` is the reason as the system gave it.
  */
 export type StatusError = {

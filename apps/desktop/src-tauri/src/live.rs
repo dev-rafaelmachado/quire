@@ -46,6 +46,8 @@ pub struct Live {
 #[derive(Debug, Clone, Copy)]
 pub enum Fault {
     Error,
+    /// The index stayed locked by another connection past the busy timeout (T30).
+    Busy,
     Panic,
 }
 
@@ -138,7 +140,13 @@ fn round<R: Runtime>(app: &AppHandle<R>, batch: ScanBatch) {
     let scanned = run_scan(app);
     #[cfg(test)]
     let scanned = match fault {
-        Some(Fault::Error) => Err("injected scan failure (test)".to_owned()),
+        Some(Fault::Error) => Err(crate::commands::err(
+            "scan_failed",
+            "injected scan failure (test)",
+        )),
+        Some(Fault::Busy) => Err(crate::commands::scan_error(&quire_core::IndexError::Busy(
+            "database is locked".to_owned(),
+        ))),
         _ => scanned,
     };
     let dirs: Vec<PathBuf> = batch.dirs.into_iter().collect();
@@ -162,9 +170,9 @@ fn round<R: Runtime>(app: &AppHandle<R>, batch: ScanBatch) {
     crate::cli_delivery::after_scan(app);
     let mut status = restarted.unwrap_or_else(|| lock(&state.live.status).clone());
     status.error = match scanned {
-        Err(message) => Some(StatusError {
-            code: "scan_failed".to_owned(),
-            message,
+        Err(e) => Some(StatusError {
+            code: e.code,
+            message: e.message,
         }),
         Ok(()) => status
             .fallbacks

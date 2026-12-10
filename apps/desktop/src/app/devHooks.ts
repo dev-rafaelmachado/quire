@@ -103,18 +103,21 @@ function exportHook(): void {
   });
 }
 
-/** `?demo=scanfail|scanpanic|storagefull`: a failed scan round or local-state write in the
- *  status bar (C1, USR-08), kept in memory while the demo runs; nothing reaches the backend. */
+/** `?demo=scanfail|indexbusy|scanpanic|storagefull`: a failed scan round (`indexbusy`: the
+ *  index locked by another connection, T30) or local-state write in the status bar (C1,
+ *  USR-08), kept in memory while the demo runs; nothing reaches the backend. */
 function statusHook(): void {
   const demo = devParam("demo");
   const pretend =
     demo === "scanfail"
-      ? { watch: { code: "scan_failed", message: "database is locked" } }
-      : demo === "scanpanic"
-        ? { watch: { code: "scan_panicked", message: "" } }
-        : demo === "storagefull"
-          ? { storage: { code: "user_state_full", message: "" } }
-          : null;
+      ? { watch: { code: "scan_failed", message: "sqlite: disk I/O error" } }
+      : demo === "indexbusy"
+        ? { watch: { code: "index_busy", message: "index busy: database is locked" } }
+        : demo === "scanpanic"
+          ? { watch: { code: "scan_panicked", message: "" } }
+          : demo === "storagefull"
+            ? { storage: { code: "user_state_full", message: "" } }
+            : null;
   if (pretend === null) return;
   const apply = (s: ReturnType<typeof useWorkspace.getState>) => {
     if ("storage" in pretend) {

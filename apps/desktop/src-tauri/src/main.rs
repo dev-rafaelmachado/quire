@@ -1678,6 +1678,7 @@ mod tests {
         assert_eq!(status["error"], Value::Null, "{status}");
         for (fault, code) in [
             (live::Fault::Error, "scan_failed"),
+            (live::Fault::Busy, "index_busy"),
             (live::Fault::Panic, "scan_panicked"),
         ] {
             state.live.fail_next_round(fault);
