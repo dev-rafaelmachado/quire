@@ -1,6 +1,6 @@
 # QUIRE v0.4 — Triagem
 
-**Status:** lote 1 em execução (backlog do autor de 2026-12-10) · 0 de 5 fases completas · branch `feat/v0-4` · 1/28 tarefas
+**Status:** lote 1 aprovado com ressalvas na rodada 2 da Iris (T2 a T10 aguardam a reconferência dos ajustes) · 0 de 5 fases completas · branch `feat/v0-4` · 1/30 tarefas
 **Spec:** `spec.md` · **Design:** `design.md` · **Tarefas:** `tasks.md` · **Idioma:** pt-BR
 
 ## Em uma frase
@@ -11,11 +11,11 @@ Abrir o Quire e ver, entre projetos e cópias, qual spec precisa do autor e por 
 | Fase | Repositório | Tarefas |
 |---|---|---|
 | 1: Lote 1, habilitadores | quire | 1/10 |
-| 2: Lote 2, núcleo da triagem | quire | 0/5 |
+| 2: Lote 2, núcleo da triagem | quire | 0/7 |
 | 3: Lote 3, Should | quire | 0/8 |
 | 4: Lote 4, Could | quire | 0/3 |
 | 5: Fechamento | quire | 0/2 |
-| **Total** | | **1/28** |
+| **Total** | | **1/30** |
 <!-- progress:end -->
 
 ## Onde parou
@@ -64,3 +64,5 @@ Publicada em 2026-12-10 com ressalva (decisão do autor, opção "publicar com a
 - 2026-12-10 · autor · A nota de revisão continua azul: azul para "espera pessoa", laranja só para problema. ERR-02, `design.md` e `docs/design/README.md` registram a exceção; nota de revisão e chip de requisito diferem por ícone e palavra (`state.test.tsx`).
 - 2026-12-10 · dev · Ajustes da pré-revisão: o status "não reconhecido" ganhou o ícone `?` (o mesmo do gate desconhecido); contadores concordam com o número ("1 aprovado", "1 falho", "1 erro e 1 aviso", "1 arquivo diverge", "0 de 1 tarefa"), e zero vai para o plural em português (o CLDR põe 0 em "one"). Gancho `?demo=scanfail|scanpanic|storagefull` (só em desenvolvimento, em memória) para a Iris ver o erro na barra de status. O título espremido a 960 px foi para a T17; o excesso de abas, para a T9/T10; as sugestões leves de T5 e T6, para a T23.
 - 2026-12-10 · dev · T9 e T10 em paralelo, cada uma numa worktree, integradas na `feat/v0-4` sem conflito de texto. T9: abaixo de 1100 px a coluna direita vira painel sobreposto e abaixo de 800 px a sidebar vira gaveta (`role="dialog"`, `aria-modal`, fundo `inert`, Esc devolve o foco); nenhuma coluna sai da árvore, então o editor não remonta. Atalhos `Ctrl+B` e `Ctrl+Shift+B` (não `Ctrl+Alt+B`, por causa do AltGr). Só o clique explícito grava, em `navigation.json`, no campo novo `layout`; "Esquecer o estado" limpa. Os diálogos do app saíram da coluna central para um slot próprio do `Shell`, senão um aviso aberto da gaveta cairia no fundo `inert`. T10: `useRovingFocus` (uma parada de Tab por grupo, setas, Home e End), `Segmented` virou grupo de rádio, abas com `Ctrl+1…5` e `Ctrl+[`/`Ctrl+]` (só Ctrl puro; fora de campos de texto para os colchetes), troca cancelada pelo aviso de não salvo devolve a seleção e o foco (`confirmLeave`). Abas que não cabem ganham o botão "+n" com menu das abas fora da vista. Achado: a largura mínima da janela (960 no `tauri.conf.json`) é em pixels lógicos, que são os mesmos pixels CSS, e o app não tem zoom; então hoje a janela nunca fica abaixo de 960 px CSS e a gaveta (abaixo de 800) não aparece. A conta do design ("960 px a 150% dá 640 px") supõe 960 pixels físicos. Precisa de decisão: baixar a largura mínima ou ligar o zoom do app; as capturas de 799 a 801 px usaram uma build só de captura com largura mínima 600. Gancho `?click=<seletor>` (só em desenvolvimento) abre painel, gaveta ou menu para as capturas; os ganchos agora iniciam uma vez por página (o StrictMode chamava duas vezes e o segundo clique fechava o painel).
+- 2026-12-10 · revisão · Rodada 2 da Iris sobre 0cf2697: lote 1 aprovado com ressalvas, nada bloqueia. Pedidos antes de tirar o PR #6 do rascunho: fundo do painel no escuro, aba cortada sob o "+n" e Esc só com o foco dentro.
+- 2026-12-10 · dev · Ajustes da rodada 2. Token `--scrim` por tema (preto a 55% no escuro, 30% no claro) no fundo do painel e da gaveta; no escuro o fundo ia de `#0e1013` só para cerca de `#0a0b0d`. O Esc fecha painel e gaveta de qualquer foco na janela (ouvinte em captura enquanto um deles está aberto), menos quando outro diálogo ou menu está aberto ou com o foco. A "sobra de separador" que eu tinha relatado junto ao painel era a aba "outros" cortada sob o "+n": a aba que não cabe inteira fica transparente e sem ponteiro (continua focável pelas setas, que a trazem para a vista), o separador antes de "outros" some com ela e o esmaecido da borda para acima da linha inferior, que ele partia. Ressalvas de menor peso viraram T29; o "database is locked" cru virou T30, com investigação de concorrência. A largura mínima da janela não muda até a decisão do autor.
