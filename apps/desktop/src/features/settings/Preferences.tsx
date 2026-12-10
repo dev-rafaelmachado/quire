@@ -96,7 +96,7 @@ export function Preferences({ config }: { config: ConfigView }) {
 
   return (
     <div className="min-h-0 flex-1 overflow-y-auto">
-      <div className="flex max-w-[760px] flex-col gap-8 px-10 pt-8 pb-24">
+      <div className="mx-auto flex w-full max-w-[760px] flex-col gap-8 px-10 pt-8 pb-24">
         <div className="flex items-start gap-3">
           <div className="flex-1">
             <h1 className="m-0 text-[22px] font-semibold tracking-tight">{t("prefs.title")}</h1>

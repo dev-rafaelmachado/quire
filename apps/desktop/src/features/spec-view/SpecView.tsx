@@ -321,7 +321,9 @@ export function SpecView() {
       {file !== null ? <EditBar /> : null}
       {detail && tab !== OTHERS ? <MetaStrip detail={detail} /> : null}
       <div ref={scroller} role="tabpanel" tabIndex={-1} className="min-h-0 flex-1 overflow-y-auto focus-visible:outline-none">
-        <div className="px-10 pt-9 pb-24">
+        {/* Centered with the guide's maximum widths, so an ultrawide window keeps a readable line
+            (LAY-06): 960 px for code and plain text, the reading width of .md for Markdown. */}
+        <div data-reading className="mx-auto w-full max-w-[1040px] px-10 pt-9 pb-24 [&_.md]:mx-auto">
           {error ? (
             <p role="alert" className="m-0 text-warn">
               <ErrorText error={error} />

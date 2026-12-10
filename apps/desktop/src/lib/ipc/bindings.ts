@@ -647,6 +647,21 @@ export type InstanceSummary_Serialize = {
 	progress: [number, number] | null,
 };
 
+/**  Which columns of the window the reader collapsed on purpose (LAY-05). */
+export type Layout = Layout_Serialize | Layout_Deserialize;
+
+/**  Which columns of the window the reader collapsed on purpose (LAY-05). */
+export type Layout_Deserialize = {
+	sidebarCollapsed?: boolean,
+	rightCollapsed?: boolean,
+};
+
+/**  Which columns of the window the reader collapsed on purpose (LAY-05). */
+export type Layout_Serialize = {
+	sidebarCollapsed: boolean,
+	rightCollapsed: boolean,
+};
+
 /**  One occurrence of a local path or of the user name in the HTML, with some text around it. */
 export type Leak = {
 	kind: LeakKind,
@@ -794,6 +809,11 @@ export type Navigation_Deserialize = {
 	lastSpec?: string | null,
 	filters?: { [key in string]: string },
 	collapsed?: string[],
+	/**
+	 *  Columns collapsed by an explicit click (LAY-05). A narrow window shows them as panels
+	 *  without writing here. Absent in files written before it, read as both shown.
+	 */
+	layout?: Layout_Deserialize,
 };
 
 /**
@@ -806,6 +826,11 @@ export type Navigation_Serialize = {
 	lastSpec: string | null,
 	filters: { [key in string]: string },
 	collapsed: string[],
+	/**
+	 *  Columns collapsed by an explicit click (LAY-05). A narrow window shows them as panels
+	 *  without writing here. Absent in files written before it, read as both shown.
+	 */
+	layout: Layout_Serialize,
 };
 
 /**  Category of a task note, in precedence order (the first one wins). */

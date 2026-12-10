@@ -9,3 +9,9 @@ if (typeof navigator !== "undefined") {
 if (typeof Element !== "undefined" && typeof Element.prototype.scrollIntoView !== "function") {
   Element.prototype.scrollIntoView = () => undefined;
 }
+
+// jsdom's window is 1024 px wide, below L1 (B7): give the tests the desktop width of the design
+// (sidebar, center and right column docked). Layout tests set their own width.
+if (typeof window !== "undefined") {
+  Object.defineProperty(window, "innerWidth", { value: 1440, writable: true, configurable: true });
+}

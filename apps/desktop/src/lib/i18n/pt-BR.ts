@@ -10,6 +10,15 @@ export const ptBR = {
     themeToDark: "Usar tema escuro",
     themeToLight: "Usar tema claro",
   },
+  layout: {
+    collapseSidebar: "Recolher barra lateral",
+    showSidebar: "Mostrar barra lateral",
+    collapseRight: "Recolher painel de contexto",
+    showRight: "Mostrar painel de contexto",
+    rightPanel: "Painel de contexto",
+    closePanel: "Fechar painel",
+    withShortcut: "{label} ({keys})",
+  },
   sidebar: {
     title: "Projetos",
     region: "Projetos e specs",

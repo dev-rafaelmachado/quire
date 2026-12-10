@@ -20,7 +20,9 @@ export function TopBar({ crumbs, actions, onPreferences, onSearch, navigation }:
   const toggle = useTheme((s) => s.toggle);
   return (
     <>
-      <div className="flex w-60 flex-none items-center gap-2">
+      {/* 204 px: with the 28 px sidebar toggle before it, the brand ends where the sidebar does;
+          below L2 the sidebar is a drawer and the brand takes only its own width. */}
+      <div className="flex w-[204px] flex-none items-center gap-2 @max-[800px]:w-auto">
         <Layers aria-hidden="true" className="size-[18px] text-acc" />
         <span className="text-sm font-semibold tracking-tight">{t("app.name")}</span>
       </div>

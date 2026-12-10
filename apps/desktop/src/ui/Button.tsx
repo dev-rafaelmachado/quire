@@ -32,6 +32,7 @@ interface IconButtonProps extends Omit<ButtonHTMLAttributes<HTMLButtonElement>, 
   /** Required: icon-only buttons are named for assistive technology. */
   label: string;
   icon: ReactNode;
+  ref?: Ref<HTMLButtonElement>;
 }
 
 /** 28 px icon-only button; `label` becomes its `aria-label` and tooltip. */
