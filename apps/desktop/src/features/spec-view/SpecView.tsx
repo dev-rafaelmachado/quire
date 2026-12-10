@@ -40,6 +40,9 @@ import { useHistory } from "../history/store";
 import { CompareView } from "../history/CompareView";
 import { useCompare } from "../history/compare";
 import { scrollWithin } from "./scrollWithin";
+import { SeenBar } from "../seen/SeenBar";
+import { SeenMarker } from "../seen/marker";
+import { useSeen } from "../seen/store";
 
 const NO_REFS: ResolvedRef[] = [];
 
@@ -55,6 +58,11 @@ export function SpecView() {
     if (useHistory.getState().open) useHistory.getState().close();
     if (useCompare.getState().open) useCompare.getState().close();
   }, [tab, shownInstance]);
+  // The "seen" notices and the pair belong to the spec copy they came from (SEEN-01).
+  const seenKey = `${detail?.spec.id ?? ""}\u0000${shownInstance ?? ""}`;
+  useEffect(() => {
+    useSeen.getState().reset();
+  }, [seenKey]);
   const counts = useSpecView((s) => s.counts);
   const selectTab = useSpecView((s) => s.selectTab);
   const doc = useSpecView((s) => s.doc);
@@ -305,6 +313,8 @@ export function SpecView() {
         {tabs}
         {orphans}
         <EditBar />
+        <SeenBar instanceId={instanceId} file={file} />
+        <SeenMarker instanceId={instanceId} name={content?.name === file ? file : null} fingerprint={content?.fingerprint ?? null} />
         <div role="tabpanel" className="flex min-h-0 flex-1 flex-col">
           <TabBoundary resetKey={boundaryKey} name="tasks.md" text={content?.text} onReload={reload}>
             <TasksPanel view={tasksView} />
@@ -321,6 +331,8 @@ export function SpecView() {
       {tab === OTHERS ? <OthersBar /> : null}
       {file !== null ? <EditBar /> : null}
       {detail && tab !== OTHERS ? <MetaStrip detail={detail} /> : null}
+      {detail ? <SeenBar instanceId={instanceId} file={file} /> : null}
+      {detail && content ? <SeenMarker instanceId={instanceId} name={content.name === file ? file : null} fingerprint={content.fingerprint} /> : null}
       <div ref={scroller} role="tabpanel" tabIndex={-1} className="min-h-0 flex-1 overflow-y-auto focus-visible:outline-none">
         {/* Centered with the guide's maximum widths, so an ultrawide window keeps a readable line
             (LAY-06): 960 px for code and plain text, the reading width of .md for Markdown. */}

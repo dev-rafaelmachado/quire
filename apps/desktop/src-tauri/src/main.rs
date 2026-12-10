@@ -70,6 +70,12 @@ fn specta_builder() -> tauri_specta::Builder<Rt> {
             user_state::get_navigation,
             user_state::set_navigation::<Rt>,
             user_state::get_user_state_status,
+            user_state::mark_seen::<Rt>,
+            user_state::seen_states,
+            user_state::seen_pair,
+            user_state::mark_spec_unseen::<Rt>,
+            user_state::mark_project_seen::<Rt>,
+            user_state::undo_seen::<Rt>,
         ])
         .events(tauri_specta::collect_events![
             events::ScanProgress,
@@ -1597,6 +1603,140 @@ mod tests {
         );
         let info = invoke(&webview, "user_state_info", json!({})).unwrap();
         assert_eq!(info["rememberSeen"], false);
+    }
+
+    #[test]
+    fn the_seen_mark_moves_over_ipc_per_copy_with_undo() {
+        // A3b: SEEN-01, SEEN-03, SEEN-06, SEEN-07 at the command level.
+        let (app, webview, _tmp) = app_on_fixtures("seen");
+        scan_and_wait(&app, &webview);
+        let (id, dir) = acme_142(&webview);
+        let read = |name: &str| {
+            invoke(
+                &webview,
+                "read_file",
+                json!({ "instanceId": id, "name": name }),
+            )
+            .unwrap()
+        };
+        let mark = |fp: &Value, origin: &str| {
+            invoke(
+                &webview,
+                "mark_seen",
+                json!({ "instanceId": id, "name": "spec.md", "fingerprint": fp, "origin": origin }),
+            )
+            .unwrap()
+        };
+        let state_of = |name: &str| {
+            let states = invoke(&webview, "seen_states", json!({ "instanceId": id })).unwrap();
+            assert!(
+                states
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .all(|f| !f["name"].as_str().unwrap().ends_with(".jsonl")),
+                "{states}"
+            );
+            states
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|f| f["name"] == name)
+                .map(|f| f["state"]["kind"].clone())
+                .unwrap()
+        };
+
+        let v1 = read("spec.md");
+        let v1_text = v1["text"].as_str().unwrap().to_owned();
+        assert_eq!(state_of("spec.md"), "unseen");
+        let out = mark(&v1["fingerprint"], "direct");
+        assert_eq!(out["shown"], json!({ "kind": "marked", "base": true }));
+        assert_eq!(state_of("spec.md"), "seen");
+
+        // The agent writes V2; what is on screen is still V1: nothing moves (SEEN-03).
+        let v2_text = format!("{v1_text}\nLinha nova, sintética.\n");
+        std::fs::write(dir.join("spec.md"), &v2_text).unwrap();
+        assert_eq!(mark(&v1["fingerprint"], "direct")["shown"]["kind"], "stale");
+        assert_eq!(state_of("spec.md"), "changed");
+
+        // Opened from the queue: the pair V1→V2 is kept, then the mark moves (SEEN-01).
+        let v2 = read("spec.md");
+        let out = mark(&v2["fingerprint"], "queue");
+        assert_eq!(out["shown"]["kind"], "marked");
+        assert_eq!(out["pair"]["base"], true);
+        assert_eq!(out["pair"]["newer"], false);
+        let pair = invoke(
+            &webview,
+            "seen_pair",
+            json!({ "instanceId": id, "name": "spec.md" }),
+        )
+        .unwrap();
+        assert_eq!(pair["base"], v1_text);
+        assert_eq!(pair["current"], v2_text);
+        assert_eq!(state_of("spec.md"), "seen");
+
+        // A JSONL file is never marked (SEEN-06).
+        let gates = invoke(
+            &webview,
+            "mark_seen",
+            json!({ "instanceId": id, "name": "gates.jsonl", "fingerprint": "0-0", "origin": "direct" }),
+        )
+        .unwrap();
+        assert_eq!(gates["shown"]["kind"], "notEligible");
+
+        // "Marcar como não visto" and its undo (SEEN-07).
+        let bulk = invoke(&webview, "mark_spec_unseen", json!({ "instanceId": id })).unwrap();
+        assert_eq!(bulk["action"], "unseen");
+        assert_eq!(bulk["changed"], 1);
+        assert_eq!(state_of("spec.md"), "unseen");
+        let undone = invoke(&webview, "undo_seen", json!({ "token": bulk["token"] })).unwrap();
+        assert_eq!(undone, true);
+        assert_eq!(state_of("spec.md"), "seen");
+
+        // "Marcar tudo como visto" covers this copy only: the other copy stays unseen.
+        let detail = invoke(&webview, "list_projects", json!({})).unwrap();
+        let spec = spec_of(&detail, "acme-142-service-tokens").unwrap();
+        let this_root = spec["instances"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|i| i["id"] == id)
+            .unwrap()["repoRoot"]
+            .clone();
+        let other = spec["instances"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|i| i["repoRoot"] != this_root)
+            .unwrap()["id"]
+            .clone();
+        let bulk = invoke(&webview, "mark_project_seen", json!({ "instanceId": id })).unwrap();
+        assert_eq!(bulk["action"], "allSeen");
+        assert!(bulk["changed"].as_u64().unwrap() > 0, "{bulk}");
+        assert_eq!(state_of("design.md"), "seen");
+        let others = invoke(&webview, "seen_states", json!({ "instanceId": other })).unwrap();
+        assert!(
+            others
+                .as_array()
+                .unwrap()
+                .iter()
+                .all(|f| f["state"]["kind"] == "unseen"),
+            "{others}"
+        );
+        invoke(&webview, "undo_seen", json!({ "token": bulk["token"] })).unwrap();
+        assert_eq!(state_of("design.md"), "unseen");
+        assert_eq!(state_of("spec.md"), "seen");
+
+        // "Esquecer o que vi" drops the pair too.
+        invoke(&webview, "forget_seen", json!({})).unwrap();
+        let pair = invoke(
+            &webview,
+            "seen_pair",
+            json!({ "instanceId": id, "name": "spec.md" }),
+        )
+        .unwrap();
+        assert_eq!(pair, Value::Null);
+        assert_eq!(state_of("spec.md"), "unseen");
     }
 
     fn invoke(
