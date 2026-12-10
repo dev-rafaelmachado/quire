@@ -1569,7 +1569,7 @@ mod tests {
         assert_eq!(info["warning"], Value::Null);
         assert_eq!(info["budgetBytes"], 64 * 1024 * 1024);
 
-        let nav = json!({ "recents": ["acme/a"], "lastSpec": "acme/a", "filters": { "status": "open" }, "collapsed": [] });
+        let nav = json!({ "recents": ["acme/a"], "lastSpec": "acme/a", "filters": { "status": "open" }, "collapsed": [], "layout": { "sidebarCollapsed": true, "rightCollapsed": false } });
         invoke(&webview, "set_navigation", json!({ "navigation": nav })).unwrap();
         assert_eq!(invoke(&webview, "get_navigation", json!({})).unwrap(), nav);
         assert!(dir.join("navigation.json").exists());

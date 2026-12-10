@@ -12,7 +12,7 @@ use std::path::{Path, PathBuf};
 pub mod navigation;
 pub mod seen;
 
-pub use navigation::{Navigation, NavigationStore};
+pub use navigation::{Layout, Navigation, NavigationStore};
 pub use seen::{Limits, Mark, SeenEntry, SeenStore, Usage};
 
 /// Folder of the state, inside the index's folder.

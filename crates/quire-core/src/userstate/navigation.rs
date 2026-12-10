@@ -1,5 +1,5 @@
 //! `navigation.json`: where the reader was (recent specs, the last one, filters, collapsed
-//! projects). Small; replaced as a whole through a temporary file, `fsync` and `rename`, so a
+//! projects) and the columns they chose to collapse. Small; replaced as a whole through a temporary file, `fsync` and `rename`, so a
 //! failed write leaves the previous version (USR-01, USR-08).
 
 use std::collections::BTreeMap;
@@ -26,6 +26,18 @@ pub struct Navigation {
     pub last_spec: Option<String>,
     pub filters: BTreeMap<String, String>,
     pub collapsed: Vec<String>,
+    /// Columns collapsed by an explicit click (LAY-05). A narrow window shows them as panels
+    /// without writing here. Absent in files written before it, read as both shown.
+    pub layout: Layout,
+}
+
+/// Which columns of the window the reader collapsed on purpose (LAY-05).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+#[serde(default, rename_all = "camelCase")]
+pub struct Layout {
+    pub sidebar_collapsed: bool,
+    pub right_collapsed: bool,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -166,6 +178,10 @@ mod tests {
             last_spec: Some("acme/acme-7".into()),
             filters: BTreeMap::from([("triage".into(), "blocked".into())]),
             collapsed: vec!["beta".into()],
+            layout: Layout {
+                sidebar_collapsed: true,
+                right_collapsed: false,
+            },
         }
     }
 
@@ -219,6 +235,20 @@ mod tests {
         let (_, nav, _) = NavigationStore::open(&store.dir);
         assert_eq!(nav, sample());
         assert_eq!(names(&store.dir), [FILE]);
+    }
+
+    #[test]
+    fn a_file_written_before_the_layout_reads_with_both_columns_shown() {
+        let (_tmp, store) = store();
+        fs::write(
+            store.path(),
+            "{\"version\": 1, \"recents\": [\"acme/acme-7\"], \"collapsed\": [\"beta\"]}",
+        )
+        .unwrap();
+        let (_, nav, recreated) = NavigationStore::open(&store.dir);
+        assert_eq!(recreated, None);
+        assert_eq!(nav.recents, ["acme/acme-7"]);
+        assert_eq!(nav.layout, Layout::default());
     }
 
     #[test]
