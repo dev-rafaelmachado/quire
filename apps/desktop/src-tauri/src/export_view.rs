@@ -68,6 +68,193 @@ fn context(html: &str, start: usize, end: usize) -> String {
     out.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
+/// Elements that stay inside a line of text: no space is put where they open or close, so a
+/// path with a formatted piece (`/srv/a & <strong>b</strong>`) reads as one.
+const INLINE: &[&str] = &[
+    "a", "abbr", "b", "bdi", "bdo", "cite", "code", "data", "del", "dfn", "em", "i", "ins", "kbd",
+    "mark", "q", "s", "samp", "small", "span", "strong", "sub", "sup", "time", "tspan", "u", "var",
+    "wbr",
+];
+
+/// Attributes whose value a reader can see or follow.
+const SEEN_ATTRS: &[&str] = &["href", "src", "xlink:href", "title", "alt"];
+
+/// `text` with its character references decoded: numeric ones and the few names an HTML
+/// serializer or an SVG writes. An unknown name stays as written.
+fn decode(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(i) = rest.find('&') {
+        out.push_str(&rest[..i]);
+        rest = &rest[i..];
+        let end = rest
+            .char_indices()
+            .take(12)
+            .find(|(_, c)| *c == ';')
+            .map(|(j, _)| j);
+        let decoded = end.and_then(|j| {
+            let body = &rest[1..j];
+            let c = if let Some(hex) = body.strip_prefix("#x").or_else(|| body.strip_prefix("#X")) {
+                u32::from_str_radix(hex, 16).ok().and_then(char::from_u32)
+            } else if let Some(dec) = body.strip_prefix('#') {
+                dec.parse::<u32>().ok().and_then(char::from_u32)
+            } else {
+                match body {
+                    "amp" => Some('&'),
+                    "lt" => Some('<'),
+                    "gt" => Some('>'),
+                    "quot" => Some('"'),
+                    "apos" => Some('\''),
+                    "nbsp" => Some(' '),
+                    _ => None,
+                }
+            };
+            c.map(|c| (c, j))
+        });
+        match decoded {
+            Some((c, j)) => {
+                out.push(c);
+                rest = &rest[j + 1..];
+            }
+            None => {
+                out.push('&');
+                rest = &rest[1..];
+            }
+        }
+    }
+    out.push_str(rest);
+    out
+}
+
+/// `%XX` escapes of a URL decoded, so a path in a link reads as the reader would follow it.
+fn percent_decode(url: &str) -> String {
+    let bytes = url.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        let hex = bytes
+            .get(i + 1..i + 3)
+            .and_then(|h| std::str::from_utf8(h).ok())
+            .and_then(|h| u8::from_str_radix(h, 16).ok());
+        match (bytes[i], hex) {
+            (b'%', Some(b)) => {
+                out.push(b);
+                i += 3;
+            }
+            (b, _) => {
+                out.push(b);
+                i += 1;
+            }
+        }
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
+/// The attributes of a tag's inside (`a href="x" title='y'`), names in lower case.
+fn attributes(tag: &str) -> Vec<(String, &str)> {
+    let mut out = Vec::new();
+    // Skip the element name.
+    let mut rest = tag.trim_start_matches(|c: char| !c.is_whitespace() && c != '/');
+    loop {
+        rest = rest.trim_start_matches(|c: char| c.is_whitespace() || c == '/');
+        if rest.is_empty() {
+            return out;
+        }
+        let name_end = rest
+            .find(|c: char| c.is_whitespace() || c == '=' || c == '/')
+            .unwrap_or(rest.len());
+        let name = rest[..name_end].to_ascii_lowercase();
+        rest = rest[name_end..].trim_start();
+        let Some(after) = rest.strip_prefix('=') else {
+            continue;
+        };
+        let after = after.trim_start();
+        let (value, next) = match after.chars().next() {
+            Some(q @ ('"' | '\'')) => {
+                let body = &after[1..];
+                let close = body.find(q).unwrap_or(body.len());
+                (&body[..close], body.get(close + 1..).unwrap_or(""))
+            }
+            _ => {
+                let close = after.find(char::is_whitespace).unwrap_or(after.len());
+                (&after[..close], &after[close..])
+            }
+        };
+        out.push((name, value));
+        rest = next;
+    }
+}
+
+/// What a reader of the export sees, plus where its links and images lead (EXP-02): tags
+/// dropped, character references decoded, and `href`, `src`, `title` and `alt` kept as text.
+/// The serializer writes `&` as `&#x26;`, so a search on the HTML itself misses a path like
+/// `/srv/Equipe & Produto` that the reader sees whole. Block boundaries become spaces; styles,
+/// scripts, comments and `data:` URLs are left out.
+pub(crate) fn audit_text(html: &str) -> String {
+    let mut out = String::with_capacity(html.len());
+    let mut rest = html;
+    while let Some(i) = rest.find('<') {
+        out.push_str(&decode(&rest[..i]));
+        rest = &rest[i..];
+        if let Some(body) = rest.strip_prefix("<!--") {
+            rest = body.find("-->").map_or("", |j| &body[j + 3..]);
+            continue;
+        }
+        // The end of the tag, outside quoted values.
+        let mut quote = None;
+        let end = rest.char_indices().skip(1).find(|&(_, c)| match quote {
+            Some(q) if c == q => {
+                quote = None;
+                false
+            }
+            Some(_) => false,
+            None if c == '"' || c == '\'' => {
+                quote = Some(c);
+                false
+            }
+            None => c == '>',
+        });
+        let Some((end, _)) = end else {
+            out.push_str(&decode(rest));
+            return out;
+        };
+        let tag = &rest[1..end];
+        rest = &rest[end + 1..];
+        let closing = tag.starts_with('/');
+        let name = tag
+            .trim_start_matches('/')
+            .split(|c: char| c.is_whitespace() || c == '/')
+            .next()
+            .unwrap_or_default()
+            .to_ascii_lowercase();
+        if !INLINE.contains(&name.as_str()) {
+            out.push(' ');
+        }
+        if !closing && (name == "style" || name == "script") {
+            let close = format!("</{name}");
+            rest = rest
+                .to_ascii_lowercase()
+                .find(&close)
+                .map_or("", |j| &rest[j..]);
+            continue;
+        }
+        for (attr, value) in attributes(tag) {
+            if SEEN_ATTRS.contains(&attr.as_str()) && !value.trim_start().starts_with("data:") {
+                let value = decode(value);
+                out.push(' ');
+                out.push_str(&value);
+                out.push(' ');
+                if attr != "title" && attr != "alt" && value.contains('%') {
+                    out.push_str(&percent_decode(&value));
+                    out.push(' ');
+                }
+            }
+        }
+    }
+    out.push_str(&decode(rest));
+    out
+}
+
 /// Occurrences of the needles in `html`, the longest (most specific) first; a place already
 /// claimed by a longer needle is not reported again. The user name only counts as a whole word.
 pub(crate) fn find_leaks(html: &str, needles: &[(LeakKind, String)]) -> Vec<Leak> {
@@ -141,8 +328,8 @@ fn needles(state: &AppState, instance_id: u32) -> Result<Vec<(LeakKind, String)>
     Ok(out)
 }
 
-/// Local paths and the user name found in the HTML of an export, before it is written
-/// (EXP-02). The UI lists them with "Exportar mesmo assim" and "Cancelar"; nothing is changed.
+/// Local paths and the user name found in what a reader of the export sees or follows, before
+/// it is written (EXP-02). The UI lists them with "Exportar mesmo assim" and "Cancelar"; nothing is changed.
 #[tauri::command]
 #[specta::specta]
 pub async fn export_check(
@@ -150,7 +337,10 @@ pub async fn export_check(
     instance_id: u32,
     html: String,
 ) -> Result<Vec<Leak>, CmdError> {
-    Ok(find_leaks(&html, &needles(&state, instance_id)?))
+    Ok(find_leaks(
+        &audit_text(&html),
+        &needles(&state, instance_id)?,
+    ))
 }
 
 /// A file name for the dialog: no folders, no characters a file system refuses, `.html`.
@@ -353,5 +543,72 @@ mod tests {
         let leaks = find_leaks(&format!("<code>{win}</code>"), &needles);
         assert_eq!(leaks.len(), 1);
         assert_eq!(leaks[0].kind, LeakKind::Instance);
+    }
+
+    #[test]
+    fn the_audit_text_is_what_the_reader_sees_and_follows() {
+        let html = r#"<!doctype html><html><head><style>p{x:url(/srv/s)}</style></head><body><!-- /srv/c --><p>a &#x26; <strong>b</strong>&amp;c&#38;d&nbsp;e &bogus; &</p><p>next</p><a href="https://x.example/?p=%2Fsrv%2Fq%20r" title='t &lt;1&gt;'>l</a><img src="data:image/png;base64,AAAA" alt="pic"></body></html>"#;
+        let text = audit_text(html);
+        let words: Vec<&str> = text.split_whitespace().collect();
+        assert_eq!(
+            words,
+            [
+                "a",
+                "&",
+                "b&c&d",
+                "e",
+                "&bogus;",
+                "&",
+                "next",
+                "https://x.example/?p=%2Fsrv%2Fq%20r",
+                "https://x.example/?p=/srv/q",
+                "r",
+                "t",
+                "<1>",
+                "l",
+                "pic"
+            ]
+        );
+    }
+
+    /// The root of the synthetic export kept by `build.test.ts` (T30): written by the real
+    /// exporter as `/srv/Equipe &#x26; Produto`, in text, in a formatted line, in a link and in
+    /// a code block.
+    #[test]
+    fn an_escaped_root_in_a_real_export_is_found_with_its_context() {
+        let html = include_str!("../../src/features/export/leak-export.snapshot.html");
+        let root = Path::new("/srv/Equipe & Produto");
+        let needles: Vec<(LeakKind, String)> = forms(root)
+            .into_iter()
+            .map(|f| (LeakKind::Repository, f))
+            .collect();
+        // The serialized HTML alone hides it: that was the bug.
+        assert!(find_leaks(html, &needles).is_empty());
+        let leaks = find_leaks(&audit_text(html), &needles);
+        assert_eq!(leaks.len(), 4, "{leaks:?}");
+        assert!(leaks.iter().all(|l| l.kind == LeakKind::Repository));
+        assert!(
+            leaks[0]
+                .context
+                .contains("Raiz do repositório: /srv/Equipe & Produto/.specs")
+        );
+        assert!(
+            leaks[1]
+                .context
+                .contains("formatação: /srv/Equipe & Produto/docs")
+        );
+        assert!(
+            leaks
+                .iter()
+                .any(|l| l.context.contains("raiz=/srv/Equipe & Produto"))
+        );
+        assert!(
+            leaks
+                .iter()
+                .any(|l| l.context.contains("cd \"/srv/Equipe & Produto\""))
+        );
+        // An export without local data has nothing to warn about.
+        let clean = html.replace("Equipe", "Outra");
+        assert!(find_leaks(&audit_text(&clean), &needles).is_empty());
     }
 }

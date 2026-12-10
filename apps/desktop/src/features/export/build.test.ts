@@ -1,6 +1,6 @@
 // T19 (EXP-01..EXP-03, EXP-08): the HTML export, built from the fixtures copied to a temporary
 // folder of known path. The leak test: what the export carries has no path of this machine.
-import { cpSync, mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
+import { cpSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir, userInfo } from "node:os";
 import { join, resolve } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
@@ -130,5 +130,40 @@ describe("HTML export", () => {
     const svg = '<svg id="m" width="100%" xmlns="http://www.w3.org/2000/svg" style="max-width: 236.4px;" viewBox="0 0 236.3671875 567"><g/></svg>';
     expect(sizeSvg(svg)).toBe('<svg width="237" height="567" id="m" xmlns="http://www.w3.org/2000/svg" style="max-width: 236.4px;" viewBox="0 0 236.3671875 567"><g/></svg>');
     expect(sizeSvg("<svg><g/></svg>")).toBe("<svg><g/></svg>");
+  });
+
+  // T30 (EXP-02): the serializer writes `&` as `&#x26;`, so the HTML never holds a root like
+  // `/srv/Equipe & Produto` literally, though the reader sees it whole. This export of the real
+  // builder is kept as a file; `export_view.rs` checks that `export_check` finds the root in it.
+  it("keeps a synthetic export with an escaped root for the leak check (T30)", async () => {
+    const root = "/srv/Equipe & Produto";
+    const html = await buildExport(
+      [
+        {
+          name: "spec.md",
+          text: [
+            "# Spec sintética",
+            "",
+            `Raiz do repositório: ${root}/.specs`,
+            "",
+            "Trecho com formatação: /srv/Equipe & **Produto**/docs",
+            "",
+            "Abra o [painel](https://intranet.example/abrir?raiz=/srv/Equipe%20%26%20Produto).",
+            "",
+            "```sh",
+            `cd "${root}"`,
+            "```",
+            "",
+          ].join("\n"),
+        },
+      ],
+      meta,
+      deps,
+    );
+    expect(html).not.toContain(root);
+    expect(html).toContain("/srv/Equipe &#x26; Produto");
+    const snap = join(__dirname, "leak-export.snapshot.html");
+    if (process.env.QUIRE_UPDATE_SNAPSHOTS) writeFileSync(snap, html);
+    expect(html).toBe(readFileSync(snap, "utf8").replace(/\r\n/g, "\n"));
   });
 });

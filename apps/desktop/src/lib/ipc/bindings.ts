@@ -28,8 +28,8 @@ export const commands = {
 	 */
 	takeCliOpen: (options?: InvokeOptions) => __TAURI_INVOKE<CliOpen_Serialize | null>("take_cli_open", undefined, options),
 	/**
-	 *  Local paths and the user name found in the HTML of an export, before it is written
-	 *  (EXP-02). The UI lists them with "Exportar mesmo assim" and "Cancelar"; nothing is changed.
+	 *  Local paths and the user name found in what a reader of the export sees or follows, before
+	 *  it is written (EXP-02). The UI lists them with "Exportar mesmo assim" and "Cancelar"; nothing is changed.
 	 */
 	exportCheck: (instanceId: number, html: string, options?: InvokeOptions) => __TAURI_INVOKE<Leak[]>("export_check", { instanceId, html }, options),
 	/**
