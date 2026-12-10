@@ -30,6 +30,7 @@ import { displayed } from "./labels";
 import { MetaStrip } from "./MetaStrip";
 import { MissingFile } from "./MissingFile";
 import { isMissing, OTHERS, registerScroller, useSpecView } from "./store";
+import { TabBoundary } from "./TabBoundary";
 import { Tabs } from "./Tabs";
 import { OthersBar } from "./OthersBar";
 import { ProblemsPanel } from "../problems/ProblemsPanel";
@@ -217,6 +218,9 @@ export function SpecView() {
     if (onLogs && instanceId !== undefined) void loadLogs(instanceId, { gates: hasGates, lessons: hasLessons });
   }, [onLogs, instanceId, hasGates, hasLessons, loadLogs]);
 
+  // A render error stays in the tab that failed (see TabBoundary); a new tab starts clean.
+  const boundaryKey = `${instanceId ?? ""}\u0000${tab ?? ""}\u0000${file ?? ""}`;
+  const reload = useCallback(() => void useSpecView.getState().refresh(), []);
   const orphans = detail && instanceId !== undefined ? <OrphanNotice instanceId={instanceId} version={detail} /> : null;
   const tabs = detail ? <Tabs detail={detail} counts={counts} tab={tab} unsaved={unsaved} onSelect={(next) => guard(() => selectTab(next))} /> : null;
   const editing = mode !== "read" && buffer !== null && buffer.name === file && buffer.locked === null && buffer.format !== null;
@@ -229,7 +233,9 @@ export function SpecView() {
         <GoneNotice />
         <DiskNotice />
         <div role="tabpanel" className="min-h-0 flex-1">
-          <SplitView key={`${buffer.instanceId}\u0000${file}`} name={file} header={detail.headerFiles.includes(file)} preview={mode === "split"} />
+          <TabBoundary resetKey={boundaryKey} name={file} text={buffer.savedText} onReload={reload}>
+            <SplitView key={`${buffer.instanceId}\u0000${file}`} name={file} header={detail.headerFiles.includes(file)} preview={mode === "split"} />
+          </TabBoundary>
         </div>
       </>
     );
@@ -283,8 +289,10 @@ export function SpecView() {
       <>
         {tabs}
         <div role="tabpanel" className="flex min-h-0 flex-1 flex-col">
-          {tab === "gates.jsonl" && logsGates ? <GatesPanel gates={logsGates} /> : null}
-          {tab === "lessons.jsonl" && logsLessons ? <LessonsPanel lessons={logsLessons} /> : null}
+          <TabBoundary resetKey={boundaryKey} name={tab ?? ""} text={content?.text} onReload={reload}>
+            {tab === "gates.jsonl" && logsGates ? <GatesPanel gates={logsGates} /> : null}
+            {tab === "lessons.jsonl" && logsLessons ? <LessonsPanel lessons={logsLessons} /> : null}
+          </TabBoundary>
         </div>
       </>
     );
@@ -297,7 +305,9 @@ export function SpecView() {
         {orphans}
         <EditBar />
         <div role="tabpanel" className="flex min-h-0 flex-1 flex-col">
-          <TasksPanel view={tasksView} />
+          <TabBoundary resetKey={boundaryKey} name="tasks.md" text={content?.text} onReload={reload}>
+            <TasksPanel view={tasksView} />
+          </TabBoundary>
         </div>
       </>
     );
@@ -318,9 +328,11 @@ export function SpecView() {
             </p>
           ) : null}
           {content ? (
-            <RefsContext.Provider value={refsValue}>
-              <FileView content={content} doc={shownDoc} collapsed={collapsed} onToggle={toggle} />
-            </RefsContext.Provider>
+            <TabBoundary resetKey={boundaryKey} name={content.name} text={content.text} onReload={reload}>
+              <RefsContext.Provider value={refsValue}>
+                <FileView content={content} doc={shownDoc} collapsed={collapsed} onToggle={toggle} />
+              </RefsContext.Provider>
+            </TabBoundary>
           ) : null}
           {detail && detail.tabs.length === 0 && detail.others.length === 0 && detail.excluded.length === 0 ? (
             <p className="m-0 text-muted">{t("specView.noFiles")}</p>
@@ -355,6 +367,15 @@ export function useRightColumn(): { kind: "tasks" | "lessons" | "outline" | "ref
 /** Right column: task detail, lessons beside the gates, or the outline of the file. */
 export function SpecRight() {
   const { kind } = useRightColumn();
+  const key = useSpecView((s) => `${s.specId ?? ""}\u0000${s.tab ?? ""}`);
+  return (
+    <TabBoundary resetKey={`${key}\u0000${kind ?? ""}`} name={kind ?? ""} compact>
+      <RightColumn kind={kind} />
+    </TabBoundary>
+  );
+}
+
+function RightColumn({ kind }: { kind: ReturnType<typeof useRightColumn>["kind"] }) {
   const lessons = useLogs((s) => s.lessons);
   const selectTab = useSpecView((s) => s.selectTab);
   if (kind === "references") return <ReferencesPanel />;

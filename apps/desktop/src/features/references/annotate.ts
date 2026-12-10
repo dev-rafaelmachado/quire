@@ -9,6 +9,9 @@ import type { Doc, Section } from "../../lib/markdown/pipeline";
 
 const ID_LIKE = /^[A-Z][A-Z0-9]*-\d+$/;
 
+/** HTML elements that cannot have children. */
+const VOID = new Set(["area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "source", "track", "wbr"]);
+
 /** A `path:line` key (`src/a.rs:3`), as the core normalizes it. */
 export function isPathKey(key: string): boolean {
   return /:\d+$/.test(key) && !ID_LIKE.test(key);
@@ -83,9 +86,11 @@ function mapNode(node: ElementContent, ctx: Ctx): ElementContent[] {
     return ctx.paths.has(key) ? [refSpan(key, [node])] : [node];
   }
   const el: Element = { ...node, children: mapChildren(node.children, ctx) };
-  // Post-order: the deepest element of a definition's line gets its chip.
+  // Post-order: the deepest element of a definition's line gets its chip. A void element
+  // (`<hr>`, `<br>`, `<img>`…) never does: React refuses children there and the whole tab
+  // went white (React #137).
   const line = node.properties["dataSrc"];
-  if (typeof line === "number" && ctx.defs.has(line) && !ctx.placed.has(line)) {
+  if (typeof line === "number" && !VOID.has(node.tagName) && ctx.defs.has(line) && !ctx.placed.has(line)) {
     ctx.placed.add(line);
     for (const key of ctx.defs.get(line) ?? []) {
       el.children.push({ type: "text", value: " " }, { type: "element", tagName: "span", properties: { dataDef: key }, children: [{ type: "text", value: key }] });

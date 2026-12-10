@@ -56,6 +56,13 @@ describe("annotate (REF-04, REF-08)", () => {
     expect(li?.properties["dataSrc"]).toBe(3);
   });
 
+  it("never gives a void element a chip, even when a definition's line is a rule (React #137)", () => {
+    const root = annotateRoot(toHast(["# Tarefas", "", "Texto.", "", "---", "", "Mais."].join("\n")), [ref("TOK-01", "requirement", { definition: true, line: 5 }, { lines: [5] })]);
+    const hr = elements(root).find((e) => e.tagName === "hr");
+    expect(hr?.properties["dataSrc"]).toBe(5);
+    expect(hr?.children).toEqual([]);
+  });
+
   it("keys", () => {
     expect(isPathKey("src/a.rs:3")).toBe(true);
     expect(isPathKey("TOK-01")).toBe(false);
