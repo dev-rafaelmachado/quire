@@ -101,9 +101,9 @@ export function useRovingFocus<V extends string>(options: RovingOptions<V>): Rov
 
   const select = useCallback(async (value: V, opts: { focus?: boolean; restore?: Element | null } = {}) => {
     if (opts.focus !== false) nodes.current.get(value)?.focus();
-    const o = latest.current;
-    if (value === o.selected || !o.onSelect) return true;
-    const result = await o.onSelect(value);
+    const onSelect = latest.current.onSelect;
+    if (!onSelect) return true;
+    const result = await onSelect(value);
     if (result !== false) return true;
     const now = latest.current.selected;
     const back = opts.restore ?? (now !== null ? nodes.current.get(now) : null);

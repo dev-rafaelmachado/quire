@@ -87,7 +87,7 @@ describe("Sidebar", () => {
     expect(screen.queryByText("Tokens de serviço")).toBeNull();
     expect(screen.getByText("Limite de taxa")).toBeTruthy();
     fireEvent.change(screen.getByLabelText("Filtrar specs"), { target: { value: "" } });
-    fireEvent.click(screen.getByRole("button", { name: "Em andamento" }));
+    fireEvent.click(screen.getByRole("radio", { name: "Em andamento" }));
     expect(screen.getByText("Tokens de serviço")).toBeTruthy();
     expect(screen.queryByText("Limite de taxa")).toBeNull();
   });

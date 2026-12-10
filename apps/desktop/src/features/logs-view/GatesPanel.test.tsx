@@ -57,15 +57,15 @@ describe("gates view", () => {
 
   it("combines level and status filters", () => {
     render(<GatesPanel gates={gates} />);
-    fireEvent.click(screen.getByRole("button", { name: "final" }));
+    fireEvent.click(screen.getByRole("radio", { name: "final" }));
     expect(screen.getAllByRole("row")).toHaveLength(2);
-    fireEvent.click(screen.getByRole("button", { name: "falho" }));
+    fireEvent.click(screen.getByRole("radio", { name: "falho" }));
     expect(screen.getByText("Nenhuma execução com esses filtros.")).toBeTruthy();
   });
 
   it("shows the outcome from the core with icon and text, unknown included (GAT-01, GAT-03)", () => {
     render(<GatesPanel gates={gates} />);
-    fireEvent.click(screen.getByRole("button", { name: "desconhecido" }));
+    fireEvent.click(screen.getByRole("radio", { name: "desconhecido" }));
     const rows = screen.getAllByRole("row").slice(1);
     expect(rows).toHaveLength(1);
     expect(rows[0]?.textContent).toContain("desconhecido");

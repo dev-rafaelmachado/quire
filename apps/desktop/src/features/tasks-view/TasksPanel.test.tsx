@@ -158,7 +158,7 @@ describe("tasks view", () => {
 
   it("filters pending tasks", () => {
     render(<TasksPanel view={view} />);
-    fireEvent.click(screen.getByRole("button", { name: "Pendentes" }));
+    fireEvent.click(screen.getByRole("radio", { name: "Pendentes" }));
     expect(screen.queryByText("Tarefa T3")).toBeNull();
     expect(screen.getByText("Tarefa T4")).toBeTruthy();
   });
