@@ -60,6 +60,7 @@ const config: ConfigView = {
   language: null,
   scanPathStatus: [],
   editable: true,
+  rememberSeen: true,
 };
 const handlers: Record<string, (...a: unknown[]) => unknown> = {
   getConfig: () => config,

@@ -55,6 +55,7 @@ const config: ConfigView = {
   language: null,
   scanPathStatus: [],
   editable: true,
+  rememberSeen: true,
 };
 const SPEC_NOW = "# SPEC-10 — Catálogo\n\nTexto de hoje.\n";
 const commit = (n: number): Commit => ({

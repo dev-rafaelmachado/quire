@@ -23,6 +23,7 @@ const config: ConfigView = {
   language: null,
   scanPathStatus: [],
   editable: true,
+  rememberSeen: true,
 };
 const billing: ProjectSummary = { id: 7, key: "/ws/b/.git", name: "acme_billing", alias: null, preset: "generic", suggestedPreset: "exban", gitWarning: null, specs: [] };
 
@@ -43,6 +44,7 @@ describe("preset suggestion (DEB-03)", () => {
         { name: "acme_gateway", preset: "exban", alias: "gw", issueUrlBase: null, tasksCheckbox: false },
         { name: "acme_billing", preset: "exban", alias: null, issueUrlBase: null },
       ],
+      rememberSeen: true,
     });
   });
 

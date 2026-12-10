@@ -37,6 +37,9 @@ import type {
   FileVersions_Serialize,
   EditableFile_Serialize,
   WatchStatus_Serialize,
+  UserStateInfo_Serialize,
+  UserStateStatus_Serialize,
+  Navigation_Serialize,
 } from "./bindings";
 
 export { commands, events } from "./bindings";
@@ -78,6 +81,9 @@ export type Change = Change_Serialize;
 export type FileVersions = FileVersions_Serialize;
 export type EditableFile = EditableFile_Serialize;
 export type WatchStatus = WatchStatus_Serialize;
+export type UserStateInfo = UserStateInfo_Serialize;
+export type UserStateStatus = UserStateStatus_Serialize;
+export type Navigation = Navigation_Serialize;
 
 /** Narrows a rejected command promise to the typed error the Rust side returns. */
 export function asCmdError(e: unknown): CmdError {

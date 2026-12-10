@@ -1,12 +1,20 @@
 // @vitest-environment jsdom
 import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { ConfigView } from "../../lib/ipc";
+import type { ConfigView, UserStateInfo } from "../../lib/ipc";
 
 const setConfig = vi.fn();
+const forgetSeen = vi.fn();
+const forgetNavigation = vi.fn();
+const userStateInfo = vi.fn();
 vi.mock("../../lib/ipc", () => ({
-  asCmdError: (e: unknown) => ({ code: "x", message: String(e) }),
-  commands: { setConfig: (s: unknown) => setConfig(s) },
+  asCmdError: (e: unknown) => (typeof e === "object" && e !== null && "code" in e ? e : { code: "x", message: String(e) }),
+  commands: {
+    setConfig: (s: unknown) => setConfig(s),
+    userStateInfo: () => userStateInfo(),
+    forgetSeen: () => forgetSeen(),
+    forgetNavigation: () => forgetNavigation(),
+  },
 }));
 
 const { Preferences } = await import("./Preferences");
@@ -45,10 +53,30 @@ const config: ConfigView = {
     { path: "/missing", error: { code: "path_not_found", message: "path does not exist: /missing" } },
   ],
   editable: true,
+  rememberSeen: true,
+};
+
+const info: UserStateInfo = {
+  dir: "/home/dev/.local/share/quire/user-state",
+  files: [
+    { name: "navigation.json", bytes: 312 },
+    { name: "seen.sqlite", bytes: 3 * 1024 * 1024 },
+  ],
+  marks: 14,
+  bases: 9,
+  baseBytes: 2.5 * 1024 * 1024,
+  maxFileBytes: 2 * 1024 * 1024,
+  budgetBytes: 64 * 1024 * 1024,
+  rememberSeen: true,
+  warning: null,
 };
 
 beforeEach(() => {
   setConfig.mockReset();
+  forgetSeen.mockReset();
+  forgetNavigation.mockReset();
+  userStateInfo.mockReset();
+  userStateInfo.mockResolvedValue(info);
   useWorkspace.setState({ projects: [], config });
   useTheme.getState().setTheme("dark");
 });
@@ -82,6 +110,7 @@ describe("preferences", () => {
       theme: "light",
       language: null,
       projects: [{ name: "acme_gateway", preset: null, alias: "gateway", issueUrlBase: null, tasksCheckbox: false }],
+      rememberSeen: true,
     });
     expect(useTheme.getState().theme).toBe("light");
   });
@@ -135,5 +164,47 @@ describe("preferences", () => {
     expect((screen.getByLabelText("Preset de acme_billing") as HTMLSelectElement).value).toBe("exban");
     expect(setConfig).not.toHaveBeenCalled();
     expect(screen.queryByRole("button", { name: "Estrutura do exban detectada: usar exban" })).toBeNull();
+  });
+  it("shows what is kept locally, where and the limits (USR-06)", async () => {
+    render(<Preferences config={config} />);
+    const section = (await screen.findByText("/home/dev/.local/share/quire/user-state")).closest("section") as HTMLElement;
+    expect(within(section).getByRole("heading", { name: "Estado local" })).toBeTruthy();
+    expect(within(section).getByText(/nunca vai para a rede/)).toBeTruthy();
+    expect(within(section).getByText("navigation.json")).toBeTruthy();
+    expect(within(section).getByText("seen.sqlite")).toBeTruthy();
+    expect(within(section).getByText(/Recentes, última spec aberta/)).toBeTruthy();
+    expect(within(section).getByText("Arquivos vistos: 14 · com texto guardado: 9 (2,5 MB)")).toBeTruthy();
+    expect(within(section).getByText(/Só Markdown de até 2 MB por arquivo e 64 MB de texto no total/)).toBeTruthy();
+  });
+
+  it("saves the switch with the preferences and writes it as rememberSeen (USR-06)", async () => {
+    setConfig.mockImplementation(async () => ({ ...config, rememberSeen: false }));
+    render(<Preferences config={config} />);
+    const toggle = screen.getByRole("checkbox", { name: /Lembrar o que vi/ }) as HTMLInputElement;
+    expect(toggle.checked).toBe(true);
+    fireEvent.click(toggle);
+    expect(setConfig).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "Salvar" }));
+    await screen.findByText("Preferências salvas.");
+    expect(setConfig.mock.calls[0]?.[0]).toMatchObject({ rememberSeen: false });
+  });
+
+  it("forgets what was seen and the navigation at once, with the new usage (USR-06, USR-07)", async () => {
+    forgetSeen.mockResolvedValue({ ...info, marks: 0, bases: 0, baseBytes: 0 });
+    forgetNavigation.mockRejectedValue({ code: "user_state_denied", message: "local state: cannot write navigation.json: no permission" });
+    render(<Preferences config={config} />);
+    await screen.findByText(/Arquivos vistos: 14/);
+    fireEvent.click(screen.getByRole("button", { name: "Esquecer o que vi" }));
+    expect(await screen.findByText("O que você viu foi esquecido.")).toBeTruthy();
+    expect(screen.getByText("Arquivos vistos: 0 · com texto guardado: 0 (0 B)")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Esquecer o estado" }));
+    expect((await screen.findByText(/sem permissão para gravar o estado local/)).closest("[role=alert]")).toBeTruthy();
+    expect(setConfig).not.toHaveBeenCalled();
+  });
+
+  it("says so when the local state cannot be read", async () => {
+    userStateInfo.mockRejectedValue(new Error("boom"));
+    render(<Preferences config={config} />);
+    expect(await screen.findByText("Não foi possível ler o estado local.")).toBeTruthy();
   });
 });

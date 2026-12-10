@@ -55,6 +55,7 @@ const config: ConfigView = {
   language: null,
   scanPathStatus: [],
   editable: true,
+  rememberSeen: true,
 };
 let report: LintReport = {
   problems: [

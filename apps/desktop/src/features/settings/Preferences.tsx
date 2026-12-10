@@ -6,6 +6,7 @@ import { errorText } from "../../lib/i18n/errors";
 import { asCmdError, type CmdError, commands, type ConfigView, type ProjectSummary } from "../../lib/ipc";
 import { Button, Chip, ErrorDetail, ErrorText, IconButton, Segmented } from "../../ui";
 import { useWorkspace } from "../workspace/store";
+import { LocalState } from "./LocalState";
 
 interface ProjectDraft {
   name: string;
@@ -51,6 +52,7 @@ export function Preferences({ config }: { config: ConfigView }) {
   const [interval, setIntervalSeconds] = useState(String(config.pollIntervalMs / 1000));
   const [theme, setThemeDraft] = useState<"dark" | "light">(config.theme === "light" ? "light" : "dark");
   const [language, setLanguage] = useState<string | null>(config.language);
+  const [rememberSeen, setRememberSeen] = useState(config.rememberSeen);
   const [rows, setRows] = useState<ProjectDraft[]>(() => draftProjects(config, projects));
   const [state, setState] = useState<{ kind: "idle" | "saving" | "saved" } | { kind: "error"; error: CmdError }>({ kind: "idle" });
   const editable = config.editable;
@@ -81,6 +83,7 @@ export function Preferences({ config }: { config: ConfigView }) {
           issueUrlBase: r.issueUrlBase || null,
           tasksCheckbox: r.tasksCheckbox,
         })),
+        rememberSeen,
       });
       setConfig(next);
       setPaths(next.scanPaths);
@@ -260,6 +263,10 @@ export function Preferences({ config }: { config: ConfigView }) {
               {t("prefs.languageUnknown", { value: language })}
             </p>
           ) : null}
+        </Section>
+
+        <Section title={t("prefs.localState")} hint={t("prefs.localStateHint")}>
+          <LocalState rememberSeen={rememberSeen} onRememberSeen={setRememberSeen} editable={editable} />
         </Section>
 
         <div className="flex items-center gap-3 border-t border-line pt-5">

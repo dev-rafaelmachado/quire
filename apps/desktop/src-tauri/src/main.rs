@@ -13,6 +13,7 @@ mod live;
 mod references;
 mod search;
 mod state;
+mod user_state;
 
 /// Runtime the commands are compiled for: the real webview in the app, the mock one in tests.
 /// The generated TypeScript does not depend on it.
@@ -63,6 +64,12 @@ fn specta_builder() -> tauri_specta::Builder<Rt> {
             history_view::history_changes,
             history_view::history_commit,
             history_view::history_cancel,
+            user_state::user_state_info,
+            user_state::forget_seen::<Rt>,
+            user_state::forget_navigation::<Rt>,
+            user_state::get_navigation,
+            user_state::set_navigation::<Rt>,
+            user_state::get_user_state_status,
         ])
         .events(tauri_specta::collect_events![
             events::ScanProgress,
@@ -70,7 +77,8 @@ fn specta_builder() -> tauri_specta::Builder<Rt> {
             events::SpecChanged,
             events::WatchStatus,
             events::CliNavigate,
-            lint_view::LintChanged
+            lint_view::LintChanged,
+            user_state::UserStateStatus
         ])
 }
 
@@ -1539,6 +1547,56 @@ mod tests {
         let view = invoke(&webview, "get_config", json!({})).unwrap();
         assert_eq!(view["error"], Value::Null);
         assert_eq!(view["editable"], true);
+    }
+
+    #[test]
+    fn local_state_lives_next_to_the_index_and_is_forgotten_on_request() {
+        // A3a: USR-01, USR-06, USR-07.
+        let tmp = tempfile::tempdir().unwrap();
+        let cfg = tmp.path().join("quire.toml");
+        std::fs::write(&cfg, "scan_paths = []\n").unwrap();
+        let index = tmp.path().join("cache").join("index.sqlite");
+        let state = state::AppState::from_env(
+            Some(cfg.clone().into_os_string()),
+            Some(index.into_os_string()),
+        )
+        .unwrap();
+        let (_app, webview) = app_with_state(state);
+        let dir = tmp.path().join("cache").join("user-state");
+        let info = invoke(&webview, "user_state_info", json!({})).unwrap();
+        assert_eq!(info["dir"], dir.display().to_string());
+        assert_eq!(info["rememberSeen"], true);
+        assert_eq!(info["warning"], Value::Null);
+        assert_eq!(info["budgetBytes"], 64 * 1024 * 1024);
+
+        let nav = json!({ "recents": ["acme/a"], "lastSpec": "acme/a", "filters": { "status": "open" }, "collapsed": [] });
+        invoke(&webview, "set_navigation", json!({ "navigation": nav })).unwrap();
+        assert_eq!(invoke(&webview, "get_navigation", json!({})).unwrap(), nav);
+        assert!(dir.join("navigation.json").exists());
+        let info = invoke(&webview, "forget_navigation", json!({})).unwrap();
+        assert_eq!(info["files"][0]["name"], "navigation.json");
+        assert_eq!(
+            invoke(&webview, "get_navigation", json!({})).unwrap()["recents"],
+            json!([])
+        );
+        let info = invoke(&webview, "forget_seen", json!({})).unwrap();
+        assert_eq!(info["marks"], 0);
+        assert_eq!(
+            invoke(&webview, "get_user_state_status", json!({})).unwrap()["warning"],
+            Value::Null
+        );
+
+        // The switch is saved in config.toml only when off.
+        let settings = json!({ "scanPaths": [], "pollIntervalMs": 3000, "theme": null, "language": null, "projects": [], "rememberSeen": false });
+        let view = invoke(&webview, "set_config", json!({ "settings": settings })).unwrap();
+        assert_eq!(view["rememberSeen"], false);
+        assert!(
+            std::fs::read_to_string(&cfg)
+                .unwrap()
+                .contains("remember_seen = false")
+        );
+        let info = invoke(&webview, "user_state_info", json!({})).unwrap();
+        assert_eq!(info["rememberSeen"], false);
     }
 
     fn invoke(

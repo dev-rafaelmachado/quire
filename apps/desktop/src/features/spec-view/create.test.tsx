@@ -55,6 +55,7 @@ const config: ConfigView = {
   language: null,
   scanPathStatus: [],
   editable: true,
+  rememberSeen: true,
 };
 const TEMPLATE = "# ACME-142 — Tokens de serviço\n\n## Validação\n";
 const created: EditableFile = {

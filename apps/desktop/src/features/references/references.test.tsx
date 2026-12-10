@@ -59,6 +59,7 @@ const config: ConfigView = {
   language: null,
   scanPathStatus: [],
   editable: true,
+  rememberSeen: true,
 };
 
 function target(kind: RefTarget["kind"], extra: Partial<RefTarget> = {}): RefTarget {

@@ -129,6 +129,18 @@ export const commands = {
 	historyCommit: (instanceId: number, hash: string, callId: number, options?: InvokeOptions) => __TAURI_INVOKE<CommitDetail_Serialize>("history_commit", { instanceId, hash, callId }, options),
 	/**  Cancels a running call (HIS-06); unknown ids are ignored. */
 	historyCancel: (callId: number, options?: InvokeOptions) => __TAURI_INVOKE<null>("history_cancel", { callId }, options),
+	/**  Where the local state lives, what it holds and its limits (USR-06). */
+	userStateInfo: (options?: InvokeOptions) => __TAURI_INVOKE<UserStateInfo_Serialize>("user_state_info", undefined, options),
+	/**  "Esquecer o que vi": removes every mark and base text, journal included (USR-07). */
+	forgetSeen: (options?: InvokeOptions) => __TAURI_INVOKE<UserStateInfo_Serialize>("forget_seen", undefined, options),
+	/**  "Esquecer o estado": recents, last spec, filters and collapsed groups. */
+	forgetNavigation: (options?: InvokeOptions) => __TAURI_INVOKE<UserStateInfo_Serialize>("forget_navigation", undefined, options),
+	/**  The navigation kept between sessions. */
+	getNavigation: (options?: InvokeOptions) => __TAURI_INVOKE<Navigation_Serialize>("get_navigation", undefined, options),
+	/**  Replaces the navigation kept between sessions (atomic write). */
+	setNavigation: (navigation: Navigation_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<null>("set_navigation", { navigation }, options),
+	/**  The status bar part, for a window that opens after a warning was sent. */
+	getUserStateStatus: (options?: InvokeOptions) => __TAURI_INVOKE<UserStateStatus_Serialize>("get_user_state_status", undefined, options),
 };
 
 /** Events */
@@ -138,6 +150,7 @@ export const events = {
 	scanProgress: makeEvent<ScanProgress_Serialize, ScanProgress_Deserialize>("scan://progress"),
 	specChanged: makeEvent<SpecChanged, SpecChanged>("spec://changed"),
 	specsChanged: makeEvent<SpecsChanged, SpecsChanged>("specs://changed"),
+	userStateStatus: makeEvent<UserStateStatus_Serialize, UserStateStatus_Deserialize>("user-state://status"),
 	watchStatus: makeEvent<WatchStatus_Serialize, WatchStatus_Deserialize>("watch://status"),
 };
 
@@ -304,6 +317,8 @@ export type ConfigView_Deserialize = {
 	scanPathStatus: ScanPathStatus_Deserialize[],
 	/**  Saving is possible: there is a config location and the current file is valid. */
 	editable: boolean,
+	/**  Keep what was seen between sessions (USR-06). */
+	rememberSeen: boolean,
 };
 
 export type ConfigView_Serialize = {
@@ -322,6 +337,8 @@ export type ConfigView_Serialize = {
 	scanPathStatus: ScanPathStatus_Serialize[],
 	/**  Saving is possible: there is a config location and the current file is valid. */
 	editable: boolean,
+	/**  Keep what was seen between sessions (USR-06). */
+	rememberSeen: boolean,
 };
 
 export type DetailField = {
@@ -761,6 +778,36 @@ export type LogPage = {
 	shallow: boolean,
 };
 
+/**
+ *  What `navigation.json` keeps. The lists hold keys the app chooses (spec keys, project
+ *  names); A3b fills them.
+ */
+export type Navigation = Navigation_Serialize | Navigation_Deserialize;
+
+/**
+ *  What `navigation.json` keeps. The lists hold keys the app chooses (spec keys, project
+ *  names); A3b fills them.
+ */
+export type Navigation_Deserialize = {
+	/**  Most recent first. */
+	recents?: string[],
+	lastSpec?: string | null,
+	filters?: { [key in string]: string },
+	collapsed?: string[],
+};
+
+/**
+ *  What `navigation.json` keeps. The lists hold keys the app chooses (spec keys, project
+ *  names); A3b fills them.
+ */
+export type Navigation_Serialize = {
+	/**  Most recent first. */
+	recents: string[],
+	lastSpec: string | null,
+	filters: { [key in string]: string },
+	collapsed: string[],
+};
+
 /**  Category of a task note, in precedence order (the first one wins). */
 export type NoteCategory = 
 /**  Explicit block: the agent stopped. */
@@ -1182,6 +1229,8 @@ export type SettingsInput_Deserialize = {
 	theme?: string | null,
 	language?: string | null,
 	projects: ProjectConfigView_Deserialize[],
+	/**  Absent keeps what `config.toml` has. */
+	rememberSeen?: boolean | null,
 };
 
 /**  What the preferences screen saves (T23). */
@@ -1191,6 +1240,8 @@ export type SettingsInput_Serialize = {
 	theme: string | null,
 	language: string | null,
 	projects: ProjectConfigView_Serialize[],
+	/**  Absent keeps what `config.toml` has. */
+	rememberSeen: boolean | null,
 };
 
 /**  How much a problem matters (LNT-03). `Off` silences a rule. */
@@ -1477,6 +1528,67 @@ export type UsedKind =
 "decision" | 
 /**  The issue key of a spec: the other specs that cite it. */
 "issueKey";
+
+export type UserStateFile = {
+	name: string,
+	bytes: number,
+};
+
+/**  What the preferences show (USR-06). */
+export type UserStateInfo = UserStateInfo_Serialize | UserStateInfo_Deserialize;
+
+/**  What the preferences show (USR-06). */
+export type UserStateInfo_Deserialize = {
+	/**  Folder of the files. */
+	dir: string,
+	files: UserStateFile[],
+	/**  Files with a "seen" mark. */
+	marks: number,
+	/**  Of those, how many keep the text of the version seen. */
+	bases: number,
+	baseBytes: number,
+	maxFileBytes: number,
+	budgetBytes: number,
+	rememberSeen: boolean,
+	warning?: StatusError | null,
+};
+
+/**  What the preferences show (USR-06). */
+export type UserStateInfo_Serialize = {
+	/**  Folder of the files. */
+	dir: string,
+	files: UserStateFile[],
+	/**  Files with a "seen" mark. */
+	marks: number,
+	/**  Of those, how many keep the text of the version seen. */
+	bases: number,
+	baseBytes: number,
+	maxFileBytes: number,
+	budgetBytes: number,
+	rememberSeen: boolean,
+	warning: StatusError | null,
+};
+
+/**  The status bar part of the local state (USR-08). */
+export type UserStateStatus = UserStateStatus_Serialize | UserStateStatus_Deserialize;
+
+/**  The status bar part of the local state (USR-08). */
+export type UserStateStatus_Deserialize = {
+	/**
+	 *  `code` is `user_state_full`, `user_state_denied` or `user_state_failed`; `message`
+	 *  names the file (and the spec file of a mark), never its text.
+	 */
+	warning?: StatusError | null,
+};
+
+/**  The status bar part of the local state (USR-08). */
+export type UserStateStatus_Serialize = {
+	/**
+	 *  `code` is `user_state_full`, `user_state_denied` or `user_state_failed`; `message`
+	 *  names the file (and the spec file of a mark), never its text.
+	 */
+	warning: StatusError | null,
+};
 
 /**  What the file watcher is doing (status bar; WAT-03). */
 export type WatchStatus = WatchStatus_Serialize | WatchStatus_Deserialize;

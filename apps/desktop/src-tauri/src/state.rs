@@ -23,6 +23,8 @@ pub struct AppState {
     pub lint: crate::lint_view::LintCache,
     /// History calls that can be cancelled (HIS-06).
     pub history: crate::history_view::HistoryCalls,
+    /// Navigation and "seen" kept between sessions, next to the index (A3a).
+    pub user_state: crate::user_state::UserState,
 }
 
 impl AppState {
@@ -75,6 +77,8 @@ impl AppState {
         index_path: PathBuf,
     ) -> Result<Self, String> {
         let index = Index::open(&index_path).map_err(|e| e.to_string())?;
+        let user_state =
+            crate::user_state::UserState::open(&quire_core::userstate::dir_for(&index_path));
         Ok(Self {
             config: RwLock::new(config),
             config_path,
@@ -85,6 +89,7 @@ impl AppState {
             cli: crate::cli_delivery::CliState::default(),
             lint: crate::lint_view::LintCache::default(),
             history: crate::history_view::HistoryCalls::default(),
+            user_state,
         })
     }
 }

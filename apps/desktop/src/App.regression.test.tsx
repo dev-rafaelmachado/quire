@@ -61,6 +61,7 @@ const config: ConfigView = {
   language: null,
   scanPathStatus: [],
   editable: true,
+  rememberSeen: true,
 };
 const editable: EditableFile = { name: "spec.md", text: TEXT, format: LF, fingerprint: "40-aa", locked: null, readOnly: false };
 

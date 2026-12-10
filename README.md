@@ -26,7 +26,7 @@ Quire is a lightweight, local-first desktop app (Tauri 2) to **read and edit spe
 - **Opens from the terminal.** `quire .`, `quire open ACME-142`, `quire open path/to/spec/tasks.md`.
 - **English or Portuguese.** Follows the system language (English for anything else); change it in Preferences.
 
-Everything comes from disk: Quire keeps no state of its own except a disposable index cache and sends nothing over the network. It writes to your specs only when you ask: Save, a choice in the conflict or unsaved-changes dialog, a task checkbox you turned on, or "Create" on a missing file. The lint, the references and the history never write.
+Everything comes from disk: Quire keeps no state of its own except a disposable index cache and a small local state (below), and sends nothing over the network. It writes to your specs only when you ask: Save, a choice in the conflict or unsaved-changes dialog, a task checkbox you turned on, or "Create" on a missing file. The lint, the references and the history never write.
 
 ## Writing: guarantees and limits
 
@@ -202,6 +202,7 @@ scan_paths = ["~/projects", "~/work"]
 poll_interval_ms = 3000          # polling interval where file events are not delivered
 theme = "dark"                   # or "light"
 language = "en"                  # "pt-BR" or "en"; absent: the system language, else English
+remember_seen = false            # keep what you saw between sessions; default true
 
 [projects."acme_gateway"]        # keyed by project name (the origin repository name)
 preset = "exban"                 # how the folder is read; default "generic"
@@ -218,6 +219,7 @@ mode = "auto"                    # auto | native | poll
 - **Presets.** `generic` reads any `.md` and `.jsonl`. `exban` reads the convention described in [docs/spec-format.md](docs/spec-format.md) (primary files in tab order, bold header fields, `tasks.md` by phase, requirement ids). Quire suggests `exban` when a project looks like it. You can override a preset or define your own under `[presets.<name>]` (`extends`, `primary_files`, `primary_extensions`, `header_files`, `tasks = "phases" | "none"`, `id_pattern`, `issue_key_pattern`).
 - **Watching.** Quire watches only the `.specs` folders and the repository roots. It switches to polling on network and WSL mounts (9p, drvfs, cifs, nfs, fuse) and on `\\wsl$` / UNC paths, or where `[watch]` says so.
 - **Index cache.** `~/.local/share/quire/index.sqlite` (Linux). Deleting it is safe: the next start rebuilds it.
+- **Local state.** A `user-state/` folder next to the index cache (`~/.local/share/quire/user-state/` on Linux, `%APPDATA%\quire\user-state\` on Windows). It holds `navigation.json` (recent specs, the last one opened, filters and collapsed groups) and `seen.sqlite` (for each file you saw: its fingerprint, when, and the text of that version, so Quire can show what changed since). Only Markdown files up to 2 MB keep their text, with 64 MB of text in total; past that the oldest versions are dropped and their diff shows as unavailable. On Linux the folder is `0700` and the files `0600`; on Windows they inherit your profile's permissions. The text never goes to a log or an error message, and nothing goes to the network. **Preferences → Local state** shows the folder, the sizes and the limits, and has "Forget what I saw", "Forget the state" and the "Remember what I saw" switch. Deleting the folder is also safe. A damaged file starts over empty; a write that fails (disk full, no permission) keeps the last good version and shows a warning in the status bar.
 
 `QUIRE_CONFIG` and `QUIRE_INDEX` point to another config file and cache, which is how the demo below runs. They must be absolute paths (relative ones are refused: `pnpm --filter desktop tauri dev` runs the app from `apps/desktop/src-tauri`), and the cache cannot live inside a `.specs` folder.
 

@@ -23,6 +23,7 @@ pub mod search;
 pub mod state;
 pub mod tasks_edit;
 pub mod template;
+pub mod userstate;
 pub mod watch;
 pub mod write;
 

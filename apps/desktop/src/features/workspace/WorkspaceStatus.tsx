@@ -13,6 +13,12 @@ function errorText(error: StatusError): string {
       return t("statusbar.scanPanicked");
     case "watch_start":
       return t("statusbar.watchStart", { message: error.message });
+    case "user_state_full":
+      return t("statusbar.userStateFull");
+    case "user_state_denied":
+      return t("statusbar.userStateDenied");
+    case "user_state_failed":
+      return t("statusbar.userStateFailed");
     default:
       return error.message;
   }
@@ -23,11 +29,15 @@ export function WorkspaceStatus() {
   const projects = useWorkspace((s) => s.projects);
   const scan = useWorkspace((s) => s.scan);
   const watch = useWorkspace((s) => s.watch);
+  const storage = useWorkspace((s) => s.storage);
   const c = counts(projects);
   const updating = scan?.phase === "scanning" || scan?.phase === "indexing";
   const watching = watch !== null && watch.repos > 0;
   const error = watch?.error ? errorText(watch.error) : null;
-  const tone = error !== null || (watching && watch.fallbacks.length > 0) ? "warn" : watching ? "ok" : "faint";
+  // A failed write of the local state: the last good version stays (USR-08). The detail names
+  // the file and, for a mark, the spec file; never its text.
+  const stored = storage ? errorText(storage) : null;
+  const tone = error !== null || stored !== null || (watching && watch.fallbacks.length > 0) ? "warn" : watching ? "ok" : "faint";
   return (
     <>
       <div className="flex min-w-0 items-center gap-2">
@@ -43,6 +53,14 @@ export function WorkspaceStatus() {
               {" · "}
               <span role="status" className="text-warn">
                 {error}
+              </span>
+            </>
+          ) : null}
+          {stored !== null ? (
+            <>
+              {" · "}
+              <span role="status" className="text-warn" title={storage?.message}>
+                {stored}
               </span>
             </>
           ) : null}

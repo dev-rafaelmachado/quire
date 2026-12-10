@@ -94,6 +94,9 @@ pub struct Config {
     pub lint: LintSettings,
     /// `state` tables as written (STA-15); read by `state::StateVocabulary::resolve`.
     pub state: StateSettings,
+    /// `remember_seen`: keep what the reader saw between sessions (USR-06). On by default;
+    /// off, nothing is written to `seen.sqlite`.
+    pub remember_seen: bool,
     presets: BTreeMap<String, Preset>,
 }
 
@@ -119,6 +122,7 @@ impl Default for Config {
             language: None,
             lint: LintSettings::default(),
             state: StateSettings::default(),
+            remember_seen: true,
             presets: builtin_presets(),
         }
     }
@@ -144,6 +148,7 @@ struct RawConfig {
     watch: Option<RawWatch>,
     theme: Option<Spanned<String>>,
     language: Option<String>,
+    remember_seen: Option<bool>,
 }
 
 #[derive(Deserialize)]
@@ -375,6 +380,7 @@ impl Config {
             lint,
             state,
             language: raw.language.filter(|l| !l.trim().is_empty()),
+            remember_seen: raw.remember_seen.unwrap_or(true),
             watch_mode,
             watch_paths,
             scan_paths: raw.scan_paths.iter().map(|p| expand_home(p)).collect(),
@@ -477,6 +483,8 @@ pub struct Settings {
     pub language: Option<String>,
     /// Projects to write; a project with no setting is removed from the file.
     pub projects: Vec<(String, ProjectConfig)>,
+    /// Written only when off: the default needs no key.
+    pub remember_seen: bool,
 }
 
 /// Sets `key` to `value`, keeping the comments around an existing entry (they belong to the
@@ -496,7 +504,9 @@ fn put(table: &mut toml_edit::Table, key: &str, value: impl Into<toml_edit::Valu
 }
 
 /// Removes `key`; comment lines written above it (its key's prefix decor) move to the next
-/// key, so removing a setting never deletes a comment the user wrote (DEB-10).
+/// key, so removing a setting never deletes a comment the user wrote (DEB-10). Keys are
+/// printed before the sub-tables, so the next key is the next plain value; with none left the
+/// comment goes above the first sub-table, else to the end of the table.
 fn remove_keeping_comments(table: &mut toml_edit::Table, key: &str) {
     let prefix = table
         .key(key)
@@ -506,35 +516,40 @@ fn remove_keeping_comments(table: &mut toml_edit::Table, key: &str) {
         .map(str::to_owned);
     let next = table
         .iter()
-        .map(|(k, _)| k.to_owned())
-        .skip_while(|k| k != key)
-        .nth(1);
+        .skip_while(|(k, _)| *k != key)
+        .skip(1)
+        .find(|(_, item)| item.is_value())
+        .map(|(k, _)| k.to_owned());
     table.remove(key);
     let Some(prefix) = prefix else { return };
-    match next.and_then(|n| table.key_mut(&n)) {
-        Some(mut next_key) => {
-            let rest = next_key
-                .leaf_decor()
-                .prefix()
-                .and_then(|p| p.as_str())
-                .unwrap_or("")
-                .to_owned();
-            next_key
-                .leaf_decor_mut()
-                .set_prefix(format!("{prefix}{rest}"));
-        }
-        None => {
-            let trailing = table
-                .decor()
-                .suffix()
-                .and_then(|p| p.as_str())
-                .unwrap_or("")
-                .to_owned();
-            table
-                .decor_mut()
-                .set_suffix(format!("{trailing}\n{}", prefix.trim_end()));
-        }
+    let join = |rest: Option<&toml_edit::RawString>| {
+        format!("{prefix}{}", rest.and_then(|p| p.as_str()).unwrap_or(""))
+    };
+    if let Some(mut next_key) = next.and_then(|n| table.key_mut(&n)) {
+        let text = join(next_key.leaf_decor().prefix());
+        next_key.leaf_decor_mut().set_prefix(text);
+        return;
     }
+    let first_table = table
+        .iter()
+        .filter_map(|(k, item)| item.as_table().map(|t| (k.to_owned(), t.position())))
+        .filter(|(_, at)| at.is_some())
+        .min_by_key(|(_, at)| *at)
+        .map(|(k, _)| k);
+    if let Some(sub) = first_table.and_then(|k| table.get_mut(&k)?.as_table_mut()) {
+        let text = join(sub.decor().prefix());
+        sub.decor_mut().set_prefix(text);
+        return;
+    }
+    let trailing = table
+        .decor()
+        .suffix()
+        .and_then(|p| p.as_str())
+        .unwrap_or("")
+        .to_owned();
+    table
+        .decor_mut()
+        .set_suffix(format!("{trailing}\n{}", prefix.trim_end()));
 }
 
 fn set_or_remove(table: &mut toml_edit::Table, key: &str, value: Option<&str>) {
@@ -578,6 +593,11 @@ pub fn save_settings(path: &Path, settings: &Settings) -> Result<Config, ConfigE
     );
     set_or_remove(root, "theme", settings.theme.map(Theme::as_str));
     set_or_remove(root, "language", settings.language.as_deref());
+    if settings.remember_seen {
+        remove_keeping_comments(root, "remember_seen");
+    } else {
+        put(root, "remember_seen", false);
+    }
     if !root.contains_key("projects") {
         let mut t = toml_edit::Table::new();
         t.set_implicit(true);
@@ -823,6 +843,7 @@ preset = "team"
                     },
                 ),
             ],
+            remember_seen: true,
         };
         let c = save_settings(&path, &settings).unwrap();
         let text = fs::read_to_string(&path).unwrap();
@@ -866,6 +887,7 @@ preset = "team"
             theme: None,
             language: Some("en".into()),
             projects: vec![],
+            remember_seen: true,
         };
         let c = save_settings(&path, &settings).unwrap();
         let text = fs::read_to_string(&path).unwrap();
@@ -904,6 +926,7 @@ preset = "team"
             theme: None,
             language: None,
             projects: vec![("a".into(), c.projects["a"].clone())],
+            remember_seen: true,
         };
         save_settings(&path, &settings).unwrap();
         let text = fs::read_to_string(&path).unwrap();
@@ -916,6 +939,44 @@ preset = "team"
                 .unwrap()
                 .contains("tasks_checkbox =")
         );
+    }
+
+    #[test]
+    fn remember_seen_is_on_by_default_and_written_only_when_off() {
+        assert!(Config::default().remember_seen);
+        assert!(Config::parse("").unwrap().remember_seen);
+        assert!(
+            !Config::parse("remember_seen = false\n")
+                .unwrap()
+                .remember_seen
+        );
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("config.toml");
+        fs::write(
+            &path,
+            "# about seen\nremember_seen = false\n[projects.a]\nalias = \"A\"\n",
+        )
+        .unwrap();
+        let c = Config::load(&path).unwrap();
+        let mut settings = Settings {
+            scan_paths: vec![],
+            poll_interval_ms: 3000,
+            theme: None,
+            language: None,
+            projects: vec![("a".into(), c.projects["a"].clone())],
+            remember_seen: true,
+        };
+        let c = save_settings(&path, &settings).unwrap();
+        let text = fs::read_to_string(&path).unwrap();
+        assert!(c.remember_seen);
+        assert!(!text.contains("remember_seen"), "{text}");
+        assert!(text.contains("# about seen"), "{text}");
+        settings.remember_seen = false;
+        let c = save_settings(&path, &settings).unwrap();
+        let text = fs::read_to_string(&path).unwrap();
+        assert!(!c.remember_seen);
+        assert!(text.contains("remember_seen = false"), "{text}");
+        assert!(Config::parse("remember_seen = \"no\"\n").is_err());
     }
 
     #[test]
@@ -937,6 +998,7 @@ preset = "team"
                     tasks_checkbox: false,
                 },
             )],
+            remember_seen: true,
         };
         assert!(save_settings(&path, &bad).is_err());
         assert_eq!(fs::read_to_string(&path).unwrap(), "scan_paths = []\n");

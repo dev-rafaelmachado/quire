@@ -1,0 +1,682 @@
+//! `seen.sqlite`: the mark of each spec file the reader has seen (identity, fingerprint, when)
+//! and the base of its diff, the text of the last version seen (A3a; read by A3b and A3c).
+//!
+//! SQLite with `secure_delete=ON` (deleted text is overwritten in the file) and
+//! `journal_mode=DELETE` (no WAL copy outlives a transaction). Only Markdown up to
+//! `Limits::max_file_bytes` keeps its text, and all texts together stay under
+//! `Limits::budget_bytes`: the oldest bases go first and their marks stay (USR-03).
+
+use std::fs::{self, OpenOptions};
+use std::io;
+use std::path::{Path, PathBuf};
+
+use rusqlite::{Connection, OpenFlags, OptionalExtension, Transaction, params};
+
+use super::{
+    BUDGET_BYTES, Failure, MAX_FILE_BYTES, Recreated, UserStateError, create_private, make_private,
+    remove_if_present, sync_dir,
+};
+
+pub const FILE: &str = "seen.sqlite";
+/// Written before a forget starts and removed when it ends: a forget cut short is finished on
+/// the next open, so no earlier version stays readable (USR-07).
+const MARKER: &str = "seen.forget";
+/// Files SQLite may keep next to the database.
+const COMPANIONS: [&str; 3] = ["-journal", "-wal", "-shm"];
+/// Version of the schema (`PRAGMA user_version`); another value starts over (USR-05).
+const VERSION: i64 = 1;
+
+const SCHEMA: &str = "
+CREATE TABLE seen (
+    identity TEXT PRIMARY KEY,
+    hash     TEXT NOT NULL,
+    seen_at  INTEGER NOT NULL,
+    base     TEXT,
+    base_len INTEGER NOT NULL DEFAULT 0
+);
+";
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Limits {
+    /// Largest text kept as a base; a larger file keeps only its mark (SEEN-05).
+    pub max_file_bytes: u64,
+    /// Most text kept as bases, over all files.
+    pub budget_bytes: u64,
+}
+
+impl Default for Limits {
+    fn default() -> Self {
+        Self {
+            max_file_bytes: MAX_FILE_BYTES,
+            budget_bytes: BUDGET_BYTES,
+        }
+    }
+}
+
+/// The mark of a file. `base` is `None` when only the fingerprint is kept ("diff indisponível").
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SeenEntry {
+    pub hash: String,
+    pub seen_at: i64,
+    pub base: Option<String>,
+}
+
+/// What a mark did.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Mark {
+    /// The text was kept as the base of the next diff.
+    pub base_kept: bool,
+    /// Bases of other files (or this one) dropped to stay in the budget.
+    pub evicted: usize,
+}
+
+/// What the store holds, for the preferences (USR-06).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct Usage {
+    /// Files with a mark.
+    pub marks: u64,
+    /// Files whose base text is kept.
+    pub bases: u64,
+    /// Bytes of base text.
+    pub base_bytes: u64,
+    /// Size of `seen.sqlite` on disk.
+    pub file_bytes: u64,
+}
+
+pub struct SeenStore {
+    dir: PathBuf,
+    /// `None` after a forget that could not finish; the next open finishes it.
+    conn: Option<Connection>,
+    limits: Limits,
+}
+
+impl SeenStore {
+    /// Opens or creates the store in `dir` (made by `ensure_dir`). A forget cut short is
+    /// finished first. A damaged database or one of an unknown version is removed and created
+    /// empty, and reported (USR-05).
+    pub fn open(dir: &Path, limits: Limits) -> Result<(Self, Option<Recreated>), UserStateError> {
+        let mut store = Self {
+            dir: dir.to_path_buf(),
+            conn: None,
+            limits,
+        };
+        if store.marker().exists() {
+            store.finish_forget(&mut |_| Ok(()))?;
+        }
+        let mut recreated = None;
+        if store.path().exists() {
+            match connect_existing(&store.path()) {
+                Some(conn) => store.conn = Some(conn),
+                None => {
+                    store.remove_files(&mut |_| Ok(())).map_err(io_err)?;
+                    recreated = Some(Recreated { file: FILE });
+                }
+            }
+        }
+        if store.conn.is_none() {
+            store.conn = Some(store.create()?);
+        }
+        Ok((store, recreated))
+    }
+
+    pub fn path(&self) -> PathBuf {
+        self.dir.join(FILE)
+    }
+
+    fn marker(&self) -> PathBuf {
+        self.dir.join(MARKER)
+    }
+
+    fn companion(&self, suffix: &str) -> PathBuf {
+        self.dir.join(format!("{FILE}{suffix}"))
+    }
+
+    fn conn(&self) -> Result<&Connection, UserStateError> {
+        self.conn.as_ref().ok_or(UserStateError {
+            file: FILE,
+            failure: Failure::Other,
+            identity: None,
+        })
+    }
+
+    fn create(&self) -> Result<Connection, UserStateError> {
+        let path = self.path();
+        // A journal left without its database would be played back into the new one.
+        for suffix in COMPANIONS {
+            remove_if_present(&self.companion(suffix)).map_err(io_err)?;
+        }
+        create_private(&path).map_err(io_err)?;
+        let sql = |e: rusqlite::Error| UserStateError::from_sql(FILE, &e);
+        let conn = Connection::open(&path).map_err(sql)?;
+        configure(&conn).map_err(sql)?;
+        conn.execute_batch(&format!(
+            "BEGIN; {SCHEMA} PRAGMA user_version = {VERSION}; COMMIT;"
+        ))
+        .map_err(sql)?;
+        Ok(conn)
+    }
+
+    /// The mark of `identity`, if any.
+    pub fn get(&self, identity: &str) -> Result<Option<SeenEntry>, UserStateError> {
+        self.conn()?
+            .query_row(
+                "SELECT hash, seen_at, base FROM seen WHERE identity = ?1",
+                [identity],
+                |r| {
+                    Ok(SeenEntry {
+                        hash: r.get(0)?,
+                        seen_at: r.get(1)?,
+                        base: r.get(2)?,
+                    })
+                },
+            )
+            .optional()
+            .map_err(|e| UserStateError::from_sql(FILE, &e).about(identity))
+    }
+
+    /// Marks `identity` as seen at `hash`, keeping `base` as the text of the next diff when it
+    /// fits the limits, then drops the oldest bases over the budget. All in one transaction:
+    /// a failure (disk full, no permission) leaves the store as it was (USR-08).
+    pub fn mark(
+        &mut self,
+        identity: &str,
+        hash: &str,
+        base: Option<&str>,
+        seen_at: i64,
+    ) -> Result<Mark, UserStateError> {
+        let limits = self.limits;
+        let fail = |e: rusqlite::Error| UserStateError::from_sql(FILE, &e).about(identity);
+        let conn = self.conn.as_mut().ok_or(UserStateError {
+            file: FILE,
+            failure: Failure::Other,
+            identity: Some(identity.to_owned()),
+        })?;
+        let kept = base.filter(|b| b.len() as u64 <= limits.max_file_bytes);
+        let tx = conn.transaction().map_err(fail)?;
+        tx.execute(
+            "INSERT INTO seen (identity, hash, seen_at, base, base_len) VALUES (?1, ?2, ?3, ?4, ?5)
+             ON CONFLICT (identity) DO UPDATE SET hash = excluded.hash,
+                 seen_at = excluded.seen_at, base = excluded.base, base_len = excluded.base_len",
+            params![
+                identity,
+                hash,
+                seen_at,
+                kept,
+                kept.map_or(0, |b| b.len() as i64)
+            ],
+        )
+        .map_err(fail)?;
+        let evicted = evict(&tx, limits.budget_bytes).map_err(fail)?;
+        tx.commit().map_err(fail)?;
+        Ok(Mark {
+            base_kept: kept.is_some() && !evicted.iter().any(|e| e == identity),
+            evicted: evicted.len(),
+        })
+    }
+
+    /// The first scan (USR-02): fixes the fingerprint of each file not marked yet, with no
+    /// text (it was never shown). Returns how many marks were added.
+    pub fn mark_first_seen(
+        &mut self,
+        files: &[(&str, &str)],
+        seen_at: i64,
+    ) -> Result<usize, UserStateError> {
+        let fail = |e: rusqlite::Error| UserStateError::from_sql(FILE, &e);
+        let conn = self.conn.as_mut().ok_or(UserStateError {
+            file: FILE,
+            failure: Failure::Other,
+            identity: None,
+        })?;
+        let tx = conn.transaction().map_err(fail)?;
+        let mut added = 0;
+        {
+            let mut insert = tx
+                .prepare(
+                    "INSERT OR IGNORE INTO seen (identity, hash, seen_at, base, base_len)
+                     VALUES (?1, ?2, ?3, NULL, 0)",
+                )
+                .map_err(fail)?;
+            for (identity, hash) in files {
+                added += insert
+                    .execute(params![identity, hash, seen_at])
+                    .map_err(fail)?;
+            }
+        }
+        tx.commit().map_err(fail)?;
+        Ok(added)
+    }
+
+    /// Removes the mark of `identity` ("Marcar como não visto"). Whether there was one.
+    pub fn unmark(&mut self, identity: &str) -> Result<bool, UserStateError> {
+        let removed = self
+            .conn()?
+            .execute("DELETE FROM seen WHERE identity = ?1", [identity])
+            .map_err(|e| UserStateError::from_sql(FILE, &e).about(identity))?;
+        Ok(removed > 0)
+    }
+
+    pub fn usage(&self) -> Result<Usage, UserStateError> {
+        let (marks, bases, base_bytes) = self
+            .conn()?
+            .query_row(
+                "SELECT COUNT(*), COUNT(base), COALESCE(SUM(base_len), 0) FROM seen",
+                [],
+                |r| {
+                    Ok((
+                        r.get::<_, i64>(0)?,
+                        r.get::<_, i64>(1)?,
+                        r.get::<_, i64>(2)?,
+                    ))
+                },
+            )
+            .map_err(|e| UserStateError::from_sql(FILE, &e))?;
+        Ok(Usage {
+            marks: marks as u64,
+            bases: bases as u64,
+            base_bytes: base_bytes as u64,
+            file_bytes: fs::metadata(self.path()).map_or(0, |m| m.len()),
+        })
+    }
+
+    /// "Esquecer o que vi" (USR-06, USR-07): closes the database, removes it with its journal
+    /// and creates it empty. A marker written first makes the next open finish a forget that
+    /// was cut short, so no earlier version stays readable.
+    pub fn forget(&mut self) -> Result<(), UserStateError> {
+        self.forget_with(&mut |_| Ok(()))
+    }
+
+    /// `forget` with a hook run at each step (`closed`, `journal`, `database`); an error from
+    /// the hook stops the forget there, as a crash would.
+    pub(crate) fn forget_with(
+        &mut self,
+        hook: &mut dyn FnMut(&str) -> io::Result<()>,
+    ) -> Result<(), UserStateError> {
+        let marker = self.marker();
+        let file = match create_private(&marker) {
+            Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {
+                OpenOptions::new().write(true).open(&marker)
+            }
+            other => other,
+        }
+        .map_err(io_err)?;
+        file.sync_all().map_err(io_err)?;
+        drop(file);
+        sync_dir(&self.dir).map_err(io_err)?;
+        self.finish_forget(hook)
+    }
+
+    fn finish_forget(
+        &mut self,
+        hook: &mut dyn FnMut(&str) -> io::Result<()>,
+    ) -> Result<(), UserStateError> {
+        self.conn = None; // closes the database
+        hook("closed").map_err(io_err)?;
+        self.remove_files(hook).map_err(io_err)?;
+        sync_dir(&self.dir).map_err(io_err)?;
+        self.conn = Some(self.create()?);
+        remove_if_present(&self.marker()).map_err(io_err)?;
+        sync_dir(&self.dir).map_err(io_err)
+    }
+
+    /// The journal (and any WAL) first, then the database.
+    fn remove_files(&self, hook: &mut dyn FnMut(&str) -> io::Result<()>) -> io::Result<()> {
+        for suffix in COMPANIONS {
+            remove_if_present(&self.companion(suffix))?;
+        }
+        hook("journal")?;
+        remove_if_present(&self.path())?;
+        hook("database")
+    }
+}
+
+fn io_err(e: io::Error) -> UserStateError {
+    UserStateError::from_io(FILE, &e)
+}
+
+fn configure(conn: &Connection) -> rusqlite::Result<()> {
+    conn.pragma_update(None, "secure_delete", "ON")?;
+    let mode: String =
+        conn.pragma_update_and_check(None, "journal_mode", "DELETE", |r| r.get(0))?;
+    if !mode.eq_ignore_ascii_case("delete") {
+        return Err(rusqlite::Error::InvalidQuery);
+    }
+    conn.pragma_update(None, "synchronous", "FULL")
+}
+
+/// An existing database usable as it is, or `None` when it is damaged, of another version or
+/// not a database at all.
+fn connect_existing(path: &Path) -> Option<Connection> {
+    let _ = make_private(path);
+    let conn = Connection::open_with_flags(
+        path,
+        OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_NO_MUTEX,
+    )
+    .ok()?;
+    configure(&conn).ok()?;
+    let version: i64 = conn
+        .pragma_query_value(None, "user_version", |r| r.get(0))
+        .ok()?;
+    if version != VERSION {
+        return None;
+    }
+    let check: String = conn
+        .pragma_query_value(None, "integrity_check", |r| r.get(0))
+        .ok()?;
+    if check != "ok" {
+        return None;
+    }
+    conn.prepare("SELECT identity, hash, seen_at, base, base_len FROM seen LIMIT 0")
+        .ok()?;
+    Some(conn)
+}
+
+/// Drops the bases with the oldest `seen_at` until the texts fit `budget`; their marks stay.
+fn evict(tx: &Transaction<'_>, budget: u64) -> rusqlite::Result<Vec<String>> {
+    let total: i64 = tx.query_row("SELECT COALESCE(SUM(base_len), 0) FROM seen", [], |r| {
+        r.get(0)
+    })?;
+    let mut over = total - i64::try_from(budget).unwrap_or(i64::MAX);
+    if over <= 0 {
+        return Ok(vec![]);
+    }
+    let oldest: Vec<(String, i64)> = tx
+        .prepare(
+            "SELECT identity, base_len FROM seen WHERE base IS NOT NULL
+             ORDER BY seen_at ASC, identity ASC",
+        )?
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
+        .collect::<rusqlite::Result<_>>()?;
+    let mut dropped = vec![];
+    for (identity, len) in oldest {
+        if over <= 0 {
+            break;
+        }
+        over -= len;
+        dropped.push(identity);
+    }
+    for identity in &dropped {
+        tx.execute(
+            "UPDATE seen SET base = NULL, base_len = 0 WHERE identity = ?1",
+            [identity],
+        )?;
+    }
+    Ok(dropped)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::userstate::ensure_dir;
+
+    /// Text no file of the store, log or error may show once forgotten or failed.
+    const SECRET: &str = "BASE-SECRETA-7f3a";
+
+    fn fresh() -> (tempfile::TempDir, PathBuf) {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path().join("user-state");
+        ensure_dir(&dir).unwrap();
+        (tmp, dir)
+    }
+
+    fn open(dir: &Path) -> (SeenStore, Option<Recreated>) {
+        SeenStore::open(dir, Limits::default()).unwrap()
+    }
+
+    /// Every file of the folder, read as bytes, holds no `needle`.
+    fn nothing_holds(dir: &Path, needle: &str) {
+        for entry in fs::read_dir(dir).unwrap() {
+            let path = entry.unwrap().path();
+            let bytes = fs::read(&path).unwrap();
+            assert!(
+                !bytes.windows(needle.len()).any(|w| w == needle.as_bytes()),
+                "{} still holds the text",
+                path.display()
+            );
+        }
+    }
+
+    #[test]
+    fn marks_keep_the_fingerprint_and_the_text_of_the_version_seen() {
+        let (_tmp, dir) = fresh();
+        let (mut s, recreated) = open(&dir);
+        assert_eq!(recreated, None);
+        let m = s.mark("acme/a/spec.md", "h1", Some("v1"), 10).unwrap();
+        assert_eq!(
+            m,
+            Mark {
+                base_kept: true,
+                evicted: 0
+            }
+        );
+        s.mark("acme/a/spec.md", "h2", Some("v2"), 20).unwrap();
+        drop(s);
+        let (s, _) = open(&dir);
+        assert_eq!(
+            s.get("acme/a/spec.md").unwrap(),
+            Some(SeenEntry {
+                hash: "h2".into(),
+                seen_at: 20,
+                base: Some("v2".into())
+            })
+        );
+        assert_eq!(s.get("acme/a/tasks.md").unwrap(), None);
+    }
+
+    #[test]
+    fn the_store_runs_with_secure_delete_and_a_delete_journal() {
+        let (_tmp, dir) = fresh();
+        let (s, _) = open(&dir);
+        let conn = s.conn().unwrap();
+        let secure: i64 = conn
+            .pragma_query_value(None, "secure_delete", |r| r.get(0))
+            .unwrap();
+        let mode: String = conn
+            .pragma_query_value(None, "journal_mode", |r| r.get(0))
+            .unwrap();
+        assert_eq!((secure, mode.as_str()), (1, "delete"));
+    }
+
+    #[test]
+    fn a_file_over_the_limit_keeps_only_its_fingerprint() {
+        let (_tmp, dir) = fresh();
+        let limits = Limits {
+            max_file_bytes: 10,
+            budget_bytes: 100,
+        };
+        let (mut s, _) = SeenStore::open(&dir, limits).unwrap();
+        let m = s.mark("big.md", "h", Some("0123456789A"), 1).unwrap();
+        assert!(!m.base_kept);
+        assert_eq!(s.get("big.md").unwrap().unwrap().base, None);
+        assert!(
+            s.mark("fits.md", "h", Some("0123456789"), 1)
+                .unwrap()
+                .base_kept
+        );
+    }
+
+    #[test]
+    fn over_the_budget_the_oldest_bases_go_and_their_marks_stay() {
+        let (_tmp, dir) = fresh();
+        let limits = Limits {
+            max_file_bytes: 10,
+            budget_bytes: 25,
+        };
+        let (mut s, _) = SeenStore::open(&dir, limits).unwrap();
+        s.mark("a.md", "ha", Some("aaaaaaaaaa"), 1).unwrap();
+        s.mark("b.md", "hb", Some("bbbbbbbbbb"), 2).unwrap();
+        let m = s.mark("c.md", "hc", Some("cccccccccc"), 3).unwrap();
+        assert_eq!(
+            m,
+            Mark {
+                base_kept: true,
+                evicted: 1
+            }
+        );
+        let a = s.get("a.md").unwrap().unwrap();
+        assert_eq!((a.hash.as_str(), a.base), ("ha", None));
+        assert!(s.get("b.md").unwrap().unwrap().base.is_some());
+        let u = s.usage().unwrap();
+        assert_eq!((u.marks, u.bases, u.base_bytes), (3, 2, 20));
+        // Seeing a again makes b the oldest.
+        s.mark("a.md", "ha", Some("aaaaaaaaaa"), 4).unwrap();
+        assert_eq!(s.get("b.md").unwrap().unwrap().base, None);
+    }
+
+    #[test]
+    fn the_first_scan_fixes_fingerprints_without_text() {
+        let (_tmp, dir) = fresh();
+        let (mut s, _) = open(&dir);
+        s.mark("seen.md", "old", Some("texto visto"), 1).unwrap();
+        let added = s
+            .mark_first_seen(&[("seen.md", "new"), ("other.md", "h")], 2)
+            .unwrap();
+        assert_eq!(added, 1);
+        // An existing mark is not moved; the new one has no text.
+        assert_eq!(s.get("seen.md").unwrap().unwrap().hash, "old");
+        assert_eq!(s.get("other.md").unwrap().unwrap().base, None);
+        assert!(s.unmark("other.md").unwrap());
+        assert_eq!(s.get("other.md").unwrap(), None);
+    }
+
+    #[test]
+    fn a_damaged_database_or_an_unknown_version_starts_over_empty() {
+        // Not a database at all.
+        let (_tmp, dir) = fresh();
+        fs::write(dir.join(FILE), "isto não é um banco").unwrap();
+        let (s, recreated) = open(&dir);
+        assert_eq!(recreated, Some(Recreated { file: FILE }));
+        assert_eq!(s.usage().unwrap().marks, 0);
+        assert_eq!(
+            recreated.unwrap().to_string(),
+            "local state recreated (seen.sqlite)"
+        );
+
+        // Another version of the schema.
+        let (_tmp, dir) = fresh();
+        let (mut s, _) = open(&dir);
+        s.mark("a.md", "h", Some(SECRET), 1).unwrap();
+        s.conn()
+            .unwrap()
+            .pragma_update(None, "user_version", 99)
+            .unwrap();
+        drop(s);
+        let (s, recreated) = open(&dir);
+        assert!(recreated.is_some());
+        assert_eq!(s.get("a.md").unwrap(), None);
+
+        // Cut in half.
+        let (_tmp, dir) = fresh();
+        let (mut s, _) = open(&dir);
+        let filler = "x".repeat(4000);
+        for i in 0..40 {
+            s.mark(&format!("f{i}.md"), "h", Some(&filler), i).unwrap();
+        }
+        drop(s);
+        let len = fs::metadata(dir.join(FILE)).unwrap().len();
+        OpenOptions::new()
+            .write(true)
+            .open(dir.join(FILE))
+            .unwrap()
+            .set_len(len / 2)
+            .unwrap();
+        let (s, recreated) = open(&dir);
+        assert!(recreated.is_some());
+        assert_eq!(s.usage().unwrap().marks, 0);
+    }
+
+    #[test]
+    fn forget_leaves_no_earlier_version_readable() {
+        let (_tmp, dir) = fresh();
+        let (mut s, _) = open(&dir);
+        s.mark("a.md", "h", Some(SECRET), 1).unwrap();
+        s.forget().unwrap();
+        assert_eq!(s.get("a.md").unwrap(), None);
+        nothing_holds(&dir, SECRET);
+        let names: Vec<_> = fs::read_dir(&dir)
+            .unwrap()
+            .map(|e| e.unwrap().file_name())
+            .collect();
+        assert_eq!(names, [FILE]);
+    }
+
+    #[test]
+    fn a_forget_cut_short_is_finished_on_the_next_open() {
+        for stop in ["closed", "journal", "database"] {
+            let (_tmp, dir) = fresh();
+            let (mut s, _) = open(&dir);
+            s.mark("a.md", "h", Some(SECRET), 1).unwrap();
+            let journal = dir.join(format!("{FILE}-journal"));
+            let mut hook = |step: &str| {
+                if step == "closed" {
+                    // A write was under way: its journal holds the earlier pages.
+                    fs::write(&journal, format!("journal {SECRET}"))?;
+                }
+                if step == stop {
+                    return Err(io::Error::other("power cut"));
+                }
+                Ok(())
+            };
+            assert!(s.forget_with(&mut hook).is_err(), "{stop}");
+            drop(s);
+            // Restart.
+            let (s, recreated) = open(&dir);
+            assert_eq!(recreated, None, "{stop}");
+            assert_eq!(s.get("a.md").unwrap(), None, "{stop}");
+            assert!(!dir.join(MARKER).exists(), "{stop}");
+            nothing_holds(&dir, SECRET);
+        }
+    }
+
+    #[test]
+    fn a_full_disk_keeps_the_last_good_version_and_the_error_carries_no_text() {
+        let (_tmp, dir) = fresh();
+        let (mut s, _) = open(&dir);
+        s.mark("a.md", "h1", Some("primeira"), 1).unwrap();
+        let conn = s.conn().unwrap();
+        let pages: i64 = conn
+            .pragma_query_value(None, "page_count", |r| r.get(0))
+            .unwrap();
+        conn.pragma_update(None, "max_page_count", pages).unwrap();
+        let big = format!("{SECRET}{}", "y".repeat(64 * 1024));
+        let err = s.mark("a.md", "h2", Some(&big), 2).unwrap_err();
+        assert_eq!(err.failure, Failure::Full);
+        assert_eq!(err.code(), "user_state_full");
+        assert_eq!(err.identity.as_deref(), Some("a.md"));
+        for shown in [err.to_string(), format!("{err:?}")] {
+            assert!(!shown.contains(SECRET), "{shown}");
+        }
+        assert_eq!(
+            s.get("a.md").unwrap(),
+            Some(SeenEntry {
+                hash: "h1".into(),
+                seen_at: 1,
+                base: Some("primeira".into())
+            })
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_database_and_its_journal_are_private() {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = |p: &Path| fs::metadata(p).unwrap().permissions().mode() & 0o777;
+        let (_tmp, dir) = fresh();
+        let (mut s, _) = open(&dir);
+        assert_eq!(mode(&dir.join(FILE)), 0o600);
+        // The journal exists while a write is open.
+        let conn = s.conn.as_mut().unwrap();
+        let tx = conn.transaction().unwrap();
+        tx.execute(
+            "INSERT INTO seen (identity, hash, seen_at) VALUES ('a.md', 'h', 1)",
+            [],
+        )
+        .unwrap();
+        assert_eq!(mode(&dir.join(format!("{FILE}-journal"))), 0o600);
+        tx.commit().unwrap();
+        // A database made wider by hand is narrowed on open.
+        drop(s);
+        fs::set_permissions(dir.join(FILE), fs::Permissions::from_mode(0o644)).unwrap();
+        let _ = open(&dir);
+        assert_eq!(mode(&dir.join(FILE)), 0o600);
+    }
+}

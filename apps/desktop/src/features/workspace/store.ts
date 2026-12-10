@@ -2,7 +2,7 @@ import { devParam } from "../../lib/devParams";
 import { create } from "zustand";
 import { applyConfiguredTheme } from "../../app/theme";
 import { applyConfiguredLanguage } from "../../lib/i18n/locale";
-import { asCmdError, type CmdError, commands, events, type ConfigView, type ProjectSummary, type ScanProgress, type SettingsInput, type WatchStatus } from "../../lib/ipc";
+import { asCmdError, type CmdError, commands, events, type ConfigView, type ProjectSummary, type ScanProgress, type SettingsInput, type StatusError, type WatchStatus } from "../../lib/ipc";
 import type { StatusFilter } from "./model";
 
 interface WorkspaceState {
@@ -14,6 +14,8 @@ interface WorkspaceState {
   scan: ScanProgress | null;
   /** File watcher state for the status bar (WAT-03). */
   watch: WatchStatus | null;
+  /** Last failed write of the local state, until one succeeds (USR-08). */
+  storage: StatusError | null;
   text: string;
   status: StatusFilter;
   collapsed: Readonly<Record<number, true>>;
@@ -61,6 +63,7 @@ export function settingsWithPreset(config: ConfigView, projectName: string, pres
     theme: config.theme,
     language: config.language,
     projects,
+    rememberSeen: config.rememberSeen,
   };
 }
 
@@ -71,6 +74,7 @@ export const useWorkspace = create<WorkspaceState>((set, get) => ({
   config: null,
   scan: null,
   watch: null,
+  storage: null,
   text: "",
   status: "all",
   collapsed: {},
@@ -137,6 +141,7 @@ export const useWorkspace = create<WorkspaceState>((set, get) => ({
         if (e.payload.phase === "done") void commands.getWatchStatus().then((watch) => set({ watch }));
       });
       await events.watchStatus.listen((e) => set({ watch: e.payload }));
+      await events.userStateStatus.listen((e) => set({ storage: e.payload.warning }));
       // Batches of the reconciliation arrive quickly; reload at most every 150 ms.
       await events.specsChanged.listen(() => {
         if (reloadTimer) return;
@@ -149,7 +154,7 @@ export const useWorkspace = create<WorkspaceState>((set, get) => ({
         const config = await commands.getConfig();
         applyConfiguredTheme(config.theme);
         applyConfiguredLanguage(config.language);
-        set({ config, watch: await commands.getWatchStatus() });
+        set({ config, watch: await commands.getWatchStatus(), storage: (await commands.getUserStateStatus()).warning });
       } catch (e) {
         set({ error: asCmdError(e) });
       }

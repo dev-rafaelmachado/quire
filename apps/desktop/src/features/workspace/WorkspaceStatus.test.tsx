@@ -11,7 +11,7 @@ const healthy: WatchStatus = { repos: 3, native: 6, polled: 0, pollIntervalMs: 3
 afterEach(() => {
   cleanup();
   setLocale("pt-BR");
-  useWorkspace.setState({ watch: null });
+  useWorkspace.setState({ watch: null, storage: null });
 });
 
 describe("status bar (WAT-03)", () => {
@@ -50,5 +50,20 @@ describe("status bar (WAT-03)", () => {
     useWorkspace.setState({ watch: { ...healthy, error: { code: "scan_panicked", message: "the scan stopped unexpectedly" } } });
     render(<WorkspaceStatus />);
     expect(screen.getByRole("status").textContent).toBe("The scan stopped unexpectedly");
+  });
+
+  it("warns when the local state could not be written, without its text, until a write succeeds (USR-08)", () => {
+    useWorkspace.setState({
+      watch: healthy,
+      storage: { code: "user_state_full", message: "local state: cannot write seen.sqlite for acme/a/spec.md: disk full" },
+    });
+    render(<WorkspaceStatus />);
+    const warning = screen.getByRole("status");
+    expect(warning.textContent).toBe("Estado local não gravado: disco cheio");
+    expect(warning.getAttribute("title")).toBe("local state: cannot write seen.sqlite for acme/a/spec.md: disk full");
+    act(() => useWorkspace.setState({ storage: { code: "user_state_denied", message: "x" } }));
+    expect(screen.getByRole("status").textContent).toBe("Estado local não gravado: sem permissão");
+    act(() => useWorkspace.setState({ storage: null }));
+    expect(screen.queryByRole("status")).toBeNull();
   });
 });

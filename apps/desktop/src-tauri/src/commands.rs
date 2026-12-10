@@ -77,6 +77,8 @@ pub struct ConfigView {
     pub scan_path_status: Vec<ScanPathStatus>,
     /// Saving is possible: there is a config location and the current file is valid.
     pub editable: bool,
+    /// Keep what was seen between sessions (USR-06).
+    pub remember_seen: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Type)]
@@ -95,6 +97,8 @@ pub struct SettingsInput {
     pub theme: Option<String>,
     pub language: Option<String>,
     pub projects: Vec<ProjectConfigView>,
+    /// Absent keeps what `config.toml` has.
+    pub remember_seen: Option<bool>,
 }
 
 fn config_view(state: &AppState) -> ConfigView {
@@ -136,6 +140,7 @@ fn config_view(state: &AppState) -> ConfigView {
             })
             .collect(),
         editable: state.config_path.is_some() && state.config_error.is_none(),
+        remember_seen: config.remember_seen,
     }
 }
 
@@ -213,6 +218,7 @@ pub async fn set_config<R: Runtime>(
                 (p.name, config)
             })
             .collect(),
+        remember_seen: settings.remember_seen.unwrap_or(current.remember_seen),
     };
     let config = save_settings(&path, &next).map_err(|e| err(e.code(), &e))?;
     *state
