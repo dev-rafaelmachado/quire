@@ -52,7 +52,7 @@ T9   T10
 - [ ] T6: Armazenamento local descartável do estado do usuário (A3a) (20f2b11) (gate passou, aguardando revisão visual)
 - [ ] T7: `--line-strong` e alvos mínimos (B6a) (7025584) (gate passou, aguardando revisão visual)
 - [ ] T8: Token `--err` (B6b, cobre B1.4) (8c6d077) (gate passou, aguardando revisão visual)
-- [ ] T9: Layout adaptável (B7, cobre B1.7)
+- [ ] T9: Layout adaptável (B7, cobre B1.7). Inclui, da pré-revisão da Iris: a 960 px a barra de abas esconde as últimas abas sem indício; mostrar indicador de excesso ou menu (feito no `Tabs.tsx`, junto com a T10)
 - [ ] T10: Primitiva de teclado e abas (B4a)
 
 ### Fase 2: Lote 2, núcleo da triagem
@@ -76,13 +76,13 @@ T19   T20   T21   T22   T23
 ```
 
 - [ ] T16: Faixa de estado no topo da spec (A4)
-- [ ] T17: Tasks mais ágeis e sem painel vazio (B3)
+- [ ] T17: Tasks mais ágeis e sem painel vazio (B3). **Prioridade da pré-revisão do lote 1:** a 960 px o chip da nota reduz o título da tarefa a 3–5 caracteres; o título vem primeiro (chip abaixo dele ou com largura máxima)
 - [ ] T18: Teclado nas tasks e folha de atalhos (B4c)
 - [ ] T19: Busca única na barra superior (B2)
 - [ ] T20: Teclado na sidebar (B4b)
 - [ ] T21: Salvar repetido não sobrescreve edição externa (C3)
 - [ ] T22: Interface para links externos (C4b)
-- [ ] T23: Restante da revisão de layout: B1.1, B1.2, B1.3, B1.5, B1.6
+- [ ] T23: Restante da revisão de layout: B1.1, B1.2, B1.3, B1.5, B1.6. Mais as sugestões leves da pré-revisão do lote 1 (Iris): na aba "outros" (T5), o motivo de um arquivo fora da worktree também pelo teclado, não só no `title`, e uma mensagem para o estado vazio; no Estado local (T6), os botões "Esquecer" com cara de botão antes do hover
 
 ### Fase 4: Lote 4, Could
 

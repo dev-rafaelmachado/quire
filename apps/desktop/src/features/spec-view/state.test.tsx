@@ -3,6 +3,7 @@ import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { cleanup, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it } from "vitest";
+import { ChipList } from "../../ui/ChipList";
 import { NoteBadge } from "./state";
 
 afterEach(cleanup);
@@ -40,5 +41,22 @@ describe("state of notes and status (STA-12, STA-16)", () => {
     const own = /\/[^/\n]*(conclu|aprovad|bloque|revis|aguard)[^/\n]*\/[gimsuy]*\.(test|exec)\(/i;
     const offenders = files(SRC).filter((f) => own.test(readFileSync(f, "utf8")));
     expect(offenders).toEqual([]);
+  });
+});
+
+describe("review note against requirement chip (ERR-02 exception)", () => {
+  it("both are blue, and differ by icon and word", () => {
+    render(
+      <>
+        <NoteBadge note="aguardando revisão do autor" category="review" />
+        <ChipList items={["TOK-01"]} />
+      </>,
+    );
+    const note = screen.getByText("aguardando revisão do autor").closest("span.inline-flex");
+    const req = screen.getAllByText("TOK-01")[0]?.closest("span.inline-flex");
+    expect(note?.className).toContain("bg-acc-bg");
+    expect(req?.className).toContain("bg-acc-bg");
+    expect(note?.querySelector("svg")).toBeTruthy();
+    expect(req?.querySelector("svg")).toBeNull();
   });
 });

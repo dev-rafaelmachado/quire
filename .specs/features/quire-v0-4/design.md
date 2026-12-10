@@ -108,6 +108,7 @@ pub fn open_checked(worktree: &Path, path: &Path) -> Result<(File, PathBuf), Sco
 
 - `--line-strong` nos dois temas, escolhido para ≥ 3:1 sobre `--bg`, `--side`, `--panel` e `--raise` e sobre `--acc-bg` (seleção). `tokens.test.ts` ganha uma lista `CONTROL` de pares a 3:1.
 - `--err` e `--err-bg`: matiz vermelho que a Iris aprovar, texto ≥ 4.5:1 sobre os quatro fundos e sobre `--err-bg`, ícone ≥ 3:1. O teste ganha os pares.
+- **Exceção da nota de revisão** (autor, 2026-12-10, depois da pré-revisão da Iris): a nota "espera pessoa" e o status de mesmo nome ficam em `--acc` (azul); `--warn` só para problema (nota bloqueada, EOL misto, não salvo, versões divergentes, aviso de lint). Nota de revisão e chip de requisito, ambos azuis, se distinguem por ícone (pessoa, contra nenhum) e palavra (o texto da nota contra o ID em fonte mono). Registrado também em `docs/design/README.md` e no ERR-02.
 - Alvos mínimos (VIS-03): utilitário `min-h-6 min-w-6` (24 px) nos chips clicáveis, na seta da falha e no fechar nota.
 
 ### B7: layout adaptável

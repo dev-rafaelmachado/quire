@@ -121,7 +121,7 @@ Cada critério abaixo resume o critério de mesmo número da story; o texto comp
 #### B6b: token de erro `--err` (Should)
 
 1. `--err` e `--err-bg` nos dois temas, matiz da Iris, texto ≥ 4.5:1 e ícone ≥ 3:1. <!-- ERR-01 -->
-2. Gate falho, lint de erro e falha ao salvar usam `--err` com ✕ e palavra; `--warn` continua nos demais. <!-- ERR-02 -->
+2. Gate falho, lint de erro e falha ao salvar usam `--err` com ✕ e palavra; `--warn` continua em nota bloqueada, EOL misto, não salvo e versões divergentes. Exceção decidida pelo autor em 2026-12-10: a nota de revisão ("espera pessoa") é azul (`--acc`), porque laranja fica só para problema; ela e o chip de requisito, também azul, se distinguem por ícone e palavra. <!-- ERR-02 -->
 3. Diffs continuam azul e laranja. <!-- ERR-03 -->
 4. Na fixture mista, falho e aguardando revisão se distinguem por ícone e palavra. <!-- ERR-04 -->
 5. `docs/design/` documenta o token e a exceção, na própria story. <!-- ERR-05 -->
