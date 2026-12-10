@@ -36,6 +36,7 @@ import { HistoryView } from "../history/HistoryView";
 import { useHistory } from "../history/store";
 import { CompareView } from "../history/CompareView";
 import { useCompare } from "../history/compare";
+import { scrollWithin } from "./scrollWithin";
 
 /** File chooser of the "outros" tab. */
 function OthersBar() {
@@ -105,9 +106,16 @@ export function SpecView() {
   );
   useActiveSection(scroller, outline, onActive, [doc, collapsed]);
 
+  // A request from the outline, a search or a reference scrolls once, to the heading it named.
+  // The active section the scroll then reports must not scroll again: it used to pull the
+  // column back to the heading that was at the top before the click.
+  const handledScroll = useRef(0);
   useEffect(() => {
-    if (!scrollRequest || !active) return;
-    document.getElementById(active)?.scrollIntoView({ block: "start" });
+    const el = scroller.current;
+    const target = active ? document.getElementById(active) : null;
+    if (!scrollRequest || scrollRequest === handledScroll.current || !el || !target) return;
+    handledScroll.current = scrollRequest;
+    scrollWithin(el, target, "start");
   }, [scrollRequest, active]);
 
   // The reading column takes the focus when a spec or tab opens, so PageDown, Home, End and
@@ -170,7 +178,7 @@ export function SpecView() {
       const heading = target.closest("section")?.querySelector<HTMLElement>(".md-heading[id]");
       if (heading?.id) navigate(heading.id);
       requestAnimationFrame(() => {
-        target.scrollIntoView?.({ block: "center" });
+        scrollWithin(el, target, "center");
         target.classList.add("ref-flash");
         window.setTimeout(() => target.classList.remove("ref-flash"), 1600);
       });
@@ -191,7 +199,7 @@ export function SpecView() {
     const heading = target?.closest("section")?.querySelector<HTMLElement>(".md-heading[id]") ?? (target?.matches(".md-heading[id]") ? target : null);
     useSpecView.getState().requestLine(null);
     if (heading?.id) navigate(heading.id);
-    else target?.scrollIntoView({ block: "start" });
+    else if (target) scrollWithin(el, target, "start");
   }, [doc, pendingLine, terms, navigate]);
   useEffect(() => () => clearHighlights(), []);
 

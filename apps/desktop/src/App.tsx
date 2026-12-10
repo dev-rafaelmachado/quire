@@ -26,6 +26,7 @@ import { useSearch } from "./features/search/store";
 import { installNavigationKeys, useNavigation } from "./features/navigation/store";
 import { useProblemUpdates } from "./features/problems/store";
 import { ExportDialog } from "./features/export/ExportDialog";
+import { pinDocument } from "./features/spec-view/scrollWithin";
 
 export function App() {
   // Subscribing here re-renders the whole tree when the language changes (no restart).
@@ -45,6 +46,8 @@ export function App() {
   useEffect(() => {
     void init();
   }, [init]);
+  // The window never scrolls as a whole, whatever asked it to (RL-08).
+  useEffect(() => pinDocument(), []);
   useLiveUpdates();
 
   // EDT-06: the window title shows the unsaved mark too.

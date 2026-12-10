@@ -30,6 +30,8 @@ code, pre, kbd, .file-ref, section.file > .file-name { font-variant-ligatures: n
   section.file:first-of-type { break-before: auto; }
   h1, h2, h3, h4 { break-after: avoid; page-break-after: avoid; }
   pre, table, figure.mermaid, blockquote, .keep { break-inside: avoid; page-break-inside: avoid; }
+  /* A table longer than a page breaks between rows, never inside one (T20). */
+  tr { break-inside: avoid; page-break-inside: avoid; }
   pre { white-space: pre-wrap; overflow: visible; }
   table { display: table; }
   /* WebKit can still leave a heading behind a diagram (T20): a group with a diagram is one

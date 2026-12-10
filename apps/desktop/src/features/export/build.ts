@@ -68,6 +68,8 @@ code, pre, kbd, .file-ref, section.file > .file-name { font-variant-ligatures: n
   section.file:first-of-type { break-before: auto; }
   h1, h2, h3, h4 { break-after: avoid; page-break-after: avoid; }
   pre, table, figure.mermaid, blockquote, .keep { break-inside: avoid; page-break-inside: avoid; }
+  /* A table longer than a page breaks between rows, never inside one (T20). */
+  tr { break-inside: avoid; page-break-inside: avoid; }
   pre { white-space: pre-wrap; overflow: visible; }
   table { display: table; }
   /* WebKit can still leave a heading behind a diagram (T20): a group with a diagram is one
@@ -210,19 +212,26 @@ export function sizeSvg(svg: string): string {
   );
 }
 
-/** WebKit ignores `break-after: avoid`: each heading is kept with the block after it (T7). */
+/** WebKit ignores `break-after: avoid`: each heading is kept with the block after it (T7), and
+ *  a run of headings (an h2 right before its first h3) with the block after the last one, so
+ *  no heading is left alone at the foot of a page (E2E of v0.3, T20). */
 function keepHeadings(parent: Root | Element): void {
   const out: (RootContent | ElementContent)[] = [];
   const kids = parent.children as (RootContent | ElementContent)[];
+  const isHeading = (n: RootContent | ElementContent | undefined) => n?.type === "element" && /^h[1-6]$/.test(n.tagName);
   for (let i = 0; i < kids.length; i++) {
     const node = kids[i];
     if (!node) continue;
-    if (node.type === "element" && /^h[1-6]$/.test(node.tagName)) {
+    if (isHeading(node)) {
+      const group: ElementContent[] = [node as ElementContent];
       let j = i + 1;
-      while (j < kids.length && kids[j]?.type === "text") j++;
+      while (j < kids.length && (kids[j]?.type === "text" || isHeading(kids[j]))) {
+        if (isHeading(kids[j])) group.push(kids[j] as ElementContent);
+        j++;
+      }
       const next = kids[j];
-      if (next && next.type === "element" && !/^h[1-6]$/.test(next.tagName)) {
-        out.push(el("div", { className: ["keep"] }, [node, next as ElementContent]));
+      if (next && next.type === "element") {
+        out.push(el("div", { className: ["keep"] }, [...group, next as ElementContent]));
         i = j;
         continue;
       }

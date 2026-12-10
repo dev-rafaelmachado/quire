@@ -121,6 +121,16 @@ describe("HTML export", () => {
     expect(html).toContain('<section class="file" id="design-md">');
   });
 
+  it("keeps a run of headings with the block after the last one, and table rows whole (T20)", async () => {
+    const text = "## Components\n\n### Parser\n\nTexto do parser.\n\n## Tabela\n\n| a | b |\n| - | - |\n| 1 | 2 |\n";
+    const html = await buildExport([{ name: "design.md", text }], meta, deps);
+    const keeps = [...html.matchAll(/<div class="keep">([\s\S]*?)<\/div>/g)].map((m) => m[1] ?? "");
+    // The h2 does not stay alone at the foot of a page: it travels with the h3 and its text.
+    expect(keeps[0]).toMatch(/<h2[^>]*>Components<\/h2>\s*<h3[^>]*>Parser<\/h3>\s*<p>Texto do parser.<\/p>/);
+    expect(keeps[1]).toMatch(/<h2[^>]*>Tabela<\/h2>\s*<table>/);
+    expect(html).toContain("tr { break-inside: avoid; page-break-inside: avoid; }");
+  });
+
   it("removes what could run or reach out from a diagram", () => {
     const svg = sanitizeSvg('<svg onload="x()"><style>@import url("//a.b/c.css"); .k{fill:url(#g)}</style><a xlink:href="https://a.b">l</a><script>1</script></svg>');
     expect(svg).toBe('<svg><style> .k{fill:url(#g)}</style><a>l</a></svg>');
