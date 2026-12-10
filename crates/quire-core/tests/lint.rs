@@ -279,3 +279,87 @@ fn the_same_problem_twice_on_a_line_is_listed_once() {
         .collect();
     assert_eq!(got, ["src/nada.rs:1", "src/outro.rs:2"]);
 }
+
+/// Keeps a file unreadable for this process until dropped.
+#[cfg(unix)]
+struct Denied(PathBuf);
+
+#[cfg(unix)]
+impl Drop for Denied {
+    fn drop(&mut self) {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = fs::set_permissions(&self.0, fs::Permissions::from_mode(0o600));
+    }
+}
+
+#[cfg(windows)]
+struct Denied(#[allow(dead_code)] fs::File);
+
+/// Makes `path` unreadable: mode 0000 on Unix, an exclusive handle on Windows. `None` when the
+/// file stays readable anyway (e.g. running as root).
+fn deny(path: &Path) -> Option<Denied> {
+    #[cfg(unix)]
+    let guard = {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(path, fs::Permissions::from_mode(0o000)).unwrap();
+        Denied(path.to_path_buf())
+    };
+    #[cfg(windows)]
+    let guard = {
+        use std::os::windows::fs::OpenOptionsExt;
+        Denied(
+            fs::OpenOptions::new()
+                .read(true)
+                .share_mode(0)
+                .open(path)
+                .unwrap(),
+        )
+    };
+    fs::read(path).is_err().then_some(guard)
+}
+
+#[test]
+fn files_left_out_keep_their_reason() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let dir = root.join(".specs").join("features").join("spec-x");
+    fs::create_dir_all(&dir).unwrap();
+    fs::write(dir.join("spec.md"), "# Spec\n\nSee [gone](missing.md).\n").unwrap();
+    fs::write(dir.join("design.md"), [0xff, 0xfe, 0x00, 0x41]).unwrap();
+    let big = fs::File::create(dir.join("notes.md")).unwrap();
+    big.set_len(lint::MAX_BYTES + 1).unwrap();
+    drop(big);
+
+    // A missing STATE.md is optional; too large and binary are listed but not errors.
+    let input = SpecInput::read(&dir, root);
+    assert_eq!(input.files.keys().collect::<Vec<_>>(), ["spec.md"]);
+    let mut reasons: Vec<(String, lint::SkipReason)> = input
+        .skipped
+        .iter()
+        .map(|s| {
+            let name = s.path.file_name().unwrap().to_string_lossy().into_owned();
+            (name, s.reason.clone())
+        })
+        .collect();
+    reasons.sort_by(|a, b| a.0.cmp(&b.0));
+    assert_eq!(
+        reasons,
+        [
+            ("design.md".to_owned(), lint::SkipReason::NotText),
+            ("notes.md".to_owned(), lint::SkipReason::TooLarge),
+        ]
+    );
+    assert!(!input.is_incomplete());
+
+    // A file the system refuses is listed as unreadable and makes the input incomplete.
+    let Some(_guard) = deny(&dir.join("spec.md")) else {
+        eprintln!("skipped: the file stays readable for this user");
+        return;
+    };
+    let input = SpecInput::read(&dir, root);
+    assert!(input.files.is_empty());
+    assert!(input.is_incomplete());
+    assert!(input.skipped.iter().any(
+        |s| s.path.ends_with("spec.md") && matches!(s.reason, lint::SkipReason::Unreadable(_))
+    ));
+}

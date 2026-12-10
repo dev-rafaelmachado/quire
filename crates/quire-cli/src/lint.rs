@@ -3,7 +3,9 @@
 //! Reads only: the spec folders found under the paths, the `.specs/STATE.md` of their
 //! repositories and the `config.toml`. No index, no network, no git process, and nothing is
 //! written anywhere. Exit codes: 0 when no problem reaches `--fail-on`, 1 when one does, 2 for a
-//! usage error, 3 when a path or the configuration cannot be read.
+//! usage error, 3 when a path, a file of a spec or the configuration cannot be read. A file
+//! left out on purpose (over the size limit, or not UTF-8 text) is named on stderr and does not
+//! change the exit code.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsString;
@@ -12,7 +14,7 @@ use std::path::{Component, Path, PathBuf};
 
 use clap::ArgMatches;
 use quire_core::Config;
-use quire_core::lint::{self, Levels, Severity, SpecInput};
+use quire_core::lint::{self, Levels, Severity, SkipReason, SpecInput};
 use quire_core::preset::{self, Preset};
 use quire_core::scan::{self, Discovery, ScanEvent};
 use serde::Serialize;
@@ -75,6 +77,16 @@ struct JsonProblem<'a> {
     params: &'a BTreeMap<String, String>,
 }
 
+/// A file left out of the lint, in the JSON report.
+#[derive(Debug, Serialize)]
+struct JsonSkipped {
+    path: String,
+    /// `unreadable`, `too-large` or `not-text`.
+    reason: &'static str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    error: Option<String>,
+}
+
 #[derive(Debug, Serialize)]
 struct JsonReport<'a> {
     version: u32,
@@ -83,6 +95,8 @@ struct JsonReport<'a> {
     warnings: usize,
     info: usize,
     problems: Vec<JsonProblem<'a>>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    skipped: Vec<JsonSkipped>,
 }
 
 /// Fails with the exit code and the message for stderr.
@@ -325,6 +339,7 @@ fn lint_all(
     let mut presets: BTreeMap<PathBuf, (&Preset, String)> = BTreeMap::new();
     let mut warned: BTreeSet<(String, String)> = BTreeSet::new();
     let mut problems = Vec::new();
+    let mut skipped: Vec<JsonSkipped> = Vec::new();
     for d in found.specs.values() {
         let entry = presets.entry(d.repo_root.clone()).or_insert_with(|| {
             let project = project_name(&repo_root(&d.repo_root));
@@ -360,6 +375,21 @@ fn lint_all(
             }
         }
         let input = SpecInput::read(&d.spec_dir, &repo_root(&d.repo_root));
+        for s in &input.skipped {
+            let (reason, error) = match &s.reason {
+                SkipReason::Unreadable(e) => ("unreadable", Some(e.clone())),
+                SkipReason::TooLarge => ("too-large", None),
+                SkipReason::NotText => ("not-text", None),
+            };
+            let entry = JsonSkipped {
+                path: display(&s.path, &cwd),
+                reason,
+                error,
+            };
+            if !skipped.iter().any(|k| k.path == entry.path) {
+                skipped.push(entry);
+            }
+        }
         for p in lint::lint(&input, preset, &levels) {
             problems.push((display(&d.spec_dir.join(&p.file), &cwd), p));
         }
@@ -367,6 +397,23 @@ fn lint_all(
     problems.sort_by(|(a_path, a), (b_path, b)| {
         (a_path, a.line, a.rule).cmp(&(b_path, b.line, b.rule))
     });
+    skipped.sort_by(|a, b| a.path.cmp(&b.path));
+
+    // Files left out are always said; one the system refused makes the run fail with 3, since
+    // a clean result would not be true (LNT-07).
+    for s in &skipped {
+        let _ = match (s.reason, &s.error) {
+            ("unreadable", Some(e)) => writeln!(err, "quire: cannot read {}: {e}", s.path),
+            ("too-large", _) => writeln!(
+                err,
+                "quire: {}: skipped, larger than {} MiB",
+                s.path,
+                lint::MAX_BYTES / (1024 * 1024)
+            ),
+            _ => writeln!(err, "quire: {}: skipped, not UTF-8 text", s.path),
+        };
+    }
+    let unreadable = skipped.iter().filter(|s| s.reason == "unreadable").count();
 
     let count = |s: Severity| problems.iter().filter(|(_, p)| p.severity == s).count();
     let (errors, warnings, info) = (
@@ -392,6 +439,7 @@ fn lint_all(
                     params: &p.params,
                 })
                 .collect(),
+            skipped,
         };
         let text = serde_json::to_string_pretty(&report)
             .map_err(|e| (3, format!("cannot write the report: {e}")))?;
@@ -412,6 +460,12 @@ fn lint_all(
             "quire: {} spec(s): {errors} error(s), {warnings} warning(s), {info} information",
             found.specs.len()
         );
+    }
+    if unreadable > 0 {
+        return Err((
+            3,
+            format!("{unreadable} file(s) could not be read; the result is incomplete"),
+        ));
     }
     let failing = errors + if a.fail_on_warning { warnings } else { 0 };
     Ok(i32::from(failing > 0))

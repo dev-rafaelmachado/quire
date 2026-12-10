@@ -252,3 +252,114 @@ fn json_is_valid_and_stable() {
         "run with QUIRE_UPDATE_SNAPSHOTS=1 to accept a change"
     );
 }
+
+/// Keeps a file unreadable for this process until dropped.
+#[cfg(unix)]
+struct Denied(PathBuf);
+
+#[cfg(unix)]
+impl Drop for Denied {
+    fn drop(&mut self) {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = fs::set_permissions(&self.0, fs::Permissions::from_mode(0o600));
+    }
+}
+
+#[cfg(windows)]
+struct Denied(#[allow(dead_code)] fs::File);
+
+/// Makes `path` unreadable: mode 0000 on Unix, an exclusive handle on Windows (the sharing
+/// violation another process gets). `None` when the file stays readable (e.g. as root).
+fn deny(path: &Path) -> Option<Denied> {
+    #[cfg(unix)]
+    let guard = {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(path, fs::Permissions::from_mode(0o000)).unwrap();
+        Denied(path.to_path_buf())
+    };
+    #[cfg(windows)]
+    let guard = {
+        use std::os::windows::fs::OpenOptionsExt;
+        Denied(
+            fs::OpenOptions::new()
+                .read(true)
+                .share_mode(0)
+                .open(path)
+                .unwrap(),
+        )
+    };
+    fs::read(path).is_err().then_some(guard)
+}
+
+#[test]
+fn an_unreadable_spec_file_exits_3_and_is_named() {
+    let lab = Lab::new();
+    let repo = lab.root.parent().unwrap().join("perm");
+    let dir = repo.join(".specs").join("features").join("spec-x");
+    fs::create_dir_all(&dir).unwrap();
+    let spec = dir.join("spec.md");
+    fs::write(&spec, "# Spec\n\nSee [gone](missing.md).\n").unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(&spec, fs::Permissions::from_mode(0o600)).unwrap();
+    }
+    let args = [
+        "--preset",
+        "generic",
+        "--fail-on",
+        "warning",
+        "--format",
+        "json",
+        ".specs/features/spec-x",
+    ];
+    // Readable control: the dead link fails with 1.
+    let o = lab.lint(&repo, &args);
+    assert_eq!(o.status.code(), Some(1), "{}", stderr(&o));
+    let parsed: serde_json::Value = serde_json::from_str(&stdout(&o)).unwrap();
+    assert_eq!(parsed["warnings"], 1);
+    assert!(parsed.get("skipped").is_none());
+
+    let Some(_guard) = deny(&spec) else {
+        eprintln!("skipped: the file stays readable for this user");
+        return;
+    };
+    let o = lab.lint(&repo, &args);
+    let err = stderr(&o);
+    assert_eq!(o.status.code(), Some(3), "{err}");
+    assert!(
+        err.contains("quire: cannot read .specs/features/spec-x/spec.md: "),
+        "{err}"
+    );
+    let parsed: serde_json::Value = serde_json::from_str(&stdout(&o)).unwrap();
+    assert_eq!(
+        parsed["skipped"][0]["path"],
+        ".specs/features/spec-x/spec.md"
+    );
+    assert_eq!(parsed["skipped"][0]["reason"], "unreadable");
+    // Same in text.
+    let o = lab.lint(&repo, &[".specs/features/spec-x"]);
+    assert_eq!(o.status.code(), Some(3), "{}", stderr(&o));
+    assert!(stderr(&o).contains("spec-x/spec.md"), "{}", stderr(&o));
+}
+
+#[test]
+fn files_over_the_limit_are_named_without_failing() {
+    let lab = Lab::new();
+    let repo = lab.root.parent().unwrap().join("big");
+    let dir = repo.join(".specs").join("features").join("spec-x");
+    fs::create_dir_all(&dir).unwrap();
+    fs::write(dir.join("spec.md"), "# Spec\n").unwrap();
+    let big = fs::File::create(dir.join("notes.md")).unwrap();
+    big.set_len(4 * 1024 * 1024 + 1).unwrap();
+    drop(big);
+    // No STATE.md: an optional file, not mentioned.
+    let o = lab.lint(&repo, &["--preset", "generic", ".specs/features/spec-x"]);
+    let err = stderr(&o);
+    assert_eq!(o.status.code(), Some(0), "{err}");
+    assert!(
+        err.contains("spec-x/notes.md: skipped, larger than 4 MiB"),
+        "{err}"
+    );
+    assert!(!err.contains("STATE.md"), "{err}");
+}

@@ -127,9 +127,12 @@ T28 → T21
 ### Fase 7: Fechamento da v0.3
 
 ```
-T23
+T29 ─┐
+T30 ─┴─→ T23
 ```
 
+- [ ] T29: Lint distingue arquivo limpo de arquivo ilegível (auditoria do Cipher, LNT-07)
+- [ ] T30: Verificação de vazamento sobre o texto visível e os links do HTML (auditoria do Cipher, EXP-02)
 - [ ] T23: Roteiro E2E, documentação, CI e gate final
 
 ## Detalhamento das tarefas
@@ -603,6 +606,39 @@ T23
 
 **Testes**: unit, integração (shell), manual (revisão visual)
 **Gate**: fase
+---
+
+### T29: Lint distingue arquivo limpo de arquivo ilegível
+
+**What**: Auditoria do Cipher, rodada 1, item 1 (2026-12-10). A leitura do lint reduzia qualquer erro de leitura a "sem texto" e omitia o arquivo; um `spec.md` com permissão 0000 dava saída 0 e zero avisos. Agora a `SpecInput` guarda cada arquivo omitido com o motivo (`Unreadable`, `TooLarge`, `NotText`); um `STATE.md` ausente continua opcional e não aparece. O `quire lint` nomeia no stderr todo arquivo omitido; um arquivo recusado pelo sistema faz a saída ser 3 ("resultado incompleto"); acima do limite de 4 MiB ou não UTF-8 é dito, sem mudar o código. O JSON ganha `skipped` (só quando há omissão; o snapshot não muda).
+**Onde**: `crates/quire-core/src/lint/mod.rs`, `crates/quire-cli/src/lint.rs`, testes `crates/quire-core/tests/lint.rs` e `crates/quire-cli/tests/lint.rs`
+**Depende de**: T15
+**Requirement**: LNT-07
+**Pronto quando**:
+
+- Controle legível (0600) com link morto e `--preset generic --fail-on warning --format json` → 1
+- O mesmo arquivo em 0000 no Linux → 3, com o arquivo no stderr e em `skipped`; no Windows, o equivalente é um handle exclusivo (violação de compartilhamento). Pulado se o arquivo continua legível (root)
+- Arquivo acima do limite → citado no stderr, código inalterado; `STATE.md` ausente não é citado
+
+**Testes**: unit, integração (Linux; Windows pelo CI)
+**Gate**: fase
+
+---
+
+### T30: Verificação de vazamento sobre o texto visível e os links do HTML
+
+**What**: Auditoria do Cipher, rodada 1, item 2 (2026-12-10). O `export_check` procurava substrings no HTML serializado; o serializador escreve `&` como `&#x26;`, e a raiz `/srv/Equipe & Produto` passava sem aviso. A conferência passa a olhar o texto visível já decodificado e os destinos de links e imagens, mantendo o contexto no aviso e a escolha de cancelar ou exportar mesmo assim.
+**Onde**: `apps/desktop/src/features/export/`, `apps/desktop/src-tauri/src/export_view.rs`
+**Depende de**: T19
+**Requirement**: EXP-02
+**Pronto quando**:
+
+- Teste com o exportador real, raiz sintética fora da pasta pessoal com caractere especial (`/srv/Equipe & Produto`) e trecho com formatação: o aviso aparece com o contexto
+- Arquivo sem esses dados segue direto ao diálogo de salvar
+
+**Testes**: unit, integração
+**Gate**: fase
+
 ---
 
 ### T23: Roteiro E2E, documentação, CI e gate final
