@@ -34,7 +34,7 @@ CREATE TABLE state_docs (
 ";
 
 fn sql(e: rusqlite::Error) -> IndexError {
-    IndexError::Sqlite(e.to_string())
+    IndexError::from_sqlite(&e)
 }
 
 fn n32(v: usize) -> u32 {

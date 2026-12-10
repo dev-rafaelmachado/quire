@@ -38,7 +38,7 @@ CREATE VIRTUAL TABLE fts USING fts5(
 ";
 
 fn sql(e: rusqlite::Error) -> IndexError {
-    IndexError::Sqlite(e.to_string())
+    IndexError::from_sqlite(&e)
 }
 
 /// Whether a file of a spec folder goes to the index (P7).
