@@ -76,6 +76,9 @@ function detail(s: Folder): SpecDetail {
     header: [],
     headerFiles: md.filter((f) => stripHeaderMapped(read(s, f)).text !== read(s, f)),
     missingFiles: [],
+    excluded: [],
+    statusTone: null,
+    blockers: { kind: "unknown" },
   };
 }
 
@@ -135,6 +138,7 @@ const config: ConfigView = {
   language: null,
   scanPathStatus: [],
   editable: true,
+  rememberSeen: true,
 };
 const projects: ProjectSummary[] = [
   { id: 1, key: "k", name: "quire", alias: null, preset: "generic", suggestedPreset: null, gitWarning: null, specs: specs.map(summary) },
