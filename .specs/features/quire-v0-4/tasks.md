@@ -49,7 +49,7 @@ T9   T10
 - [ ] T3: Resultado de gate explícito no núcleo (C2) (f7a8b16) (gate passou, aguardando revisão visual)
 - [ ] T4: Fila de varredura sem pedido perdido (C1) (fdf9fe7) (gate passou, aguardando revisão visual)
 - [ ] T5: Verificação comum de escopo de arquivo (C4a) (3827bd2) (gate passou, aguardando revisão visual)
-- [ ] T6: Armazenamento local descartável do estado do usuário (A3a)
+- [ ] T6: Armazenamento local descartável do estado do usuário (A3a) (20f2b11) (gate passou, aguardando revisão visual)
 - [ ] T7: `--line-strong` e alvos mínimos (B6a)
 - [ ] T8: Token `--err` (B6b, cobre B1.4)
 - [ ] T9: Layout adaptável (B7, cobre B1.7)
