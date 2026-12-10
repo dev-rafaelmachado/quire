@@ -29,7 +29,7 @@ export const en: Catalog = {
     noMatch: "No spec matches the filter.",
     empty: "No specs found yet.",
     emptyHint: "Set the scan folders in config.toml.",
-    gitWarning: "git unavailable: project name taken from the folder ({message})",
+    gitWarning: "No git identity, project grouped by folder name: {message}",
     suggestPreset: "Structure of the {preset} preset detected",
     usePreset: "Use {preset}",
     dismissSuggestion: "Dismiss suggestion",

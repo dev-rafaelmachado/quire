@@ -27,7 +27,7 @@ export const ptBR = {
     noMatch: "Nenhuma spec corresponde ao filtro.",
     empty: "Nenhuma spec encontrada ainda.",
     emptyHint: "Configure as pastas de busca em config.toml.",
-    gitWarning: "git indisponível: nome do projeto vindo da pasta ({message})",
+    gitWarning: "Sem identidade git, projeto agrupado pelo nome da pasta: {message}",
     suggestPreset: "Estrutura do preset {preset} detectada",
     usePreset: "Usar {preset}",
     dismissSuggestion: "Dispensar sugestão",

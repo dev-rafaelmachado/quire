@@ -79,6 +79,7 @@ function ProjectGroup({ project }: { project: ProjectSummary }) {
   const highlight = useWorkspace((s) => s.highlight);
   const select = useWorkspace((s) => s.select);
   const name = project.alias ?? project.name;
+  const gitWarning = project.gitWarning ? t("sidebar.gitWarning", { message: project.gitWarning }) : undefined;
   return (
     <div role="group" aria-label={name}>
       <button
@@ -98,11 +99,9 @@ function ProjectGroup({ project }: { project: ProjectSummary }) {
           {name}
         </span>
         {project.gitWarning ? (
-          <AlertTriangle
-            role="img"
-            aria-label={t("sidebar.gitWarning", { message: project.gitWarning })}
-            className="size-3.5 text-warn"
-          />
+          <span role="img" aria-label={gitWarning} title={gitWarning} className="inline-flex">
+            <AlertTriangle aria-hidden="true" className="size-3.5 text-warn" />
+          </span>
         ) : null}
         <span className="text-[11px] font-medium text-faint" aria-hidden="true">
           {project.specs.length}
