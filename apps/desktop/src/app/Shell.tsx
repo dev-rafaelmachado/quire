@@ -16,7 +16,7 @@ interface ShellProps {
 export function Shell({ top, side, main, right, rightWidth = 248, status }: ShellProps) {
   return (
     <div className="flex h-screen flex-col overflow-hidden bg-bg text-[13px] text-text">
-      <header className="flex h-12 flex-none items-center gap-3 border-b border-line bg-side pr-3 pl-4">{top}</header>
+      <header className="@container flex h-12 flex-none items-center gap-3 border-b border-line bg-side pr-3 pl-4">{top}</header>
       <div className="flex min-h-0 flex-1">
         <nav className="flex w-[272px] flex-none flex-col overflow-hidden border-r border-line bg-side">{side}</nav>
         <main className="flex min-w-0 flex-1 flex-col">{main}</main>

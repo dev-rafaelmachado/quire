@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { chipsThatFit } from "./ChipList";
+import { chipShare, chipsThatFit } from "./ChipList";
 
 describe("chipsThatFit (DEB-04)", () => {
   it("keeps every chip when they fit", () => {
@@ -15,5 +15,20 @@ describe("chipsThatFit (DEB-04)", () => {
   });
   it("a single chip needs no room for +N", () => {
     expect(chipsThatFit([50], 50)).toBe(1);
+  });
+});
+
+describe("chipsThatFit with chips already hidden (RL-01)", () => {
+  it("always keeps room for +N when long items count only there", () => {
+    // 50 alone fits in 60, but "+1" (34) must fit too.
+    expect(chipsThatFit([50], 60, true)).toBe(0);
+    expect(chipsThatFit([50], 90, true)).toBe(1);
+  });
+});
+
+describe("chipShare (RL-01)", () => {
+  it("gives chips a quarter of a narrow row and 40% of a wide one", () => {
+    expect(chipShare(300)).toBe(75);
+    expect(chipShare(600)).toBe(240);
   });
 });

@@ -2,6 +2,7 @@
 // right column. Rows are grouped by spec and file in the order the index returns them (spec →
 // tasks → validation → lessons → others); every row leads to its place.
 import { X } from "lucide-react";
+import { InlineMd, stripMd } from "../../lib/markdown/InlineMd";
 import { t } from "../../lib/i18n";
 import { commands, type RefUse } from "../../lib/ipc";
 import { cx, ErrorText, IconButton } from "../../ui";
@@ -102,7 +103,7 @@ export function ReferencesPanel() {
                           {u.file}:{u.line}
                         </span>
                         {u.definition ? <span className="ml-1 text-[11px] text-ok">· {t("references.definition")}</span> : null}
-                        <span className="block truncate text-muted">{u.text}</span>
+                        <span className="block truncate text-muted">{stripMd(u.text)}</span>
                       </button>
                     ) : (
                       <div className="px-3 py-1.5 text-[12.5px]">
@@ -110,7 +111,7 @@ export function ReferencesPanel() {
                           {u.file}:{u.line}
                         </span>
                         {u.definition ? <span className="ml-1 text-[11px] text-ok">· {t("references.definition")}</span> : null}
-                        <span className="block truncate text-muted">{u.text}</span>
+                        <span className="block truncate text-muted">{stripMd(u.text)}</span>
                       </div>
                     )}
                   </li>
@@ -148,7 +149,7 @@ function ChainView() {
       <h3 className="m-0 px-3 pb-1 text-[11px] font-semibold tracking-[.04em] text-faint uppercase">{t("references.chain.title")}</h3>
       {chain.tasks.map((task) => (
         <button key={task.id} type="button" className={row} onClick={() => go("tasks.md", task.line)}>
-          <span className="font-mono text-[11.5px] text-acc">{task.id}</span> {task.title}
+          <span className="font-mono text-[11.5px] text-acc">{task.id}</span> <InlineMd plain text={task.title} />
           <span className={cx("ml-1 text-[11px]", task.done ? "text-ok" : "text-muted")}>· {t(task.done ? "references.chain.done" : "references.chain.pending")}</span>
           {task.commits.length > 0 ? <span className="ml-1 font-mono text-[11px] text-faint">· {task.commits.join(", ")}</span> : null}
         </button>

@@ -43,15 +43,22 @@ export function TopBar({ crumbs, actions, onPreferences, onSearch, navigation }:
         </div>
       ) : null}
       {crumbs ? (
-        <nav aria-label={t("topbar.breadcrumb")} className="flex min-w-0 items-center gap-2 whitespace-nowrap">
-          <span className="truncate text-muted">{crumbs.project}</span>
+        // The breadcrumb takes the room left by the badge and the buttons, and gives it back first:
+        // the project name shrinks before the spec name (RL-06).
+        <nav aria-label={t("topbar.breadcrumb")} className="flex min-w-0 flex-1 items-center gap-2 whitespace-nowrap">
+          <span className="min-w-0 shrink-[3] truncate text-muted" title={crumbs.project}>
+            {crumbs.project}
+          </span>
           <span aria-hidden="true" className="text-faint">
             /
           </span>
-          <span className="truncate font-medium">{crumbs.spec}</span>
+          <span className="min-w-0 truncate font-medium" title={crumbs.spec}>
+            {crumbs.spec}
+          </span>
         </nav>
-      ) : null}
-      <div className="flex-1" />
+      ) : (
+        <div className="flex-1" />
+      )}
       {actions}
       {onSearch ? <IconButton label={t("search.open")} icon={<Search className="size-4" />} onClick={onSearch} /> : null}
       <IconButton

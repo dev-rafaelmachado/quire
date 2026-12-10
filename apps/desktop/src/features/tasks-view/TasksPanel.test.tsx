@@ -99,6 +99,60 @@ describe("tasks view", () => {
     expect(screen.getByText("Sem detalhamento para T5 no tasks.md.")).toBeTruthy();
   });
 
+  it("renders Markdown marks in titles, never the raw asterisks or backticks (RL-04)", () => {
+    const marked: TasksView = {
+      ...view,
+      phases: [{ ...view.phases[1]!, tasks: [{ ...task("T4", false), title: "Pagar **após a compra** em `STATE.md`" }] }],
+      details: [],
+    };
+    useTasks.setState({ view: marked, selected: "T4" });
+    render(
+      <>
+        <TasksPanel view={marked} />
+        <TaskDetailPanel />
+      </>,
+    );
+    const row = screen.getByRole("button", { name: /T4/ });
+    expect(row.textContent).toContain("Pagar após a compra em STATE.md");
+    expect(row.textContent).not.toContain("**");
+    expect(within(row).getByTitle("Pagar após a compra em STATE.md")).toBeTruthy();
+    const detail = screen.getByRole("region", { name: "Detalhe da tarefa" });
+    expect(within(detail).getByText("após a compra").tagName).toBe("STRONG");
+    expect(within(detail).getByText("STATE.md").tagName).toBe("CODE");
+  });
+
+  it("long requirement sentences count only in +N; short ids stay chips (RL-01)", () => {
+    const long = "Pagamento confirmado antes do envio da nota";
+    const v: TasksView = { ...view, phases: [{ ...view.phases[1]!, tasks: [task("T4", false, null, ["TOK-03", long])] }] };
+    render(<TasksPanel view={v} />);
+    const row = screen.getByRole("button", { name: /T4/ });
+    expect(within(row).queryByText(long)).toBeNull();
+    expect(within(row).getByText(`Requisitos: TOK-03, ${long}`)).toBeTruthy();
+  });
+
+  it("keeps each chip with its arrow in the dependency chain (RL-11)", () => {
+    render(<TasksPanel view={view} />);
+    const diagram = screen.getByRole("group", { name: "Dependências da fase" });
+    const t3 = within(diagram).getAllByText("T3")[0]!;
+    const unit = t3.closest("span.flex") as HTMLElement;
+    // The arrow is inside the chip's unit, after it; the last id has none.
+    expect(unit.querySelector("svg")).not.toBeNull();
+    const last = within(diagram).getAllByText("T4")[0]!.closest("span.flex") as HTMLElement;
+    expect(last.querySelector("svg")).toBeNull();
+  });
+
+  it("when every task is done, the right column says so with the last gate (RL-13)", () => {
+    const done: TasksView = { ...view, done: 2, total: 2, phases: [view.phases[0]!] };
+    useTasks.setState({
+      view: done,
+      selected: nextTaskId(done.phases),
+      gates: [{ ts: "2026-11-20T10:00:00Z", repo: null, level: "full", cmd: null, cwd: null, head: "79ae8310ff", exit: 0, status: "pass", duration_s: null, tail: [] }],
+    });
+    render(<TaskDetailPanel />);
+    expect(screen.getByText("Todas as tarefas concluídas")).toBeTruthy();
+    expect(screen.getByText("Último gate registrado: full no commit 79ae831, passou.")).toBeTruthy();
+  });
+
   it("filters pending tasks", () => {
     render(<TasksPanel view={view} />);
     fireEvent.click(screen.getByRole("button", { name: "Pendentes" }));

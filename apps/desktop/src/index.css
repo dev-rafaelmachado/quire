@@ -37,6 +37,12 @@
     height: 100%;
     margin: 0;
   }
+  /* The window never scrolls as a whole: only its columns do. Without this, PageDown with the
+     focus on <body> scrolled the document past the status bar (RL-08). */
+  html,
+  body {
+    overflow: hidden;
+  }
   body {
     background: var(--bg);
     color: var(--text);
@@ -69,6 +75,9 @@
     font-size: 14px;
     line-height: 1.65;
     color: var(--text);
+    /* A URL or path without spaces wraps instead of leaving the column (RL-09). `break-word`
+       and not `anywhere`: a wide table keeps its words and scrolls in its own box. */
+    overflow-wrap: break-word;
   }
   .md p,
   .md ul,

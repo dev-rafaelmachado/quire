@@ -110,6 +110,21 @@ export function SpecView() {
     document.getElementById(active)?.scrollIntoView({ block: "start" });
   }, [scrollRequest, active]);
 
+  // The reading column takes the focus when a spec or tab opens, so PageDown, Home, End and
+  // Space scroll it and not the window (RL-08). A field being typed in keeps its focus.
+  // Once per spec and tab: a live reload of the same file does not take the focus back.
+  const specId = detail?.spec.id;
+  const focused = useRef<string | null>(null);
+  useEffect(() => {
+    const el = scroller.current;
+    const key = `${specId ?? ""}\u0000${tab ?? ""}`;
+    if (!el || content === null || focused.current === key) return;
+    focused.current = key;
+    const now = document.activeElement;
+    if (now instanceof HTMLElement && now !== document.body && (now.isContentEditable || now.matches("input, textarea, select") || now.closest("[role=dialog]"))) return;
+    el.focus({ preventScroll: true });
+  }, [specId, tab, content]);
+
   // Navigation registers where the reader is (REF-07).
   useEffect(() => {
     registerScroller(scroller.current);
@@ -298,7 +313,7 @@ export function SpecView() {
       {tab === OTHERS ? <OthersBar /> : null}
       {file !== null ? <EditBar /> : null}
       {detail && tab !== OTHERS ? <MetaStrip detail={detail} /> : null}
-      <div ref={scroller} role="tabpanel" className="min-h-0 flex-1 overflow-y-auto">
+      <div ref={scroller} role="tabpanel" tabIndex={-1} className="min-h-0 flex-1 overflow-y-auto focus-visible:outline-none">
         <div className="px-10 pt-9 pb-24">
           {error ? (
             <p role="alert" className="m-0 text-warn">

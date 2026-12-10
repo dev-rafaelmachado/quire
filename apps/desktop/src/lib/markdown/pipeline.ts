@@ -5,6 +5,7 @@ import remarkGfm from "remark-gfm";
 import remarkParse from "remark-parse";
 import remarkRehype from "remark-rehype";
 import { unified } from "unified";
+import { breakFieldLines } from "./header";
 
 const processor = unified().use(remarkParse).use(remarkGfm).use(remarkRehype);
 
@@ -12,7 +13,7 @@ const processor = unified().use(remarkParse).use(remarkGfm).use(remarkRehype);
  *  (mapped through `mapLine` when the text shown is not the file's, e.g. without the header),
  *  which the split view uses to align editor and preview (EDT-04). */
 export function toHast(md: string, mapLine: (line: number) => number = (l) => l): Root {
-  const root = processor.runSync(processor.parse(md));
+  const root = processor.runSync(processor.parse(breakFieldLines(md)));
   for (const node of root.children) {
     if (node.type === "element" && node.position) {
       node.properties = { ...node.properties, dataLine: mapLine(node.position.start.line) };

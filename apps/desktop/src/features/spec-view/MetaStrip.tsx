@@ -8,6 +8,7 @@ import { ProblemBadge } from "../problems/ProblemsPanel";
 import { useProblems } from "../problems/store";
 import { useHistory } from "../history/store";
 import { useExport } from "../export/store";
+import { InlineMd } from "../../lib/markdown/InlineMd";
 
 function statusTone(part: string): Tone {
   if (/conclu|aprovad|pass|done/i.test(part)) return "ok";
@@ -28,13 +29,21 @@ export function MetaStrip({ detail }: { detail: SpecDetail }) {
       {parts.map((p, i) => {
         const tone = i === 0 ? statusTone(p) : "neutral";
         return (
-          <Chip key={p} tone={tone} icon={tone === "ok" ? <Check aria-hidden="true" className="size-3" /> : undefined}>
-            {p}
+          // Free text in a header (a long status, `**Design:** ...`) wraps inside the strip with its
+          // marks rendered, instead of running past the edge with raw asterisks (RL-04, RL-05).
+          <Chip key={p} block tone={tone} icon={tone === "ok" ? <Check aria-hidden="true" className="size-3 flex-none" /> : undefined}>
+            <span>
+              <InlineMd text={p} />
+            </span>
           </Chip>
         );
       })}
       {fields.map((f) => (
-        <Chip key={f.key}>{t("specView.field", { key: f.key, value: f.text })}</Chip>
+        <Chip key={f.key} block>
+          <span>
+            <InlineMd text={t("specView.field", { key: f.key, value: f.text })} />
+          </span>
+        </Chip>
       ))}
       {url ? (
         <a
@@ -50,7 +59,8 @@ export function MetaStrip({ detail }: { detail: SpecDetail }) {
           <ExternalLink aria-hidden="true" className="size-3" />
         </a>
       ) : null}
-      <span className="flex-1" />
+      {/* The actions stay together at the right end; on a narrow strip they wrap as one group. */}
+      <span className="ml-auto flex flex-none flex-wrap items-center gap-2.5">
       <ProblemBadge
         instanceId={instanceId}
         onClick={() => {
@@ -89,6 +99,7 @@ export function MetaStrip({ detail }: { detail: SpecDetail }) {
           {t("references.citedBy", { key })}
         </button>
       ) : null}
+      </span>
     </div>
   );
 }
