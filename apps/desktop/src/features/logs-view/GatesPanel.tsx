@@ -5,6 +5,9 @@ import type { GateRun, GatesView } from "../../lib/ipc";
 import { Chip, Segmented } from "../../ui";
 import { formatDuration, formatWhen, shortPath } from "./format";
 import { isFail, type LevelFilter, type StatusFilter, useLogs } from "./store";
+import { useHistory } from "../history/store";
+import { displayed } from "../spec-view/labels";
+import { useSpecView } from "../spec-view/store";
 
 export function SkippedNotice({ file, skipped, lines }: { file: string; skipped: number; lines: readonly number[] }) {
   if (skipped === 0) return null;
@@ -148,7 +151,16 @@ export function GatesPanel({ gates }: { gates: GatesView }) {
                       <td>
                         <StatusChip run={run} />
                       </td>
-                      <td className="font-code text-xs text-acc">{run.head?.slice(0, 7) ?? "—"}</td>
+                      <td className="font-code text-xs text-acc">
+                        {run.head ? (
+                          // The commit the gate ran on (HIS-04).
+                          <button type="button" className="underline decoration-dotted underline-offset-2" aria-label={t("history.commitLabel", { hash: run.head.slice(0, 7) })} onClick={() => openHead(run.head ?? "")}>
+                            {run.head.slice(0, 7)}
+                          </button>
+                        ) : (
+                          "—"
+                        )}
+                      </td>
                       <td className="font-code text-xs whitespace-nowrap text-muted">{formatDuration(run.duration_s)}</td>
                       <td className="max-w-0 truncate pr-6 font-code text-xs" title={run.cmd ?? undefined}>
                         {run.cmd}
@@ -170,4 +182,11 @@ export function GatesPanel({ gates }: { gates: GatesView }) {
       </div>
     </>
   );
+}
+
+/** Opens the commit a gate ran on (HIS-04). */
+function openHead(head: string): void {
+  const d = useSpecView.getState().detail;
+  const id = d ? displayed(d)?.id : undefined;
+  if (id !== undefined && head) void useHistory.getState().openCommit(id, head);
 }

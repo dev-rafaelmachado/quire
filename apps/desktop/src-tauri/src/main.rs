@@ -6,7 +6,11 @@ mod cli_delivery;
 mod commands;
 mod edit;
 mod events;
+mod export_view;
+mod history_view;
+mod lint_view;
 mod live;
+mod references;
 mod search;
 mod state;
 
@@ -26,6 +30,10 @@ fn specta_builder() -> tauri_specta::Builder<Rt> {
             commands::start_scan::<Rt>,
             commands::get_watch_status,
             commands::take_cli_open::<Rt>,
+            export_view::export_check,
+            export_view::export_save::<Rt>,
+            export_view::export_image,
+            export_view::export_print::<Rt>,
             commands::list_projects,
             commands::get_spec,
             commands::read_file,
@@ -40,14 +48,29 @@ fn specta_builder() -> tauri_specta::Builder<Rt> {
             edit::toggle_task::<Rt>,
             edit::orphan_temps,
             edit::remove_orphan_temp,
+            edit::create_spec_file::<Rt>,
+            edit::create_lock,
             search::search,
+            references::references_at,
+            references::referenced_by,
+            references::evidence_chain,
+            references::locate_file_line,
+            references::open_in_default_app::<Rt>,
+            lint_view::lint_spec,
+            lint_view::lint_summary,
+            history_view::history_log,
+            history_view::history_file,
+            history_view::history_changes,
+            history_view::history_commit,
+            history_view::history_cancel,
         ])
         .events(tauri_specta::collect_events![
             events::ScanProgress,
             events::SpecsChanged,
             events::SpecChanged,
             events::WatchStatus,
-            events::CliNavigate
+            events::CliNavigate,
+            lint_view::LintChanged
         ])
 }
 
@@ -71,11 +94,32 @@ fn on_second_instance(app: &tauri::AppHandle, argv: Vec<String>, cwd: String) {
     }
 }
 
+/// `quire lint …`, help, version and argument errors are answered here and the process exits,
+/// before anything of the app exists: no window, no single-instance (so a running app never
+/// receives them), no index (LNT-07, CLI-05, TD-30). `None` for the calls that open the app.
+fn answer_before_tauri(
+    args: &[std::ffi::OsString],
+    env: &quire_cli::lint::Env,
+    out: &mut dyn std::io::Write,
+    err: &mut dyn std::io::Write,
+) -> Option<i32> {
+    quire_cli::answer_before_app(args, env, out, err)
+}
+
 #[cfg(not(test))]
 fn main() {
     use tauri::Manager;
     use tauri_plugin_cli::CliExt;
 
+    let args: Vec<std::ffi::OsString> = std::env::args_os().collect();
+    if let Some(code) = answer_before_tauri(
+        &args,
+        &quire_cli::lint::Env::current(),
+        &mut std::io::stdout(),
+        &mut std::io::stderr(),
+    ) {
+        std::process::exit(code);
+    }
     let builder = specta_builder();
     let state = match state::AppState::load() {
         Ok(s) => s,
@@ -87,6 +131,8 @@ fn main() {
     tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_cli::init())
+        // Used from Rust only (export_save); the webview has no dialog permission (TD-33).
+        .plugin(tauri_plugin_dialog::init())
         .manage(state)
         .invoke_handler(builder.invoke_handler())
         .setup(move |app| {
@@ -568,6 +614,451 @@ mod tests {
         .unwrap();
         assert_eq!(detail["spec"]["versionsBadge"], json!(copies));
         assert!(t0.elapsed() < Duration::from_secs(2), "{:?}", t0.elapsed());
+    }
+
+    /// Instance id of the copy whose folder ends with `suffix` (path separators normalized).
+    fn instance_at(list: &Value, suffix: &str) -> u64 {
+        for p in list.as_array().unwrap() {
+            for s in p["specs"].as_array().unwrap() {
+                for i in s["instances"].as_array().unwrap() {
+                    let path = i["path"].as_str().unwrap().replace('\\', "/");
+                    if path.ends_with(suffix) {
+                        return i["id"].as_u64().unwrap();
+                    }
+                }
+            }
+        }
+        panic!("no instance ending with {suffix}");
+    }
+
+    #[test]
+    fn references_over_ipc_stay_in_their_spec_and_list_citing_specs() {
+        // REF-03..REF-05, REF-08 over IPC, with the v0.3 lab as a second scan path.
+        let config = "scan_paths = [\"ws/projects\", \"ws/lab\"]\n[projects.acme_gateway]\npreset = \"exban\"\n[projects.acme_billing]\npreset = \"exban\"\n[projects.acme_lab]\npreset = \"exban\"\n";
+        let (app, webview, _tmp) = app_on_fixtures_with("references", config);
+        scan_and_wait(&app, &webview);
+        let list = invoke(&webview, "list_projects", json!({})).unwrap();
+        for spec in ["spec-10-clean", "spec-12-collide"] {
+            let id = instance_at(&list, &format!("lab/acme_lab/.specs/features/{spec}"));
+            let uses = invoke(
+                &webview,
+                "referenced_by",
+                json!({ "input": { "instanceId": id, "kind": "requirement", "key": "TOK-01" } }),
+            )
+            .unwrap();
+            let uses = uses.as_array().unwrap();
+            assert!(!uses.is_empty());
+            assert!(uses.iter().all(|u| u["folder"] == spec), "{spec}: {uses:?}");
+        }
+        let acme = instance_at(
+            &list,
+            "projects/acme_gateway/.specs/features/acme-142-service-tokens",
+        );
+        let citing = invoke(
+            &webview,
+            "referenced_by",
+            json!({ "input": { "instanceId": acme, "kind": "issueKey", "key": "ACME-142" } }),
+        )
+        .unwrap();
+        let from_lab: Vec<&Value> = citing
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|u| u["folder"] == "spec-12-collide")
+            .collect();
+        assert_eq!(from_lab.len(), 1, "{citing}");
+        assert_eq!(
+            (
+                from_lab[0]["project"].as_str(),
+                from_lab[0]["otherProject"].as_bool()
+            ),
+            (Some("acme_lab"), Some(true))
+        );
+
+        let defects = instance_at(&list, "lab/acme_lab/.specs/features/spec-11-defects");
+        let refs = invoke(
+            &webview,
+            "references_at",
+            json!({ "instanceId": defects, "file": "spec.md" }),
+        )
+        .unwrap();
+        let find = |k: &str| {
+            refs.as_array()
+                .unwrap()
+                .iter()
+                .find(|r| r["key"] == k)
+                .unwrap()
+                .clone()
+        };
+        assert_eq!(find("AD-099")["target"]["broken"], "missing_definition");
+        assert_eq!(find("TD-07")["target"]["kind"], "text");
+        assert_eq!(find("falta.md")["target"]["kind"], "broken");
+
+        // REF-06: TOK-01 of spec-10 leads to T1, its validation row and the gate of its commit.
+        let clean = instance_at(&list, "lab/acme_lab/.specs/features/spec-10-clean");
+        let chain = invoke(
+            &webview,
+            "evidence_chain",
+            json!({ "instanceId": clean, "id": "TOK-01" }),
+        )
+        .unwrap();
+        assert_eq!(chain["tasks"][0]["id"], "T1", "{chain}");
+        assert_eq!(chain["validation"][0]["line"], 5);
+        assert_eq!(chain["gates"].as_array().unwrap().len(), 1);
+        assert_eq!(chain["gap"], Value::Null);
+        let commit = chain["tasks"][0]["commits"][0].as_str().unwrap().to_owned();
+        assert!(
+            chain["gates"][0]["run"]["head"]
+                .as_str()
+                .unwrap()
+                .starts_with(&commit)
+        );
+        let none = invoke(
+            &webview,
+            "evidence_chain",
+            json!({ "instanceId": defects, "id": "DEF-03" }),
+        )
+        .unwrap();
+        assert_eq!(none["gap"], "no_task");
+
+        // REF-09: a path in the spec folder opens its tab; code stays a repository path.
+        let here = invoke(
+            &webview,
+            "locate_file_line",
+            json!({ "instanceId": clean, "key": ".specs/features/spec-10-clean/design.md:3" }),
+        )
+        .unwrap();
+        assert_eq!(
+            (here["specFile"].as_str(), here["lines"][0].as_u64()),
+            (Some("design.md"), Some(3))
+        );
+        let code = invoke(
+            &webview,
+            "locate_file_line",
+            json!({ "instanceId": clean, "key": "src\\catalog.rs:6" }),
+        )
+        .unwrap();
+        assert_eq!(
+            (code["path"].as_str(), code["specFile"].as_str()),
+            (Some("src/catalog.rs"), None)
+        );
+        let far = invoke(
+            &webview,
+            "locate_file_line",
+            json!({ "instanceId": clean, "key": "../../etc/passwd:1" }),
+        )
+        .unwrap();
+        assert_eq!(far["broken"], "outside_repo");
+        let refused = invoke(
+            &webview,
+            "open_in_default_app",
+            json!({ "instanceId": clean, "path": "../../outside.txt" }),
+        )
+        .unwrap_err();
+        assert_eq!(refused["code"], "outside_repo");
+    }
+
+    #[test]
+    fn lint_counts_after_the_scan_and_relints_only_the_changed_spec() {
+        // LNT-04, LNT-05, LNT-08 over IPC, with the v0.3 lab as a second scan path.
+        use std::sync::{Arc, Mutex};
+        use tauri::Listener;
+        let config = "scan_paths = [\"ws/projects\", \"ws/lab\"]\n[projects.acme_gateway]\npreset = \"exban\"\n[projects.acme_billing]\npreset = \"exban\"\n[projects.acme_lab]\npreset = \"exban\"\n";
+        let (app, webview, tmp) = app_on_fixtures_with("lint", config);
+        scan_and_wait(&app, &webview);
+        let list = invoke(&webview, "list_projects", json!({})).unwrap();
+        let defects = instance_at(&list, "lab/acme_lab/.specs/features/spec-11-defects");
+        let clean = instance_at(&list, "lab/acme_lab/.specs/features/spec-10-clean");
+        let summary = invoke(&webview, "lint_summary", json!({})).unwrap();
+        let of = |id: u64| {
+            summary
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|c| c["instanceId"] == id)
+                .cloned()
+                .unwrap()
+        };
+        // spec-11: 3 errors and 8 warnings; its one info (criterion-without-evidence) does not count.
+        assert_eq!(
+            (
+                of(defects)["errors"].as_u64(),
+                of(defects)["warnings"].as_u64()
+            ),
+            (Some(3), Some(8))
+        );
+        assert_eq!(
+            (of(clean)["errors"].as_u64(), of(clean)["warnings"].as_u64()),
+            (Some(0), Some(0))
+        );
+        // Every copy seen by the scan was linted.
+        let instances: usize = list
+            .as_array()
+            .unwrap()
+            .iter()
+            .flat_map(|p| p["specs"].as_array().unwrap())
+            .map(|s| s["instances"].as_array().unwrap().len())
+            .sum();
+        assert_eq!(summary.as_array().unwrap().len(), instances);
+
+        // The lint of the whole workspace, timed (LNT-08; it runs after the index is released).
+        let t0 = Instant::now();
+        lint_view::after_scan(app.handle(), &[]);
+        eprintln!(
+            "lint of {instances} copies: {} ms",
+            t0.elapsed().as_millis()
+        );
+
+        // Fix the duplicate id: only spec-11 is linted again, and the problem is gone.
+        let seen: Arc<Mutex<Vec<Vec<u64>>>> = Arc::default();
+        let sink = seen.clone();
+        app.listen("lint://changed", move |e| {
+            let v: Value = serde_json::from_str(e.payload()).unwrap();
+            let ids = v["instanceIds"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|x| x.as_u64().unwrap())
+                .collect();
+            sink.lock().unwrap().push(ids);
+        });
+        let dir = tmp
+            .path()
+            .join("ws")
+            .join("lab")
+            .join("acme_lab")
+            .join(".specs")
+            .join("features")
+            .join("spec-11-defects");
+        let spec = dir.join("spec.md");
+        let text = std::fs::read_to_string(&spec).unwrap().replace(
+            "4. QUANDO a entrada se repete ENTÃO o sistema DEVE avisar. <!-- DEF-01 -->\n",
+            "",
+        );
+        std::fs::write(&spec, text).unwrap();
+        live::request_scan(app.handle(), vec![dir]).unwrap();
+        let took = wait_for(
+            "lint://changed for spec-11",
+            Duration::from_secs(10),
+            || !seen.lock().unwrap().is_empty(),
+        );
+        assert_eq!(
+            seen.lock().unwrap()[0],
+            [defects],
+            "only the changed copy is linted again"
+        );
+        eprintln!(
+            "lint://changed {} ms after the scan request",
+            took.as_millis()
+        );
+        let report = invoke(&webview, "lint_spec", json!({ "instanceId": defects })).unwrap();
+        let rules: Vec<&str> = report["problems"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|p| p["rule"].as_str().unwrap())
+            .collect();
+        assert!(!rules.contains(&"duplicate-id"), "{rules:?}");
+        assert!(rules.contains(&"unknown-id"));
+    }
+
+    #[test]
+    fn history_over_ipc_reads_the_lab_and_finds_task_commits() {
+        // HIS-01..HIS-04 over IPC on the lab's real commits.
+        let config = "scan_paths = [\"ws/lab\"]\n[projects.acme_lab]\npreset = \"exban\"\n";
+        let (app, webview, tmp) = app_on_fixtures_with("history", config);
+        scan_and_wait(&app, &webview);
+        let list = invoke(&webview, "list_projects", json!({})).unwrap();
+        let clean = instance_at(&list, "lab/acme_lab/.specs/features/spec-10-clean");
+        let page = invoke(
+            &webview,
+            "history_log",
+            json!({ "instanceId": clean, "page": 0, "callId": 1 }),
+        )
+        .unwrap();
+        assert_eq!(page["commits"].as_array().unwrap().len(), 4, "{page}");
+        assert_eq!(
+            (page["partial"].as_bool(), page["shallow"].as_bool()),
+            (Some(false), Some(false))
+        );
+        // The hash written in tasks.md opens its commit (HIS-04).
+        let tasks = std::fs::read_to_string(
+            tmp.path()
+                .join("ws/lab/acme_lab/.specs/features/spec-10-clean/tasks.md"),
+        )
+        .unwrap();
+        let short = tasks
+            .lines()
+            .find(|l| l.contains("T1: Listar tokens"))
+            .unwrap()
+            .rsplit('(')
+            .next()
+            .unwrap()
+            .trim_end_matches(')')
+            .to_owned();
+        let detail = invoke(
+            &webview,
+            "history_commit",
+            json!({ "instanceId": clean, "hash": short, "callId": 2 }),
+        )
+        .unwrap();
+        assert!(
+            detail["commit"]["subject"]
+                .as_str()
+                .unwrap()
+                .ends_with("(T1)")
+        );
+        assert_eq!(
+            detail["specFiles"][0]["path"],
+            ".specs/features/spec-10-clean/summary.md"
+        );
+        let first = page["commits"][3]["hash"].as_str().unwrap();
+        let old = invoke(
+            &webview,
+            "history_file",
+            json!({ "instanceId": clean, "commit": first, "file": "summary.md", "callId": 3 }),
+        )
+        .unwrap();
+        assert!(!old.as_str().unwrap().contains("T1 feita"));
+        let changed = invoke(
+            &webview,
+            "history_changes",
+            json!({ "instanceId": clean, "from": first, "to": null, "callId": 4 }),
+        )
+        .unwrap();
+        assert_eq!(changed.as_array().unwrap().len(), 3, "{changed}");
+        // Not found, invalid input and a file outside the folder are their own errors.
+        let missing = invoke(
+            &webview,
+            "history_commit",
+            json!({ "instanceId": clean, "hash": "0000000", "callId": 5 }),
+        )
+        .unwrap_err();
+        assert_eq!(missing["code"], "commit_not_found");
+        let bad = invoke(
+            &webview,
+            "history_commit",
+            json!({ "instanceId": clean, "hash": "--all", "callId": 6 }),
+        )
+        .unwrap_err();
+        assert_eq!(bad["code"], "invalid_hash");
+        let outside = invoke(
+            &webview,
+            "history_file",
+            json!({ "instanceId": clean, "commit": first, "file": "../STATE.md", "callId": 7 }),
+        )
+        .unwrap_err();
+        assert_eq!(outside["code"], "invalid_path");
+        invoke(&webview, "history_cancel", json!({ "callId": 99 })).unwrap();
+    }
+
+    #[test]
+    fn a_missing_primary_file_is_created_from_the_template() {
+        // NEW-02, NEW-03 over IPC on the lab: spec-12-collide only has spec.md.
+        let config = "scan_paths = [\"ws/lab\"]\n[projects.acme_lab]\npreset = \"exban\"\n";
+        let (app, webview, tmp) = app_on_fixtures_with("create", config);
+        scan_and_wait(&app, &webview);
+        let list = invoke(&webview, "list_projects", json!({})).unwrap();
+        let id = instance_at(&list, "lab/acme_lab/.specs/features/spec-12-collide");
+        let spec_id = list[0]["specs"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|s| s["folder"] == "spec-12-collide")
+            .unwrap()["id"]
+            .clone();
+        let detail = invoke(
+            &webview,
+            "get_spec",
+            json!({ "specId": spec_id, "instanceId": id }),
+        )
+        .unwrap();
+        assert_eq!(
+            detail["missingFiles"],
+            json!(["design.md", "tasks.md", "summary.md", "validation.md"])
+        );
+
+        // A local folder: the action is available (NEW-02, TD-22).
+        let lock = invoke(&webview, "create_lock", json!({ "instanceId": id })).unwrap();
+        assert_eq!(lock, Value::Null);
+        let created = invoke(
+            &webview,
+            "create_spec_file",
+            json!({ "instanceId": id, "name": "validation.md" }),
+        )
+        .unwrap();
+        assert!(
+            created["text"]
+                .as_str()
+                .unwrap()
+                .starts_with("# SPEC-12 — Mesmo ID em outra spec\n"),
+            "{created}"
+        );
+        assert_eq!(created["locked"], Value::Null);
+        let file = tmp
+            .path()
+            .join("ws/lab/acme_lab/.specs/features/spec-12-collide/validation.md");
+        let written = std::fs::read(&file).unwrap();
+        // The list, the index and the lint see the new file within 2 s, with no reload cycle
+        // (NEW-04).
+        let took = wait_for(
+            "validation.md in the tabs and the lint",
+            Duration::from_secs(2),
+            || {
+                let d = invoke(
+                    &webview,
+                    "get_spec",
+                    json!({ "specId": spec_id, "instanceId": id }),
+                )
+                .unwrap();
+                let listed = d["tabs"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .any(|t| t == "validation.md")
+                    && d["missingFiles"]
+                        .as_array()
+                        .unwrap()
+                        .iter()
+                        .all(|t| t != "validation.md");
+                let lint = invoke(&webview, "lint_spec", json!({ "instanceId": id })).unwrap();
+                listed
+                    && lint["problems"]
+                        .as_array()
+                        .unwrap()
+                        .iter()
+                        .any(|p| p["rule"] == "criterion-without-evidence")
+            },
+        );
+        eprintln!(
+            "created file listed and linted after {} ms",
+            took.as_millis()
+        );
+        wait_scan(&app);
+
+        // Again: the file exists now and is never replaced.
+        let again = invoke(
+            &webview,
+            "create_spec_file",
+            json!({ "instanceId": id, "name": "validation.md" }),
+        )
+        .unwrap_err();
+        assert_eq!(again["code"], "write_conflict");
+        assert_eq!(std::fs::read(&file).unwrap(), written);
+        for name in ["gates.jsonl", "notes.md", "../x.md"] {
+            let refused = invoke(
+                &webview,
+                "create_spec_file",
+                json!({ "instanceId": id, "name": name }),
+            )
+            .unwrap_err();
+            assert_eq!(refused["code"], "write_refused", "{name}");
+        }
+        assert!(
+            !tmp.path()
+                .join("ws/lab/acme_lab/.specs/features/x.md")
+                .exists()
+        );
     }
 
     #[test]
@@ -1141,7 +1632,14 @@ mod tests {
         cli::interpret(&app.cli().matches_from(argv).unwrap(), cwd)
     }
 
-    /// What the app prints for a command line on Linux (setup in `run`): text and exit code,
+    /// The lines of a help text in order, for comparisons that ignore the subcommand order.
+    fn sorted_lines(text: &str) -> Vec<String> {
+        let mut lines: Vec<String> = text.lines().map(str::to_owned).collect();
+        lines.sort();
+        lines
+    }
+
+    /// What the plugin prints for a command line (the setup in `run`): text and exit code,
     /// `None` when it would go on to open the window.
     fn app_answer(app: &tauri::App<MockRuntime>, args: &[&str]) -> Option<(String, i32)> {
         use tauri_plugin_cli::CliExt;
@@ -1177,6 +1675,11 @@ mod tests {
             vec![],
             vec!["."],
             vec!["open", "ACME-142"],
+            vec!["lint", "--help"],
+            vec!["help", "lint"],
+            vec!["lint", "--format", "xml"],
+            vec!["lint", "--fail-on"],
+            vec!["lint", "a", "b", "--format", "json", "--fail-on", "warning"],
         ] {
             let argv: Vec<std::ffi::OsString> = std::iter::once("quire")
                 .chain(args.iter().copied())
@@ -1188,11 +1691,19 @@ mod tests {
                     assert_eq!(rest, argv[1..].to_vec());
                     None
                 }
+                // Runs in the helper; the app runs it before Tauri (see the next test).
+                quire_cli::Outcome::Lint(_) => None,
             };
             // The mock app may carry another package name; the helper always says `quire`.
             let ours = app_answer(&app, &args)
                 .map(|(t, c)| (t.replace(&format!("Usage: {name}"), "Usage: quire"), c));
-            assert_eq!(helper, ours, "{args:?}");
+            // tauri-plugin-cli keeps subcommands in a HashMap, so its help lists them in any
+            // order; the app answers help through the helper's code, in a fixed order.
+            assert_eq!(
+                helper.map(|(t, c)| (sorted_lines(&t), c)),
+                ours.map(|(t, c)| (sorted_lines(&t), c)),
+                "{args:?}"
+            );
         }
         // The version comes from the same tauri.conf.json.
         let conf: Value = serde_json::from_str(
@@ -1206,6 +1717,220 @@ mod tests {
                 code: 0
             }
         );
+    }
+
+    #[test]
+    fn quire_lint_runs_before_the_app_and_answers_like_the_helper() {
+        // LNT-07, TD-30: the app's `main` answers `lint` before Tauri, so a running instance
+        // never receives it; its output and code are the console helper's, byte for byte.
+        let tmp = tempfile::tempdir().unwrap();
+        let ws = tmp.path().join("ws");
+        std::fs::create_dir_all(&ws).unwrap();
+        let script = manifest_dir().join("../../../scripts/make-fixtures.sh");
+        let bash = if cfg!(windows) && Path::new(r"C:\Program Files\Git\bin\bash.exe").exists() {
+            std::path::PathBuf::from(r"C:\Program Files\Git\bin\bash.exe")
+        } else {
+            std::path::PathBuf::from("bash")
+        };
+        let built = std::process::Command::new(bash)
+            .arg(&script)
+            .arg(&ws)
+            .output()
+            .unwrap();
+        assert!(built.status.success());
+        let env = quire_cli::lint::Env {
+            cwd: ws.join("lab").join("acme_lab"),
+            config_var: Some(tmp.path().join("none.toml").into()),
+            default_config: None,
+        };
+        for args in [
+            vec!["lint"],
+            vec!["lint", ".specs/features/spec-10-clean"],
+            vec!["lint", "--format", "json", "--fail-on", "warning"],
+            vec!["lint", "--format", "xml"],
+            vec!["lint", "--help"],
+            vec!["lint", "nope"],
+        ] {
+            let argv: Vec<std::ffi::OsString> = std::iter::once("quire")
+                .chain(args.iter().copied())
+                .map(Into::into)
+                .collect();
+            let (mut a_out, mut a_err) = (Vec::new(), Vec::new());
+            let app = answer_before_tauri(&argv, &env, &mut a_out, &mut a_err);
+            let (mut h_out, mut h_err) = (Vec::new(), Vec::new());
+            let helper = quire_cli::run_with(
+                &argv,
+                Path::new("quire-cli"),
+                &env,
+                |_, _| panic!("lint must not start the app"),
+                &mut h_out,
+                &mut h_err,
+            );
+            assert_eq!(app, Some(helper), "{args:?}");
+            assert_eq!((a_out, a_err), (h_out, h_err), "{args:?}");
+        }
+        // Help and errors are answered there too; the calls that open the app go on to Tauri.
+        let (mut out, mut err) = (Vec::new(), Vec::new());
+        let help = ["quire".into(), "--help".into()];
+        assert_eq!(
+            answer_before_tauri(&help, &env, &mut out, &mut err),
+            Some(0)
+        );
+        assert!(String::from_utf8_lossy(&out).contains("Usage: quire"));
+        let (mut out, mut err) = (Vec::new(), Vec::new());
+        let bogus = ["quire".into(), "--bogus".into()];
+        assert_eq!(
+            answer_before_tauri(&bogus, &env, &mut out, &mut err),
+            Some(2)
+        );
+        for args in [vec![], vec!["."], vec!["open", "ACME-142"], vec!["./lint"]] {
+            let argv: Vec<std::ffi::OsString> = std::iter::once("quire")
+                .chain(args.iter().copied())
+                .map(Into::into)
+                .collect();
+            let (mut out, mut err) = (Vec::new(), Vec::new());
+            assert_eq!(
+                answer_before_tauri(&argv, &env, &mut out, &mut err),
+                None,
+                "{args:?}"
+            );
+            assert!(out.is_empty() && err.is_empty());
+        }
+    }
+
+    #[test]
+    fn copies_compare_through_get_spec_and_read_file() {
+        // HIS-07, T18: what the comparison reads for each copy (the files of `get_spec` with
+        // that instance and their `read_file` text) is exactly what is in the folder on disk.
+        let (app, webview, _tmp) = app_on_fixtures("compare-copies");
+        scan_and_wait(&app, &webview);
+        let list = invoke(&webview, "list_projects", json!({})).unwrap();
+        let spec = |folder: &str| {
+            list.as_array()
+                .unwrap()
+                .iter()
+                .flat_map(|p| p["specs"].as_array().unwrap())
+                .find(|s| s["folder"] == folder)
+                .unwrap()
+                .clone()
+        };
+        let mut seen = std::collections::BTreeMap::new();
+        for folder in ["acme-142-service-tokens", "acme-170-rate-limit"] {
+            let s = spec(folder);
+            let instances = s["instances"].as_array().unwrap();
+            assert_eq!(instances.len(), 3, "{folder}");
+            for inst in instances {
+                let detail = invoke(
+                    &webview,
+                    "get_spec",
+                    json!({ "specId": s["id"], "instanceId": inst["id"] }),
+                )
+                .unwrap();
+                let dir = PathBuf::from(inst["path"].as_str().unwrap());
+                let mut by_ipc = std::collections::BTreeMap::new();
+                for f in detail["files"].as_array().unwrap() {
+                    let name = f["name"].as_str().unwrap().to_owned();
+                    let read = invoke(
+                        &webview,
+                        "read_file",
+                        json!({ "instanceId": inst["id"], "name": name }),
+                    )
+                    .unwrap();
+                    by_ipc.insert(name, read["text"].as_str().map(str::to_owned));
+                }
+                let by_disk: std::collections::BTreeMap<String, Option<String>> =
+                    std::fs::read_dir(&dir)
+                        .unwrap()
+                        .flatten()
+                        .filter(|e| e.path().is_file())
+                        .map(|e| {
+                            (
+                                e.file_name().to_string_lossy().into_owned(),
+                                std::fs::read_to_string(e.path()).ok(),
+                            )
+                        })
+                        .collect();
+                assert_eq!(by_ipc, by_disk, "{}", dir.display());
+                seen.insert(dir, by_ipc);
+            }
+        }
+        // ACME-170: the external worktree differs from the main checkout in tasks.md only.
+        let pick = |part: &str| {
+            seen.iter()
+                .find(|(d, _)| {
+                    d.ends_with("acme-170-rate-limit")
+                        && d.components().any(|c| c.as_os_str() == part)
+                })
+                .unwrap()
+                .1
+        };
+        let (main, ext) = (pick("projects"), pick("external"));
+        let differ: Vec<&String> = main
+            .keys()
+            .filter(|k| main.get(*k) != ext.get(*k))
+            .collect();
+        assert_eq!(differ, ["tasks.md"]);
+    }
+
+    #[test]
+    fn export_check_lists_local_paths_and_nothing_else() {
+        // EXP-02: the spec folder, the repository and the home folder in the content are
+        // listed, the most specific kind first; an HTML without them gives nothing.
+        let (app, webview, _tmp) = app_on_fixtures("export-check");
+        scan_and_wait(&app, &webview);
+        let (id, dir) = acme_142(&webview);
+        let check = |html: String| -> Vec<Value> {
+            invoke(
+                &webview,
+                "export_check",
+                json!({ "instanceId": id, "html": html }),
+            )
+            .unwrap()
+            .as_array()
+            .unwrap()
+            .clone()
+        };
+        assert!(
+            check("<!doctype html><h1>ACME-142</h1><pre><code>cargo test</code></pre>".into())
+                .is_empty()
+        );
+        let repo = dir.ancestors().nth(3).unwrap().to_path_buf();
+        let html = format!(
+            "<pre><code>cd {}\nls {}/src</code></pre>",
+            dir.display(),
+            repo.display()
+        );
+        let kinds: Vec<Value> = check(html).iter().map(|l| l["kind"].clone()).collect();
+        assert_eq!(kinds, [json!("instance"), json!("repository")]);
+        if let Some(home) = dirs::home_dir() {
+            let html = format!("<p>veja {}/notas.txt</p>", home.display());
+            let leaks = check(html);
+            assert_eq!(leaks.len(), 1, "{leaks:?}");
+            assert_eq!(leaks[0]["kind"], "home");
+            assert!(leaks[0]["context"].as_str().unwrap().contains("notas.txt"));
+        }
+    }
+
+    #[test]
+    fn the_webview_gets_no_dialog_nor_file_system_permission() {
+        // TD-33: the save dialog and the write belong to the backend only.
+        let cap: Value = serde_json::from_str(
+            &std::fs::read_to_string(manifest_dir().join("capabilities/default.json")).unwrap(),
+        )
+        .unwrap();
+        for p in cap["permissions"].as_array().unwrap() {
+            let id = p
+                .as_str()
+                .map_or_else(|| p["identifier"].as_str().unwrap_or(""), |s| s);
+            assert!(!id.starts_with("dialog:") && !id.starts_with("fs:"), "{id}");
+        }
+        // Nor does any other capability file exist that could grant them.
+        let files: Vec<_> = std::fs::read_dir(manifest_dir().join("capabilities"))
+            .unwrap()
+            .flatten()
+            .map(|e| e.file_name().to_string_lossy().into_owned())
+            .collect();
+        assert_eq!(files, ["default.json"]);
     }
 
     #[test]

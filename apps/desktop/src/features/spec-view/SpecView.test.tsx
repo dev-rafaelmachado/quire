@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { FileContent, SpecDetail } from "../../lib/ipc";
 
@@ -7,7 +7,7 @@ const openExternal = vi.fn(async (_url: string) => null);
 vi.mock("../../lib/ipc", () => ({ commands: { openExternal: (url: string) => openExternal(url) } }));
 vi.mock("../../lib/markdown/highlight", () => ({ highlight: async () => null, canHighlight: () => true }));
 
-const { Tabs } = await import("./Tabs");
+const { Tabs, revealOffset } = await import("./Tabs");
 const { MetaStrip } = await import("./MetaStrip");
 const { FileView } = await import("./FileView");
 const { InstanceBadge } = await import("./InstanceBadge");
@@ -48,6 +48,7 @@ function detail(over: Partial<SpecDetail> = {}): SpecDetail {
       { key: "Idioma", value: "pt-BR", text: "pt-BR", url: null, line: 4 },
     ],
     headerFiles: ["spec.md", "summary.md"],
+    missingFiles: [],
     ...over,
   };
 }
@@ -80,6 +81,53 @@ describe("spec view", () => {
     expect(screen.getByText("Idioma: pt-BR")).toBeTruthy();
     fireEvent.click(screen.getByRole("link", { name: "Abrir ACME-170 no navegador" }));
     expect(openExternal).toHaveBeenCalledWith("https://tracker.example/browse/ACME-170");
+  });
+
+  it("caps long tab names and brings the selected tab into view (RL-07)", () => {
+    const name = "anexo-com-um-nome-muito-comprido-de-verdade-2026.pdf";
+    render(<Tabs detail={detail({ tabs: ["spec.md", name] })} counts={{}} tab={name} onSelect={() => undefined} />);
+    const tab = screen.getByRole("tab", { name: /anexo-com-um-nome/ });
+    expect(tab.className).toContain("max-w-[180px]");
+    expect(tab.getAttribute("title")).toBe("anexo-com-um-nome-muito-comprido-de-verdade-2026");
+    expect(tab.querySelector(".truncate")).not.toBeNull();
+    // Off to the right: the strip scrolls so the tab and the fade margin fit; in view: unchanged.
+    expect(revealOffset(0, 300, 500, 100)).toBe(332);
+    expect(revealOffset(400, 300, 100, 80)).toBe(68);
+    expect(revealOffset(100, 300, 200, 80)).toBe(100);
+  });
+
+  it("renders marks in header chips and keeps the actions in one group (RL-04, RL-05)", () => {
+    const d = detail({
+      header: [
+        { key: "Status", value: "", text: "**Design:** aprovado · fase 2", url: null, line: 3 },
+        { key: "Repositório", value: "", text: "`quire`", url: null, line: 4 },
+      ],
+    });
+    render(<MetaStrip detail={d} />);
+    const strip = screen.getByRole("group", { name: "Metadados da spec" });
+    expect(strip.textContent).not.toContain("**");
+    expect(within(strip).getByText("Design:").tagName).toBe("STRONG");
+    expect(within(strip).getByText("quire").tagName).toBe("CODE");
+    const exportButton = within(strip).getByRole("button", { name: /export/i });
+    expect(exportButton.parentElement?.className).toContain("ml-auto");
+  });
+
+  it("wraps the actions inside the strip and ends a long one in an ellipsis, never cut (RL-05)", () => {
+    render(<MetaStrip detail={detail()} />);
+    const strip = screen.getByRole("group", { name: "Metadados da spec" });
+    const cited = within(strip).getByRole("button", { name: "Specs que citam ACME-170" });
+    const group = cited.parentElement as HTMLElement;
+    // The group is capped at the strip's width and wraps; a flex-none group ran past the edge.
+    expect(group.className).toContain("max-w-full");
+    expect(group.className).toContain("flex-wrap");
+    expect(group.className).not.toContain("flex-none");
+    // Each action can shrink to an ellipsis and keeps its full name in the tooltip.
+    for (const button of within(group).getAllByRole("button")) {
+      expect(button.className).toContain("min-w-0");
+      expect(button.getAttribute("title")).toBeTruthy();
+      expect(button.className.includes("truncate") || button.querySelector(".truncate") !== null).toBe(true);
+    }
+    expect(cited.getAttribute("title")).toBe("Specs que citam ACME-170");
   });
 
   it("shows a notice for binaries and a warning for large files (VIW-08)", () => {

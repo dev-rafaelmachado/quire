@@ -5,6 +5,7 @@ import { type MouseEvent, type ReactNode, memo, useMemo } from "react";
 import { Fragment, jsx, jsxs } from "react/jsx-runtime";
 import { t, useLocale } from "../i18n";
 import { commands } from "../ipc";
+import { DefChip, RefAnchor, RefSpan } from "../../features/references/RefLink";
 import { CodeBlock, MermaidBlock } from "./CodeBlock";
 import { codeOf, type Doc, type Section } from "./pipeline";
 
@@ -23,8 +24,16 @@ function makeComponents(plain: boolean): Partial<Components> {
       if (info) return <CodeBlock code={info.code} lang={info.lang} plain={plain} />;
       return <pre>{props.children}</pre>;
     },
+    span: (props) => {
+      const p = props as { "data-ref"?: string; "data-def"?: string; children?: ReactNode; className?: string };
+      if (typeof p["data-ref"] === "string") return <RefSpan refKey={p["data-ref"]}>{p.children}</RefSpan>;
+      if (typeof p["data-def"] === "string") return <DefChip refKey={p["data-def"]} />;
+      return <span className={p.className}>{p.children}</span>;
+    },
     a: ({ href, children }) => {
       const external = typeof href === "string" && /^https?:\/\//i.test(href);
+      // Relative links resolve inside the app (REF-04); external ones open the browser.
+      if (typeof href === "string" && !external && !href.includes(":")) return <RefAnchor href={href}>{children}</RefAnchor>;
       return (
         <a
           href={href}

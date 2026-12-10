@@ -74,15 +74,50 @@ pub fn sections(text: &str) -> Vec<(String, String, usize)> {
     out
 }
 
-/// Links file `name` of `instance` to the document of `text`, indexing the document only when
-/// no other file has the same content. Returns the number of FTS rows inserted.
+/// How a document is read for references (TD-27): its source and the preset grammar, with the
+/// grammar's signature (part of the document key).
+pub(crate) type RefsInput<'a> = (
+    crate::reference_index::Source,
+    &'a crate::refs::ReferenceGrammar<'a>,
+    &'a str,
+);
+
+/// Links file `name` of `instance` to the document of `text`, indexing the document (full text
+/// when `fts`, references when `refs` is given) only when no other file has the same content
+/// read the same way. Returns the FTS rows and reference rows inserted.
 pub(crate) fn index_file(
     conn: &Connection,
     instance: i64,
     name: &str,
     text: &str,
-) -> Result<usize, IndexError> {
-    let hash = format!("{:032x}", xxhash_rust::xxh3::xxh3_128(text.as_bytes()));
+    fts: bool,
+    refs: Option<RefsInput<'_>>,
+) -> Result<(usize, usize), IndexError> {
+    let (doc, inserted, references) = index_document(conn, text, fts, refs)?;
+    conn.execute(
+        "INSERT OR REPLACE INTO file_docs (instance_id, name, doc_id) VALUES (?1, ?2, ?3)",
+        params![instance, name, doc],
+    )
+    .map_err(sql)?;
+    Ok((inserted, references))
+}
+
+/// The document of `text` read this way, created when new. Returns the document id and the FTS
+/// and reference rows added (zero when the document already existed).
+/// The key is the content hash, prefixed by the file role and the grammar when references are
+/// read, because the same text can hold different references in `spec.md` and in `notes.md`.
+pub(crate) fn index_document(
+    conn: &Connection,
+    text: &str,
+    fts: bool,
+    refs: Option<RefsInput<'_>>,
+) -> Result<(i64, usize, usize), IndexError> {
+    let mut keyed = match refs {
+        Some((source, _, sig)) => format!("{}\u{1}{sig}\u{1}{fts}\u{1}", source.tag()),
+        None => format!("fts\u{1}{fts}\u{1}"),
+    };
+    keyed.push_str(text);
+    let hash = format!("{:032x}", xxhash_rust::xxh3::xxh3_128(keyed.as_bytes()));
     let existing: Option<i64> = conn
         .query_row(
             "SELECT id FROM fts_docs WHERE content_hash = ?1",
@@ -91,48 +126,48 @@ pub(crate) fn index_file(
         )
         .optional()
         .map_err(sql)?;
-    let (doc, inserted) = match existing {
-        Some(id) => (id, 0),
-        None => {
-            let id: i64 = conn
-                .query_row(
-                    "INSERT INTO fts_docs (content_hash) VALUES (?1) RETURNING id",
-                    [&hash],
-                    |r| r.get(0),
-                )
-                .map_err(sql)?;
-            let mut ins = conn
-                .prepare_cached(
-                    "INSERT INTO fts (heading, body, doc_id, line) VALUES (?1, ?2, ?3, ?4)",
-                )
-                .map_err(sql)?;
-            let secs = sections(text);
-            for (h, b, line) in &secs {
-                ins.execute(params![h, b, id, *line as i64]).map_err(sql)?;
-            }
-            (id, secs.len())
+    if let Some(id) = existing {
+        return Ok((id, 0, 0));
+    }
+    let id: i64 = conn
+        .query_row(
+            "INSERT INTO fts_docs (content_hash) VALUES (?1) RETURNING id",
+            [&hash],
+            |r| r.get(0),
+        )
+        .map_err(sql)?;
+    let mut inserted = 0;
+    if fts {
+        let mut ins = conn
+            .prepare_cached("INSERT INTO fts (heading, body, doc_id, line) VALUES (?1, ?2, ?3, ?4)")
+            .map_err(sql)?;
+        let secs = sections(text);
+        for (h, b, line) in &secs {
+            ins.execute(params![h, b, id, *line as i64]).map_err(sql)?;
         }
-    };
-    conn.execute(
-        "INSERT OR REPLACE INTO file_docs (instance_id, name, doc_id) VALUES (?1, ?2, ?3)",
-        params![instance, name, doc],
-    )
-    .map_err(sql)?;
-    Ok(inserted)
+        inserted = secs.len();
+    }
+    let mut references = 0;
+    if let Some((source, grammar, _)) = refs {
+        references = crate::reference_index::insert(conn, id, &source.extract(text, grammar))?;
+    }
+    Ok((id, inserted, references))
 }
 
-/// Drops documents no file points to any more; once per reconciliation (T10: per file it was
-/// quadratic).
+/// Drops documents no file and no `STATE.md` points to any more (their references go with them,
+/// by cascade); once per reconciliation (T10: per file it was quadratic).
 pub(crate) fn gc(conn: &Connection) -> Result<usize, IndexError> {
     let n = conn
         .execute(
             "DELETE FROM fts WHERE doc_id IN
-               (SELECT id FROM fts_docs WHERE id NOT IN (SELECT doc_id FROM file_docs))",
+               (SELECT id FROM fts_docs WHERE id NOT IN (SELECT doc_id FROM file_docs)
+                                         AND id NOT IN (SELECT doc_id FROM state_docs))",
             [],
         )
         .map_err(sql)?;
     conn.execute(
-        "DELETE FROM fts_docs WHERE id NOT IN (SELECT doc_id FROM file_docs)",
+        "DELETE FROM fts_docs WHERE id NOT IN (SELECT doc_id FROM file_docs)
+                               AND id NOT IN (SELECT doc_id FROM state_docs)",
         [],
     )
     .map_err(sql)?;

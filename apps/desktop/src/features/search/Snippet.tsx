@@ -1,4 +1,5 @@
 import type { ReactNode } from "react";
+import { stripMd } from "../../lib/markdown/InlineMd";
 
 /** Splits a snippet marked with U+0002 / U+0003 into text and `<mark>` (SRC-04). Never HTML:
  *  whatever the file contains is shown as text. */
@@ -22,7 +23,8 @@ export function snippetParts(snippet: string): Array<{ text: string; mark: boole
 export function Snippet({ snippet }: { snippet: string }): ReactNode {
   return (
     <>
-      {snippetParts(snippet).map((p, i) =>
+      {/* Without the Markdown marks: a snippet is a line of text, not `**raw**` source (RL-04). */}
+      {snippetParts(stripMd(snippet)).map((p, i) =>
         p.mark ? (
           <mark key={i} className="rounded-sm bg-warn-bg px-0.5 text-text">
             {p.text}

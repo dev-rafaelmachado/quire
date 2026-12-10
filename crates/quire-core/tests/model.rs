@@ -127,10 +127,12 @@ fn same_folder_in_two_projects_stays_separate() {
 #[test]
 fn overlapping_scan_paths_do_not_duplicate_instances() {
     let fx = common::Fixtures::new();
-    let once = projects_from(&[fx.projects()]);
+    // The root also holds the v0.3 lab (`lab/`), so the reference scans it too.
+    let once = projects_from(&[fx.projects(), fx.path("lab")]);
     let twice = projects_from(&[
         fx.projects(),
         fx.path("projects/acme_gateway"),
+        fx.path("lab/acme_lab"),
         fx.root().to_path_buf(),
     ]);
     assert_eq!(once, twice);

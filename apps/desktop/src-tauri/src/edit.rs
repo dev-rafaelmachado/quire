@@ -289,3 +289,66 @@ pub async fn remove_orphan_temp(
     let info = instance(&state, instance_id)?;
     write::remove_orphan_temp(&info.path, &name).map_err(|e| write_err(&e))
 }
+
+/// Why a missing file cannot be created in this copy, before the click (NEW-02): the class of
+/// file system of the spec folder (TD-22). `None` when the action is available; a folder
+/// without write permission fails on the click (SAV-04).
+#[tauri::command]
+#[specta::specta]
+pub async fn create_lock(
+    state: State<'_, AppState>,
+    instance_id: u32,
+) -> Result<Option<CmdError>, CmdError> {
+    let info = instance(&state, instance_id)?;
+    let class = fs_kind::classify(&info.path);
+    Ok((!fs_kind::writable(class))
+        .then(|| write_err(&WriteError::UnreliableFs(class.as_str().to_owned()))))
+}
+
+/// Creates a Markdown primary file the copy lacks, from the preset's template (NEW-02, NEW-03).
+/// Never over an existing file: one that appeared meanwhile is a conflict, and the UI opens it.
+/// Returns the file as `open_for_edit` would, before the index sees it.
+#[tauri::command]
+#[specta::specta]
+pub async fn create_spec_file<R: Runtime>(
+    app: AppHandle<R>,
+    state: State<'_, AppState>,
+    instance_id: u32,
+    name: String,
+) -> Result<EditableFile, CmdError> {
+    let info = instance(&state, instance_id)?;
+    let folder = info
+        .path
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    let created = {
+        let config = state
+            .config
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let preset = config.preset_for(&info.project_name);
+        let key = preset.issue_key(&folder);
+        let spec_md = std::fs::read_to_string(info.path.join("spec.md")).ok();
+        let title = quire_core::template::spec_title(spec_md.as_deref(), &folder, key.as_deref());
+        quire_core::template::create_missing(
+            &info.path,
+            preset,
+            &name,
+            key.as_deref().unwrap_or(&folder),
+            &title,
+        )
+        .map_err(|e| write_err(&e))?
+    };
+    after_write(&app, &info);
+    let (text, fingerprint) = created;
+    let (text, format) = write::decode(text.as_bytes()).map_err(|e| err("edit_not_utf8", e))?;
+    Ok(EditableFile {
+        name,
+        text: Some(text),
+        format: Some(format),
+        fingerprint: Some(fingerprint.token()),
+        locked: None,
+        read_only: false,
+    })
+}

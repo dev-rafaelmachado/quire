@@ -27,6 +27,28 @@ export const commands = {
 	 *  `cli://open`); taking it clears it.
 	 */
 	takeCliOpen: (options?: InvokeOptions) => __TAURI_INVOKE<CliOpen_Serialize | null>("take_cli_open", undefined, options),
+	/**
+	 *  Local paths and the user name found in what a reader of the export sees or follows, before
+	 *  it is written (EXP-02). The UI lists them with "Exportar mesmo assim" and "Cancelar"; nothing is changed.
+	 */
+	exportCheck: (instanceId: number, html: string, options?: InvokeOptions) => __TAURI_INVOKE<Leak[]>("export_check", { instanceId, html }, options),
+	/**
+	 *  Opens the save dialog from the backend and writes the HTML only to the path chosen there,
+	 *  atomically (EXP-04). Cancelling writes nothing and returns `None`; otherwise the file name
+	 *  (never the folder) for the message.
+	 */
+	exportSave: (html: string, suggestedName: string, options?: InvokeOptions) => __TAURI_INVOKE<string | null>("export_save", { html, suggestedName }, options),
+	/**
+	 *  An image of the spec folder as a `data:` URL, for the export (TD-33); `None` for anything
+	 *  that is not a known image of the folder or is larger than 2 MB.
+	 */
+	exportImage: (instanceId: number, name: string, options?: InvokeOptions) => __TAURI_INVOKE<string | null>("export_image", { instanceId, name }, options),
+	/**
+	 *  Opens the system's print dialog for the page, whose print container holds the export
+	 *  (EXP-05, TD-34). The PDF is written by that dialog ("Imprimir em arquivo", "Salvar como
+	 *  PDF"), never by the app.
+	 */
+	exportPrint: (options?: InvokeOptions) => __TAURI_INVOKE<null>("export_print", undefined, options),
 	/**  Projects and specs from the index cache (fast, IDX-03). */
 	listProjects: (filter: ListFilter_Deserialize | null, options?: InvokeOptions) => __TAURI_INVOKE<ProjectSummary_Serialize[]>("list_projects", { filter }, options),
 	/**  One spec with the requested instance, or the default one (DUP-04). */
@@ -60,12 +82,59 @@ export const commands = {
 	orphanTemps: (instanceId: number, options?: InvokeOptions) => __TAURI_INVOKE<string[]>("orphan_temps", { instanceId }, options),
 	/**  Removes one of them, on an explicit click (SAV-10). */
 	removeOrphanTemp: (instanceId: number, name: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("remove_orphan_temp", { instanceId, name }, options),
+	/**
+	 *  Creates a Markdown primary file the copy lacks, from the preset's template (NEW-02, NEW-03).
+	 *  Never over an existing file: one that appeared meanwhile is a conflict, and the UI opens it.
+	 *  Returns the file as `open_for_edit` would, before the index sees it.
+	 */
+	createSpecFile: (instanceId: number, name: string, options?: InvokeOptions) => __TAURI_INVOKE<EditableFile_Serialize>("create_spec_file", { instanceId, name }, options),
+	/**
+	 *  Why a missing file cannot be created in this copy, before the click (NEW-02): the class of
+	 *  file system of the spec folder (TD-22). `None` when the action is available; a folder
+	 *  without write permission fails on the click (SAV-04).
+	 */
+	createLock: (instanceId: number, options?: InvokeOptions) => __TAURI_INVOKE<CmdError | null>("create_lock", { instanceId }, options),
 	search: (input: SearchInput_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<SearchResults_Serialize>("search", { input }, options),
+	/**
+	 *  References of file `file` of an instance, resolved now; `STATE.md` gives the decisions file
+	 *  of the instance's repository.
+	 */
+	referencesAt: (instanceId: number, file: string, options?: InvokeOptions) => __TAURI_INVOKE<ResolvedRef_Serialize[]>("references_at", { instanceId, file }, options),
+	/**  "Referenciado em" (REF-05). */
+	referencedBy: (input: ReferencedByInput, options?: InvokeOptions) => __TAURI_INVOKE<RefUse_Serialize[]>("referenced_by", { input }, options),
+	/**  From a criterion to its tasks, validation row and gates (REF-06). */
+	evidenceChain: (instanceId: number, id: string, options?: InvokeOptions) => __TAURI_INVOKE<EvidenceChain_Serialize>("evidence_chain", { instanceId, id }, options),
+	/**  Where a `path:line` written in a spec leads (REF-09). */
+	locateFileLine: (instanceId: number, key: string, options?: InvokeOptions) => __TAURI_INVOKE<RefTarget_Serialize>("locate_file_line", { instanceId, key }, options),
+	/**
+	 *  Opens a repository file in the system's default application (REF-09). Only an existing file
+	 *  under the repository root of the instance is accepted; anything else is refused before the
+	 *  opener is reached.
+	 */
+	openInDefaultApp: (instanceId: number, path: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("open_in_default_app", { instanceId, path }, options),
+	/**  Problems of one copy, read from disk now (LNT-04); also refreshes its count. */
+	lintSpec: (instanceId: number, options?: InvokeOptions) => __TAURI_INVOKE<LintReport_Serialize>("lint_spec", { instanceId }, options),
+	/**  Error and warning counts of every copy linted so far (LNT-04). */
+	lintSummary: (options?: InvokeOptions) => __TAURI_INVOKE<LintCount[]>("lint_summary", undefined, options),
+	/**  One page of the commits that touched the spec folder (HIS-01). */
+	historyLog: (instanceId: number, page: number, callId: number, options?: InvokeOptions) => __TAURI_INVOKE<LogPage>("history_log", { instanceId, page, callId }, options),
+	/**  File `file` of the spec folder in `commit`; `None` when absent or binary (HIS-02). */
+	historyFile: (instanceId: number, commit: string, file: string, callId: number, options?: InvokeOptions) => __TAURI_INVOKE<string | null>("history_file", { instanceId, commit, file, callId }, options),
+	/**
+	 *  Files of the spec folder that differ between two commits, or between a commit and the
+	 *  disk when `to` is null (HIS-03).
+	 */
+	historyChanges: (instanceId: number, from: string, to: string | null, callId: number, options?: InvokeOptions) => __TAURI_INVOKE<Change_Serialize[]>("history_changes", { instanceId, from, to, callId }, options),
+	/**  A commit by hash or prefix, with the spec folder's files before and after (HIS-04). */
+	historyCommit: (instanceId: number, hash: string, callId: number, options?: InvokeOptions) => __TAURI_INVOKE<CommitDetail_Serialize>("history_commit", { instanceId, hash, callId }, options),
+	/**  Cancels a running call (HIS-06); unknown ids are ignored. */
+	historyCancel: (callId: number, options?: InvokeOptions) => __TAURI_INVOKE<null>("history_cancel", { callId }, options),
 };
 
 /** Events */
 export const events = {
 	cliOpen: makeEvent<CliNavigate_Serialize, CliNavigate_Deserialize>("cli://open"),
+	lintChanged: makeEvent<LintChanged, LintChanged>("lint://changed"),
 	scanProgress: makeEvent<ScanProgress_Serialize, ScanProgress_Deserialize>("scan://progress"),
 	specChanged: makeEvent<SpecChanged, SpecChanged>("spec://changed"),
 	specsChanged: makeEvent<SpecsChanged, SpecsChanged>("specs://changed"),
@@ -73,6 +142,57 @@ export const events = {
 };
 
 /* Types */
+export type ChainGate = ChainGate_Serialize | ChainGate_Deserialize;
+
+export type ChainGate_Deserialize = {
+	line: number,
+	/**  The task commit that matched `head`. */
+	commit: string,
+	run: GateRun_Deserialize,
+};
+
+export type ChainGate_Serialize = {
+	line: number,
+	/**  The task commit that matched `head`. */
+	commit: string,
+	run: GateRun_Serialize,
+};
+
+export type ChainTask = {
+	id: string,
+	title: string,
+	done: boolean,
+	commits: string[],
+	/**  Line of the checkbox in `tasks.md`. */
+	line: number,
+};
+
+export type ChainValidation = {
+	line: number,
+	/**  The other cells of the row: result, evidence and status (empty when missing). */
+	result: string,
+	evidence: string,
+	status: string,
+};
+
+export type Change = Change_Serialize | Change_Deserialize;
+
+export type ChangeStatus = "added" | "modified" | "deleted" | "renamed";
+
+export type Change_Deserialize = {
+	status: ChangeStatus,
+	/**  Path from the repository root, with `/`. */
+	path: string,
+	oldPath?: string | null,
+};
+
+export type Change_Serialize = {
+	status: ChangeStatus,
+	/**  Path from the repository root, with `/`. */
+	path: string,
+	oldPath: string | null,
+};
+
 /**  Navigation asked on the command line (CLI-01..04). */
 export type CliNavigate = CliNavigate_Serialize | CliNavigate_Deserialize;
 
@@ -114,6 +234,35 @@ export type CliOpen_Serialize =
 export type CmdError = {
 	code: string,
 	message: string,
+};
+
+export type Commit = {
+	hash: string,
+	short: string,
+	/**  Author date, seconds since the epoch. */
+	time: number | null,
+	author: string,
+	subject: string,
+};
+
+export type CommitDetail = CommitDetail_Serialize | CommitDetail_Deserialize;
+
+export type CommitDetail_Deserialize = {
+	commit: Commit,
+	body: string,
+	/**  Every file the commit changed. */
+	files: Change_Deserialize[],
+	/**  Contents before and after for the files of the spec folder (HIS-04). */
+	specFiles: FileVersions_Deserialize[],
+};
+
+export type CommitDetail_Serialize = {
+	commit: Commit,
+	body: string,
+	/**  Every file the commit changed. */
+	files: Change_Serialize[],
+	/**  Contents before and after for the files of the spec folder (HIS-04). */
+	specFiles: FileVersions_Serialize[],
 };
 
 export type ConfigView = ConfigView_Serialize | ConfigView_Deserialize;
@@ -205,6 +354,32 @@ export type EditableFile_Serialize = {
 
 export type Eol = "lf" | "crlf";
 
+export type EvidenceChain = EvidenceChain_Serialize | EvidenceChain_Deserialize;
+
+export type EvidenceChain_Deserialize = {
+	id: string,
+	tasks: ChainTask[],
+	validation: ChainValidation[],
+	gates: ChainGate_Deserialize[],
+	/**
+	 *  Why the chain stops early: `no_tasks_file`, `no_task` (no task cites the id),
+	 *  `no_commit` (the tasks have no hash yet) or `no_gate` (no gate tested those commits).
+	 */
+	gap?: string | null,
+};
+
+export type EvidenceChain_Serialize = {
+	id: string,
+	tasks: ChainTask[],
+	validation: ChainValidation[],
+	gates: ChainGate_Serialize[],
+	/**
+	 *  Why the chain stops early: `no_tasks_file`, `no_task` (no task cites the id),
+	 *  `no_commit` (the tasks have no hash yet) or `no_gate` (no gate tested those commits).
+	 */
+	gap: string | null,
+};
+
 export type FileContent = FileContent_Serialize | FileContent_Deserialize;
 
 export type FileContent_Deserialize = {
@@ -244,6 +419,23 @@ export type FileEntry_Serialize = {
 };
 
 export type FileKind = "markdown" | "json" | "jsonl" | "text" | "binary";
+
+/**  A file of the spec folder before and after a change; `None` when absent or binary. */
+export type FileVersions = FileVersions_Serialize | FileVersions_Deserialize;
+
+/**  A file of the spec folder before and after a change; `None` when absent or binary. */
+export type FileVersions_Deserialize = {
+	path: string,
+	before?: string | null,
+	after?: string | null,
+};
+
+/**  A file of the spec folder before and after a change; `None` when absent or binary. */
+export type FileVersions_Serialize = {
+	path: string,
+	before: string | null,
+	after: string | null,
+};
 
 /**  Counts for the gates view header (LOG-01). */
 export type GateCounts = {
@@ -374,6 +566,15 @@ export type InstanceSummary_Serialize = {
 	progress: [number, number] | null,
 };
 
+/**  One occurrence of a local path or of the user name in the HTML, with some text around it. */
+export type Leak = {
+	kind: LeakKind,
+	context: string,
+};
+
+/**  What a found path is (EXP-02). */
+export type LeakKind = "instance" | "repository" | "config" | "home" | "user";
+
 /**  One line of `lessons.jsonl` (LOG-03). */
 export type Lesson = Lesson_Serialize | Lesson_Deserialize;
 
@@ -415,6 +616,59 @@ export type LessonsView_Serialize = {
 	skippedLines: number[],
 };
 
+/**  The lint of these copies changed; the UI asks again (LNT-05). */
+export type LintChanged = {
+	instanceIds: number[],
+};
+
+/**  Errors and warnings of one copy; information does not count (LNT-04). */
+export type LintCount = {
+	instanceId: number,
+	specId: number,
+	errors: number,
+	warnings: number,
+};
+
+/**  Problems of one copy, and the `config.toml` entries the lint ignored for it. */
+export type LintReport = LintReport_Serialize | LintReport_Deserialize;
+
+/**  Problems of one copy, and the `config.toml` entries the lint ignored for it. */
+export type LintReport_Deserialize = {
+	problems: Problem[],
+	warnings: LintWarning_Deserialize[],
+};
+
+/**  Problems of one copy, and the `config.toml` entries the lint ignored for it. */
+export type LintReport_Serialize = {
+	problems: Problem[],
+	warnings: LintWarning_Serialize[],
+};
+
+/**  A `config.toml` entry the lint ignored. */
+export type LintWarning = LintWarning_Serialize | LintWarning_Deserialize;
+
+/**  A `config.toml` entry the lint ignored. */
+export type LintWarning_Deserialize = {
+	/**  Where, as written in TOML, e.g. `projects.acme_gateway.lint`. */
+	scope: string,
+	key: string,
+	/**  `unknown_rule` or `unknown_level`. */
+	code: string,
+	/**  The value, when it is text. */
+	value?: string | null,
+};
+
+/**  A `config.toml` entry the lint ignored. */
+export type LintWarning_Serialize = {
+	/**  Where, as written in TOML, e.g. `projects.acme_gateway.lint`. */
+	scope: string,
+	key: string,
+	/**  `unknown_rule` or `unknown_level`. */
+	code: string,
+	/**  The value, when it is text. */
+	value: string | null,
+};
+
 export type ListFilter = ListFilter_Serialize | ListFilter_Deserialize;
 
 export type ListFilter_Deserialize = {
@@ -425,6 +679,16 @@ export type ListFilter_Deserialize = {
 export type ListFilter_Serialize = {
 	/**  Case-insensitive match on folder, issue key or title. */
 	text: string | null,
+};
+
+export type LogPage = {
+	commits: Commit[],
+	/**  A full page came back: there may be more (HIS-01). */
+	more: boolean,
+	/**  The timeout cut the walk: these are the commits that arrived (HIS-06). */
+	partial: boolean,
+	/**  Shallow clone: history ends early (edge case). */
+	shallow: boolean,
 };
 
 export type Phase = Phase_Serialize | Phase_Deserialize;
@@ -465,6 +729,17 @@ export type Phase_Serialize = {
 	diagram: string[][],
 	tasks: Task_Serialize[],
 	line: number,
+};
+
+/**  One problem: where, which rule, how severe, and the parameters of its message. */
+export type Problem = {
+	rule: Rule,
+	severity: Severity,
+	/**  File name in the spec folder. */
+	file: string,
+	line: number,
+	/**  Message parameters, e.g. `id`, `task`, `reason`. */
+	params: { [key in string]: string },
 };
 
 export type ProjectConfigView = ProjectConfigView_Serialize | ProjectConfigView_Deserialize;
@@ -532,6 +807,101 @@ export type ProjectSummary_Serialize = {
 	/**  Sorted by folder. */
 	specs: SpecSummary_Serialize[],
 };
+
+export type RefTarget = RefTarget_Serialize | RefTarget_Deserialize;
+
+export type RefTarget_Deserialize = {
+	kind: TargetKind,
+	lines: number[],
+	specs: SpecLink_Deserialize[],
+	path?: string | null,
+	specFile?: string | null,
+	anchor?: string | null,
+	/**  [`Broken::code`] when `kind` is `broken`. */
+	broken?: string | null,
+	/**  Lines of the target file, for `line_out_of_range`. */
+	fileLines?: number | null,
+};
+
+export type RefTarget_Serialize = {
+	kind: TargetKind,
+	lines: number[],
+	specs: SpecLink_Serialize[],
+	path: string | null,
+	specFile: string | null,
+	anchor: string | null,
+	/**  [`Broken::code`] when `kind` is `broken`. */
+	broken: string | null,
+	/**  Lines of the target file, for `line_out_of_range`. */
+	fileLines: number | null,
+};
+
+/**  One place where something is defined or cited. */
+export type RefUse = RefUse_Serialize | RefUse_Deserialize;
+
+/**  One place where something is defined or cited. */
+export type RefUse_Deserialize = {
+	/**  `None` for `STATE.md`, which belongs to no spec. */
+	specId?: number | null,
+	instanceId?: number | null,
+	folder?: string | null,
+	issueKey?: string | null,
+	project: string,
+	otherProject: boolean,
+	/**  File name in the spec folder, or `.specs/STATE.md`. */
+	file: string,
+	line: number,
+	definition: boolean,
+	/**  The cited line, trimmed (at most 200 characters). */
+	text: string,
+};
+
+/**  One place where something is defined or cited. */
+export type RefUse_Serialize = {
+	/**  `None` for `STATE.md`, which belongs to no spec. */
+	specId: number | null,
+	instanceId: number | null,
+	folder: string | null,
+	issueKey: string | null,
+	project: string,
+	otherProject: boolean,
+	/**  File name in the spec folder, or `.specs/STATE.md`. */
+	file: string,
+	line: number,
+	definition: boolean,
+	/**  The cited line, trimmed (at most 200 characters). */
+	text: string,
+};
+
+export type ReferencedByInput = {
+	instanceId: number,
+	kind: UsedKind,
+	key: string,
+};
+
+/**  A reference of a file with its destination (REF-04, REF-08). */
+export type ResolvedRef = ResolvedRef_Serialize | ResolvedRef_Deserialize;
+
+/**  A reference of a file with its destination (REF-04, REF-08). */
+export type ResolvedRef_Deserialize = {
+	key: string,
+	definition: boolean,
+	line: number,
+	col: number,
+	target: RefTarget_Deserialize,
+};
+
+/**  A reference of a file with its destination (REF-04, REF-08). */
+export type ResolvedRef_Serialize = {
+	key: string,
+	definition: boolean,
+	line: number,
+	col: number,
+	target: RefTarget_Serialize,
+};
+
+/**  The rules of LNT-02, with stable names. */
+export type Rule = "duplicate-id" | "unknown-id" | "unknown-dependency" | "criterion-without-task" | "task-without-requirement" | "task-without-done-when" | "broken-reference" | "dead-link" | "progress-mismatch" | "criterion-without-evidence";
 
 export type SaveInput = SaveInput_Serialize | SaveInput_Deserialize;
 
@@ -742,6 +1112,9 @@ export type SettingsInput_Serialize = {
 	projects: ProjectConfigView_Serialize[],
 };
 
+/**  How much a problem matters (LNT-03). `Off` silences a rule. */
+export type Severity = "error" | "warning" | "info" | "off";
+
 /**  Files of these spec folders changed on disk (WAT-01); the index is already updated. */
 export type SpecChanged = {
 	specDirs: string[],
@@ -763,6 +1136,11 @@ export type SpecDetail_Deserialize = {
 	header: HeaderField_Deserialize[],
 	/**  Files whose header block is shown as metadata instead of body text. */
 	headerFiles: string[],
+	/**
+	 *  Markdown primary files of the preset this copy lacks; each can be created from the
+	 *  preset's template (NEW-01).
+	 */
+	missingFiles: string[],
 };
 
 export type SpecDetail_Serialize = {
@@ -779,6 +1157,40 @@ export type SpecDetail_Serialize = {
 	header: HeaderField_Serialize[],
 	/**  Files whose header block is shown as metadata instead of body text. */
 	headerFiles: string[],
+	/**
+	 *  Markdown primary files of the preset this copy lacks; each can be created from the
+	 *  preset's template (NEW-01).
+	 */
+	missingFiles: string[],
+};
+
+/**  A spec an issue key leads to. */
+export type SpecLink = SpecLink_Serialize | SpecLink_Deserialize;
+
+/**  A spec an issue key leads to. */
+export type SpecLink_Deserialize = {
+	specId: number,
+	/**  The copy to open: the most recently modified one (DUP-04). */
+	instanceId: number,
+	projectId: number,
+	project: string,
+	folder: string,
+	issueKey?: string | null,
+	/**  In another project than the citing spec (REF-05). */
+	otherProject: boolean,
+};
+
+/**  A spec an issue key leads to. */
+export type SpecLink_Serialize = {
+	specId: number,
+	/**  The copy to open: the most recently modified one (DUP-04). */
+	instanceId: number,
+	projectId: number,
+	project: string,
+	folder: string,
+	issueKey: string | null,
+	/**  In another project than the citing spec (REF-05). */
+	otherProject: boolean,
 };
 
 export type SpecSummary = SpecSummary_Serialize | SpecSummary_Deserialize;
@@ -809,6 +1221,24 @@ export type SpecSummary_Serialize = {
 
 /**  The list in the index changed; the sidebar should call `list_projects` again. */
 export type SpecsChanged = null;
+
+/**  What a reference leads to (REF-04, REF-08). */
+export type TargetKind = 
+/**  A requirement of this spec: `lines` in its `spec.md`. */
+"requirement" | 
+/**  Specs with this issue key: `specs`, the citing project first; never one picked silently. */
+"specs" | 
+/**  A decision: `lines` in the `STATE.md` of the instance's repository. */
+"decision" | 
+/**
+ *  A file: `path` from the repository root, with `line` or `anchor`; `specFile` when it is a
+ *  file of the same spec folder (opens in its tab).
+ */
+"file" | 
+/**  A prose token that is not a reference (TD-39): plain text. */
+"text" | 
+/**  Does not resolve; `broken` says why. */
+"broken";
 
 export type Task = Task_Serialize | Task_Deserialize;
 
@@ -903,6 +1333,15 @@ export type TextFormat = {
 	/**  Ends with a line ending (informative: the text itself carries it). */
 	finalNewline: boolean,
 };
+
+/**  What "Referenciado em" is asked for (REF-05). */
+export type UsedKind = 
+/**  A requirement id of the instance's spec. */
+"requirement" | 
+/**  A decision of the instance's repository. */
+"decision" | 
+/**  The issue key of a spec: the other specs that cite it. */
+"issueKey";
 
 /**  What the file watcher is doing (status bar; WAT-03). */
 export type WatchStatus = {

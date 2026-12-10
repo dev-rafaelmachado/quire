@@ -388,6 +388,9 @@ pub struct SpecDetail {
     pub header: Vec<HeaderField>,
     /// Files whose header block is shown as metadata instead of body text.
     pub header_files: Vec<String>,
+    /// Markdown primary files of the preset this copy lacks; each can be created from the
+    /// preset's template (NEW-01).
+    pub missing_files: Vec<String>,
 }
 
 fn id(n: u32) -> i64 {
@@ -493,6 +496,7 @@ pub async fn get_spec(
         others,
         header,
         header_files: preset.header_files.clone(),
+        missing_files: quire_core::template::missing_files(preset, &names),
     })
 }
 

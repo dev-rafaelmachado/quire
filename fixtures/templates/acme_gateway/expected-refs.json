@@ -1,0 +1,22 @@
+{
+  "_comment": "Decision references of acme_gateway (T25, REF-11, Q8). A definition is the AD-xxx in a heading, at the start of a list item (after emphasis markers) or in the first cell of a table row of .specs/STATE.md; the first definition wins and a repeated one is listed after it. Every other occurrence is a use. AD-009 sits in a fenced code block and must not appear. acme_billing has no STATE.md, so its decisions resolve to no_state_file. Lines are 1-based; files are relative to the repository root.",
+  "state": ".specs/STATE.md",
+  "definitions": [
+    { "key": "AD-001", "line": 6, "form": "heading" },
+    { "key": "AD-002", "line": 12, "form": "list-item" },
+    { "key": "AD-003", "line": 19, "form": "table-row" },
+    { "key": "AD-001", "line": 26, "form": "heading", "repeated": true }
+  ],
+  "uses": [
+    { "key": "AD-002", "file": ".specs/STATE.md", "line": 13 },
+    { "key": "AD-002", "file": ".specs/STATE.md", "line": 20 },
+    { "key": "AD-001", "file": ".specs/STATE.md", "line": 24 },
+    { "key": "AD-001", "file": ".specs/STATE.md", "line": 28 },
+    { "key": "AD-002", "file": ".specs/features/acme-170-rate-limit/design.md", "line": 3 },
+    { "key": "AD-003", "file": ".specs/features/acme-170-rate-limit/design.md", "line": 5 },
+    { "key": "AD-004", "file": ".specs/features/acme-170-rate-limit/design.md", "line": 5 },
+    { "key": "AD-001", "file": ".specs/features/acme-142-service-tokens/notes.md", "line": 4 }
+  ],
+  "undefined": ["AD-004"],
+  "ignored": [{ "key": "AD-009", "file": ".specs/STATE.md", "line": 31 }]
+}

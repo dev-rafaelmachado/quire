@@ -1,0 +1,139 @@
+{
+  "version": 1,
+  "specs": 1,
+  "errors": 3,
+  "warnings": 8,
+  "info": 1,
+  "problems": [
+    {
+      "path": ".specs/features/spec-11-defects/spec.md",
+      "line": 9,
+      "severity": "info",
+      "rule": "criterion-without-evidence",
+      "message": "DEF-02 has no row in validation.md",
+      "params": {
+        "id": "DEF-02"
+      }
+    },
+    {
+      "path": ".specs/features/spec-11-defects/spec.md",
+      "line": 10,
+      "severity": "warning",
+      "rule": "criterion-without-task",
+      "message": "no task cites DEF-03",
+      "params": {
+        "id": "DEF-03"
+      }
+    },
+    {
+      "path": ".specs/features/spec-11-defects/spec.md",
+      "line": 11,
+      "severity": "error",
+      "rule": "duplicate-id",
+      "message": "DEF-01 is defined more than once (first on line 8)",
+      "params": {
+        "first": "8",
+        "id": "DEF-01"
+      }
+    },
+    {
+      "path": ".specs/features/spec-11-defects/spec.md",
+      "line": 15,
+      "severity": "warning",
+      "rule": "broken-reference",
+      "message": "AD-099 does not resolve (missing_definition)",
+      "params": {
+        "key": "AD-099",
+        "lines": "",
+        "reason": "missing_definition"
+      }
+    },
+    {
+      "path": ".specs/features/spec-11-defects/spec.md",
+      "line": 16,
+      "severity": "warning",
+      "rule": "broken-reference",
+      "message": "src/catalog.rs:999 does not resolve (line_out_of_range)",
+      "params": {
+        "key": "src/catalog.rs:999",
+        "lines": "8",
+        "reason": "line_out_of_range"
+      }
+    },
+    {
+      "path": ".specs/features/spec-11-defects/spec.md",
+      "line": 17,
+      "severity": "warning",
+      "rule": "dead-link",
+      "message": "link to falta.md does not resolve (missing_file)",
+      "params": {
+        "reason": "missing_file",
+        "target": "falta.md"
+      }
+    },
+    {
+      "path": ".specs/features/spec-11-defects/spec.md",
+      "line": 18,
+      "severity": "warning",
+      "rule": "dead-link",
+      "message": "link to design.md#nao-existe does not resolve (missing_anchor)",
+      "params": {
+        "reason": "missing_anchor",
+        "target": "design.md#nao-existe"
+      }
+    },
+    {
+      "path": ".specs/features/spec-11-defects/summary.md",
+      "line": 10,
+      "severity": "warning",
+      "rule": "progress-mismatch",
+      "message": "phase 1: Única: summary.md says 1/4, tasks.md has 2/4",
+      "params": {
+        "phase": "1: Única",
+        "summary": "1/4",
+        "tasks": "2/4"
+      }
+    },
+    {
+      "path": ".specs/features/spec-11-defects/tasks.md",
+      "line": 20,
+      "severity": "error",
+      "rule": "unknown-id",
+      "message": "DEF-09 is not defined in spec.md",
+      "params": {
+        "id": "DEF-09"
+      }
+    },
+    {
+      "path": ".specs/features/spec-11-defects/tasks.md",
+      "line": 30,
+      "severity": "error",
+      "rule": "unknown-dependency",
+      "message": "T2 depends on T9, which does not exist",
+      "params": {
+        "dependency": "T9",
+        "task": "T2"
+      }
+    },
+    {
+      "path": ".specs/features/spec-11-defects/tasks.md",
+      "line": 38,
+      "severity": "warning",
+      "rule": "task-without-requirement",
+      "message": "T3 has no Requirement field",
+      "params": {
+        "task": "T3"
+      }
+    },
+    {
+      "path": ".specs/features/spec-11-defects/tasks.md",
+      "line": 48,
+      "severity": "warning",
+      "rule": "task-without-done-when",
+      "message": "T4 has no Pronto quando field",
+      "params": {
+        "task": "T4"
+      }
+    }
+  ]
+}

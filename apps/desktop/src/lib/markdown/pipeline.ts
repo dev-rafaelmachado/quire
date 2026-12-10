@@ -5,6 +5,7 @@ import remarkGfm from "remark-gfm";
 import remarkParse from "remark-parse";
 import remarkRehype from "remark-rehype";
 import { unified } from "unified";
+import { breakFieldLines } from "./header";
 
 const processor = unified().use(remarkParse).use(remarkGfm).use(remarkRehype);
 
@@ -12,13 +13,25 @@ const processor = unified().use(remarkParse).use(remarkGfm).use(remarkRehype);
  *  (mapped through `mapLine` when the text shown is not the file's, e.g. without the header),
  *  which the split view uses to align editor and preview (EDT-04). */
 export function toHast(md: string, mapLine: (line: number) => number = (l) => l): Root {
-  const root = processor.runSync(processor.parse(md));
+  const root = processor.runSync(processor.parse(breakFieldLines(md)));
   for (const node of root.children) {
     if (node.type === "element" && node.position) {
       node.properties = { ...node.properties, dataLine: mapLine(node.position.start.line) };
     }
   }
+  markSource(root, mapLine);
   return root;
+}
+
+/** Every element also gets `data-src`, its own first source line (list items, table rows):
+ *  references (REF-04) put the id chip and the highlight on the exact line. `data-line` stays
+ *  on top-level blocks only, which the split view aligns. */
+function markSource(node: Root | Element, mapLine: (line: number) => number): void {
+  for (const child of node.children) {
+    if (child.type !== "element") continue;
+    if (child.position) child.properties = { ...child.properties, dataSrc: mapLine(child.position.start.line) };
+    markSource(child, mapLine);
+  }
 }
 
 export function textOf(node: RootContent | ElementContent | Root): string {
@@ -55,7 +68,8 @@ function headingDepth(node: RootContent): number | null {
   return m ? Number(m[1]) : null;
 }
 
-function slug(text: string): string {
+/** Heading slug without the `h-` prefix; `quire_core::refs::slug` gives the same. */
+export function slug(text: string): string {
   return (
     text
       .normalize("NFD")

@@ -48,7 +48,7 @@ fn a_version_1_cache_is_rebuilt_as_version_2() {
         .unwrap()
         .pragma_query_value(None, "user_version", |r| r.get(0))
         .unwrap();
-    assert_eq!(version, 2);
+    assert_eq!(version, 3);
 }
 
 #[test]

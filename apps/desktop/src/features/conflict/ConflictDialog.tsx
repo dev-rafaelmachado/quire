@@ -1,26 +1,9 @@
 import { useEffect, useRef } from "react";
 import { t } from "../../lib/i18n";
+import { DiffView } from "../../lib/diff/DiffView";
 import { Button, ErrorText } from "../../ui";
 import { useEditor } from "../editor/store";
 import { useConflict } from "./store";
-
-function DiffView({ buffer, disk }: { buffer: string; disk: string }) {
-  const host = useRef<HTMLDivElement>(null);
-  useEffect(() => {
-    const el = host.current;
-    if (!el) return;
-    let destroy: (() => void) | null = null;
-    let cancelled = false;
-    void import("./diff").then(({ createDiff }) => {
-      if (!cancelled) destroy = createDiff(el, buffer, disk, t("conflict.diffLabel"));
-    });
-    return () => {
-      cancelled = true;
-      destroy?.();
-    };
-  }, [buffer, disk]);
-  return <div ref={host} className="overflow-hidden rounded-[var(--radius-md)] border border-line" />;
-}
 
 /** The file changed (or vanished) on disk under unsaved edits: Recarregar, Sobrescrever, Salvar
  *  como cópia or Ver diferenças, and nothing is written before the choice (CNF-02, CNF-07..09). */
@@ -89,7 +72,7 @@ export function ConflictDialog() {
                 {t("conflict.legendEditor")}
               </span>
             </p>
-            <DiffView buffer={getText()} disk={disk.text} />
+            <DiffView after={getText()} before={disk.text} label={t("conflict.diffLabel")} />
           </div>
         ) : null}
         <div className="flex flex-wrap justify-end gap-2">

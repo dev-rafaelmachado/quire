@@ -1,0 +1,18 @@
+{
+  "_comment": "Problems the structure lint must report on the acme_lab fixtures (T22, LNT-02, LNT-06), with the default severities. spec-10-clean and spec-12-collide must report none. Lines are 1-based. Prose tokens such as TD-07 and DEF-99 (spec-11-defects/spec.md:19) must never be reported (A2, TD-39).",
+  "clean": ["spec-10-clean", "spec-12-collide"],
+  "problems": [
+    { "spec": "spec-11-defects", "rule": "duplicate-id", "severity": "error", "file": "spec.md", "line": 11 },
+    { "spec": "spec-11-defects", "rule": "unknown-id", "severity": "error", "file": "tasks.md", "line": 20 },
+    { "spec": "spec-11-defects", "rule": "unknown-dependency", "severity": "error", "file": "tasks.md", "line": 30 },
+    { "spec": "spec-11-defects", "rule": "criterion-without-task", "severity": "warning", "file": "spec.md", "line": 10 },
+    { "spec": "spec-11-defects", "rule": "task-without-requirement", "severity": "warning", "file": "tasks.md", "line": 38 },
+    { "spec": "spec-11-defects", "rule": "task-without-done-when", "severity": "warning", "file": "tasks.md", "line": 48 },
+    { "spec": "spec-11-defects", "rule": "broken-reference", "severity": "warning", "file": "spec.md", "line": 15 },
+    { "spec": "spec-11-defects", "rule": "broken-reference", "severity": "warning", "file": "spec.md", "line": 16 },
+    { "spec": "spec-11-defects", "rule": "dead-link", "severity": "warning", "file": "spec.md", "line": 17 },
+    { "spec": "spec-11-defects", "rule": "dead-link", "severity": "warning", "file": "spec.md", "line": 18 },
+    { "spec": "spec-11-defects", "rule": "progress-mismatch", "severity": "warning", "file": "summary.md", "line": 10 },
+    { "spec": "spec-11-defects", "rule": "criterion-without-evidence", "severity": "info", "file": "spec.md", "line": 9 }
+  ]
+}

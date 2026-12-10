@@ -7,6 +7,7 @@ import { Button, Chip, cx } from "../../ui";
 import { ago, displayed, shortInstancePath, worktreeName } from "./labels";
 import { guard } from "../unsaved/store";
 import { useSpecView } from "./store";
+import { useCompare } from "../history/compare";
 
 type State = "open" | "diverges" | "identical";
 
@@ -86,6 +87,17 @@ function Popover({ detail, onClose }: { detail: SpecDetail; onClose: () => void 
         <Button
           disabled={picked === shown.id}
           onClick={() => {
+            const other = detail.spec.instances.find((i) => i.id === picked);
+            onClose();
+            // HIS-07: from the disk, without git; the open copy is the "before" side.
+            if (other) void useCompare.getState().show(detail.spec.id, shown, other);
+          }}
+        >
+          {t("compare.withOpen")}
+        </Button>
+        <Button
+          disabled={picked === shown.id}
+          onClick={() => {
             onClose();
             guard(() => switchInstance(picked));
           }}
@@ -109,9 +121,19 @@ export function InstanceBadge() {
   const many = detail.spec.instances.length > 1;
   const content = (
     <>
-      <GitBranch aria-hidden="true" className="size-3.5 text-muted" />
-      <span className="font-code text-xs">{branch}</span>
-      <span className="font-code text-xs text-faint">{worktreeName(instance)}</span>
+      {/* One line whatever the branch length: long names are cut (the full name and the path are in
+          the tooltip), the worktree name goes first and, on a narrow window with "N versões",
+          the branch too (RL-06). */}
+      <GitBranch aria-hidden="true" className="size-3.5 flex-none text-muted" />
+      <span
+        className={cx(
+          "max-w-[20ch] truncate font-code text-xs whitespace-nowrap @[1200px]:max-w-[34ch]",
+          detail.spec.versionsBadge ? "hidden @[1040px]:inline" : "inline",
+        )}
+      >
+        {branch}
+      </span>
+      <span className="hidden max-w-[18ch] truncate font-code text-xs whitespace-nowrap text-faint @[1200px]:inline">{worktreeName(instance)}</span>
       {detail.spec.versionsBadge ? (
         <Chip tone="acc" icon={<Layers aria-hidden="true" className="size-3" />}>
           {t("sidebar.versions", { n: detail.spec.versionsBadge })}
@@ -119,7 +141,7 @@ export function InstanceBadge() {
       ) : null}
     </>
   );
-  const box = "flex h-[30px] items-center gap-2 rounded-[var(--radius-md)] border bg-panel px-2.5";
+  const box = "flex h-[30px] flex-none items-center gap-2 rounded-[var(--radius-md)] border bg-panel px-2.5 whitespace-nowrap";
   if (!many) {
     return (
       <div role="group" aria-label={t("specView.instance")} title={t("specView.instanceTitle", { branch, path: instance.path })} className={cx(box, "border-line")}>
@@ -128,7 +150,7 @@ export function InstanceBadge() {
     );
   }
   return (
-    <div className="relative">
+    <div className="relative flex-none">
       <button
         type="button"
         data-instance-trigger

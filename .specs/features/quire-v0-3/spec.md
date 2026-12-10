@@ -50,7 +50,7 @@ A v0.2 permite ler e editar specs, mas a pergunta mais comum de quem revisa uma 
 ## Premissas
 
 - **A1:** um ID de requisito (`[A-Z]{2,5}-\d{2}` no `exban`) é **único dentro de uma spec**, não no projeto nem no workspace. Nada no formato impede duas specs do mesmo projeto de usarem o mesmo ID (`DEB-01`, por exemplo). As specs do Quire evitam a colisão só por convenção, continuando a numeração de uma versão para a outra, e as fixtures atuais também não têm colisão. Por isso um ID só é resolvido dentro da mesma spec (REF-03). Não há forma qualificada entre specs (Q1).
-- **A2:** a definição de um ID é o comentário `<!-- ID -->` no `spec.md` (`parse::ids`, v0.1). Os usos são: o campo `**Requirement**` das seções de tarefa, a primeira coluna da tabela de critérios do `validation.md`, o `source` do `lessons.jsonl` quando é um ID, e o ID citado em texto corrido de qualquer `.md` da spec.
+- **A2:** a definição de um ID é o comentário `<!-- ID -->` no `spec.md` (`parse::ids`, v0.1). Os usos são: o campo `**Requirement**` das seções de tarefa, a primeira coluna da tabela de critérios do `validation.md`, o `source` do `lessons.jsonl` quando é um ID, Esses usos são **estruturados** e estritos. Em texto corrido de qualquer `.md`, um token com a forma de um ID ou de uma chave de issue só vira referência quando existe: é uso de requisito se a própria spec o define, chave de issue se existe uma spec com essa chave, e texto comum em qualquer outro caso (decisão do autor de 2026-11-17 sobre o spike T5: as specs reais citam `TD-NN`, IDs reservados e chaves de dois dígitos, como `BILL-31`, que têm a forma de ID sem serem requisitos).
 - **A3:** uma chave de issue é definida pelo nome da pasta da spec (`issue_key_pattern` do preset) e usada em texto corrido de qualquer `.md`. A mesma chave pode existir em mais de um projeto (v0.1, CLI-03); a resolução nunca escolhe sozinha entre projetos (REF-03).
 - **A4:** `AD-xxx` é definido no `.specs/STATE.md` da raiz do repositório da instância. O `spec-format.md` só diz "decisões do projeto (AD-xxx)". A definição é a ocorrência do ID num título (`#`…), no começo de um item de lista ou no começo de uma linha de tabela; as demais ocorrências são usos (Q8, REF-11).
 - **A5:** `arquivo:linha` é relativo à raiz do repositório da instância, como no `spec-format.md`. Um caminho que sai da raiz (`..`) ou é absoluto não é resolvido.
@@ -90,9 +90,9 @@ Registradas em 2026-11-16, sobre as perguntas Q1 a Q10 do primeiro rascunho dest
 5. QUANDO o usuário pede "Referenciado em" para um ID, uma decisão ou a spec aberta ENTÃO o sistema DEVE listar os usos agrupados por arquivo, na ordem spec → tasks → validation → lessons → outros, com linha e trecho; para uma spec, DEVE listar as outras specs que citam a chave dela, marcando as de outro projeto. <!-- REF-05 -->
 6. QUANDO o usuário está num critério do `spec.md` ENTÃO o sistema DEVE oferecer o caminho até a evidência: as tarefas que o citam em `**Requirement**`, com o estado e os hashes delas; a linha do `validation.md` com o resultado e a evidência; e as linhas do `gates.jsonl` cujo `head` começa com o hash de uma dessas tarefas. <!-- REF-06 -->
 7. QUANDO o usuário navega por uma referência ENTÃO o sistema DEVE guardar o ponto de partida num histórico em memória e oferecer voltar e avançar: Alt+← e Alt+→, os botões laterais do mouse e botões na barra. Voltar DEVE restaurar a spec, a instância, a aba e a rolagem. Toda navegação que troca de arquivo DEVE passar pela guarda de alterações não salvas (SAV-06). <!-- REF-07 -->
-8. QUANDO uma referência não resolve (ID inexistente na spec, `AD-xxx` sem definição, arquivo ausente, linha além do fim, chave de issue desconhecida) ENTÃO o sistema DEVE mostrá-la com estilo de quebrada e o motivo no rótulo acessível, e o clique NÃO DEVE navegar. <!-- REF-08 -->
+8. QUANDO uma referência não resolve (ID inexistente na spec num uso estruturado, `AD-xxx` sem definição, arquivo ausente, linha além do fim) ENTÃO o sistema DEVE mostrá-la com estilo de quebrada e o motivo no rótulo acessível, e o clique NÃO DEVE navegar. <!-- REF-08 -->
 9. QUANDO o usuário clica num `arquivo:linha` que aponta para um arquivo da pasta da spec ENTÃO o sistema DEVE abri-lo na aba, na linha; QUANDO aponta para outro arquivo do repositório (código) ENTÃO o sistema DEVE oferecer "Abrir no aplicativo padrão" e "Copiar `caminho:linha`", sem abrir nada que esteja fora da raiz do repositório. <!-- REF-09 -->
-10. QUANDO há cerca de 300 specs indexadas ENTÃO "Referenciado em" DEVE responder em p95 ≤ 50 ms, reindexar as referências de um arquivo DEVE custar ≤ 10 ms, e as tabelas de referência DEVEM ocupar no máximo 0,5× o texto markdown indexado. Os números são confirmados ou ajustados pelo spike T5. <!-- REF-10 -->
+10. QUANDO há cerca de 300 specs indexadas ENTÃO "Referenciado em" DEVE responder em p95 ≤ 50 ms, reindexar as referências de um arquivo DEVE custar ≤ 10 ms, e as tabelas de referência DEVEM ocupar no máximo 0,6× o texto markdown indexado (spike T5: p95 de 0,10 ms, 5 ms e 0,54×). <!-- REF-10 -->
 11. QUANDO o `.specs/STATE.md` cita um `AD-xxx` num título, no começo de um item de lista ou no começo de uma linha de tabela ENTÃO o sistema DEVE tratar essa ocorrência como a definição; as demais ocorrências, no `STATE.md` ou em qualquer spec do repositório, DEVEM ser usos; QUANDO há mais de uma definição do mesmo `AD-xxx` ENTÃO a navegação DEVE levar à primeira e listar as outras (Q8). <!-- REF-11 -->
 
 ### P1: Lint de estrutura ⭐ MVP
@@ -102,7 +102,7 @@ Registradas em 2026-11-16, sobre as perguntas Q1 a Q10 do primeiro rascunho dest
 **Critérios de aceite**:
 
 1. QUANDO o lint roda ENTÃO NÃO DEVE escrever em nenhum arquivo de spec nem no repositório; os resultados ficam em memória ou no cache descartável. <!-- LNT-01 -->
-2. QUANDO o lint analisa uma spec ENTÃO DEVE aplicar as regras abaixo, cada uma com um nome estável em inglês e uma severidade padrão: `duplicate-id` (ID definido duas vezes no `spec.md`; erro); `unknown-id` (`**Requirement**`, `validation.md` ou texto cita ID que a spec não define; erro); `unknown-dependency` (`**Depende de**` cita tarefa inexistente; erro); `criterion-without-task` (critério que nenhuma tarefa cita; aviso); `task-without-requirement` (seção de tarefa sem `**Requirement**`; aviso); `task-without-done-when` (seção de tarefa sem `**Pronto quando**`; aviso); `broken-reference` (`AD-xxx` sem definição; `arquivo:linha` com arquivo ausente ou linha além do fim; aviso); `dead-link` (link relativo para arquivo ou âncora inexistente; aviso); `progress-mismatch` (PRG-02; aviso); `criterion-without-evidence` (critério sem linha no `validation.md` quando ele existe; informação). <!-- LNT-02 -->
+2. QUANDO o lint analisa uma spec ENTÃO DEVE aplicar as regras abaixo, cada uma com um nome estável em inglês e uma severidade padrão: `duplicate-id` (ID definido duas vezes no `spec.md`; erro); `unknown-id` (`**Requirement**` ou a primeira coluna do `validation.md` cita ID que a spec não define; erro; texto corrido nunca dispara, A2); `unknown-dependency` (`**Depende de**` cita tarefa inexistente; erro); `criterion-without-task` (critério que nenhuma tarefa cita; aviso); `task-without-requirement` (seção de tarefa sem `**Requirement**`; aviso); `task-without-done-when` (seção de tarefa sem `**Pronto quando**`; aviso); `broken-reference` (`AD-xxx` sem definição; `arquivo:linha` com arquivo ausente ou linha além do fim; aviso); `dead-link` (link relativo para arquivo ou âncora inexistente; aviso); `progress-mismatch` (PRG-02; aviso); `criterion-without-evidence` (critério sem linha no `validation.md` quando ele existe; informação). <!-- LNT-02 -->
 3. QUANDO o preset ou o `config.toml` define severidades ENTÃO o sistema DEVE usá-las, na ordem preset → projeto → spec, com os níveis `error`, `warning`, `info` e `off`; QUANDO a configuração cita uma regra ou um nível desconhecido ENTÃO o sistema DEVE ignorar a entrada e avisar nas Preferências, sem invalidar a config e sem regravar o arquivo. <!-- LNT-03 -->
 4. QUANDO uma spec tem problemas ENTÃO o sistema DEVE mostrar um painel de problemas com severidade, regra, mensagem no idioma da interface e `arquivo:linha`; o clique DEVE abrir o arquivo na linha (REF-04). A contagem de erros e avisos DEVE aparecer no cabeçalho da spec e na lista lateral; informação não conta no selo. <!-- LNT-04 -->
 5. QUANDO um arquivo da spec muda (no app ou por fora) ENTÃO o sistema DEVE refazer o lint só daquela spec, em segundo plano, e atualizar o painel em até 1 s depois da reconciliação, sem travar a interface. <!-- LNT-05 -->
@@ -184,6 +184,7 @@ Registradas em 2026-11-16, sobre as perguntas Q1 a Q10 do primeiro rascunho dest
 
 ## Casos de borda
 
+- **Token com forma de ID no texto que não é requisito** (`TD-12`, `PRG-02` reservado, a chave `BILL-31` na própria spec): texto comum ou chave de issue, nunca referência quebrada nem problema de lint (A2).
 - **Mesmo ID em duas specs do mesmo projeto** (`TOK-01` em duas specs, plantado nas fixtures pela T22): cada um resolve na própria spec (REF-03). "Referenciado em" nunca mistura os dois.
 - **ID citado em texto corrido de outra spec** (`ver CCR-03 da ACME-170`): não há forma qualificada (Q1), então o ID não resolve fora da própria spec. A chave `ACME-170` resolve e leva à spec.
 - **Mesma chave de issue em dois projetos:** lista com os dois destinos e o projeto de cada um (REF-03), igual ao picker do `quire open`.
@@ -232,17 +233,18 @@ Registradas em 2026-11-16, sobre as perguntas Q1 a Q10 do primeiro rascunho dest
 | REF-01, REF-02 | T9, T22 |
 | REF-03 | T9, T10 |
 | REF-04, REF-05 | T11 |
-| REF-06 | T12 |
+| REF-06 | T26, T12 |
 | REF-07 | T11 |
 | REF-08 | T10, T11 |
-| REF-09 | T12 |
+| REF-09 | T26, T12 |
 | REF-10 | T5, T10 |
 | REF-11 | T9, T25 |
 | LNT-01, LNT-02, LNT-03 | T13 |
-| LNT-04, LNT-05 | T14 |
+| LNT-04 | T14 |
+| LNT-05 | T27, T14 |
 | LNT-06 | T13, T22, T23 |
 | LNT-07 | T15 |
-| LNT-08 | T8, T14 |
+| LNT-08 | T8, T27 |
 | PKG-01, PKG-02, PKG-03 | T24 |
 | PRG-02 | T13 |
 | HIS-01 a HIS-04 | T16, T17 |
@@ -253,7 +255,9 @@ Registradas em 2026-11-16, sobre as perguntas Q1 a Q10 do primeiro rascunho dest
 | EXP-05, EXP-06 | T7, T20 |
 | EXP-07 | T7, T19 |
 | EXP-08 | T19 |
-| NEW-01 a NEW-04 | T21 |
+| NEW-01 | T21 |
+| NEW-02, NEW-03 | T28 |
+| NEW-04 | T21 |
 | OSS-07 | T23 |
 | OSS-08 | T15, T23 |
 

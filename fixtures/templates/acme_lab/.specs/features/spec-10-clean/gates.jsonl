@@ -1,0 +1,2 @@
+{"ts":"2026-01-16T10:00:00Z","repo":"acme_lab","level":"fase","cmd":"cargo test","cwd":"/fixtures/acme_lab","head":"HEAD_T1","exit":0,"status":"pass","duration_s":4.2,"tail":[]}
+{"ts":"2026-01-17T10:00:00Z","repo":"acme_lab","level":"fase","cmd":"cargo test","cwd":"/fixtures/acme_lab","head":"HEAD_T2","exit":0,"status":"pass","duration_s":4.4,"tail":[]}

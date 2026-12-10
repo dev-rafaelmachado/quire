@@ -4,6 +4,7 @@ import { asCmdError, type CmdError, commands, type SearchGroup, type SearchHit, 
 import { useSpecView } from "../spec-view/store";
 import { guard } from "../unsaved/store";
 import { useWorkspace } from "../workspace/store";
+import { remember } from "../navigation/store";
 
 /** Pause in typing before searching. */
 export const SEARCH_DEBOUNCE_MS = 120;
@@ -77,6 +78,7 @@ export const useSearch = create<SearchState>((set, get) => ({
   openHit: (group, hit) => {
     const terms = get().results?.terms ?? [];
     guard(async () => {
+      remember();
       set({ open: false, terms });
       const ws = useWorkspace.getState();
       ws.setPrefsOpen(false);

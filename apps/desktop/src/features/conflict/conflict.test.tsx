@@ -19,7 +19,7 @@ vi.mock("../../lib/ipc", () => ({
     saveCopy: (...a: unknown[]) => saveCopy(...a),
   },
 }));
-vi.mock("./diff", () => ({ createDiff: () => () => undefined }));
+vi.mock("../../lib/diff/codemirror", () => ({ createDiff: () => () => undefined }));
 
 const LF = { bom: false, eol: "lf" as const, mixed: false, finalNewline: true };
 const { diskDecision, stamp, useConflict } = await import("./store");

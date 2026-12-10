@@ -44,6 +44,7 @@ function detail(instanceIndex: number, instances: InstanceSummary[], badge: numb
     others: [],
     header: [],
     headerFiles: [],
+    missingFiles: [],
   };
 }
 

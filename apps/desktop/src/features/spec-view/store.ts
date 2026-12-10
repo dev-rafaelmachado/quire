@@ -1,6 +1,6 @@
 import { devParam } from "../../lib/devParams";
 import { create } from "zustand";
-import { asCmdError, type CmdError, commands, type FileContent, type SpecDetail } from "../../lib/ipc";
+import { asCmdError, type CmdError, commands, type EditableFile, type FileContent, type SpecDetail } from "../../lib/ipc";
 import { stripHeaderMapped } from "../../lib/markdown/header";
 import { ancestry, buildDoc, type Doc, outline, type OutlineEntry, toHast } from "../../lib/markdown/pipeline";
 import { displayed } from "./labels";
@@ -35,6 +35,14 @@ interface SpecViewState {
   /** Source line of a section to scroll to once the file is rendered (search, SRC-06). */
   pendingLine: number | null;
   requestLine: (line: number | null) => void;
+  /** Line to scroll to and highlight once the file is rendered (a followed reference, REF-04). */
+  flashLine: number | null;
+  /** Heading anchor to scroll to once the file is rendered (a link with `#anchor`). */
+  anchor: string | null;
+  /** Scroll position to restore once the file is rendered (back and forward, REF-07). */
+  scrollTo: number | null;
+  /** Asks for the position of a navigation; `null` fields clear it. */
+  requestPosition: (p: { line?: number | null; anchor?: string | null; scrollTop?: number | null }) => void;
   /** Shows a file of the open spec: its tab, or the "outros" tab on that file. */
   showFile: (file: string) => Promise<void>;
   /** Message about a change made outside the app (WAT-04). */
@@ -48,12 +56,26 @@ interface SpecViewState {
   switchInstance: (instanceId: number) => Promise<void>;
   selectTab: (tab: string) => Promise<void>;
   show: (file: string) => Promise<void>;
+  /** A missing primary file was just created (NEW-04): its tab shows the template at once,
+   *  before the index lists it; the next refresh brings the backend's view. */
+  created: (file: EditableFile) => void;
+  /** The file appeared on disk while it was being created (NEW-02): nothing was written; the
+   *  tab shows the file on disk, with a notice, once the index lists it. */
+  appeared: (name: string, notice: string) => Promise<void>;
   toggle: (id: string) => void;
   setActive: (id: string | null) => void;
   navigate: (id: string) => void;
 }
 
 const EMPTY: ReadonlySet<string> = new Set();
+
+/** A primary file the open copy lacks: its tab offers to create it (NEW-01). */
+export function isMissing(detail: SpecDetail | null, tab: string | null): boolean {
+  return detail !== null && tab !== null && detail.missingFiles.includes(tab);
+}
+
+/** The file created by the app and not yet listed by the index: a refresh in between keeps it. */
+let justCreated: string | null = null;
 
 /** The rendered document; `data-line` keeps the file's line numbers even without the header
  *  block, so search results and the split view point at the right place. */
@@ -98,6 +120,10 @@ export const useSpecView = create<SpecViewState>((set, get) => ({
   requestedTab: null,
   pendingLine: null,
   requestLine: (pendingLine) => set({ pendingLine }),
+  flashLine: null,
+  anchor: null,
+  scrollTo: null,
+  requestPosition: ({ line = null, anchor = null, scrollTop = null }) => set({ flashLine: line, anchor, scrollTo: scrollTop }),
   notice: null,
   setNotice: (notice) => set({ notice }),
   open: async (specId) => {
@@ -115,6 +141,7 @@ export const useSpecView = create<SpecViewState>((set, get) => ({
       pendingTab = null;
       set({ requestedTab: null });
       if (wanted !== null && (detail.tabs.includes(wanted) || detail.others.includes(wanted))) await get().showFile(wanted);
+      else if (wanted !== null && detail.missingFiles.includes(wanted)) await get().selectTab(wanted);
       else await get().selectTab(detail.tabs[0] ?? OTHERS);
     } catch (e) {
       set({ error: asCmdError(e) });
@@ -129,7 +156,17 @@ export const useSpecView = create<SpecViewState>((set, get) => ({
       if (get().specId !== specId) return;
       set({ detail: next });
       void loadCounts(next).then((counts) => get().specId === specId && set({ counts }));
+      // The missing file of the open tab now exists (created here or outside): show it.
+      const tab = get().tab;
+      if (tab !== null && isMissing(detail, tab) && next.tabs.includes(tab)) {
+        await get().selectTab(tab);
+        return;
+      }
       if (!file) return;
+      if (justCreated === file) {
+        if (!next.files.some((f) => f.name === file)) return;
+        justCreated = null;
+      }
       if (!next.files.some((f) => f.name === file)) {
         set({ content: null, doc: null, outline: [], notice: null, error: null });
         await get().selectTab(next.tabs[0] ?? OTHERS);
@@ -155,7 +192,7 @@ export const useSpecView = create<SpecViewState>((set, get) => ({
       if (get().specId !== specId) return;
       set(({ chosen }) => ({ detail, chosen: { ...chosen, [specId]: instanceId } }));
       void loadCounts(detail).then((counts) => get().specId === specId && set({ counts }));
-      const keep = tab !== null && (tab === OTHERS ? detail.others.length > 0 : detail.tabs.includes(tab));
+      const keep = tab !== null && (tab === OTHERS ? detail.others.length > 0 : detail.tabs.includes(tab) || detail.missingFiles.includes(tab));
       await get().selectTab(keep && tab !== null ? tab : (detail.tabs[0] ?? OTHERS));
     } catch (e) {
       set({ error: asCmdError(e) });
@@ -164,7 +201,7 @@ export const useSpecView = create<SpecViewState>((set, get) => ({
   showFile: async (file) => {
     const { detail } = get();
     if (!detail) return;
-    if (detail.tabs.includes(file)) {
+    if (detail.tabs.includes(file) || detail.missingFiles.includes(file)) {
       await get().selectTab(file);
     } else if (detail.others.includes(file)) {
       set({ tab: OTHERS });
@@ -175,7 +212,7 @@ export const useSpecView = create<SpecViewState>((set, get) => ({
     const { detail } = get();
     if (!detail) return;
     set({ tab });
-    const file = tab === OTHERS ? detail.others[0] : tab;
+    const file = tab === OTHERS ? detail.others[0] : detail.missingFiles.includes(tab) ? undefined : tab;
     if (file) await get().show(file);
     else set({ file: null, content: null, doc: null, outline: [] });
   },
@@ -196,6 +233,37 @@ export const useSpecView = create<SpecViewState>((set, get) => ({
       set({ error: asCmdError(e) });
     }
   },
+  created: (file) => {
+    const { detail } = get();
+    if (!detail) return;
+    const name = file.name;
+    const text = file.text ?? "";
+    const size = new TextEncoder().encode(text).length;
+    const next: SpecDetail = {
+      ...detail,
+      tabs: detail.tabs.includes(name) ? detail.tabs : [...detail.tabs, name],
+      missingFiles: detail.missingFiles.filter((n) => n !== name),
+      files: detail.files.some((f) => f.name === name) ? detail.files : [...detail.files, { name, size, mtimeMs: null, primary: true }],
+    };
+    const doc = docOf(text, detail.headerFiles.includes(name));
+    justCreated = name;
+    set({
+      detail: next,
+      tab: name,
+      file: name,
+      content: { name, kind: "markdown", size, text, large: false },
+      doc,
+      outline: outline(doc),
+      collapsed: EMPTY,
+      active: null,
+      error: null,
+    });
+  },
+  appeared: async (name, notice) => {
+    set({ notice });
+    if (get().tab !== name) return;
+    await get().refresh();
+  },
   toggle: (id) =>
     set(({ collapsed }) => {
       const next = new Set(collapsed);
@@ -212,3 +280,13 @@ export const useSpecView = create<SpecViewState>((set, get) => ({
     set({ collapsed: next, active: id, scrollRequest: scrollRequest + 1 });
   },
 }));
+
+/** The scroll area of the center column, registered by the view: navigation reads its position
+ *  before leaving a file (REF-07). */
+let scroller: HTMLElement | null = null;
+export function registerScroller(el: HTMLElement | null): void {
+  scroller = el;
+}
+export function currentScrollTop(): number | null {
+  return scroller ? scroller.scrollTop : null;
+}

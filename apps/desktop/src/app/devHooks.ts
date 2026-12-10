@@ -5,6 +5,13 @@ import { currentEditor } from "../features/editor/EditorPane";
 import type { EditorHandle } from "../features/editor/codemirror";
 import { useEditor } from "../features/editor/store";
 import { useConflict } from "../features/conflict/store";
+import { useExport } from "../features/export/store";
+import { useCompare } from "../features/history/compare";
+import { useHistory } from "../features/history/store";
+import { displayed } from "../features/spec-view/labels";
+import { useProblems } from "../features/problems/store";
+import { useReferences } from "../features/references/store";
+import { useSpecView } from "../features/spec-view/store";
 import { guard } from "../features/unsaved/store";
 import { devParam } from "../lib/devParams";
 import { setWindowTitle } from "../lib/window";
@@ -24,8 +31,78 @@ export function onEditorReady(h: EditorHandle, mountedAt: number): void {
   }
 }
 
+/** `?uses=<ID>`: opens "Referenciado em" for a requirement once the spec is on screen. */
+function usesHook(): void {
+  const key = devParam("uses");
+  if (!key) return;
+  const unsubscribe = useSpecView.subscribe((s) => {
+    if (!s.detail || s.doc === null) return;
+    unsubscribe();
+    void useReferences.getState().showUses("requirement", key);
+  });
+}
+
+/** `?problems=1`: opens the problems panel once the spec is on screen. */
+function problemsHook(): void {
+  if (devParam("problems") === null) return;
+  const unsubscribe = useSpecView.subscribe((s) => {
+    if (!s.detail || s.doc === null) return;
+    unsubscribe();
+    useProblems.getState().setOpen(true);
+  });
+}
+
+/** `?history=1` opens the history once the spec is on screen; `?commit=<hash>` opens a commit. */
+function historyHook(): void {
+  const history = devParam("history");
+  const hash = devParam("commit");
+  if (history === null && hash === null) return;
+  const unsubscribe = useSpecView.subscribe((s) => {
+    if (!s.detail || s.doc === null) return;
+    const id = displayed(s.detail)?.id;
+    if (id === undefined) return;
+    unsubscribe();
+    // After the tab settles: a tab change closes the history.
+    setTimeout(() => void (hash ? useHistory.getState().openCommit(id, hash) : useHistory.getState().show(id)), 300);
+  });
+}
+
+/** `?compare=1`: compares the open copy with the first one that diverges. */
+function compareHook(): void {
+  if (devParam("compare") === null) return;
+  const unsubscribe = useSpecView.subscribe((s) => {
+    if (!s.detail || s.doc === null) return;
+    const shown = displayed(s.detail);
+    const other = s.detail.spec.instances.find((i) => shown && i.contentHash !== shown.contentHash);
+    if (!shown || !other) return;
+    unsubscribe();
+    const specId = s.detail.spec.id;
+    setTimeout(() => void useCompare.getState().show(specId, shown, other), 300);
+  });
+}
+
+/** `?export=1` opens the export dialog once the spec is on screen; `?export=pdf|html` also runs it. */
+function exportHook(): void {
+  const mode = devParam("export");
+  if (mode === null) return;
+  const unsubscribe = useSpecView.subscribe((s) => {
+    if (!s.detail || s.doc === null) return;
+    const detail = s.detail;
+    unsubscribe();
+    setTimeout(() => {
+      useExport.getState().show(detail);
+      if (mode === "pdf" || mode === "html") setTimeout(() => void useExport.getState().run(mode), 300);
+    }, 300);
+  });
+}
+
 /** `?demo=conflict` and `?demo=notice`: an edit in memory and a pretend change on disk. */
 export function startDevHooks(): void {
+  exportHook();
+  compareHook();
+  usesHook();
+  problemsHook();
+  historyHook();
   const demo = devParam("demo");
   if (demo !== "conflict" && demo !== "notice") return;
   const unsubscribe = useEditor.subscribe((s) => {

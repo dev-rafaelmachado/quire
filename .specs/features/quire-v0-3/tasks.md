@@ -28,6 +28,15 @@ Siga o `AGENTS.md`. Implemente **uma tarefa por vez, na ordem das fases**. Antes
 5. Fixtures são sintéticas. Nenhum dado real de empresa entra no repositório, nem em spike: os repositórios grandes dos spikes são gerados por script numa pasta temporária.
 6. `quire-core` e `quire-cli` não dependem de Tauri.
 
+## Blocos de execução
+
+A execução foi dividida pelo autor em 2026-11-16 em dois blocos, por camada:
+
+- **Bloco 1 (núcleo, sem interface):** Fase 0 (T2, T3, T4; a T1 é do autor), spikes (T5 a T8) e as tarefas de núcleo e shell, nesta ordem: T22 → T25 → T9 → T10 → T26 → T13 → T27 → T16 → T28. As tarefas que misturavam núcleo e interface foram divididas: o núcleo da T12 virou a T26, o da T14 virou a T27 e o da T21 virou a T28.
+- **Bloco 2 (interface, CLI e empacotamento):** T11 → T12 → T14 → T15 → T24 → T17 → T18 → T19 → T20 → T21 → T23. A T11 é a primeira tarefa de interface.
+
+O campo **Depende de** de cada tarefa segue essa ordem.
+
 ## Comandos de gate
 
 Os mesmos da v0.2:
@@ -45,10 +54,10 @@ T1 (autor, não bloqueia)
 T2 → T3 → T4
 ```
 
-- [ ] T1: Rodadas no WSL e decisão de escrita em `\\wsl$`, DrvFs e 9p
-- [ ] T2: MSI sem assinatura: documentar o SmartScreen
-- [ ] T3: Fontes Inter e JetBrains Mono embutidas
-- [ ] T4: Seção ativa do outline desde o primeiro render
+- [ ] T1: Rodadas no WSL e decisão de escrita em `\\wsl$`, DrvFs e 9p (não testado: a v0.3 sai sem a rodada no WSL, decisão do autor de 2026-12-10; o código fica e o suporte a WSL é anunciado como não verificado)
+- [x] T2: MSI sem assinatura: documentar o SmartScreen (be59b7f)
+- [x] T3: Fontes Inter e JetBrains Mono embutidas (77f3ff7)
+- [x] T4: Seção ativa do outline desde o primeiro render (1861795)
 
 ### Fase 1: Spikes
 
@@ -56,34 +65,36 @@ T2 → T3 → T4
 T5 → T6 → T7 → T8
 ```
 
-- [ ] T5: Spike do índice de referências com ~300 specs
-- [ ] T6: Spike do `git log`/`show`/`cat-file` por pasta em repositório grande
-- [ ] T7: Spike do export: PDF no WebKitGTK e no WebView2 e Mermaid em SVG
-- [ ] T8: Spike do custo do lint incremental
+- [x] T5: Spike do índice de referências com ~300 specs (43bcdae)
+- [x] T6: Spike do `git log`/`show`/`cat-file` por pasta em repositório grande (f683f82, 30cee06)
+- [x] T7: Spike do export: PDF no WebKitGTK e no WebView2 e Mermaid em SVG (5ff2f4c)
+- [x] T8: Spike do custo do lint incremental (e1f48d9)
 
 ### Fase 2: Referências e navegação
 
 ```
-T22 → T25 → T9 → T10 → T11 → T12
+T22 → T25 → T9 → T10 → T26 → T11 → T12
 ```
 
-- [ ] T22: Fixtures de referências, defeitos de lint e histórico git
-- [ ] T25: `STATE.md` sintético com os três casos de definição de `AD-xxx`
-- [ ] T9: Gramática de referências no preset, extração e resolução no núcleo
-- [ ] T10: Referências no índice (esquema v3) e comandos
-- [ ] T11: Links no modo Ler, "Referenciado em" e voltar/avançar
-- [ ] T12: Cadeia até a evidência e `arquivo:linha` clicável
+- [x] T22: Fixtures de referências, defeitos de lint e histórico git (0d56ecc)
+- [x] T25: `STATE.md` sintético com os três casos de definição de `AD-xxx` (6e4bcea)
+- [x] T9: Gramática de referências no preset, extração e resolução no núcleo (16e9a55)
+- [x] T10: Referências no índice (esquema v3) e comandos (92b8a4d)
+- [x] T26: Cadeia até a evidência no núcleo e comandos de `arquivo:linha` (566c9ab)
+- [ ] T11: Links no modo Ler, "Referenciado em" e voltar/avançar (8198ad0, 988b173) (gate passou, aguardando revisão visual)
+- [ ] T12: Cadeia até a evidência e `arquivo:linha` clicável na interface (6cf5f6e) (gate passou, aguardando revisão visual)
 
 ### Fase 3: Lint
 
 ```
-T13 → T14 → T15 → T24
+T13 → T27 → T14 → T15 → T24
 ```
 
-- [ ] T13: Motor de lint, regras e configuração
-- [ ] T14: Painel de problemas, selos e lint incremental
-- [ ] T15: `quire lint` no CLI
-- [ ] T24: `quire-cli` avulso para Linux na release
+- [x] T13: Motor de lint, regras e configuração (a8ba2d2)
+- [x] T27: Lint incremental no shell: comandos e evento (6566923)
+- [ ] T14: Painel de problemas e selos (89835aa) (gate passou, aguardando revisão visual)
+- [x] T15: `quire lint` no CLI (b121156, a8336ca)
+- [ ] T24: `quire-cli` avulso para Linux na release (551251e) (gate passou, aguardando CI e a primeira tag)
 
 ### Fase 4: Histórico e diff via git
 
@@ -91,9 +102,9 @@ T13 → T14 → T15 → T24
 T16 → T17 → T18
 ```
 
-- [ ] T16: `git` somente leitura no núcleo e comandos de histórico
-- [ ] T17: Painel de histórico, arquivo no commit, diff e commit da tarefa
-- [ ] T18: Comparar instâncias
+- [x] T16: `git` somente leitura no núcleo e comandos de histórico (33b18ed)
+- [ ] T17: Painel de histórico, arquivo no commit, diff e commit da tarefa (a2265f3) (gate passou, aguardando revisão visual)
+- [ ] T18: Comparar instâncias (030a5dd) (gate passou, aguardando revisão visual)
 
 ### Fase 5: Export
 
@@ -101,24 +112,28 @@ T16 → T17 → T18
 T19 → T20
 ```
 
-- [ ] T19: Export HTML estático com verificação de vazamento
-- [ ] T20: Export PDF
+- [ ] T19: Export HTML estático com verificação de vazamento (e45a94a) (gate passou, aguardando revisão visual e o diálogo de salvar à mão)
+- [ ] T20: Export PDF (0f9fd1e) (gate passou, aguardando revisão do PDF e o diálogo de impressão à mão)
 
 ### Fase 6: Criar arquivo ausente
 
 ```
-T21
+T28 → T21
 ```
 
-- [ ] T21: Criar arquivo primário ausente a partir do modelo do preset
+- [x] T28: Modelos do preset e criação de arquivo ausente no núcleo e no shell (edfb276)
+- [ ] T21: Criar arquivo primário ausente na interface (1ccc2ee) (gate passou, aguardando revisão visual)
 
 ### Fase 7: Fechamento da v0.3
 
 ```
-T23
+T29 ─┐
+T30 ─┴─→ T23
 ```
 
-- [ ] T23: Roteiro E2E, documentação, CI e gate final
+- [x] T29: Lint distingue arquivo limpo de arquivo ilegível (auditoria do Cipher, LNT-07) (6d092f7)
+- [x] T30: Verificação de vazamento sobre o texto visível e os links do HTML (auditoria do Cipher, EXP-02) (642f41a)
+- [x] T23: Roteiro E2E, documentação, CI e gate final (93c7d5f, 8011231)
 
 ## Detalhamento das tarefas
 
@@ -328,11 +343,28 @@ T23
 
 ---
 
+### T26: Cadeia até a evidência no núcleo e comandos de `arquivo:linha`
+
+**What**: `evidence_chain` no núcleo (REF-06): tarefas que citam o ID, com estado e hashes; linha do `validation.md`; gates cujo `head` começa com um dos hashes (prefixo ≥ 7). Comando `evidence_chain` no shell. Para `arquivo:linha` (REF-09): comando que diz se o destino está na pasta da spec (aba e linha) ou no repositório (código), e comando `open_in_default_app` que abre pelo `opener` só um arquivo existente sob a raiz do repositório da instância, recusando o resto. Bindings regenerados.
+**Onde**: `crates/quire-core/src/refs.rs`, `apps/desktop/src-tauri/src/`
+**Depende de**: T10
+**Requirement**: REF-06, REF-09
+**Pronto quando**:
+
+- Teste do núcleo com as fixtures (T22): o critério com tarefa concluída chega à tarefa, à linha do `validation.md` e ao gate do hash dela; um critério sem tarefa devolve a cadeia vazia com o motivo
+- Teste do shell: o `opener` não é chamado para caminho fora do repositório, absoluto, com `..` que sai da raiz ou inexistente (o lançamento é injetável)
+- `arquivo:linha` dentro da pasta da spec devolve a aba e a linha; fora dela, o caminho relativo à raiz
+
+**Testes**: unit, integração (shell)
+**Gate**: fase
+
+---
+
 ### T11: Links no modo Ler, "Referenciado em" e voltar/avançar
 
 **What**: No modo Ler, IDs, chaves, `AD-xxx` e `arquivo:linha` resolvidos viram links acessíveis (botões ou âncoras reais, com rótulo); quebrados ganham estilo próprio e motivo (REF-08). Chips de requisito da aba tasks, tabela do `validation.md` e `source` das lessons também navegam (REF-04). Painel "Referenciado em" (REF-05). Store de navegação com voltar/avançar (TD-28) por Alt+←/Alt+→, botões laterais do mouse e botões na barra, passando pela guarda. Strings no catálogo `pt-BR` e `en`.
 **Onde**: `apps/desktop/src/features/references/`, `features/navigation/`, `lib/markdown/`, `features/tasks-view/`, `features/logs-view/`, `lib/i18n/`
-**Depende de**: T10
+**Depende de**: T28
 **Requirement**: REF-04, REF-05, REF-07, REF-08
 **Pronto quando**:
 
@@ -346,28 +378,27 @@ T23
 
 ---
 
-### T12: Cadeia até a evidência e `arquivo:linha` clicável
+### T12: Cadeia até a evidência e `arquivo:linha` clicável na interface
 
-**What**: `evidence_chain` no núcleo e comando (REF-06): tarefas que citam o ID, com estado e hashes; linha do `validation.md`; gates cujo `head` começa com um dos hashes. Na UI, a cadeia aparece no "Referenciado em" de um critério, com cada elo clicável. `arquivo:linha` dentro da pasta da spec abre na aba e na linha; fora dela, "Abrir no aplicativo padrão" (pelo `opener`, recusando caminho fora do repositório) e "Copiar `caminho:linha`" (REF-09).
-**Onde**: `crates/quire-core/src/refs.rs`, `apps/desktop/src-tauri/src/`, `apps/desktop/src/features/references/`
+**What**: Na UI, a cadeia da T26 aparece no "Referenciado em" de um critério, com cada elo clicável. `arquivo:linha` dentro da pasta da spec abre na aba e na linha; fora dela, "Abrir no aplicativo padrão" (comando da T26) e "Copiar `caminho:linha`" (REF-09). Strings no catálogo.
+**Onde**: `apps/desktop/src/features/references/`, `lib/i18n/`
 **Depende de**: T11
 **Requirement**: REF-06, REF-09
 **Pronto quando**:
 
-- Teste do núcleo com as fixtures (T22): o critério com tarefa concluída chega à tarefa, à linha do `validation.md` e ao gate do hash dela; um critério sem tarefa devolve a cadeia vazia com o motivo
-- Teste do shell: o `opener` não é chamado para caminho fora do repositório
+- Testes de componente: os elos da cadeia navegam; `arquivo:linha` de código mostra as duas ações
 - E2E parcial: do critério ao gate só com cliques, e de volta com Alt+← (vai para o roteiro da T23)
+- Capturas nos dois temas
 
-**Testes**: unit, integração (shell)
+**Testes**: unit, manual (revisão visual)
 **Gate**: fase
-
 ---
 
 ### T13: Motor de lint, regras e configuração
 
 **What**: `quire-core::lint` (TD-29): `SpecInput` lido do disco, as dez regras de LNT-02 com pré-condições de estrutura (LNT-06), `progress-mismatch` sobre `parse::summary_progress` (PRG-02), problemas com código e parâmetros, catálogo de mensagens em inglês no núcleo, e a configuração preset → projeto → spec com níveis e avisos para entradas desconhecidas (LNT-03). O `ProjectConfig` ganha `lint`.
 **Onde**: `crates/quire-core/src/lint/`, `config.rs`, `preset.rs`
-**Depende de**: T12
+**Depende de**: T26
 **Requirement**: LNT-01, LNT-02, LNT-03, LNT-06, PRG-02
 **Pronto quando**:
 
@@ -381,22 +412,37 @@ T23
 
 ---
 
-### T14: Painel de problemas, selos e lint incremental
+### T27: Lint incremental no shell: comandos e evento
 
-**What**: Comandos `lint_spec` e `lint_summary` e evento `LintChanged` depois da reconciliação de uma spec (LNT-05), com o lint da abertura decidido no spike T8. Painel de problemas por spec com severidade, regra, mensagem traduzida e `arquivo:linha` clicável (pela navegação da T11); contagem de erros e avisos no cabeçalho da spec e na lista lateral (LNT-04). Strings no catálogo.
-**Onde**: `apps/desktop/src-tauri/src/`, `apps/desktop/src/features/problems/`, `features/workspace/`, `features/spec-view/`, `lib/i18n/`
+**What**: Comandos `lint_spec` e `lint_summary` e evento `LintChanged { spec }` emitido depois da reconciliação de uma spec (LNT-05), com o lint da abertura decidido no spike T8, em segundo plano. Bindings regenerados.
+**Onde**: `apps/desktop/src-tauri/src/`, `crates/quire-core/src/lint/`
 **Depende de**: T13
-**Requirement**: LNT-04, LNT-05, LNT-08
+**Requirement**: LNT-05, LNT-08
 **Pronto quando**:
 
-- Teste do shell: mudar um arquivo da spec com defeito emite `LintChanged` só para ela, e o resultado novo reflete a mudança em até 1 s depois da reconciliação
-- Teste de componente: o selo conta só erro e aviso; o clique num problema abre o arquivo na linha
-- A primeira tela não espera o lint (medido como na v0.1, registrado no Journal)
-- Capturas nos dois temas
+- Teste do shell: mudar um arquivo da spec com defeito emite `LintChanged` só para ela, e `lint_spec` reflete a mudança em até 1 s depois da reconciliação
+- `lint_summary` conta erros e avisos por spec, sem informação
+- O lint da abertura não atrasa a primeira resposta do `list_projects` (medido e registrado no Journal)
 
-**Testes**: unit, integração (shell), manual (revisão visual)
+**Testes**: unit, integração (shell)
 **Gate**: fase
 
+---
+
+### T14: Painel de problemas e selos
+
+**What**: Painel de problemas por spec com severidade, regra, mensagem traduzida e `arquivo:linha` clicável (pela navegação da T11), atualizado pelo `LintChanged` da T27; contagem de erros e avisos no cabeçalho da spec e na lista lateral (LNT-04). Strings no catálogo.
+**Onde**: `apps/desktop/src/features/problems/`, `features/workspace/`, `features/spec-view/`, `lib/i18n/`
+**Depende de**: T12
+**Requirement**: LNT-04, LNT-05
+**Pronto quando**:
+
+- Teste de componente: o selo conta só erro e aviso; o clique num problema abre o arquivo na linha; um `LintChanged` atualiza o painel
+- A primeira tela não espera o lint (registrado no Journal)
+- Capturas nos dois temas
+
+**Testes**: unit, manual (revisão visual)
+**Gate**: fase
 ---
 
 ### T15: `quire lint` no CLI
@@ -441,7 +487,7 @@ T23
 
 **What**: `quire-core::history` (TD-31): lista fechada de subcomandos, validação de hash e caminho, endurecimento por `-c` e variáveis de ambiente, saída `-z` com teto de bytes, tempo limite do spike T6, cancelamento por id. Funções de log paginado, arquivo no commit, arquivos alterados entre commits, commit por hash curto (ambíguo e inexistente). Comandos `history_log`, `history_file`, `history_changes`, `history_commit` e `history_cancel` com bindings.
 **Onde**: `crates/quire-core/src/history.rs`, `apps/desktop/src-tauri/src/`
-**Depende de**: T24
+**Depende de**: T27
 **Requirement**: HIS-01, HIS-02, HIS-03, HIS-04, HIS-05, HIS-06, HIS-08
 **Pronto quando**:
 
@@ -460,7 +506,7 @@ T23
 
 **What**: `lib/diff/` com o diff da v0.2 extraído de `features/conflict` (TD-32), sem mudar o comportamento do conflito. Painel de histórico da spec (HIS-01) com paginação; arquivo no commit renderizado como no modo Ler, somente leitura, com faixa e "voltar à versão atual" (HIS-02); seleção de dois commits, ou commit e versão atual, com o diff por arquivo (HIS-03); hashes da aba tasks e `head` da aba gates clicáveis, abrindo o commit (HIS-04). Cancelamento ao sair do painel; estados de tempo limite, `git` ausente e clone raso.
 **Onde**: `apps/desktop/src/lib/diff/`, `features/history/`, `features/tasks-view/`, `features/logs-view/`, `features/conflict/`, `lib/i18n/`
-**Depende de**: T16
+**Depende de**: T24
 **Requirement**: HIS-01, HIS-02, HIS-03, HIS-04
 **Pronto quando**:
 
@@ -529,20 +575,68 @@ T23
 
 ---
 
-### T21: Criar arquivo primário ausente a partir do modelo do preset
+### T28: Modelos do preset e criação de arquivo ausente no núcleo e no shell
 
-**What**: `quire-core::template` com os modelos do `exban` (título e títulos das seções fixas do `spec-format.md`, sem conteúdo inventado) e sobrescrita em `[presets.<nome>.templates]`; comando `create_spec_file` com validação do nome (NEW-03), criação exclusiva por `write::save_new` e `fs_kind` (TD-36). Na UI, a aba do arquivo ausente com "Criar `<arquivo>`" (NEW-01) e a abertura no modo Editar (NEW-04).
-**Onde**: `crates/quire-core/src/template.rs`, `config.rs`, `write.rs`, `apps/desktop/src-tauri/src/`, `apps/desktop/src/features/spec-view/`, `features/editor/`
-**Depende de**: T20
-**Requirement**: NEW-01, NEW-02, NEW-03, NEW-04
+**What**: `quire-core::template` com os modelos do `exban` (título e títulos das seções fixas do `spec-format.md`, sem conteúdo inventado) e sobrescrita em `[presets.<nome>.templates]`; comando `create_spec_file` com validação do nome (NEW-03), criação exclusiva por `write::save_new` e `fs_kind` (TD-36), devolvendo o arquivo editável como o `open_for_edit`. A lista de primários ausentes de uma instância sai no `SpecDetail`. Bindings regenerados.
+**Onde**: `crates/quire-core/src/template.rs`, `config.rs`, `write.rs`, `apps/desktop/src-tauri/src/`
+**Depende de**: T16
+**Requirement**: NEW-02, NEW-03
 **Pronto quando**:
 
 - Testes do núcleo em tempdir: cria `validation.md` com `{key}` e `{title}` preenchidos; com o arquivo criado por fora entre a checagem e a criação, não sobrescreve (o conteúdo de fora fica intacto byte a byte); `gates.jsonl`, `notes.md` (não primário), `../x.md` e uma pasta de spec nova são recusados; pasta sem permissão de escrita falha sem criar nada
-- Teste do shell: depois de criar, a aba existe, o lint e o índice refletem em até 2 s, e nenhum aviso de conflito aparece
-- Classe bloqueada (TD-22): ação desabilitada com o motivo
+- Teste do shell: depois de criar, o arquivo entra na lista da instância e no índice em até 2 s, sem reconciliação em ciclo
+- Classe bloqueada (TD-22): o comando recusa com o código do motivo
+
+**Testes**: unit, integração (shell)
+**Gate**: fase
+
+---
+
+### T21: Criar arquivo primário ausente na interface
+
+**What**: Na UI, a aba do arquivo ausente com "Criar `<arquivo>`" (NEW-01), o comando da T28 e a abertura no modo Editar com o modelo, sem alterações pendentes (NEW-04). Classe bloqueada: ação desabilitada com o motivo. Strings no catálogo.
+**Onde**: `apps/desktop/src/features/spec-view/`, `features/editor/`, `lib/i18n/`
+**Depende de**: T20
+**Requirement**: NEW-01, NEW-04
+**Pronto quando**:
+
+- Teste de componente com IPC simulado: a aba ausente mostra a ação; criar abre o Editar sem alteração pendente e sem aviso de conflito
+- Teste do shell (com a T28): a lista, o índice e o lint refletem o arquivo novo em até 2 s
 - Capturas nos dois temas
 
 **Testes**: unit, integração (shell), manual (revisão visual)
+**Gate**: fase
+---
+
+### T29: Lint distingue arquivo limpo de arquivo ilegível
+
+**What**: Auditoria do Cipher, rodada 1, item 1 (2026-12-10). A leitura do lint reduzia qualquer erro de leitura a "sem texto" e omitia o arquivo; um `spec.md` com permissão 0000 dava saída 0 e zero avisos. Agora a `SpecInput` guarda cada arquivo omitido com o motivo (`Unreadable`, `TooLarge`, `NotText`); um `STATE.md` ausente continua opcional e não aparece. O `quire lint` nomeia no stderr todo arquivo omitido; um arquivo recusado pelo sistema faz a saída ser 3 ("resultado incompleto"); acima do limite de 4 MiB ou não UTF-8 é dito, sem mudar o código. O JSON ganha `skipped` (só quando há omissão; o snapshot não muda).
+**Onde**: `crates/quire-core/src/lint/mod.rs`, `crates/quire-cli/src/lint.rs`, testes `crates/quire-core/tests/lint.rs` e `crates/quire-cli/tests/lint.rs`
+**Depende de**: T15
+**Requirement**: LNT-07
+**Pronto quando**:
+
+- Controle legível (0600) com link morto e `--preset generic --fail-on warning --format json` → 1
+- O mesmo arquivo em 0000 no Linux → 3, com o arquivo no stderr e em `skipped`; no Windows, o equivalente é um handle exclusivo (violação de compartilhamento). Pulado se o arquivo continua legível (root)
+- Arquivo acima do limite → citado no stderr, código inalterado; `STATE.md` ausente não é citado
+
+**Testes**: unit, integração (Linux; Windows pelo CI)
+**Gate**: fase
+
+---
+
+### T30: Verificação de vazamento sobre o texto visível e os links do HTML
+
+**What**: Auditoria do Cipher, rodada 1, item 2 (2026-12-10). O `export_check` procurava substrings no HTML serializado; o serializador escreve `&` como `&#x26;`, e a raiz `/srv/Equipe & Produto` passava sem aviso. A conferência passa a olhar o texto visível já decodificado e os destinos de links e imagens, mantendo o contexto no aviso e a escolha de cancelar ou exportar mesmo assim.
+**Onde**: `apps/desktop/src/features/export/`, `apps/desktop/src-tauri/src/export_view.rs`
+**Depende de**: T19
+**Requirement**: EXP-02
+**Pronto quando**:
+
+- Teste com o exportador real, raiz sintética fora da pasta pessoal com caractere especial (`/srv/Equipe & Produto`) e trecho com formatação: o aviso aparece com o contexto
+- Arquivo sem esses dados segue direto ao diálogo de salvar
+
+**Testes**: unit, integração
 **Gate**: fase
 
 ---

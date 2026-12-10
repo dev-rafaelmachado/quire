@@ -4,16 +4,22 @@
 
 pub mod config;
 pub mod error;
+pub mod evidence;
 pub mod fingerprint;
 pub mod fs_kind;
 pub mod git;
+pub mod history;
 pub mod index;
+pub mod lint;
 pub mod model;
 pub mod parse;
 pub mod preset;
+pub mod reference_index;
+pub mod refs;
 pub mod scan;
 pub mod search;
 pub mod tasks_edit;
+pub mod template;
 pub mod watch;
 pub mod write;
 

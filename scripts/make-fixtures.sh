@@ -89,6 +89,30 @@ decoy "$bl/dist/.specs/features/decoy-3-dist"
 # delete fixture folders keep working on Windows.
 if [ "$unix_only" = 1 ]; then chmod 444 "$fmt/formato-somente-leitura.md"; fi
 
+# --- acme_lab: references, lint and history (v0.3), outside the projects/ scan path -------
+mkdir -p "$out/lab"
+lab="$out/lab/acme_lab"
+cp -R "$tpl/acme_lab" "$lab"
+g init -q "$lab"
+g -C "$lab" add -A
+commit "2026-01-15T09:00:00Z" "$lab" "chore: initial synthetic content"
+clean="$lab/.specs/features/spec-10-clean"
+# Two task commits that touch the spec folder; their hashes go into tasks.md and gates.jsonl.
+printf -- '- 2026-01-16 · dev · T1 feita.\n' >> "$clean/summary.md"
+g -C "$lab" add -A
+commit "2026-01-16T10:00:00Z" "$lab" "feat(catalog): list tokens (T1)"
+h1=$(g -C "$lab" rev-parse HEAD)
+printf -- '- 2026-01-17 · dev · T2 feita.\n' >> "$clean/summary.md"
+g -C "$lab" add -A
+commit "2026-01-17T10:00:00Z" "$lab" "feat(catalog): mark expired tokens (T2)"
+h2=$(g -C "$lab" rev-parse HEAD)
+sed -e "s/(HASH_T1)/(${h1:0:7})/" -e "s/(HASH_T2)/(${h2:0:7})/" "$clean/tasks.md" > "$clean/tasks.md.tmp"
+mv "$clean/tasks.md.tmp" "$clean/tasks.md"
+sed -e "s/HEAD_T1/$h1/" -e "s/HEAD_T2/$h2/" "$clean/gates.jsonl" > "$clean/gates.jsonl.tmp"
+mv "$clean/gates.jsonl.tmp" "$clean/gates.jsonl"
+g -C "$lab" add -A
+commit "2026-01-18T09:00:00Z" "$lab" "docs(specs): record task hashes"
+
 # --- deterministic mtimes ----------------------------------------------------------------
 find "$out" -name .git -prune -o -exec touch -t 202601101000 {} +
 find "$wt/.specs/features/acme-170-rate-limit" -type f -exec touch -t 202601121500 {} +

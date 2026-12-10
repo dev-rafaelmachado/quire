@@ -110,3 +110,15 @@ export async function highlight(code: string, lang: string): Promise<string | nu
   });
   return remember(cache, key, html);
 }
+
+/** A code block for the export (TD-33): the light theme in inline styles, as hast; null when
+ *  the language is unknown. Same highlighter and grammars as the Ler mode. */
+export async function highlightLight(code: string, lang: string): Promise<import("hast").Element | null> {
+  if (!canHighlight(lang)) return null;
+  const hl = await getHighlighter();
+  const id = await loadLang(hl, lang);
+  if (!id) return null;
+  const root = hl.codeToHast(code, { lang: id, theme: "github-light" });
+  const pre = root.children.find((c) => c.type === "element");
+  return pre && pre.type === "element" ? pre : null;
+}

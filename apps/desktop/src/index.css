@@ -1,6 +1,8 @@
 @import "tailwindcss";
 /* Exact copy of docs/design/tokens.css (a test keeps them identical). */
 @import "./ui/tokens.css";
+/* Inter and JetBrains Mono, embedded (DEB-13). */
+@import "./ui/fonts.css";
 
 /* The T2 spike is a separate Vite project; keep its files out of the app's class scan. */
 @source not "./spike";
@@ -35,6 +37,12 @@
     height: 100%;
     margin: 0;
   }
+  /* The window never scrolls as a whole: only its columns do. Without this, PageDown with the
+     focus on <body> scrolled the document past the status bar (RL-08). */
+  html,
+  body {
+    overflow: hidden;
+  }
   body {
     background: var(--bg);
     color: var(--text);
@@ -58,6 +66,16 @@
     outline: 2px solid var(--acc);
     outline-offset: 1px;
   }
+  /* JetBrains Mono draws `<!--`, `-->` and `=>` as arrows. Code and diffs show the characters
+     the file has, so every place that uses the code font turns its ligatures off (T17). */
+  code,
+  pre,
+  kbd,
+  samp,
+  .font-code,
+  .cm-scroller {
+    font-variant-ligatures: none;
+  }
 }
 
 /* Rendered markdown (T16), matching wireframe 1: ~736 px reading column, 14 px body. */
@@ -67,6 +85,9 @@
     font-size: 14px;
     line-height: 1.65;
     color: var(--text);
+    /* A URL or path without spaces wraps instead of leaving the column (RL-09). `break-word`
+       and not `anywhere`: a wide table keeps its words and scrolls in its own box. */
+    overflow-wrap: break-word;
   }
   .md p,
   .md ul,
@@ -244,4 +265,114 @@
 ::highlight(quire-search) {
   background-color: var(--warn-bg);
   color: var(--text);
+}
+
+/* References in the Ler mode (REF-04, REF-05, REF-08). Links use the accent and are real
+   buttons; broken references are underlined in the warning color with the reason for screen
+   readers; the id chip of a criterion opens "Referenciado em". */
+.md .ref-link {
+  display: inline;
+  padding: 0;
+  border: 0;
+  background: none;
+  font: inherit;
+  color: var(--acc);
+  text-decoration: underline;
+  text-decoration-thickness: 1px;
+  text-underline-offset: 2px;
+  cursor: pointer;
+}
+.md .ref-link:hover {
+  text-decoration-thickness: 2px;
+}
+.md .ref-link:focus-visible,
+.md .ref-def:focus-visible {
+  outline: 2px solid var(--acc);
+  outline-offset: 1px;
+  border-radius: 2px;
+}
+.md .ref-broken {
+  color: var(--warn);
+  text-decoration: underline wavy;
+  text-decoration-color: var(--warn);
+  text-underline-offset: 3px;
+  cursor: help;
+}
+.md .ref-code {
+  text-decoration: underline dotted;
+  text-decoration-color: var(--faint);
+  text-underline-offset: 3px;
+}
+.md .ref-def {
+  display: inline-block;
+  margin-left: 4px;
+  padding: 0 6px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  background: var(--raise);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  line-height: 18px;
+  color: var(--muted);
+  vertical-align: 1px;
+  cursor: pointer;
+}
+.md .ref-def:hover {
+  color: var(--acc);
+  border-color: var(--acc);
+}
+.md .ref-flash {
+  background: var(--acc-bg);
+  box-shadow: 0 0 0 4px var(--acc-bg);
+  border-radius: 2px;
+  transition: background 0.4s;
+}
+
+/* A path of the repository: open in the default application or copy (REF-09). */
+.ref-code-box {
+  position: relative;
+  display: inline;
+}
+.md .ref-code-link,
+.ref-code-link {
+  display: inline;
+  padding: 0;
+  border: 0;
+  background: none;
+  font: inherit;
+  color: inherit;
+  cursor: pointer;
+  text-decoration: underline dotted;
+  text-decoration-color: var(--acc);
+  text-underline-offset: 3px;
+}
+.ref-menu {
+  position: absolute;
+  left: 0;
+  top: calc(100% + 4px);
+  z-index: 20;
+  display: flex;
+  flex-direction: column;
+  min-width: 220px;
+  padding: 4px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
+  background: var(--panel);
+  box-shadow: 0 8px 24px rgb(0 0 0 / 0.25);
+  font-family: var(--font-ui);
+  font-size: 13px;
+}
+.ref-menu button {
+  padding: 6px 10px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: none;
+  color: var(--text);
+  text-align: left;
+  cursor: pointer;
+}
+.ref-menu button:hover,
+.ref-menu button:focus-visible {
+  background: var(--raise);
+  outline: none;
 }

@@ -32,6 +32,7 @@ const detail = (shown: InstanceSummary): SpecDetail => ({
   others: [],
   header: [],
   headerFiles: [],
+  missingFiles: [],
 });
 
 describe("live updates", () => {

@@ -26,7 +26,7 @@ use crate::preset::{self, Preset, TasksGrammar};
 use crate::scan::{Discovery, ScanEvent, scan_with_worktrees};
 
 /// 2: full-text search tables (v0.2, TD-15). A cache with another version is rebuilt.
-const SCHEMA_VERSION: i64 = 2;
+const SCHEMA_VERSION: i64 = 3;
 const BATCH: usize = 50;
 
 const SCHEMA: &str = "
@@ -186,6 +186,9 @@ pub struct ReconcileReport {
     /// was seen, SRC-02).
     #[cfg_attr(feature = "specta", specta(type = u32))]
     pub fts_sections: usize,
+    /// Reference rows added (REF-02); identical content read the same way adds none.
+    #[cfg_attr(feature = "specta", specta(type = u32))]
+    pub references: usize,
     #[cfg_attr(feature = "specta", specta(type = u32))]
     pub removed: usize,
 }
@@ -272,6 +275,8 @@ impl Index {
             }
             conn.execute_batch(SCHEMA).map_err(sql)?;
             conn.execute_batch(crate::search::SCHEMA).map_err(sql)?;
+            conn.execute_batch(crate::reference_index::SCHEMA)
+                .map_err(sql)?;
             conn.pragma_update(None, "user_version", SCHEMA_VERSION)
                 .map_err(sql)?;
         }
@@ -466,9 +471,10 @@ impl Index {
 
         let mut projects: BTreeMap<PathBuf, ProjectState> = BTreeMap::new();
         let mut seen: HashSet<i64> = HashSet::new();
+        let mut states: HashSet<PathBuf> = HashSet::new();
         self.conn.execute_batch("BEGIN").map_err(sql)?;
         for (n, d) in discoveries.iter().enumerate() {
-            match self.process(d, config, git, &mut projects) {
+            match self.process(d, config, git, &mut projects, &mut states, &mut report) {
                 Ok(Some((id, reprocessed, sections))) => {
                     seen.insert(id);
                     report.fts_sections += sections;
@@ -494,6 +500,12 @@ impl Index {
         }
         report.removed = self.remove_unseen(&seen)?;
         self.finish_projects(&projects)?;
+        self.conn
+            .execute(
+                "DELETE FROM state_docs WHERE repo_root NOT IN (SELECT repo_root FROM instances)",
+                [],
+            )
+            .map_err(sql)?;
         crate::search::gc(&self.conn)?;
         self.conn.execute_batch("COMMIT").map_err(sql)?;
         on_event(IndexEvent::Progress {
@@ -511,11 +523,18 @@ impl Index {
         config: &Config,
         git: &mut GitResolver,
         projects: &mut BTreeMap<PathBuf, ProjectState>,
+        states: &mut HashSet<PathBuf>,
+        report: &mut ReconcileReport,
     ) -> Result<Option<(i64, bool, usize)>, IndexError> {
         let identity = git.project(&d.repo_root);
         let preset = config.preset_for(&identity.name);
         if !d.files.iter().any(|f| preset.is_primary(f)) {
             return Ok(None);
+        }
+        // The decisions file of the repository, once per reconciliation (it is outside every
+        // spec folder, so an unchanged folder does not mean an unchanged STATE.md).
+        if states.insert(d.repo_root.clone()) {
+            report.references += self.index_state(&d.repo_root, preset)?;
         }
         let key = identity.key.to_string_lossy().into_owned();
         let state = match projects.get(&identity.key) {
@@ -652,9 +671,15 @@ impl Index {
         self.conn
             .execute("DELETE FROM file_docs WHERE instance_id = ?1", [id])
             .map_err(sql)?;
+        // References of the Markdown files and of lessons.jsonl (REF-02).
+        let grammar = preset.references();
+        let signature = crate::reference_index::grammar_signature(&grammar);
         let mut sections = 0;
         for (name, size, _) in &stats {
-            if !crate::search::indexable(name) || *size > crate::search::MAX_INDEXED_BYTES {
+            let Some(source) = crate::reference_index::source_of(name) else {
+                continue;
+            };
+            if *size > crate::search::MAX_INDEXED_BYTES {
                 continue;
             }
             let Ok(bytes) = fs::read(d.spec_dir.join(name)) else {
@@ -663,14 +688,75 @@ impl Index {
             let Ok(text) = String::from_utf8(bytes) else {
                 continue;
             };
-            sections += crate::search::index_file(
+            let fts = matches!(source, crate::reference_index::Source::Markdown(_));
+            let (s, r) = crate::search::index_file(
                 &self.conn,
                 id,
                 name,
                 text.trim_start_matches('\u{feff}'),
+                fts,
+                Some((source, &grammar, &signature)),
             )?;
+            sections += s;
+            report.references += r;
         }
         Ok(Some((id, true, sections)))
+    }
+
+    /// Reads `.specs/STATE.md` of `repo_root` into the references of the repository, or forgets
+    /// it when the file is gone (REF-11).
+    fn index_state(&self, repo_root: &Path, preset: &Preset) -> Result<usize, IndexError> {
+        let root = repo_root.to_string_lossy().into_owned();
+        let path = repo_root.join(".specs").join("STATE.md");
+        let text = fs::metadata(&path)
+            .ok()
+            .filter(|m| m.is_file() && m.len() <= crate::search::MAX_INDEXED_BYTES)
+            .and_then(|_| fs::read(&path).ok())
+            .and_then(|b| String::from_utf8(b).ok());
+        let Some(text) = text else {
+            self.conn
+                .execute("DELETE FROM state_docs WHERE repo_root = ?1", [&root])
+                .map_err(sql)?;
+            return Ok(0);
+        };
+        let grammar = preset.references();
+        let signature = crate::reference_index::grammar_signature(&grammar);
+        let source = crate::reference_index::Source::Markdown(crate::refs::FileRole::State);
+        let (doc, _, references) = crate::search::index_document(
+            &self.conn,
+            text.trim_start_matches('\u{feff}'),
+            false,
+            Some((source, &grammar, &signature)),
+        )?;
+        self.conn
+            .execute(
+                "INSERT INTO state_docs (repo_root, doc_id) VALUES (?1, ?2)
+                 ON CONFLICT(repo_root) DO UPDATE SET doc_id = excluded.doc_id",
+                params![root, doc],
+            )
+            .map_err(sql)?;
+        Ok(references)
+    }
+
+    /// Every reference of file `name` of an instance, resolved now (REF-03, REF-04, REF-08).
+    /// `STATE.md` gives the references of the instance's repository decisions file.
+    pub fn references_in(
+        &self,
+        instance_id: i64,
+        name: &str,
+    ) -> Result<Vec<crate::reference_index::ResolvedRef>, IndexError> {
+        crate::reference_index::references_in(&self.conn, instance_id, name)
+    }
+
+    /// "Referenciado em" (REF-05) for a requirement id or decision seen from an instance, or for
+    /// the issue key of its spec.
+    pub fn referenced_by(
+        &self,
+        instance_id: i64,
+        kind: crate::reference_index::UsedKind,
+        key: &str,
+    ) -> Result<Vec<crate::reference_index::RefUse>, IndexError> {
+        crate::reference_index::referenced_by(&self.conn, instance_id, kind, key)
     }
 
     fn files_match(
@@ -853,5 +939,32 @@ mod tests {
         drop(conn);
         let index = Index::open(&path).unwrap();
         assert!(index.list().unwrap().is_empty());
+    }
+
+    #[test]
+    fn a_v2_database_is_rebuilt_as_v3() {
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("index.sqlite");
+        // A v2 cache: the search tables without the reference tables.
+        let conn = Connection::open(&path).unwrap();
+        conn.execute_batch(SCHEMA).unwrap();
+        conn.execute_batch(crate::search::SCHEMA).unwrap();
+        conn.pragma_update(None, "user_version", 2).unwrap();
+        drop(conn);
+        let index = Index::open(&path).unwrap();
+        let version: i64 = index
+            .conn
+            .pragma_query_value(None, "user_version", |r| r.get(0))
+            .unwrap();
+        assert_eq!(version, SCHEMA_VERSION);
+        let tables: i64 = index
+            .conn
+            .query_row(
+                "SELECT COUNT(*) FROM sqlite_master WHERE name IN ('refs', 'state_docs')",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(tables, 2);
     }
 }

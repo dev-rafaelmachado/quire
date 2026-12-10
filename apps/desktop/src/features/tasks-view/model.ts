@@ -1,4 +1,4 @@
-import type { PhaseView, Task, TaskDetail } from "../../lib/ipc";
+import type { GateRun, PhaseView, Task, TaskDetail } from "../../lib/ipc";
 
 export type TaskMark = "done" | "next" | "pending";
 
@@ -52,4 +52,13 @@ export function fieldList(detail: TaskDetail | undefined, name: string): string[
 /** Task ids in "Depende de" (`nenhuma` -> []). */
 export function dependsOn(detail: TaskDetail | undefined): string[] {
   return (fieldText(detail, "Depende de") ?? "").match(/\bT\d+\b/g) ?? [];
+}
+
+/** The gate run of a task: the last of its commits that a gate tested (LOG-04). */
+export function gateRunOf(commits: readonly string[], gates: readonly GateRun[]): { hash: string; run: GateRun } | null {
+  for (const hash of [...commits].reverse()) {
+    const run = gates.find((g) => g.head?.startsWith(hash));
+    if (run) return { hash, run };
+  }
+  return null;
 }

@@ -38,6 +38,15 @@ pub struct Preset {
     pub id_pattern: Option<Regex>,
     /// Issue key at the start of the folder name; group 1 is the key (uppercased for display).
     pub issue_key_pattern: Option<Regex>,
+    /// Project decisions in `.specs/STATE.md`, e.g. `AD-001` (REF-01, REF-11). `None` disables.
+    pub decision_pattern: Option<Regex>,
+    /// Whether `path/to/file.ext:N` is read as a reference (REF-09).
+    pub file_line: bool,
+    /// Shape of id-like tokens in prose (`ACME-142`, `TOK-01`, `TD-12`), classified at query time
+    /// (TD-39). Used only when the preset reads requirement ids or issue keys.
+    pub token_pattern: Option<Regex>,
+    /// Templates of the Markdown primary files, by name (NEW-02, TD-36).
+    pub templates: std::collections::BTreeMap<String, String>,
 }
 
 impl PartialEq for Preset {
@@ -49,6 +58,10 @@ impl PartialEq for Preset {
             && self.tasks == other.tasks
             && re(&self.id_pattern) == re(&other.id_pattern)
             && re(&self.issue_key_pattern) == re(&other.issue_key_pattern)
+            && re(&self.decision_pattern) == re(&other.decision_pattern)
+            && self.file_line == other.file_line
+            && re(&self.token_pattern) == re(&other.token_pattern)
+            && self.templates == other.templates
     }
 }
 
@@ -62,6 +75,9 @@ pub const EXBAN_FILES: [&str; 7] = [
     "gates.jsonl",
     "lessons.jsonl",
 ];
+
+/// Id-like tokens in prose (TD-39): an uppercase word, a dash and digits.
+pub const TOKEN_PATTERN: &str = r"\b[A-Z][A-Z0-9]*-\d+\b";
 
 fn regex(src: &str) -> Option<Regex> {
     Regex::new(src).ok()
@@ -77,6 +93,10 @@ impl Preset {
             tasks: TasksGrammar::None,
             id_pattern: None,
             issue_key_pattern: None,
+            decision_pattern: None,
+            file_line: true,
+            token_pattern: regex(TOKEN_PATTERN),
+            templates: std::collections::BTreeMap::new(),
         }
     }
 
@@ -91,6 +111,10 @@ impl Preset {
             tasks: TasksGrammar::Phases,
             id_pattern: regex(r"[A-Z]{2,5}-\d{2}"),
             issue_key_pattern: regex(r"^([a-z]+-\d+)-"),
+            decision_pattern: regex(r"AD-\d{3}"),
+            file_line: true,
+            token_pattern: regex(TOKEN_PATTERN),
+            templates: crate::template::exban_templates(),
         }
     }
 

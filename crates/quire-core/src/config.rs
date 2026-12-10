@@ -89,7 +89,19 @@ pub struct Config {
     /// UI language as written (`pt-BR`, `en`); absent = the system's (DEB-10). Kept as text:
     /// the UI decides what it supports, so an unknown value never invalidates the file.
     pub language: Option<String>,
+    /// Lint levels as written (LNT-03); read by `lint::Levels`.
+    pub lint: LintSettings,
     presets: BTreeMap<String, Preset>,
+}
+
+/// The `lint` tables of `config.toml`, kept as written: unknown rules and levels are warnings
+/// of the lint, never errors of the file (LNT-03).
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct LintSettings {
+    /// `[presets.<name>.lint]`, by preset name.
+    pub presets: BTreeMap<String, BTreeMap<String, toml::Value>>,
+    /// `[projects.<name>.lint]`, by project name, with its `specs."<folder>"` tables.
+    pub projects: BTreeMap<String, BTreeMap<String, toml::Value>>,
 }
 
 impl Default for Config {
@@ -102,6 +114,7 @@ impl Default for Config {
             watch_paths: BTreeMap::new(),
             theme: None,
             language: None,
+            lint: LintSettings::default(),
             presets: builtin_presets(),
         }
     }
@@ -145,6 +158,7 @@ struct RawProject {
     preset: Option<Spanned<String>>,
     alias: Option<String>,
     issue_url_base: Option<String>,
+    lint: Option<BTreeMap<String, toml::Value>>,
 }
 
 #[derive(Deserialize)]
@@ -157,6 +171,10 @@ struct RawPreset {
     tasks: Option<Spanned<String>>,
     id_pattern: Option<Spanned<String>>,
     issue_key_pattern: Option<Spanned<String>>,
+    decision_pattern: Option<Spanned<String>>,
+    file_line: Option<bool>,
+    lint: Option<BTreeMap<String, toml::Value>>,
+    templates: Option<BTreeMap<String, String>>,
 }
 
 /// 1-based line and column of a byte offset.
@@ -202,7 +220,11 @@ impl Config {
             }
         })?;
         let mut presets = builtin_presets();
+        let mut lint = LintSettings::default();
         for (name, rp) in &raw.presets {
+            if let Some(t) = &rp.lint {
+                lint.presets.insert(name.clone(), t.clone());
+            }
             let base_name = match &rp.extends {
                 Some(b) => {
                     if !presets.contains_key(b.get_ref()) {
@@ -254,10 +276,24 @@ impl Config {
             if let Some(r) = compile(text, &rp.issue_key_pattern, "issue_key_pattern")? {
                 p.issue_key_pattern = r;
             }
+            if let Some(r) = compile(text, &rp.decision_pattern, "decision_pattern")? {
+                p.decision_pattern = r;
+            }
+            if let Some(b) = rp.file_line {
+                p.file_line = b;
+            }
+            if let Some(t) = &rp.templates {
+                for (file, text) in t {
+                    p.templates.insert(file.clone(), text.clone());
+                }
+            }
             presets.insert(name.clone(), p);
         }
         let mut projects = BTreeMap::new();
         for (name, rp) in raw.projects {
+            if let Some(t) = rp.lint {
+                lint.projects.insert(name.clone(), t);
+            }
             if let Some(p) = rp
                 .preset
                 .as_ref()
@@ -323,6 +359,7 @@ impl Config {
         };
         Ok(Self {
             theme,
+            lint,
             language: raw.language.filter(|l| !l.trim().is_empty()),
             watch_mode,
             watch_paths,

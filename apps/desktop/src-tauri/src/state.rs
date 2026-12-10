@@ -21,6 +21,10 @@ pub struct AppState {
     pub live: crate::live::Live,
     /// Command-line navigation waiting for the index (T22).
     pub cli: crate::cli_delivery::CliState,
+    /// Lint counts per copy (LNT-04, LNT-05).
+    pub lint: crate::lint_view::LintCache,
+    /// History calls that can be cancelled (HIS-06).
+    pub history: crate::history_view::HistoryCalls,
 }
 
 impl AppState {
@@ -82,6 +86,8 @@ impl AppState {
             scanning: AtomicBool::new(false),
             live: crate::live::Live::default(),
             cli: crate::cli_delivery::CliState::default(),
+            lint: crate::lint_view::LintCache::default(),
+            history: crate::history_view::HistoryCalls::default(),
         })
     }
 }
