@@ -19,7 +19,7 @@ export const RefsContext = createContext<RefsValue>(EMPTY);
 /** The translated reason of a broken reference. */
 export function brokenReason(ref: ResolvedRef): string {
   const code = ref.target.broken ?? "missing_definition";
-  return t(`references.broken.${code}` as "references.broken.missing_definition", { lines: ref.target.fileLines ?? 0 });
+  return t(`references.broken.${code}` as "references.broken.missing_definition", { n: ref.target.fileLines ?? 0 });
 }
 
 /** `span[data-ref]` of the annotated document. */

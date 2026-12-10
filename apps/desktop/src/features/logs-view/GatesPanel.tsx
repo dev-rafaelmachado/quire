@@ -92,7 +92,7 @@ export function GatesPanel({ gates }: { gates: GatesView }) {
         <div className="flex-1" />
         <span className="flex items-center gap-3">
           <span className="text-xs whitespace-nowrap text-muted">
-            {t("logs.counts", { runs: t("logs.runs", { n: c.runs }), passed: c.passed, failed: c.failed, unknown: c.unknown })}
+            {t("logs.counts", { runs: t("logs.runs", { n: c.runs }), passed: t("logs.passed", { n: c.passed }), failed: t("logs.failed", { n: c.failed }), unknown: t("logs.unknown", { n: c.unknown }) })}
           </span>
           <span title={t("logs.readOnlyHint")}>
             <Chip icon={<Lock aria-hidden="true" className="size-3" />}>{t("logs.readOnly")}</Chip>

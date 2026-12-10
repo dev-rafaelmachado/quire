@@ -67,7 +67,9 @@ export function t(key: MessageKey, params: Params = {}): string {
     text = entry;
   } else {
     const n = typeof params["n"] === "number" ? params["n"] : 0;
-    text = plural.select(n) === "one" ? entry.one : entry.other;
+    // Zero takes the plural in both languages ("0 erros", "0 errors"); CLDR files 0 under "one"
+    // in Portuguese, which reads wrong in a counter.
+    text = n !== 0 && plural.select(n) === "one" ? entry.one : entry.other;
   }
   return text.replace(/\{(\w+)\}/g, (match, name: string) => {
     const value = params[name];

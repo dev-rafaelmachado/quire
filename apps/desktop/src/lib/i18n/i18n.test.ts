@@ -32,7 +32,23 @@ describe("t()", () => {
     expect(t("sidebar.versions", { n: 1 })).toBe("1 versão");
     expect(t("sidebar.versions", { n: 3 })).toBe("3 versões");
     expect(t("scan.scanning", { path: "~/projects" })).toBe("Varrendo ~/projects");
-    expect(t("progress.label", { done: 2, total: 5 })).toBe("Progresso: 2 de 5 tarefas");
+    expect(t("progress.label", { n: 5, done: 2, total: 5 })).toBe("Progresso: 2 de 5 tarefas");
+    expect(t("progress.label", { n: 1, done: 0, total: 1 })).toBe("Progresso: 0 de 1 tarefa");
+  });
+
+  it("agrees every count with its number, one and many (gate summary, progress, copies)", () => {
+    const counts = (runs: number, passed: number, failed: number, unknown: number) =>
+      t("logs.counts", {
+        runs: t("logs.runs", { n: runs }),
+        passed: t("logs.passed", { n: passed }),
+        failed: t("logs.failed", { n: failed }),
+        unknown: t("logs.unknown", { n: unknown }),
+      });
+    expect(counts(3, 1, 1, 1)).toBe("3 execuções · 1 aprovado · 1 falho · 1 desconhecido");
+    expect(counts(1, 0, 0, 0)).toBe("1 execução · 0 aprovados · 0 falhos · 0 desconhecidos");
+    expect(counts(5, 2, 2, 2)).toBe("5 execuções · 2 aprovados · 2 falhos · 2 desconhecidos");
+    expect(t("references.broken.line_out_of_range", { n: 1 })).toBe("a linha passa do fim do arquivo (1 linha)");
+    expect(t("instances.open", { n: 3 })).toBe("Trocar instância da spec (3 cópias)");
   });
 
   it("leaves unknown placeholders visible", () => {
@@ -48,7 +64,7 @@ describe("t()", () => {
     expect(document.documentElement.lang).toBe("en");
     setLocale("pt-BR");
     expect(formatNumber(1.5, 1)).toBe("1,5");
-    expect(t("sidebar.versions", { n: 0 })).toBe("0 versão");
+    expect(t("sidebar.versions", { n: 0 })).toBe("0 versões");
   });
 
   it("formats dates with the month names of the language in use", () => {

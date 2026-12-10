@@ -5,7 +5,7 @@ import type { Problem } from "../../lib/ipc";
 
 export function problemMessage(p: Problem): string {
   const get = (k: string) => p.params[k] ?? "";
-  const reason = () => t(`references.broken.${get("reason")}` as "references.broken.missing_file", { lines: Number(get("lines")) || 0 });
+  const reason = () => t(`references.broken.${get("reason")}` as "references.broken.missing_file", { n: Number(get("lines")) || 0 });
   switch (p.rule) {
     case "duplicate-id":
       return t("problems.rule.duplicateId", { id: get("id"), first: get("first") });

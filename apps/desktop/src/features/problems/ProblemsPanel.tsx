@@ -30,7 +30,7 @@ function SeverityIcon({ severity }: { severity: Severity }) {
 export function ProblemBadge({ instanceId, onClick }: { instanceId: number | undefined; onClick?: () => void }) {
   const count = useProblems((s) => (instanceId !== undefined ? s.counts[instanceId] : undefined));
   if (!count || count.errors + count.warnings === 0) return null;
-  const label = t("problems.badge", { errors: count.errors, warnings: count.warnings });
+  const label = t("problems.badge", { errors: t("problems.errors", { n: count.errors }), warnings: t("problems.warnings", { n: count.warnings }) });
   const body = (
     <>
       {count.errors > 0 ? (

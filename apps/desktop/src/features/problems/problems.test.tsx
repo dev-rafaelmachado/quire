@@ -109,8 +109,8 @@ describe("structure problems", () => {
     useWorkspace.setState({ selectedSpecId: 5 });
     render(<App />);
     // Header (a button) and sidebar (an image) show 1 error and 1 warning; information does not count.
-    await waitFor(() => expect(screen.getAllByLabelText("1 erro(s) e 1 aviso(s) de estrutura")).toHaveLength(2));
-    fireEvent.click(screen.getByRole("button", { name: "1 erro(s) e 1 aviso(s) de estrutura" }));
+    await waitFor(() => expect(screen.getAllByLabelText("1 erro e 1 aviso de estrutura")).toHaveLength(2));
+    fireEvent.click(screen.getByRole("button", { name: "1 erro e 1 aviso de estrutura" }));
     const panel = await screen.findByRole("region", { name: "Problemas de estrutura" });
     expect(panel.textContent).toContain("DEF-01 está definido mais de uma vez (a primeira na linha 8)");
     expect(panel.textContent).toContain("informação · criterion-without-evidence · spec.md:9");
@@ -123,6 +123,6 @@ describe("structure problems", () => {
     report = { problems: report.problems.filter((p) => p.rule !== "duplicate-id"), warnings: [] };
     await act(async () => lintChanged?.({ payload: { instanceIds: [10] } }));
     await waitFor(() => expect(screen.queryByText(/DEF-01 está definido/)).toBeNull());
-    await waitFor(() => expect(screen.getAllByLabelText("0 erro(s) e 1 aviso(s) de estrutura")).toHaveLength(2));
+    await waitFor(() => expect(screen.getAllByLabelText("0 erros e 1 aviso de estrutura")).toHaveLength(2));
   });
 });

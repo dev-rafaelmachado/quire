@@ -41,7 +41,7 @@ afterEach(cleanup);
 describe("gates view", () => {
   it("shows counts, rows newest first and the skipped-lines notice (LOG-01, LOG-04)", () => {
     render(<GatesPanel gates={gates} />);
-    expect(screen.getByText("4 execuções · 2 aprovados · 1 falhos · 1 desconhecidos")).toBeTruthy();
+    expect(screen.getByText("4 execuções · 2 aprovados · 1 falho · 1 desconhecido")).toBeTruthy();
     expect(screen.getByRole("status").textContent).toBe("2 linhas ignoradas em gates.jsonl (linhas 2, 5).");
     const commands = screen.getAllByRole("row").slice(1).map((r) => r.querySelector("td:last-child")?.textContent);
     expect(commands[0]).toBe("cargo test --release");

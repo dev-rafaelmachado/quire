@@ -95,7 +95,7 @@ export function CompareView() {
           </ul>
           {files ? (
             <p role="status" className="m-0 border-t border-line px-3 py-2 text-[12px] text-muted">
-              {t("compare.summary", { different: count(["different", "binary"]), same: count(["same"]), only: count(["onlyLeft", "onlyRight"]) })}
+              {t("compare.summary", { different: t("compare.different", { n: count(["different", "binary"]) }), same: t("compare.same", { n: count(["same"]) }), only: t("compare.only", { n: count(["onlyLeft", "onlyRight"]) }) })}
             </p>
           ) : null}
         </div>

@@ -60,7 +60,7 @@ function SpecRow({ spec, selected, highlighted, onSelect }: { spec: SpecSummary;
               done={progress[0]}
               total={progress[1]}
               tone={STATE_BAR[state]}
-              label={t("progress.label", { done: progress[0], total: progress[1] })}
+              label={t("progress.label", { n: progress[1], done: progress[0], total: progress[1] })}
             />
             <span className="font-code text-xs text-faint" aria-hidden="true">
               {progress[0]}/{progress[1]}

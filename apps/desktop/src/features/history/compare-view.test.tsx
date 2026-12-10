@@ -121,7 +121,7 @@ describe("compare copies", () => {
     const list = within(view).getByRole("list", { name: "Arquivos das duas cópias" });
     await waitFor(() => expect(within(list).getAllByRole("button")).toHaveLength(4));
     expect(within(list).getAllByRole("button").map((b) => b.textContent)).toEqual(["tasks.md±2", "notes.mdsó na escolhida", "design.md=", "spec.md="]);
-    expect(within(view).getByRole("status").textContent).toBe("1 arquivo(s) divergem, 2 idêntico(s), 1 só numa cópia.");
+    expect(within(view).getByRole("status").textContent).toBe("1 arquivo diverge, 2 idênticos, 1 só numa cópia.");
     // Before and after name their copies in full: they wrap, never end cut (T18).
     for (const label of view.querySelectorAll("dd")) {
       expect(label.className).not.toContain("truncate");

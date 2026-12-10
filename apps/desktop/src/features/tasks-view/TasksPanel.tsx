@@ -175,7 +175,7 @@ function PhaseCard({ phase, index, next, filter }: { phase: PhaseView; index: nu
             <span className="font-code text-xs text-muted" aria-hidden="true">
               {t("tasks.count", { done: phase.done, total: phase.total })}
             </span>
-            <ProgressBar done={phase.done} total={phase.total} tone={st.bar} width={80} label={t("progress.label", { done: phase.done, total: phase.total })} />
+            <ProgressBar done={phase.done} total={phase.total} tone={st.bar} width={80} label={t("progress.label", { n: phase.total, done: phase.done, total: phase.total })} />
             <Chip tone={st.tone} icon={phase.state === "complete" ? <Check aria-hidden="true" className="size-3" /> : undefined}>
               {t(st.label)}
             </Chip>
@@ -252,7 +252,7 @@ export function TasksPanel({ view }: { view: TasksView }) {
           {t("tasks.count", { done: view.done, total: view.total })}
           <span className="ml-1 font-sans text-xs font-normal text-muted">{t("tasks.word", { n: view.total })}</span>
         </span>
-        <ProgressBar done={view.done} total={view.total} tone={view.done === view.total ? "ok" : "acc"} width={180} label={t("progress.label", { done: view.done, total: view.total })} />
+        <ProgressBar done={view.done} total={view.total} tone={view.done === view.total ? "ok" : "acc"} width={180} label={t("progress.label", { n: view.total, done: view.done, total: view.total })} />
         <Chip>{t("tasks.phasesDone", { done: phasesDone, total: view.phases.length })}</Chip>
         <CheckboxState view={view} />
         <div className="flex-1" />
