@@ -12,6 +12,7 @@ import { displayed } from "../features/spec-view/labels";
 import { useProblems } from "../features/problems/store";
 import { useReferences } from "../features/references/store";
 import { useSpecView } from "../features/spec-view/store";
+import { useWorkspace } from "../features/workspace/store";
 import { guard, useUnsaved } from "../features/unsaved/store";
 import { devParam } from "../lib/devParams";
 import { setWindowTitle } from "../lib/window";
@@ -102,8 +103,35 @@ function exportHook(): void {
   });
 }
 
+/** `?demo=scanfail|scanpanic|storagefull`: a failed scan round or local-state write in the
+ *  status bar (C1, USR-08), kept in memory while the demo runs; nothing reaches the backend. */
+function statusHook(): void {
+  const demo = devParam("demo");
+  const pretend =
+    demo === "scanfail"
+      ? { watch: { code: "scan_failed", message: "database is locked" } }
+      : demo === "scanpanic"
+        ? { watch: { code: "scan_panicked", message: "" } }
+        : demo === "storagefull"
+          ? { storage: { code: "user_state_full", message: "" } }
+          : null;
+  if (pretend === null) return;
+  const apply = (s: ReturnType<typeof useWorkspace.getState>) => {
+    if ("storage" in pretend) {
+      if (s.storage === null) useWorkspace.setState({ storage: pretend.storage });
+      return;
+    }
+    // A later healthy round would clear it: put it back on every update.
+    const watch = s.watch ?? { repos: 1, native: 1, polled: 0, pollIntervalMs: 0, fallbacks: [], error: null };
+    if (watch.error === null) useWorkspace.setState({ watch: { ...watch, error: pretend.watch } });
+  };
+  apply(useWorkspace.getState());
+  useWorkspace.subscribe(apply);
+}
+
 /** `?demo=conflict` and `?demo=notice`: an edit in memory and a pretend change on disk. */
 export function startDevHooks(): void {
+  statusHook();
   exportHook();
   compareHook();
   usesHook();
