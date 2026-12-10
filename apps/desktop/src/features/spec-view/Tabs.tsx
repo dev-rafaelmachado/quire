@@ -3,6 +3,8 @@ import { type RefObject, useEffect, useRef, useState } from "react";
 import { t } from "../../lib/i18n";
 import type { SpecDetail } from "../../lib/ipc";
 import { cx } from "../../ui";
+import { type SelectResult, useRovingFocus } from "../../ui/roving";
+import { type TabCommand, useTabShortcuts } from "../../ui/shortcuts";
 import { displayed, tabLabel } from "./labels";
 import { OTHERS, type TabCounts } from "./store";
 
@@ -22,7 +24,8 @@ interface TabsProps {
   tab: string | null;
   /** File with unsaved changes in the editor (EDT-06). */
   unsaved?: string | null;
-  onSelect: (tab: string) => void;
+  /** May answer `false` (or a promise of it) when the switch was cancelled (KBD-03). */
+  onSelect: (tab: string) => SelectResult;
 }
 
 /** Unsaved mark of a tab; the tab's accessible name says it too. */
@@ -63,7 +66,8 @@ function useEdges(strip: RefObject<HTMLDivElement | null>, deps: readonly unknow
 }
 
 /** One tab per primary file that exists, the missing Markdown ones (NEW-01), then "outros"
- *  (VIW-01). */
+ *  (VIW-01). One tab stop, arrows, Home and End; selection follows focus (KBD-01). Ctrl+1…5,
+ *  Ctrl+[ and Ctrl+] switch tabs while this is the active component (KBD-02). */
 export function Tabs({ detail, counts, tab, unsaved = null, onSelect }: TabsProps) {
   const othersUnsaved = unsaved !== null && detail.others.includes(unsaved);
   // Links out of the worktree and broken links are listed under "outros", never opened (C4a).
@@ -76,6 +80,21 @@ export function Tabs({ detail, counts, tab, unsaved = null, onSelect }: TabsProp
       selected ? "border-acc font-semibold text-text" : "border-transparent font-medium text-muted hover:text-text",
     );
   const strip = useRef<HTMLDivElement>(null);
+  const items = [...detail.tabs, ...detail.missingFiles, ...(extra > 0 ? [OTHERS] : [])];
+  const roving = useRovingFocus({ items, selected: tab, onSelect });
+  const run = (cmd: TabCommand): boolean => {
+    const next = cmd.kind === "nth" ? (items[cmd.index] ?? null) : roving.target(cmd.kind);
+    if (next === null) return false;
+    if (next === tab) return true;
+    // From the tab strip the focus follows the tab; from elsewhere it stays, and comes back there
+    // if the switch is cancelled (KBD-03).
+    const focused = document.activeElement;
+    const inStrip = focused instanceof Node && (strip.current?.contains(focused) ?? false);
+    void roving.select(next, { focus: inStrip, restore: inStrip ? null : focused });
+    return true;
+  };
+  // The tabs own the shortcuts while the focus is in the center column or was there last.
+  useTabShortcuts((node) => (strip.current?.closest("main") ?? strip.current?.parentElement)?.contains(node) ?? false, run);
   const edges = useEdges(strip, [detail, tab]);
   // The selected tab is kept in view when it changes (from the keyboard, a link, a reload) and
   // when the strip narrows: the right column opens after the file loads and takes 248-320 px.
@@ -104,7 +123,8 @@ export function Tabs({ detail, counts, tab, unsaved = null, onSelect }: TabsProp
             aria-selected={tab === file}
             aria-label={unsaved === file ? t("editor.unsavedTab", { name: tabLabel(file) }) : undefined}
             title={tabLabel(file)}
-            onClick={() => onSelect(file)}
+            {...roving.item(file)}
+            onClick={() => void roving.select(file)}
             className={tabClass(tab === file)}
           >
             <span className="min-w-0 truncate">{tabLabel(file)}</span>
@@ -121,7 +141,8 @@ export function Tabs({ detail, counts, tab, unsaved = null, onSelect }: TabsProp
           aria-selected={tab === file}
           aria-label={t("create.missingTab", { name: tabLabel(file) })}
           title={t("create.missing")}
-          onClick={() => onSelect(file)}
+          {...roving.item(file)}
+          onClick={() => void roving.select(file)}
           className={cx(
             "-mb-px flex h-10 max-w-[180px] flex-none items-center gap-1.5 border-b-2 px-3 whitespace-nowrap",
             tab === file ? "border-acc font-semibold text-text" : "border-transparent font-medium text-faint hover:text-text",
@@ -139,7 +160,8 @@ export function Tabs({ detail, counts, tab, unsaved = null, onSelect }: TabsProp
             role="tab"
             aria-selected={tab === OTHERS}
             aria-label={`${t("specView.othersLabel")} (${extra})`}
-            onClick={() => onSelect(OTHERS)}
+            {...roving.item(OTHERS)}
+            onClick={() => void roving.select(OTHERS)}
             className={tabClass(tab === OTHERS)}
           >
             <FolderOpen aria-hidden="true" className="size-3.5" />
