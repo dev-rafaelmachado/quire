@@ -131,8 +131,8 @@ T29 ─┐
 T30 ─┴─→ T23
 ```
 
-- [ ] T29: Lint distingue arquivo limpo de arquivo ilegível (auditoria do Cipher, LNT-07)
-- [ ] T30: Verificação de vazamento sobre o texto visível e os links do HTML (auditoria do Cipher, EXP-02)
+- [x] T29: Lint distingue arquivo limpo de arquivo ilegível (auditoria do Cipher, LNT-07) (6d092f7)
+- [x] T30: Verificação de vazamento sobre o texto visível e os links do HTML (auditoria do Cipher, EXP-02) (642f41a)
 - [ ] T23: Roteiro E2E, documentação, CI e gate final
 
 ## Detalhamento das tarefas

@@ -22,7 +22,8 @@ References, structure lint, history and export.
   spec in `config.toml`. A problems panel per spec and error and warning counters in the list,
   updated within a second of a change.
 - **`quire lint [path…]`** for scripts and CI: text or `--format json`, `--fail-on error|warning`,
-  exit codes 0, 1, 2 and 3, no window, no index, no writes. Releases carry a standalone Linux
+  exit codes 0, 1, 2 and 3, no window, no index, no writes. A spec file that cannot be read
+  is named and exits with 3 (the result is incomplete), never as a clean run. Releases carry a standalone Linux
   x86_64 `quire` binary that runs only the lint, without WebKit or GTK (glibc 2.35 or newer).
 - **History:** the commits that touched a spec, any file as it was in a commit, line diffs
   between commits or against the disk, and the commit behind a task hash or a gate head.
@@ -30,7 +31,8 @@ References, structure lint, history and export.
 - **Compare copies:** two worktrees of a spec side by side, file by file, from disk.
 - **Export:** one self-contained HTML file (no script, no remote resource, diagrams and code
   embedded) or a PDF through the system print dialog, with a check for local paths in the
-  content before anything is written.
+  text a reader sees and in the links (entities and URL encoding decoded) before anything is
+  written.
 - **Create a missing file:** a Markdown primary file the spec lacks gets a tab with "Create",
   which writes the preset's template by exclusive creation and opens it in Editar.
 - **Fonts:** Inter and JetBrains Mono ship with the app, so the look no longer depends on the

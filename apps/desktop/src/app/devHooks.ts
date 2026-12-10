@@ -81,14 +81,18 @@ function compareHook(): void {
   });
 }
 
-/** `?export=1`: opens the export dialog once the spec is on screen. */
+/** `?export=1` opens the export dialog once the spec is on screen; `?export=pdf|html` also runs it. */
 function exportHook(): void {
-  if (devParam("export") === null) return;
+  const mode = devParam("export");
+  if (mode === null) return;
   const unsubscribe = useSpecView.subscribe((s) => {
     if (!s.detail || s.doc === null) return;
     const detail = s.detail;
     unsubscribe();
-    setTimeout(() => useExport.getState().show(detail), 300);
+    setTimeout(() => {
+      useExport.getState().show(detail);
+      if (mode === "pdf" || mode === "html") setTimeout(() => void useExport.getState().run(mode), 300);
+    }, 300);
   });
 }
 
