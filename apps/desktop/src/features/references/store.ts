@@ -47,7 +47,11 @@ export const useReferences = create<ReferencesState>((set, get) => ({
   refs: [],
   load: async (instanceId, file) => {
     const id = ++seq;
-    set({ instanceId, file });
+    // Another file drops the references of the previous one at once: their lines belong to
+    // that file, and a definition chip on a line of this one could land inside an `<hr>`
+    // (React #137, the white window of the tasks tab in v0.3). A reload of the same file keeps
+    // them until the new ones arrive, so the links do not blink.
+    set((s) => (s.instanceId === instanceId && s.file === file ? {} : { instanceId, file, refs: [] }));
     try {
       const refs = await commands.referencesAt(instanceId, file);
       // A mocked IPC can answer nothing; the real command always returns a list.

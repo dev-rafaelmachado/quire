@@ -203,4 +203,18 @@ describe("references in the Ler mode", () => {
     await waitFor(() => expect(opened).toHaveBeenCalledWith(10, "src/a.rs"));
     expect(useSpecView.getState().file).toBe("tasks.md");
   });
+
+  it("another file never shows the references of the previous one, even for a moment", async () => {
+    useReferences.setState({ instanceId: 10, file: "spec.md", refs: refs["spec.md"]! });
+    const loading = useReferences.getState().load(10, "tasks.md");
+    // Before the index answers: the definitions of spec.md (lines of spec.md) are gone.
+    expect(useReferences.getState().file).toBe("tasks.md");
+    expect(useReferences.getState().refs).toEqual([]);
+    await loading;
+    expect(useReferences.getState().refs).toEqual(refs["tasks.md"]);
+    // A reload of the same file keeps what it has until the new answer.
+    const again = useReferences.getState().load(10, "tasks.md");
+    expect(useReferences.getState().refs).toEqual(refs["tasks.md"]);
+    await again;
+  });
 });
