@@ -1,11 +1,67 @@
 # QUIRE v0.3 — Referências, lint, histórico e export
 
-**Status:** Aprovada (decisões Q1–Q10 de 2026-11-16); **Bloco 1 (núcleo) concluído** em 2026-11-18, sem feedback de uso, por decisão do autor; Bloco 2 (interface) em execução · 1 de 8 fases completas · branch `feat/v0-3` · 16/28 tarefas
+**Status:** Aprovada (decisões Q1–Q10 de 2026-11-16); **Bloco 1 (núcleo) concluído** em 2026-11-18; **Bloco 2 (interface) implementado** em 2026-12-10, aguardando as revisões visuais e a revisão de layout · 2 de 8 fases completas · branch `feat/v0-3` (PR #5, rascunho) · 20/30 tarefas
 **Spec:** `spec.md` · **Design:** `design.md` · **Tarefas:** `tasks.md` · **Idioma:** pt-BR
 
 ## Em uma frase
 
 Seguir um critério da spec até a tarefa, a evidência, o gate e o diff do commit sem sair do Quire, com backlinks pela gramática do preset, lint de estrutura no app e no CI (`quire lint`, com binário avulso para Linux), histórico git somente leitura, export HTML e PDF sem vazamento e criação de arquivo ausente, depois de fechar as dívidas de WSL, SmartScreen do MSI e fontes.
+
+## Relatório do Bloco 2 (2026-12-10)
+
+**Estado:** o Bloco 2 está implementado. A branch `feat/v0-3` está no `origin` e o PR #5 está em rascunho (https://github.com/dev-rafaelmachado/quire/pull/5). São 75 commits desde `a27f8d5`.
+- **CI:** verde em Linux e Windows no `8011231`, inclusive o `quire lint` pelo `quire.cmd` em `cmd` e PowerShell e a instalação do MSI. O `actionlint` 1.7.12 está limpo.
+- **Gate final no `312cd5a`, todos os passos verdes:**
+  - fmt e clippy com `-D warnings`;
+  - 236 testes Rust, mais 4 ignorados de propósito;
+  - typecheck e 274 testes vitest em 50 arquivos;
+  - build, release e `.deb`.
+
+| Tarefa | Estado | Commit |
+| --- | --- | --- |
+| T11, T12: links, "Referenciado em", voltar/avançar, cadeia até a evidência | gate passou, aguardando revisão visual | `8198ad0`, `988b173`, `6cf5f6e` |
+| T14: painel de problemas e selos | gate passou, aguardando revisão visual | `89835aa` |
+| T15: `quire lint` no CLI | `[x]` (CI do Windows verde) | `b121156`, `a8336ca` |
+| T24: `quire-cli` avulso para Linux | gate e CI verdes, aguardando a primeira tag | `551251e` |
+| T17, T18: histórico, diff, comparar cópias | gate passou, aguardando revisão visual | `a2265f3`, `030a5dd` |
+| T19, T20: export HTML e PDF | gate passou, aguardando revisão visual e os diálogos nativos à mão | `e45a94a`, `0f9fd1e` |
+| T21: criar arquivo primário ausente | gate passou, aguardando revisão visual | `1ccc2ee` |
+| T29: lint distingue arquivo limpo de ilegível (Cipher, LNT-07) | `[x]` | `6d092f7` |
+| T30: vazamento verificado no texto visível e nos links (Cipher, EXP-02) | `[x]` | `642f41a` |
+| T23: roteiro E2E, documentação, CI e gate final | `[x]`; os passos do E2E que pedem olho ficam com o autor | `93c7d5f`, `8011231` |
+| Revisão de layout da Iris (RL-01 a RL-09, RL-11, RL-13, RL-19) | testes e gate verdes, aguardando a reconferência | `312cd5a` |
+
+**Capturas para revisão** (em `/home/rafael/OpenBot/Shared/quire/v0-3-review/`, fora do repositório):
+- uma pasta por tarefa de interface: T11, T12, T14, T17, T18, T19, T20 e T21;
+- `layout/antes` e `layout/depois`, nas mesmas vistas, nas larguras 960×600 e 1280×800 e nos dois temas. O `layout/README.md` diz o que mudou em cada item e o que olhar.
+
+**Auditoria do Cipher:**
+- A LNT-07 virou a T29 e a EXP-02 virou a T30.
+- A proposta 8 espera o release candidate.
+- As propostas 3 a 7 foram para o backlog da v0.4.
+
+**Correções de CI no caminho:**
+- `4fd7e36`: um import que só o Windows usava gerava aviso no Linux.
+- `ba4bb5d`: a URL do clone raso no Windows levava o prefixo `\\?\`.
+
+**`tauri-specta` (DEB-08):** continua em rc. A trava está no `2.0.0-rc.29` (o `specta` no `rc.28`), e o crates.io tem o `rc.30` e nenhuma 2.0 estável. Não atualizei no fechamento; a troca vai com a primeira 2.0 estável.
+
+**Decidido no fechamento:**
+- A revisão de layout trouxe 12 itens. Os 12 entraram na v0.3. Os itens RL-10, RL-12 e RL-14 a RL-18 vão para a v0.4.
+- A tabela e o log de gates ainda estouram a coluna a 960 px. Isso vai junto com o RL-14 na v0.4.
+- O painel de problemas não mostra os arquivos que o lint pulou. Isso fica anotado para a v0.4.
+
+**NÃO VERIFICADO:**
+- As capturas vêm do app em Vite com IPC simulado, não do binário de produção.
+- O RL-08 precisa de uma checagem com teclado real (PageDown e setas no modo Ler).
+- Os diálogos nativos de salvar e de impressão (T19, T20).
+- O PDF no WebView2.
+
+**Depende de você:**
+1. As revisões visuais da T11, T12, T14, T17 a T21 e a reconferência do layout. A Iris faz a pré-revisão e o Rafael aprova.
+2. A T1, as rodadas no WSL. Esta máquina não tem WSL.
+3. Os passos do `docs/e2e.md` que pedem olho humano.
+4. Merge na `main`, tag `v0.3.0` e release. A T24 só fecha com a primeira tag.
 
 ## Relatório do Bloco 1 (2026-11-18)
 
@@ -105,26 +161,26 @@ O teste do "git" lento é só Unix.
 | 0: Dívidas da v0.2 | quire | 3/4 |
 | 1: Spikes | quire | 4/4 |
 | 2: Referências e navegação | quire | 5/7 |
-| 3: Lint | quire | 2/5 |
+| 3: Lint | quire | 3/5 |
 | 4: Histórico e diff via git | quire | 1/3 |
 | 5: Export | quire | 0/2 |
 | 6: Criar arquivo ausente | quire | 1/2 |
-| 7: Fechamento da v0.3 | quire | 0/1 |
+| 7: Fechamento da v0.3 | quire | 3/3 |
 
-**Total:** 16/28 tarefas
+**Total:** 20/30 tarefas
 <!-- progress:end -->
 
 ## Onde parou
 
-- **Fase / tarefa:** Bloco 2 em execução (T23)
-- **Concluídas (`[x]`):** T2, T3, T4, T5, T6, T7, T8, T22, T25, T9, T10, T26, T13, T27, T16, T28
+- **Fase / tarefa:** Bloco 2 implementado; fechamento da v0.3 esperando revisões e decisões do autor
+- **Concluídas (`[x]`):** T2, T3, T4, T5, T6, T7, T8, T22, T25, T9, T10, T26, T13, T27, T15, T16, T28, T29, T30, T23
 - **Em andamento:** nenhuma
-- **Aguardando o autor:** T1 (rodadas no WSL); push para o CI do Windows
-- **Próximo passo:** T23 (roteiro E2E, README, CHANGELOG, CI e gate final)
-- **Pré-requisitos vindos da v0.2:** nenhum bloqueante; a v0.3 segue em paralelo (Q9). Ficam na v0.2: revisões visuais, roteiro E2E, roteiro de teclas mortas e IME, `quire .` no Windows, orçamento de memória da T6 e a decisão de publicar a `v0.2.0-rc.1` ou fechar a `v0.2.0`
-- **Bloqueios:** nenhum. A T1 (WSL) continua com o autor e não bloqueia (Q7)
+- **Aguardando revisão visual:** T11, T12, T14, T17, T18, T19, T20, T21 e a reconferência do layout (`312cd5a`)
+- **Aguardando o autor:** T1 (WSL); T24 (primeira tag); passos do E2E com olho humano; merge, tag e release
+- **Pré-requisitos vindos da v0.2:** nenhum bloqueante (Q9)
+- **Bloqueios:** a T1, sem WSL nesta máquina; não bloqueia a v0.3 (Q7)
 - **Arquivos sem commit:** nenhum
-- **Branch / worktree:** `feat/v0-3`, criada de `main` em `a27f8d5`; sem push, sem PR, sem tag
+- **Branch / worktree:** `feat/v0-3`, criada de `main` em `a27f8d5`, com a `main` mesclada em `2dcd2a0`; no `origin`, PR #5 em rascunho; sem tag
 
 ## Pendências da v0.2 e destino na v0.3
 
@@ -160,6 +216,11 @@ Levantadas no Relatório da manhã, na tabela de pendências, no "Onde parou" e 
 - Abrir `arquivo:linha` no `$EDITOR` na linha; "N commits à frente/atrás"; detecção de unidade mapeada no Windows
 - Correção automática pelo lint
 - Should restantes do MoSCoW: journal com quick-add, copiar contexto para um agente, indicadores de git por projeto
+
+- Auditoria do Cipher: propostas 3 a 7 (a 8 espera o release candidate)
+- Revisão de layout: RL-10, RL-12, RL-14, RL-15, RL-16, RL-17 e RL-18; a tabela e o log de gates estouram a coluna a 960 px (vai com o RL-14)
+- O painel de problemas mostra os arquivos que o lint pulou
+- `tauri-specta` 2.0 estável, quando sair
 
 Decididos como **não** (sem backlog): forma qualificada de ID entre specs (Q1), supressão do lint dentro do arquivo (Q2), export de `gates.jsonl` e `lessons.jsonl` (Q5) e assinatura do MSI enquanto o público for o time (Q6, TD-37).
 
@@ -330,3 +391,10 @@ Num clone raso (`--depth 1`), o log da pasta lista 1 commit, e `rev-parse --is-s
 - 2026-11-18 · T20 · export PDF (0f9fd1e); gate verde, **aguardando revisão do PDF e o diálogo de impressão do sistema à mão**. Botão "Imprimir ou salvar PDF" no diálogo de export: mesma escolha de arquivos e mesma verificação de vazamento; `mountPrint` (`features/export/print.ts`) põe o corpo do export num contêiner `#quire-print` no fim da página (escondido na tela; na impressão, todo o resto some, `html`/`body` sem altura fixa nem `overflow`, e a folha clara do export vale inteira dentro de `@media print`), substituindo o anterior e **ficando até a próxima impressão**, porque o diálogo do sistema imprime a página quando o usuário confirma; comando `export_print` chama o `WebviewWindow::print()` do Tauri (`print_unavailable` se falhar, e o HTML continua). As fontes do app (Inter e JetBrains Mono, `ui/fonts.css`) valem no PDF por estarem na própria página. **Verificação no WebKitGTK 2.54.2** (último uso do harness do spike, modo `?print=1`: o contêiner real sobre um "app" escuro de altura fixa, as fontes pelo `ui/fonts.css` do app na mesma origem, e a página impressa por uma `WebKit2.PrintOperation` para arquivo, sem diálogo, que é o que o diálogo do GTK executa depois do clique): spec de 40 KB com 6 diagramas → **27 páginas A4, 645 KB**, fontes **Inter e JetBrains Mono embutidas** (mais uma Noto Sans Mono de reserva para um glifo fora do subconjunto); nenhuma tabela, bloco de código ou diagrama partido; nenhuma página termina em título (conferido pelo texto de cada página). **Dois defeitos achados e corrigidos na verificação:** (1) o título "4.4 Diagrama" ficava no pé da página com o diagrama na seguinte, mesmo agrupado no `div.keep`; os SVGs do Mermaid vinham com `width=\"100%\"` e sem altura. Agora `sizeSvg` põe `width`/`height` a partir do `viewBox` (vale também para o HTML) e, na impressão, um grupo com diagrama é `inline-block` (não se parte no WebKit) e o diagrama não passa de 230 mm; (2) com a largura explícita, o `max-width` que o Mermaid põe no `style` vencia a folha e o Gantt largo fazia o WebKit encolher a página inteira (27 → 15 páginas); a folha usa `max-width: 100% !important`. Observação de ambiente: no locale pt-BR, a impressora de arquivo do GTK tem nome traduzido; a verificação roda com `LC_ALL=C` (já anotado no T7). PDF em `/tmp/quire-shots/v0-3/T20-export-linux.pdf`, páginas em `T20-export-pages.png`. **`apps/desktop/src/spike-export/` removida**, com os scripts `spike-export:*`, a linha do `.gitignore` e o `@source not` do `index.css`; gate verde depois. Testes: contêiner de impressão (2: corpo sem `script`, folha só na impressão, substitui o anterior, não mexe no resto da página), `sizeSvg`, e no diálogo o PDF faz a verificação, monta o contêiner e chama `export_print` sem `export_save`. **NÃO VERIFICADO:** o diálogo de impressão do GTK aberto pelo `print()` na janela real (clique humano) e **todo o Windows (WebView2)**: `window.print()`, "Salvar como PDF", fontes e paginação. As diferenças de paginação entre os motores (EXP-06) ficam para quando houver o PDF do Windows; no Linux, sem número de página (o WebKit não implementa as margens de `@page`)
 - 2026-11-19 · T21 · criar arquivo primário ausente na interface (1ccc2ee); gate verde, **aguardando revisão visual**. Cada `.md` primário do preset que falta na cópia (`SpecDetail.missingFiles`, da T28) vira uma aba esmaecida com ícone de "arquivo novo", depois das abas existentes e antes de "outros"; o rótulo acessível diz "(não existe nesta cópia)". A aba mostra "Este arquivo não existe nesta cópia.", o que o modelo traz e o botão "Criar `<arquivo>`" (`features/spec-view/MissingFile.tsx`). **Classe bloqueada (TD-22):** novo comando `create_lock(instanceId)` no shell, consultado ao abrir a aba; desliga o botão e mostra o motivo traduzido. Pasta sem permissão (SAV-04) só falha no clique, com a mensagem do erro, e a aba fica. **Criar:** `create_spec_file`; o editor recebe o arquivo devolvido por `useEditor.seed` (modo Editar, modelo como texto salvo e base, nada pendente) e a spec-view mostra a aba nova na hora (`created`), antes de o índice listar o arquivo; o `load` seguinte do mesmo arquivo mantém o buffer e não chama `open_for_edit` (que dependeria do índice). Um `refresh` que chegue antes do índice não derruba a aba. **Arquivo que passou a existir (NEW-02):** `write_conflict` não grava nada; aviso "passou a existir enquanto o Quire criava" e a aba mostra a versão do disco assim que o índice a lista (o `refresh` troca a aba ausente pelo arquivo). Testes: `create.test.tsx` (app inteiro, IPC simulado, 5 casos: ação, criar em Editar limpo e sem aviso de conflito com `onDiskChange` = `ignore`, classe bloqueada, corrida perdida, erro de escrita); no shell, o teste da T28 agora também confere `create_lock` e espera a lista, o `missingFiles` e o lint refletirem o arquivo dentro dos mesmos 2 s. Capturas: `T21-missing-{dark,light}.png`; o estado depois do clique (Editar com o modelo) não tem captura, porque o output headless não recebe clique, e fica para a revisão à mão. **Ambiente:** houve reboot durante a sessão; o `/tmp` foi limpo e as capturas de T11 a T20 em `/tmp/quire-shots/v0-3/` se perderam (refeitas na T23). Os scripts auxiliares foram recriados a partir do histórico da sessão.
 - 2026-12-04 · correção · **DSC-01 ajustado por decisão do autor: o `.specs` é achado mesmo quando o `.gitignore` o lista.** O walker procura `<pasta>/.specs` direto em cada pasta visitada em vez de esperar o walker entregá-lo (`scan.rs`). O git ignora o `.gitignore` para arquivo versionado, e é comum listar `.specs` lá e versionar mesmo assim. Pastas ignoradas continuam fora (um `.specs` dentro delas não é achado), e um `.specs` ignorado e não versionado também passa a aparecer. Cópias de repositório dentro do scan path se excluem com um `.ignore` na raiz, que o walker já respeitava; uma configuração de exclusão no `config.toml` ficou de fora. O aviso de git ganhou `GitError::NotARepository`, texto neutro nos catálogos e `title` para aparecer no hover. A distinção fica na mensagem do núcleo, não em chaves separadas do catálogo, para não mudar o IPC nem o schema do índice
+- 2026-12-10 · T23 · documentação (`93c7d5f`): README, `CHANGELOG.md` com a v0.3.0 e o roteiro E2E da v0.3. A `main` foi mesclada em `2dcd2a0`, com a versão 0.3.0 e as correções do PR #4. Depois veio o push da `feat/v0-3` e o PR #5 em rascunho
+- 2026-12-10 · T29 · lint com exit 3 quando um arquivo da spec não pode ser lido (`6d092f7`), da auditoria do Cipher (LNT-07); gate verde
+- 2026-12-10 · T30 · verificação de vazamento sobre o texto visível e os `href` do HTML exportado (`642f41a`), da auditoria do Cipher (EXP-02); gate verde
+- 2026-12-10 · CI · duas correções só de teste: `4fd7e36` (import de `Duration` só onde é usado) e `ba4bb5d` (URL do clone raso sem o prefixo verbatim do Windows). Com elas o CI ficou verde em Linux e Windows no `8011231`. A T15 foi marcada `[x]`, porque o `quire lint` pelo `quire.cmd` passou em `cmd` e PowerShell
+- 2026-12-10 · revisão · capturas da T11, T12, T14 e T17 a T21 em `/home/rafael/OpenBot/Shared/quire/v0-3-review/`, para a pré-revisão da Iris
+- 2026-12-10 · layout · 12 itens da revisão de layout da Iris (`312cd5a`): RL-01 a RL-09, RL-11, RL-13 e RL-19. Novos `InlineMd`/`stripMd`, `Chip` com variante `block`, `ChipList` medida pela linha, `revealOffset` nas abas, o header com container queries, o painel "tudo pronto" e `breakFieldLines` no pipeline. Testes novos em `layout.test.tsx`, `TasksPanel.test.tsx`, `SpecView.test.tsx`, `ChipList.test.ts`, `InlineMd.test.tsx` e `header.test.ts`. Capturas de antes e depois em `v0-3-review/layout/`. Gate verde: 236 Rust, 274 vitest
+- 2026-12-10 · T23 · fechamento. `actionlint` 1.7.12 limpo. O `tauri-specta` continua em rc (trava no `rc.29`, crates.io no `rc.30`), então não houve troca. T23 marcada `[x]`; os passos do E2E que pedem olho ficam com o autor

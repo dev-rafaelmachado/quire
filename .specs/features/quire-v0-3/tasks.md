@@ -93,7 +93,7 @@ T13 → T27 → T14 → T15 → T24
 - [x] T13: Motor de lint, regras e configuração (a8ba2d2)
 - [x] T27: Lint incremental no shell: comandos e evento (6566923)
 - [ ] T14: Painel de problemas e selos (89835aa) (gate passou, aguardando revisão visual)
-- [ ] T15: `quire lint` no CLI (b121156) (gate passou, aguardando CI do Windows)
+- [x] T15: `quire lint` no CLI (b121156, a8336ca)
 - [ ] T24: `quire-cli` avulso para Linux na release (551251e) (gate passou, aguardando CI e a primeira tag)
 
 ### Fase 4: Histórico e diff via git
@@ -133,7 +133,7 @@ T30 ─┴─→ T23
 
 - [x] T29: Lint distingue arquivo limpo de arquivo ilegível (auditoria do Cipher, LNT-07) (6d092f7)
 - [x] T30: Verificação de vazamento sobre o texto visível e os links do HTML (auditoria do Cipher, EXP-02) (642f41a)
-- [ ] T23: Roteiro E2E, documentação, CI e gate final
+- [x] T23: Roteiro E2E, documentação, CI e gate final (93c7d5f, 8011231)
 
 ## Detalhamento das tarefas
 
