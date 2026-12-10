@@ -11,6 +11,7 @@ import { useHistory } from "../features/history/store";
 import { displayed } from "../features/spec-view/labels";
 import { useProblems } from "../features/problems/store";
 import { useReferences } from "../features/references/store";
+import { useSeen } from "../features/seen/store";
 import { useSpecView } from "../features/spec-view/store";
 import { useWorkspace } from "../features/workspace/store";
 import { guard, useUnsaved } from "../features/unsaved/store";
@@ -152,6 +153,37 @@ function clickHook(): void {
   });
 }
 
+/** `?demo=seenundo|seenfail|seennewer`: the bar after "Marcar tudo como visto" with its
+ *  "Desfazer", a failed write of the marks (SEEN-07, SEEN-08), and the "nova versão" notice of an
+ *  open pair (SEEN-02). In memory only: "Desfazer" in the demo reaches the backend with a token it
+ *  does not know, so it reports that the undo is gone. */
+function seenHook(): void {
+  const demo = devParam("demo");
+  if (demo !== "seenundo" && demo !== "seenfail" && demo !== "seennewer") return;
+  const unsubscribe = useSpecView.subscribe((s) => {
+    if (!s.detail || s.doc === null || s.file === null) return;
+    const id = displayed(s.detail)?.id;
+    if (id === undefined) return;
+    const name = s.file;
+    unsubscribe();
+    // After the spec settles: opening a spec clears the seen notices.
+    setTimeout(() => {
+      if (demo === "seenundo") {
+        useSeen.setState({ message: { kind: "done", bulk: { action: "allSeen", token: 0, changed: 7, unavailable: 1 } } });
+      } else if (demo === "seenfail") {
+        useSeen.setState({ message: { kind: "failed", error: { code: "user_state_full", message: "" } } });
+      } else {
+        const pair = { instanceId: id, name, info: { baseHash: "10-demo", currentHash: "12-demo", base: true, newer: true } };
+        useSeen.setState({ pair, newerDismissed: false });
+        // The real mark of the file on screen has no pair: put the demo one back.
+        useSeen.subscribe((seen) => {
+          if (seen.pair === null && !seen.newerDismissed) useSeen.setState({ pair });
+        });
+      }
+    }, 600);
+  });
+}
+
 let started = false;
 
 /** `?demo=conflict` and `?demo=notice`: an edit in memory and a pretend change on disk. Runs once
@@ -167,6 +199,7 @@ export function startDevHooks(): void {
   usesHook();
   problemsHook();
   historyHook();
+  seenHook();
   const demo = devParam("demo");
   if (demo !== "conflict" && demo !== "notice") return;
   const unsubscribe = useEditor.subscribe((s) => {

@@ -57,7 +57,7 @@ function detail(over: Partial<SpecDetail> = {}): SpecDetail {
   };
 }
 
-const file = (over: Partial<FileContent>): FileContent => ({ name: "x", kind: "text", size: 10, text: "", large: false, ...over });
+const file = (over: Partial<FileContent>): FileContent => ({ name: "x", kind: "text", size: 10, text: "", large: false, fingerprint: "", ...over });
 
 afterEach(cleanup);
 

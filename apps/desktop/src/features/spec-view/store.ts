@@ -1,6 +1,6 @@
 import { devParam } from "../../lib/devParams";
 import { create } from "zustand";
-import { asCmdError, type CmdError, commands, type EditableFile, type FileContent, type SpecDetail } from "../../lib/ipc";
+import { asCmdError, type CmdError, commands, type EditableFile, type FileContent, type OpenOrigin, type SpecDetail } from "../../lib/ipc";
 import { stripHeaderMapped } from "../../lib/markdown/header";
 import { ancestry, buildDoc, type Doc, outline, type OutlineEntry, toHast } from "../../lib/markdown/pipeline";
 import { displayed } from "./labels";
@@ -48,7 +48,13 @@ interface SpecViewState {
   /** Message about a change made outside the app (WAT-04). */
   notice: string | null;
   setNotice: (notice: string | null) => void;
-  open: (specId: number | null) => Promise<void>;
+  /** How the open spec was opened: `queue` from "Precisa de mim" keeps the pair V1→V2 of a
+   *  changed file before its "seen" mark moves (SEEN-01). Lasts while the spec stays open. */
+  origin: OpenOrigin;
+  /** The next `open` comes from `origin` (the queue calls this before selecting a spec, since
+   *  the app opens the selected spec). */
+  openNextFrom: (origin: OpenOrigin) => void;
+  open: (specId: number | null, origin?: OpenOrigin) => Promise<void>;
   /** Re-reads the open spec after a change on disk, keeping tab, collapsed sections and
    *  scroll position (WAT-02). */
   refresh: () => Promise<void>;
@@ -87,6 +93,9 @@ function docOf(text: string, header: boolean): Doc {
 // `?tab=<file>` opens that tab of the first spec opened (screenshots and demos, with `?open=`).
 let pendingTab: string | null =
   devParam("tab");
+// The origin of the next spec opened. `?origin=queue` opens the first one as if from the queue
+// (A3b demos, with `?open=`).
+let pendingOrigin: OpenOrigin | null = devParam("origin") === "queue" ? "queue" : null;
 
 async function loadCounts(detail: SpecDetail): Promise<TabCounts> {
   const instance = displayed(detail);
@@ -126,8 +135,14 @@ export const useSpecView = create<SpecViewState>((set, get) => ({
   requestPosition: ({ line = null, anchor = null, scrollTop = null }) => set({ flashLine: line, anchor, scrollTo: scrollTop }),
   notice: null,
   setNotice: (notice) => set({ notice }),
-  open: async (specId) => {
-    set({ specId, detail: null, tab: null, file: null, content: null, doc: null, outline: [], counts: {}, error: null });
+  origin: "direct",
+  openNextFrom: (origin) => {
+    pendingOrigin = origin;
+  },
+  open: async (specId, origin = "direct") => {
+    const from = pendingOrigin ?? origin;
+    if (specId !== null) pendingOrigin = null;
+    set({ specId, origin: from, detail: null, tab: null, file: null, content: null, doc: null, outline: [], counts: {}, error: null });
     if (specId === null) return;
     try {
       const detail = await commands.getSpec(specId, get().chosen[specId] ?? null).catch(() =>
@@ -251,7 +266,8 @@ export const useSpecView = create<SpecViewState>((set, get) => ({
       detail: next,
       tab: name,
       file: name,
-      content: { name, kind: "markdown", size, text, large: false },
+      // Created by the app and not yet read back: no version on disk was shown yet.
+      content: { name, kind: "markdown", size, text, large: false, fingerprint: "" },
       doc,
       outline: outline(doc),
       collapsed: EMPTY,

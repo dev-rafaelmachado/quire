@@ -1,0 +1,93 @@
+import { create } from "zustand";
+import { asCmdError, type Bulk, type CmdError, commands, type OpenOrigin, type PairInfo } from "../../lib/ipc";
+
+/** What the bar under the strip says after an action of the "Visto" menu. */
+export type SeenMessage =
+  /** The action was done; `bulk.token` undoes it (SEEN-07). */
+  | { kind: "done"; bulk: Bulk }
+  | { kind: "undone" }
+  /** Another action came after it: that undo is gone. */
+  | { kind: "undoGone" }
+  /** "Lembrar o que vi" is off: nothing was marked. */
+  | { kind: "off" }
+  /** The write failed and every mark stayed as it was (SEEN-08). */
+  | { kind: "failed"; error: CmdError };
+
+/** The pair V1→V2 of a file on screen, as reported by the last mark (SEEN-01, SEEN-02). The
+ *  texts stay in the backend (`commands.seenPair`) until "Ver o que mudou" asks for them. */
+export interface ShownPair {
+  instanceId: number;
+  name: string;
+  info: PairInfo;
+}
+
+interface SeenStoreState {
+  pair: ShownPair | null;
+  /** The reader closed the "nova versão" notice of this pair. */
+  newerDismissed: boolean;
+  message: SeenMessage | null;
+  busy: boolean;
+  /** The file `name` of the instance finished being shown with the version `fingerprint`. A
+   *  failed write is shown in the status bar by the backend (USR-08); the reading goes on. */
+  markShown: (instanceId: number, name: string, fingerprint: string, origin: OpenOrigin) => Promise<void>;
+  /** "Marcar como não visto": this copy of the spec. */
+  unmarkSpec: (instanceId: number) => Promise<void>;
+  /** "Marcar tudo como visto": every spec of the project, in this copy. */
+  markProject: (instanceId: number) => Promise<void>;
+  undo: () => Promise<void>;
+  dismiss: () => void;
+  dismissNewer: () => void;
+  /** Another spec opened: its pairs are not this one's. */
+  reset: () => void;
+}
+
+export const useSeen = create<SeenStoreState>((set, get) => {
+  const bulk = async (run: () => Promise<Bulk | null>) => {
+    if (get().busy) return;
+    set({ busy: true });
+    try {
+      const done = await run();
+      set({ message: done ? { kind: "done", bulk: done } : { kind: "off" } });
+    } catch (e) {
+      set({ message: { kind: "failed", error: asCmdError(e) } });
+    } finally {
+      set({ busy: false });
+    }
+  };
+  return {
+    pair: null,
+    newerDismissed: false,
+    message: null,
+    busy: false,
+    markShown: async (instanceId, name, fingerprint, origin) => {
+      try {
+        const out = await commands.markSeen(instanceId, name, fingerprint, origin);
+        const pair = out.pair ? { instanceId, name, info: out.pair } : null;
+        const prev = get().pair;
+        const same = prev !== null && pair !== null && prev.instanceId === instanceId && prev.name === name && prev.info.baseHash === pair.info.baseHash;
+        if (pair) set({ pair, newerDismissed: same ? get().newerDismissed : false });
+        else if (prev && prev.instanceId === instanceId && prev.name === name) set({ pair: null });
+      } catch {
+        // SEEN-08: the backend already put the failure in the status bar; nothing else stops.
+      }
+    },
+    unmarkSpec: (instanceId) => bulk(() => commands.markSpecUnseen(instanceId)),
+    markProject: (instanceId) => bulk(() => commands.markProjectSeen(instanceId)),
+    undo: async () => {
+      const m = get().message;
+      if (m?.kind !== "done" || get().busy) return;
+      set({ busy: true });
+      try {
+        const undone = await commands.undoSeen(m.bulk.token);
+        set({ message: { kind: undone ? "undone" : "undoGone" } });
+      } catch (e) {
+        set({ message: { kind: "failed", error: asCmdError(e) } });
+      } finally {
+        set({ busy: false });
+      }
+    },
+    dismiss: () => set({ message: null }),
+    dismissNewer: () => set({ newerDismissed: true }),
+    reset: () => set({ pair: null, newerDismissed: false, message: null }),
+  };
+});

@@ -10,6 +10,7 @@ import { useProblems } from "../problems/store";
 import { useHistory } from "../history/store";
 import { useExport } from "../export/store";
 import { InlineMd } from "../../lib/markdown/InlineMd";
+import { SeenMenu } from "../seen/SeenMenu";
 
 /** Header fields as chips and the issue link (VIW-07). */
 export function MetaStrip({ detail }: { detail: SpecDetail }) {
@@ -93,6 +94,8 @@ export function MetaStrip({ detail }: { detail: SpecDetail }) {
         <FileDown aria-hidden="true" className="size-3.5 flex-none" />
         <span className="truncate">{t("export.open")}</span>
       </button>
+      {/* "Marcar como não visto" and "Marcar tudo como visto" (SEEN-07). */}
+      <SeenMenu detail={detail} />
       {key ? (
         // Other specs that cite this one (REF-05).
         <button
