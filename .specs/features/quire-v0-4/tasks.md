@@ -50,7 +50,7 @@ T9   T10
 - [ ] T4: Fila de varredura sem pedido perdido (C1) (fdf9fe7) (gate passou, aguardando revisão visual)
 - [ ] T5: Verificação comum de escopo de arquivo (C4a) (3827bd2) (gate passou, aguardando revisão visual)
 - [ ] T6: Armazenamento local descartável do estado do usuário (A3a) (20f2b11) (gate passou, aguardando revisão visual)
-- [ ] T7: `--line-strong` e alvos mínimos (B6a)
+- [ ] T7: `--line-strong` e alvos mínimos (B6a) (7025584) (gate passou, aguardando revisão visual)
 - [ ] T8: Token `--err` (B6b, cobre B1.4)
 - [ ] T9: Layout adaptável (B7, cobre B1.7)
 - [ ] T10: Primitiva de teclado e abas (B4a)
