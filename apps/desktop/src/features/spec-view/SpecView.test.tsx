@@ -160,7 +160,10 @@ describe("spec view", () => {
     rerender(<MetaStrip detail={detail({ header: [{ ...header[0]!, text: "rascunho" }], statusTone: "unrecognized" })} />);
     // Visible, not only for screen readers.
     expect(screen.getAllByText(/não reconhecido/).some((e) => e.className.includes("text-faint"))).toBe(true);
-    expect(screen.getByText("rascunho").closest("span.inline-flex")?.className).toContain("bg-raise");
+    const unknown = screen.getByText("rascunho").closest("span.inline-flex");
+    expect(unknown?.className).toContain("bg-raise");
+    // An icon too, like every other status tone (review of T2).
+    expect(unknown?.querySelector("svg")).toBeTruthy();
   });
 
   it("wraps the actions inside the strip and ends a long one in an ellipsis, never cut (RL-05)", () => {

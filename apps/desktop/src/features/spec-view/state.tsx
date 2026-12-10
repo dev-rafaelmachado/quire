@@ -2,7 +2,7 @@
 // of a note and the tone of a status from the preset's vocabulary; this file only maps those
 // values to a tone, an icon and a label. No screen matches status words on its own.
 import type { ReactNode } from "react";
-import { Ban, Check, CircleDot, Hourglass, Info, UserRound } from "lucide-react";
+import { Ban, Check, CircleDot, HelpCircle, Hourglass, Info, UserRound } from "lucide-react";
 import { t } from "../../lib/i18n";
 import type { NoteCategory, StatusTone } from "../../lib/ipc";
 import { Chip, type Tone } from "../../ui";
@@ -16,12 +16,13 @@ export const NOTE: Record<NoteCategory, { tone: Tone; icon: ReactNode }> = {
   other: { tone: "neutral", icon: icon(Info) },
 };
 
-export const STATUS: Record<StatusTone, { tone: Tone; icon: ReactNode | undefined }> = {
+// Every tone has an icon, "não reconhecido" included: the same "?" as an unknown gate result.
+export const STATUS: Record<StatusTone, { tone: Tone; icon: ReactNode }> = {
   stopped: { tone: "warn", icon: icon(Ban) },
   review: { tone: "acc", icon: icon(UserRound) },
   done: { tone: "ok", icon: icon(Check) },
   active: { tone: "neutral", icon: icon(CircleDot) },
-  unrecognized: { tone: "neutral", icon: undefined },
+  unrecognized: { tone: "neutral", icon: icon(HelpCircle) },
 };
 
 export function noteCategoryText(category: NoteCategory): string {
