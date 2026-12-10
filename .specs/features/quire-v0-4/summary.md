@@ -20,10 +20,10 @@ Abrir o Quire e ver, entre projetos e cópias, qual spec precisa do autor e por 
 
 ## Onde parou
 
-- **Fase / tarefa:** Fase 1, T2 (A1b) e T3 (C2) com gate verde, aguardando revisão visual
+- **Fase / tarefa:** Fase 1, T2 (A1b), T3 (C2) e T4 (C1) com gate verde, aguardando revisão visual
 - **Concluídas:** T1
-- **Em andamento:** T2 e T3 (revisão visual)
-- **Próximo passo:** T4 (C1)
+- **Em andamento:** T2, T3 e T4 (revisão visual)
+- **Próximo passo:** T5 (C4a)
 - **Bloqueios:** nenhum
 - **Arquivos sem commit:** nenhum
 - **Branch / worktree:** `feat/v0-4`, criada do `a4b00d6` da `feat/v0-3`
@@ -48,3 +48,4 @@ Aprovadas em 2026-12-10, todas sem mudança:
 - 2026-12-10 · autor · Convenção A1a, TEC-10, limites do B7 e orçamento do A3a aprovados sem mudança. T1 concluída; T2 liberada.
 - 2026-12-10 · dev · T3: o resultado do gate (aprovado, falho, desconhecido) é calculado no núcleo ao ler cada linha, e a ordem R2 também. A interface perdeu `isFail` e as comparações com `status`; um teste de contrato impede que voltem. `get_gates` agora separa arquivo ausente de arquivo ilegível. Sem biblioteca de datas no workspace, o RFC 3339 é lido por um parser pequeno com testes de datas inválidas.
 - 2026-12-10 · dev · T2: categoria da nota, tom do `Status` e `Bloqueios` calculados no núcleo a partir do vocabulário do preset, estendível em `[presets.<p>.state]` e `[projects.<p>.state]` (o escopo mais específico vence; entradas inválidas viram aviso). A interface perdeu as regex de status. Frases casam por palavra inteira, então "ci" não casa dentro de "decisão". O exemplo de `Status` em `spec-format.md` contradizia a regra e foi corrigido. Pela regra aprovada, "nenhum bloqueio" lê como bloqueio; quem quiser o contrário acrescenta a frase em `blockers.none`.
+- 2026-12-10 · dev · T4: a fila de varredura virou `ScanQueue` no núcleo; "repetir ou parar" e o fim do `running` acontecem na mesma seção do mutex. O teste de barreira do lado de depois do `finish` falha no formato antigo (decisão num lock, `running` limpo noutro: o pedido recebe `Queued` e se perde) e passa no novo. Falha de rodada, pânico da thread ou watcher que não inicia vão para `WatchStatus.error` (`{code, message}` em vez do `Option<String>` do design, para a barra traduzir o motivo); a rodada seguinte bem-sucedida limpa. Medições nesta máquina (Linux, inotify, debounce 150 ms): gravação até o callback do watcher 150 ms nativo e 150 a 550 ms em polling de 400 ms (cabe em um intervalo mais o debounce, sem regressão); callback até `spec://changed` 44 a 55 ms; gravação até a lista atualizada 211 ms. Achado: o `PollWatcher` do notify 8.2 compara a hora de gravação em segundos inteiros, então duas gravações no mesmo segundo com um polling entre elas perdem a segunda até a próxima mudança. Fica registrado; mudar exige ligar a comparação de conteúdo no polling.
