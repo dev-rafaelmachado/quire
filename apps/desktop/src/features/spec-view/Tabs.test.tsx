@@ -229,6 +229,25 @@ describe("tab strip overflow (RL-07)", () => {
     expect(document.activeElement).toBe(tab(/^validation/));
   });
 
+  it("a tab that does not fit whole is left to the menu, not drawn half cut, and so is its separator", () => {
+    const { container } = render(<Harness />);
+    const strip = screen.getByRole("tablist");
+    const tabs = [...strip.querySelectorAll<HTMLElement>("[data-tab]")];
+    expect(tabs.filter((el) => el.dataset["cut"] !== undefined)).toHaveLength(4);
+    for (const el of tabs) {
+      const hidden = el.dataset["cut"] !== undefined;
+      expect(el.className.includes("opacity-0")).toBe(hidden);
+      expect(el.className.includes("pointer-events-none")).toBe(hidden);
+      // Still focusable from the arrows, which bring it into view.
+      if (hidden) expect(el.className).toContain("focus-visible:opacity-100");
+    }
+    expect(container.querySelector("[data-tabs-separator]")?.className).toContain("opacity-0");
+    // The edge fade stops above the strip's bottom line instead of breaking it.
+    const fades = [...(strip.parentElement?.querySelectorAll(":scope > span[aria-hidden=true]") ?? [])];
+    expect(fades.length).toBeGreaterThan(0);
+    for (const fade of fades) expect(fade.className).toContain("bottom-px");
+  });
+
   it("is reachable and usable from the keyboard", async () => {
     render(<Harness />);
     const more = screen.getByRole("button", { name: "Mais 4 abas" });

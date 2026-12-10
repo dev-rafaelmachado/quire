@@ -227,6 +227,11 @@ export function Tabs({ detail, counts, tab, unsaved = null, onSelect }: TabsProp
   }, [tab, detail]);
   // After the reveal above, so the hidden tabs are read where the strip ended up.
   const edges = useEdges(strip, [detail, tab, counts]);
+  // A tab that does not fit whole is listed in the "+n" menu and not drawn half cut in the strip.
+  // Opacity, not display or visibility: the strip keeps its width (no feedback loop with the
+  // measure) and the tab can still take the focus from the arrows, which brings it into view.
+  const cut = new Set(edges.hidden);
+  const cutClass = (file: string) => cut.has(file) && "pointer-events-none opacity-0 focus-visible:opacity-100";
   const name = (file: string) =>
     file === OTHERS ? `${t("specView.othersLabel")} (${extra})` : detail.missingFiles.includes(file) ? t("create.missingTab", { name: tabLabel(file) }) : tabLabel(file);
   return (
@@ -246,7 +251,8 @@ export function Tabs({ detail, counts, tab, unsaved = null, onSelect }: TabsProp
                 title={tabLabel(file)}
                 {...roving.item(file)}
                 onClick={() => void roving.select(file)}
-                className={tabClass(tab === file)}
+                data-cut={cut.has(file) || undefined}
+                className={cx(tabClass(tab === file), cutClass(file))}
               >
                 <span className="min-w-0 truncate">{tabLabel(file)}</span>
                 {n !== null ? <span className="font-code text-xs text-faint">{n}</span> : null}
@@ -268,7 +274,9 @@ export function Tabs({ detail, counts, tab, unsaved = null, onSelect }: TabsProp
               className={cx(
                 "-mb-px flex h-10 max-w-[180px] flex-none items-center gap-1.5 border-b-2 px-3 whitespace-nowrap",
                 tab === file ? "border-acc font-semibold text-text" : "border-transparent font-medium text-faint hover:text-text",
+                cutClass(file),
               )}
+              data-cut={cut.has(file) || undefined}
             >
               <FilePlus aria-hidden="true" className="size-3.5 flex-none" />
               <span className="min-w-0 truncate">{tabLabel(file)}</span>
@@ -276,7 +284,7 @@ export function Tabs({ detail, counts, tab, unsaved = null, onSelect }: TabsProp
           ))}
           {extra > 0 ? (
             <>
-              {detail.tabs.length > 0 ? <span aria-hidden="true" className="mx-2 h-4 w-px flex-none bg-line" /> : null}
+              {detail.tabs.length > 0 ? <span aria-hidden="true" data-tabs-separator className={cx("mx-2 h-4 w-px flex-none bg-line", cut.has(OTHERS) && "opacity-0")} /> : null}
               <button
                 type="button"
                 role="tab"
@@ -285,7 +293,8 @@ export function Tabs({ detail, counts, tab, unsaved = null, onSelect }: TabsProp
                 aria-label={`${t("specView.othersLabel")} (${extra})`}
                 {...roving.item(OTHERS)}
                 onClick={() => void roving.select(OTHERS)}
-                className={tabClass(tab === OTHERS)}
+                data-cut={cut.has(OTHERS) || undefined}
+                className={cx(tabClass(tab === OTHERS), cutClass(OTHERS))}
               >
                 <FolderOpen aria-hidden="true" className="size-3.5" />
                 {t("specView.others")}
@@ -295,8 +304,8 @@ export function Tabs({ detail, counts, tab, unsaved = null, onSelect }: TabsProp
             </>
           ) : null}
         </div>
-        {edges.left ? <span aria-hidden="true" className="pointer-events-none absolute inset-y-0 left-0 w-8 bg-linear-to-r from-bg to-transparent" /> : null}
-        {edges.right ? <span aria-hidden="true" className="pointer-events-none absolute inset-y-0 right-0 w-8 bg-linear-to-l from-bg to-transparent" /> : null}
+        {edges.left ? <span aria-hidden="true" className="pointer-events-none absolute top-0 bottom-px left-0 w-8 bg-linear-to-r from-bg to-transparent" /> : null}
+        {edges.right ? <span aria-hidden="true" className="pointer-events-none absolute top-0 bottom-px right-0 w-8 bg-linear-to-l from-bg to-transparent" /> : null}
       </div>
       <MoreTabs hidden={edges.hidden} tab={tab} name={name} onPick={(file) => void roving.select(file)} />
     </div>
