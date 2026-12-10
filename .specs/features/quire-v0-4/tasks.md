@@ -98,7 +98,7 @@ T19   T20   T21   T22   T23
 T27 → T28
 ```
 
-- [ ] T27: Cenário integrado de triagem no CI, roteiro E2E, documentação e gate final
+- [ ] T27: Cenário integrado de triagem no CI, roteiro E2E, documentação e gate final. O roteiro inclui a janela de 960 px com zoom de 150% (cerca de 640 px CSS: painel e gaveta) e de 125% (768 px CSS: painel e gaveta), para cobrir a gaveta do B7 (decisão do autor de 2026-12-10, em `design.md`)
 - [ ] T28: Validação dos três pacotes da candidata (C6, autor)
 
 ## Detalhamento das tarefas

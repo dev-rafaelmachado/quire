@@ -36,6 +36,7 @@ Aprovadas em 2026-12-10, todas sem mudança:
 2. Método e orçamentos do TEC-10 (`design.md`). Cada número volta para aprovação se a primeira medição o mudar.
 3. Limites do B7: coluna direita vira painel abaixo de 1100 px, sidebar vira gaveta abaixo de 800 px.
 4. A3a: 64 MB no total para as bases de diff e 2 MB por arquivo.
+5. Gaveta do B7 (2026-12-10): fica como está. A janela mínima continua em 960 px lógicos, e a gaveta abaixo de 800 px CSS serve ao zoom alto: 960 a 150% dá cerca de 640 px, e a 125% dá 768 px. O roteiro E2E da T27 ganha os casos de 150% e 125%. Pendente: o app ainda não tem zoom de página, então esses casos dependem de um caminho de zoom (ver `design.md`, B7).
 
 ## Pendências herdadas da v0.3
 
