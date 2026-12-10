@@ -38,7 +38,7 @@ function Section({ title, hint, children }: { title: string; hint?: string; chil
 }
 
 const input =
-  "h-[30px] min-w-0 rounded-[var(--radius-md)] border border-line bg-bg px-2.5 text-[12.5px] text-text outline-none focus-visible:border-acc disabled:opacity-60";
+  "h-[30px] min-w-0 rounded-[var(--radius-md)] border border-line-strong bg-bg px-2.5 text-[12.5px] text-text outline-none focus-visible:border-acc disabled:opacity-60";
 
 /** Preferences (T23): scan paths with status, per-project preset/alias/tracker, polling and
  *  theme. Saving is the only action that writes config.toml. */
@@ -184,7 +184,7 @@ export function Preferences({ config }: { config: ConfigView }) {
                             type="button"
                             disabled={!editable}
                             onClick={() => update(r.name, { preset: suggested })}
-                            className="mt-1 block text-[11.5px] text-acc underline decoration-dotted disabled:opacity-60"
+                            className="mt-1 block text-xs text-acc underline decoration-dotted disabled:opacity-60"
                           >
                             {t("prefs.suggested", { preset: suggested })}
                           </button>

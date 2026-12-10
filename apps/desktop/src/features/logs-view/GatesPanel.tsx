@@ -130,7 +130,7 @@ export function GatesPanel({ gates }: { gates: GatesView }) {
                             aria-expanded={expanded}
                             aria-label={expanded ? t("logs.collapseRun", { when }) : t("logs.expandRun", { when })}
                             onClick={() => toggleRun(index)}
-                            className="-ml-5 inline-flex items-center gap-1"
+                            className="-ml-5 inline-flex min-h-6 min-w-6 items-center gap-1"
                           >
                             {expanded ? <ChevronDown aria-hidden="true" className="size-3.5 text-faint" /> : <ChevronRight aria-hidden="true" className="size-3.5 text-faint" />}
                             <span aria-hidden="true">{when}</span>

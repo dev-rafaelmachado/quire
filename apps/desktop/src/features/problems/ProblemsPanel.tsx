@@ -47,7 +47,7 @@ export function ProblemBadge({ instanceId, onClick }: { instanceId: number | und
       ) : null}
     </>
   );
-  const cls = "inline-flex flex-none items-center gap-1.5 font-code text-[11px] text-warn";
+  const cls = "inline-flex flex-none items-center gap-1.5 font-code text-xs text-warn";
   return onClick ? (
     <button type="button" className={cx(cls, "rounded-[var(--radius-sm)] px-1 hover:bg-warn-bg")} aria-label={label} title={label} onClick={onClick}>
       {body}
@@ -87,7 +87,7 @@ export function ProblemsPanel() {
                 <SeverityIcon severity={p.severity} />
                 <span className="min-w-0 flex-1">
                   <span className="block">{problemMessage(p)}</span>
-                  <span className="block font-mono text-[11px] text-muted">
+                  <span className="block font-mono text-xs text-muted">
                     {t(`problems.severity.${p.severity}` as "problems.severity.error")} · {p.rule} · {p.file}:{p.line}
                   </span>
                 </span>
@@ -100,7 +100,7 @@ export function ProblemsPanel() {
             <p className="m-0 pb-1 font-semibold">{t("problems.configIgnored")}</p>
             <ul className="m-0 list-none p-0">
               {report.warnings.map((w, i) => (
-                <li key={`${w.scope}.${w.key}.${i}`} className="font-mono text-[11px]">
+                <li key={`${w.scope}.${w.key}.${i}`} className="font-mono text-xs">
                   {t(WARNING_TEXT[w.code] ?? "problems.unknownLevel", { scope: w.scope, key: w.key, value: w.value ?? "" })}
                 </li>
               ))}

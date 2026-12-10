@@ -151,7 +151,7 @@ export function Palette() {
               <span className="flex items-center gap-2 text-[13px]">
                 {row.icon === "spec" ? <FileText aria-hidden="true" className="size-3.5 flex-none text-faint" /> : null}
                 <span className="min-w-0 flex-1 truncate">{row.label}</span>
-                {row.hint ? <span className="flex-none text-[11.5px] text-faint">{row.hint}</span> : null}
+                {row.hint ? <span className="flex-none text-xs text-faint">{row.hint}</span> : null}
               </span>
               {row.snippet ? (
                 <span className="truncate text-[12px] text-muted">

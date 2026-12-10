@@ -29,7 +29,7 @@ function LessonCard({ lesson }: { lesson: Lesson }) {
             </Chip>
           </span>
         ) : null}
-        {lesson.scope ? <span className="min-w-0 font-code text-[11px] [overflow-wrap:anywhere] text-faint">{lesson.scope}</span> : null}
+        {lesson.scope ? <span className="min-w-0 font-code text-xs [overflow-wrap:anywhere] text-faint">{lesson.scope}</span> : null}
       </div>
       {lesson.text ? <p className="m-0 text-[13px] leading-relaxed [overflow-wrap:anywhere]">{lesson.text}</p> : null}
       {lesson.source && /^[A-Z]{2,5}-\d{2}$/.test(lesson.source.trim()) ? (

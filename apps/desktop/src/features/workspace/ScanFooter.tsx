@@ -50,7 +50,7 @@ export function ScanFooter() {
           className="-my-1 size-6"
         />
       </div>
-      <span className="pl-[15px] text-[11px] text-faint">
+      <span className="pl-[15px] text-xs text-faint">
         {t("scan.summary", {
           projects: t("scan.projects", { n: c.projects }),
           extra: t("scan.extraWorktrees", { n: c.worktrees }),
@@ -58,17 +58,17 @@ export function ScanFooter() {
         })}
       </span>
       {scan?.errors.map((e) => (
-        <span key={e.path} className="pl-[15px] text-[11px] break-all text-warn">
+        <span key={e.path} className="pl-[15px] text-xs break-all text-warn">
           {t("scan.pathError", { path: e.path, message: errorText(e) })}
         </span>
       ))}
       {config?.error ? (
-        <span className="pl-[15px] text-[11px] text-warn">
+        <span className="pl-[15px] text-xs text-warn">
           {t("scan.configError")}{" "}
           <ErrorText error={config.error} />
         </span>
       ) : null}
-      {error ? <ErrorText error={error} className="pl-[15px] text-[11px] text-warn" /> : null}
+      {error ? <ErrorText error={error} className="pl-[15px] text-xs text-warn" /> : null}
     </div>
   );
 }

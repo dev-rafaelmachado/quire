@@ -29,6 +29,8 @@ Os wireframes são HTML estático (nomes sintéticos), abertos direto no navegad
 
 - **Cor com significado, nunca só cor:** estados usam ícone e texto além da cor (✓, ✕, +, −). Azul e laranja em vez de verde e vermelho nos diffs.
 - **Contraste:** texto mínimo 4.5:1 nos dois temas, inclusive os rótulos pequenos.
+- **Bordas de controle:** campos, selects, `Segmented`, checkboxes e rádios usam `--line-strong` (≥ 3:1 sobre `--bg`, `--side`, `--panel`, `--raise` e `--acc-bg`). `--line` fica para divisórias e contornos de painel, que não precisam ser achados para operar.
+- **Alvos e tamanhos:** todo alvo clicável tem pelo menos 24×24 px. Texto corrido tem no mínimo 12 px; 11 px só em chips e rótulos de seção, sempre com peso médio ou semibold.
 - **Abas refletem os arquivos existentes** na spec; arquivos fora do conjunto primário ficam em "outros".
 - **Leitura primeiro:** o conteúdo renderizado tem largura máxima de ~736 px; tabelas largas rolam dentro do próprio bloco.
 - **Somente leitura é visível:** arquivos gerados por agente e o checkbox desativado mostram um cadeado e dizem o motivo.

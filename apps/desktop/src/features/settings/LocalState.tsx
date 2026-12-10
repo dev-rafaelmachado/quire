@@ -1,4 +1,6 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import { devParam } from "../../lib/devParams";
+import { scrollWithin } from "../spec-view/scrollWithin";
 import { formatNumber, t } from "../../lib/i18n";
 import { asCmdError, type CmdError, commands } from "../../lib/ipc";
 import type { UserStateInfo } from "../../lib/ipc";
@@ -23,12 +25,23 @@ export function LocalState({ rememberSeen, onRememberSeen, editable }: { remembe
   const [info, setInfo] = useState<UserStateInfo | null>(null);
   const [failed, setFailed] = useState(false);
   const [outcome, setOutcome] = useState<Outcome>({ kind: "idle" });
+  const box = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     let live = true;
     commands
       .userStateInfo()
-      .then((i) => live && setInfo(i))
+      .then((i) => {
+        if (!live) return;
+        setInfo(i);
+        // `?prefs=local` (development builds) brings this section into view for screenshots, after
+        // the capture script has resized the window.
+        if (devParam("prefs") === "local")
+          setTimeout(() => {
+            const column = box.current?.closest<HTMLElement>(".overflow-y-auto");
+            if (column && box.current) scrollWithin(column, box.current, "center");
+          }, 4000);
+      })
       .catch(() => live && setFailed(true));
     return () => {
       live = false;
@@ -46,7 +59,7 @@ export function LocalState({ rememberSeen, onRememberSeen, editable }: { remembe
   };
 
   return (
-    <div className="flex flex-col gap-3 text-[12.5px]">
+    <div ref={box} className="flex flex-col gap-3 text-[12.5px]">
       {failed ? <p className="m-0 text-warn">{t("prefs.localStateUnavailable")}</p> : null}
       {info ? (
         <>

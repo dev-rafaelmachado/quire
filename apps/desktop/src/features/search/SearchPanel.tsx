@@ -11,7 +11,7 @@ import { useSearch } from "./store";
 export const SEARCH_FILES = ["spec.md", "design.md", "tasks.md", "summary.md", "validation.md"] as const;
 
 const control =
-  "h-[30px] min-w-0 rounded-[var(--radius-md)] border border-line bg-bg px-2.5 text-[12.5px] text-text outline-none focus-visible:border-acc";
+  "h-[30px] min-w-0 rounded-[var(--radius-md)] border border-line-strong bg-bg px-2.5 text-[12.5px] text-text outline-none focus-visible:border-acc";
 
 /** Search in every spec, or in the open one (SRC-03..06), in the center column. */
 export function SearchPanel() {
@@ -45,7 +45,7 @@ export function SearchPanel() {
           <h1 className="m-0 flex-1 text-[22px] font-semibold tracking-tight">{t("search.title")}</h1>
           <IconButton label={t("search.close")} icon={<X className="size-4" />} onClick={() => setOpen(false)} />
         </div>
-        <label className="flex items-center gap-2 rounded-[var(--radius-md)] border border-line bg-panel px-3 focus-within:border-acc">
+        <label className="flex items-center gap-2 rounded-[var(--radius-md)] border border-line-strong bg-panel px-3 focus-within:border-acc">
           <Search aria-hidden="true" className="size-4 text-faint" />
           <input
             ref={input}
@@ -97,7 +97,7 @@ export function SearchPanel() {
             <h2 className="m-0 flex items-baseline gap-2 text-[13px]">
               <span className="font-code text-acc">{g.issueKey ?? g.folder}</span>
               <span className="min-w-0 truncate font-semibold">{g.title ?? g.folder}</span>
-              <span className="text-[11.5px] text-faint">{g.project}</span>
+              <span className="text-xs text-faint">{g.project}</span>
             </h2>
             <ul className="m-0 flex list-none flex-col gap-0.5 p-0">
               {g.hits.map((h) => (
@@ -111,7 +111,7 @@ export function SearchPanel() {
                       <FileText aria-hidden="true" className="size-3.5" />
                       <span className="font-code">{h.file}</span>
                       {h.heading ? <span className="min-w-0 truncate">{h.heading}</span> : null}
-                      {h.branch ? <span className="ml-auto flex-none font-code text-[11px] text-faint">{h.branch}</span> : null}
+                      {h.branch ? <span className="ml-auto flex-none font-code text-xs text-faint">{h.branch}</span> : null}
                     </span>
                     <span className="text-[13px] leading-relaxed">
                       <Snippet snippet={h.snippet} />

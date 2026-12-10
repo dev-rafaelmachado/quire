@@ -23,7 +23,7 @@ export function Segmented<V extends string>({ label, options, value, onChange }:
     <div
       role="group"
       aria-label={label}
-      className="flex flex-none gap-0.5 rounded-[7px] border border-line bg-panel p-0.5"
+      className="flex flex-none gap-0.5 rounded-[7px] border border-line-strong bg-panel p-0.5"
     >
       {options.map((o) => (
         <button

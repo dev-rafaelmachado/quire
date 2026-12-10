@@ -108,7 +108,7 @@ export function Tabs({ detail, counts, tab, unsaved = null, onSelect }: TabsProp
             className={tabClass(tab === file)}
           >
             <span className="min-w-0 truncate">{tabLabel(file)}</span>
-            {n !== null ? <span className="font-code text-[11px] text-faint">{n}</span> : null}
+            {n !== null ? <span className="font-code text-xs text-faint">{n}</span> : null}
             {unsaved === file ? <Dot /> : null}
           </button>
         );
@@ -144,7 +144,7 @@ export function Tabs({ detail, counts, tab, unsaved = null, onSelect }: TabsProp
           >
             <FolderOpen aria-hidden="true" className="size-3.5" />
             {t("specView.others")}
-            <span className="font-code text-[11px] text-faint">{extra}</span>
+            <span className="font-code text-xs text-faint">{extra}</span>
             {othersUnsaved ? <Dot /> : null}
           </button>
         </>

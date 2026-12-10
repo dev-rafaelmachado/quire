@@ -31,7 +31,7 @@ function InstanceOption({ instance, shown, checked, onCheck }: { instance: Insta
           {state === "diverges" ? <Chip tone="warn">{t("instances.stateDiverges")}</Chip> : null}
           {state === "identical" ? <Chip>{t("instances.stateIdentical")}</Chip> : null}
         </span>
-        <span className="truncate font-code text-[11px] text-faint" title={instance.path}>
+        <span className="truncate font-code text-xs text-faint" title={instance.path}>
           {shortInstancePath(instance.repoRoot)}
         </span>
         <span className="text-xs text-muted">{t("instances.modified", { ago: ago(instance.mtimeMs, Date.now(), t) })}</span>

@@ -8,7 +8,7 @@ export function ErrorDetail({ error }: { error: CmdError }) {
   return (
     <details className="inline-block align-top">
       <summary className="ml-1 cursor-pointer text-faint underline decoration-dotted">{t("errors.details")}</summary>
-      <span className="block font-code text-[11px] break-all text-faint">{error.message}</span>
+      <span className="block font-code text-xs break-all text-faint">{error.message}</span>
     </details>
   );
 }

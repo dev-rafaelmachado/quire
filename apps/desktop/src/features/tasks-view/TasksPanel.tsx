@@ -43,7 +43,7 @@ export function CommitChip({ hash, open = false }: { hash: string; open?: boolea
     if (id !== undefined) void useHistory.getState().openCommit(id, hash);
   };
   return (
-    <button type="button" className="rounded-[var(--radius-sm)]" title={t("tasks.commit", { hash })} aria-label={t("history.commitLabel", { hash })} onClick={onClick}>
+    <button type="button" className="inline-flex min-h-6 items-center rounded-[var(--radius-sm)]" title={t("tasks.commit", { hash })} aria-label={t("history.commitLabel", { hash })} onClick={onClick}>
       {chip}
     </button>
   );
@@ -231,7 +231,7 @@ function CheckboxState({ view }: { view: TasksView }) {
       {changed || toggleError ? (
         <span role="status" className="flex items-center gap-1.5 text-[12px] text-warn">
           {toggleError ? <ErrorText error={toggleError} /> : t("tasks.changedOnDisk")}
-          <IconButton label={t("live.dismiss")} icon={<X className="size-3" />} onClick={dismiss} className="size-5 text-warn" />
+          <IconButton label={t("live.dismiss")} icon={<X className="size-3" />} onClick={dismiss} className="size-6 text-warn" />
         </span>
       ) : null}
     </>

@@ -46,14 +46,14 @@ function SpecRow({ spec, selected, highlighted, onSelect }: { spec: SpecSummary;
         )}
         <ProblemBadge instanceId={spec.instances[spec.defaultIndex]?.id} />
         {spec.versionsBadge ? (
-          <span className="flex items-center gap-[3px] text-[11px] text-faint" aria-label={t("sidebar.versions", { n: spec.versionsBadge })}>
+          <span className="flex items-center gap-[3px] text-xs text-faint" aria-label={t("sidebar.versions", { n: spec.versionsBadge })}>
             <Layers aria-hidden="true" className="size-3" />
             <span aria-hidden="true">{spec.versionsBadge}</span>
           </span>
         ) : null}
       </span>
       <span className="flex items-center gap-2">
-        <span className={cx("w-[74px] text-[11px]", STATE_TEXT[state])}>{t(STATE_LABEL[state])}</span>
+        <span className={cx("w-[84px] whitespace-nowrap text-xs", STATE_TEXT[state])}>{t(STATE_LABEL[state])}</span>
         {progress ? (
           <>
             <ProgressBar
@@ -62,7 +62,7 @@ function SpecRow({ spec, selected, highlighted, onSelect }: { spec: SpecSummary;
               tone={STATE_BAR[state]}
               label={t("progress.label", { done: progress[0], total: progress[1] })}
             />
-            <span className="font-code text-[11px] text-faint" aria-hidden="true">
+            <span className="font-code text-xs text-faint" aria-hidden="true">
               {progress[0]}/{progress[1]}
             </span>
           </>
@@ -147,7 +147,7 @@ function PresetSuggestion({ project, preset }: { project: ProjectSummary; preset
       >
         {t("sidebar.usePreset", { preset })}
       </button>
-      <IconButton label={t("sidebar.dismissSuggestion")} icon={<X className="size-3.5" />} onClick={() => dismiss(project.id)} className="size-5 text-acc" />
+      <IconButton label={t("sidebar.dismissSuggestion")} icon={<X className="size-3.5" />} onClick={() => dismiss(project.id)} className="size-6 text-acc" />
     </div>
   );
 }
@@ -158,7 +158,7 @@ function HighlightBar({ count, query }: { count: number; query: string }) {
     <div role="status" className="mx-3 mt-1 flex items-center gap-2 rounded-[var(--radius-md)] bg-acc-bg px-2.5 py-1.5 text-xs text-acc" title={query}>
       <GitBranch aria-hidden="true" className="size-3.5 flex-none" />
       <span className="flex-1">{t("cli.highlight", { n: count })}</span>
-      <IconButton label={t("cli.clearHighlight")} icon={<X className="size-3.5" />} onClick={() => setHighlight(null)} className="size-5 text-acc" />
+      <IconButton label={t("cli.clearHighlight")} icon={<X className="size-3.5" />} onClick={() => setHighlight(null)} className="size-6 text-acc" />
     </div>
   );
 }
@@ -182,7 +182,7 @@ export function Sidebar() {
       <div className="flex items-center gap-2 pt-2.5 pr-2.5 pb-1.5 pl-4">
         <h2 className="m-0 flex-1 text-[11px] font-semibold tracking-[.06em] text-faint uppercase">{t("sidebar.title")}</h2>
       </div>
-      <label className="mx-3 flex h-[30px] items-center gap-2 rounded-[var(--radius-md)] border border-line bg-bg px-2.5 text-faint">
+      <label className="mx-3 flex h-[30px] items-center gap-2 rounded-[var(--radius-md)] border border-line-strong bg-bg px-2.5 text-faint focus-within:border-acc">
         <Search aria-hidden="true" className="size-3.5" />
         <input
           type="text"

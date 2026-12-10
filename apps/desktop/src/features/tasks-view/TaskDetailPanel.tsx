@@ -97,7 +97,7 @@ export function TaskDetailPanel() {
                   type="button"
                   aria-label={t("references.follow", { key: r })}
                   title={t("references.follow", { key: r })}
-                  className="flex max-w-full min-w-0 rounded-[var(--radius-sm)] text-left focus-visible:outline-2 focus-visible:outline-acc"
+                  className="flex min-h-6 max-w-full min-w-0 items-center rounded-[var(--radius-sm)] text-left focus-visible:outline-2 focus-visible:outline-acc"
                   onClick={() => void useReferences.getState().followRequirement(r)}
                 >
                   <Chip tone="acc" mono block>
@@ -150,7 +150,7 @@ export function TaskDetailPanel() {
           </Field>
         ) : null}
       </div>
-      <p className="m-0 flex flex-none items-start gap-2 border-t border-line px-4 py-3 text-[11.5px] text-faint">
+      <p className="m-0 flex flex-none items-start gap-2 border-t border-line px-4 py-3 text-xs text-faint">
         <Lock aria-hidden="true" className="mt-0.5 size-3 flex-none" />
         {checkbox ? t("tasks.checkboxNote") : t("tasks.readOnlyNote")}
       </p>

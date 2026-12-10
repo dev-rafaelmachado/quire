@@ -58,7 +58,7 @@ export function EditBar() {
         {editing && buffer.readOnly ? <Chip>{t("editor.readOnly")}</Chip> : null}
         {editing && target ? (
           // Which copy receives the save (INS-01).
-          <span className="font-code text-[11.5px] text-muted">
+          <span className="font-code text-xs text-muted">
             {t("editor.target", { branch: target.branch ?? t("specView.detached"), worktree: worktreeName(target) })}
           </span>
         ) : null}

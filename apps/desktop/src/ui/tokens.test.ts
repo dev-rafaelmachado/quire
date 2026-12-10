@@ -40,6 +40,13 @@ const TINTED: ReadonlyArray<readonly [string, string]> = [
   ["faint", "code"],
 ];
 
+// Non-text control edges (WCAG 1.4.11, VIS-01): the control border on every surface and on the
+// selection background, and the focus ring (--acc) on every surface.
+const CONTROL: ReadonlyArray<readonly [string, string]> = [
+  ...[...SURFACES, "acc-bg"].map((b) => ["line-strong", b] as const),
+  ...SURFACES.map((b) => ["acc", b] as const),
+];
+
 describe("design tokens", () => {
   it("the app uses an exact copy of docs/design/tokens.css", () => {
     expect(appTokens.length).toBeGreaterThan(500);
@@ -54,6 +61,17 @@ describe("design tokens", () => {
         .map(([f, b]) => ({ pair: `${f}/${b}`, ratio: contrast(p[f] ?? "#000000", p[b] ?? "#000000") }))
         .filter((r) => r.ratio < 4.5);
       expect(Object.keys(p).length).toBeGreaterThan(10);
+      expect(failures).toEqual([]);
+    });
+  }
+
+  for (const theme of ["qd", "ql"] as const) {
+    it(`control edges and focus reach 3:1 in ${theme === "qd" ? "dark" : "light"} theme`, () => {
+      const p = palettes(appTokens)[theme];
+      expect(p["line-strong"]).toMatch(/^#/);
+      const failures = CONTROL.map(([f, b]) => ({ pair: `${f}/${b}`, ratio: contrast(p[f] ?? "#000000", p[b] ?? "#000000") })).filter(
+        (r) => r.ratio < 3,
+      );
       expect(failures).toEqual([]);
     });
   }
