@@ -129,8 +129,38 @@ function statusHook(): void {
   useWorkspace.subscribe(apply);
 }
 
-/** `?demo=conflict` and `?demo=notice`: an edit in memory and a pretend change on disk. */
+/** `?click=<CSS selector>`: clicks a control once the spec is on screen and the window has kept
+ *  its size for 2 s, for shots of an open panel, drawer or menu (for example
+ *  `button[aria-keyshortcuts="Control+B"]`). Clicking before the screenshot script resizes the
+ *  window would toggle a docked column instead, and that choice is saved. */
+function clickHook(): void {
+  const selector = devParam("click");
+  if (!selector) return;
+  const unsubscribe = useSpecView.subscribe((s) => {
+    if (!s.detail || s.doc === null) return;
+    unsubscribe();
+    let timer = 0;
+    const arm = () => {
+      window.clearTimeout(timer);
+      timer = window.setTimeout(() => {
+        window.removeEventListener("resize", arm);
+        document.querySelector<HTMLElement>(selector)?.click();
+      }, 2000);
+    };
+    window.addEventListener("resize", arm);
+    arm();
+  });
+}
+
+let started = false;
+
+/** `?demo=conflict` and `?demo=notice`: an edit in memory and a pretend change on disk. Runs once
+ *  per page: StrictMode runs the effect that calls it twice, and a doubled `?click=` would close
+ *  the panel it just opened. */
 export function startDevHooks(): void {
+  if (started) return;
+  started = true;
+  clickHook();
   statusHook();
   exportHook();
   compareHook();
