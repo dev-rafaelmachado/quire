@@ -8,11 +8,14 @@
 //!
 //! The database runs in WAL mode, so a second connection can [`Index::list`] while a reconcile
 //! writes; writes are committed in batches so the list fills in progressively (DSC-04).
+//! Every connection waits up to [`BUSY_TIMEOUT`] for a lock held by another one, and a
+//! reconcile takes the write lock before it reads (`BEGIN IMMEDIATE`), so two writers on the
+//! same file wait for each other instead of failing with "database is locked" (T30).
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::time::UNIX_EPOCH;
+use std::time::{Duration, UNIX_EPOCH};
 
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::Serialize;
@@ -28,6 +31,9 @@ use crate::scan::{Discovery, ScanEvent, scan_with_worktrees};
 /// 2: full-text search tables (v0.2, TD-15). A cache with another version is rebuilt.
 const SCHEMA_VERSION: i64 = 3;
 const BATCH: usize = 50;
+/// How long a statement waits for a lock held by another connection before it is
+/// [`IndexError::Busy`]. A reconcile batch holds the write lock for far less.
+pub const BUSY_TIMEOUT: Duration = Duration::from_secs(5);
 
 const SCHEMA: &str = "
 CREATE TABLE projects (
@@ -206,7 +212,7 @@ impl std::fmt::Debug for Index {
 }
 
 fn sql(e: rusqlite::Error) -> IndexError {
-    IndexError::Sqlite(e.to_string())
+    IndexError::from_sqlite(&e)
 }
 
 impl Index {
@@ -216,24 +222,33 @@ impl Index {
     }
 
     /// Opens or creates the cache. An unreadable database or another schema version is
-    /// deleted and rebuilt.
+    /// deleted and rebuilt. A cache locked by another connection for longer than
+    /// [`BUSY_TIMEOUT`] is [`IndexError::Busy`] and is left alone.
     pub fn open(path: &Path) -> Result<Self, IndexError> {
+        Self::open_with_timeout(path, BUSY_TIMEOUT)
+    }
+
+    /// [`Index::open`] waiting at most `busy` for a lock held by another connection, on open
+    /// and on every later statement.
+    pub fn open_with_timeout(path: &Path, busy: Duration) -> Result<Self, IndexError> {
         if let Some(dir) = path.parent() {
             fs::create_dir_all(dir).map_err(|e| IndexError::Io {
                 path: dir.to_path_buf(),
                 message: e.to_string(),
             })?;
         }
-        match Self::try_open(path) {
-            Ok(index) => Ok(index),
+        match Self::try_open(path, busy) {
+            // Someone else is using it: deleting it would pull it from under them.
+            Err(e @ IndexError::Busy(_)) => Err(e),
             Err(_) => {
                 for suffix in ["", "-wal", "-shm"] {
                     let mut p = path.as_os_str().to_owned();
                     p.push(suffix);
                     let _ = fs::remove_file(PathBuf::from(p));
                 }
-                Self::try_open(path)
+                Self::try_open(path, busy)
             }
+            ok => ok,
         }
     }
 
@@ -242,8 +257,10 @@ impl Index {
         Self::init(conn)
     }
 
-    fn try_open(path: &Path) -> Result<Self, IndexError> {
+    fn try_open(path: &Path, busy: Duration) -> Result<Self, IndexError> {
         let conn = Connection::open(path).map_err(sql)?;
+        // Before the first statement that reads the file.
+        conn.busy_timeout(busy).map_err(sql)?;
         conn.pragma_update(None, "journal_mode", "WAL")
             .map_err(sql)?;
         Self::init(conn)
@@ -253,8 +270,6 @@ impl Index {
         conn.pragma_update(None, "foreign_keys", "ON")
             .map_err(sql)?;
         conn.pragma_update(None, "synchronous", "NORMAL")
-            .map_err(sql)?;
-        conn.busy_timeout(std::time::Duration::from_secs(5))
             .map_err(sql)?;
         let version: i64 = conn
             .pragma_query_value(None, "user_version", |r| r.get(0))
@@ -469,29 +484,54 @@ impl Index {
         });
         report.found = discoveries.len();
 
+        let written = self.write(&discoveries, config, git, &mut report, &mut on_event);
+        if written.is_err() {
+            // Whatever step failed, no transaction stays open on this connection.
+            let _ = self.conn.execute_batch("ROLLBACK");
+        }
+        written?;
+        on_event(IndexEvent::Progress {
+            processed: discoveries.len(),
+            total: discoveries.len(),
+        });
+        Ok(report)
+    }
+
+    /// Writes what the scan found, in transactions of [`BATCH`] folders.
+    ///
+    /// Each one starts with `BEGIN IMMEDIATE`, which takes the write lock up front, where the
+    /// busy timeout applies: another writer on the same file (a second Quire process, an
+    /// external tool) is waited for. A plain `BEGIN` reads first and asks for the lock at the
+    /// first write; SQLite then reports `SQLITE_BUSY` ("database is locked") at once, without
+    /// waiting, because the read snapshot it holds could deadlock or be stale (T30).
+    fn write(
+        &self,
+        discoveries: &[Discovery],
+        config: &Config,
+        git: &mut GitResolver,
+        report: &mut ReconcileReport,
+        on_event: &mut impl FnMut(IndexEvent),
+    ) -> Result<(), IndexError> {
         let mut projects: BTreeMap<PathBuf, ProjectState> = BTreeMap::new();
         let mut seen: HashSet<i64> = HashSet::new();
         let mut states: HashSet<PathBuf> = HashSet::new();
-        self.conn.execute_batch("BEGIN").map_err(sql)?;
+        self.conn.execute_batch("BEGIN IMMEDIATE").map_err(sql)?;
         for (n, d) in discoveries.iter().enumerate() {
-            match self.process(d, config, git, &mut projects, &mut states, &mut report) {
-                Ok(Some((id, reprocessed, sections))) => {
-                    seen.insert(id);
-                    report.fts_sections += sections;
-                    if reprocessed {
-                        report.reprocessed += 1;
-                    } else {
-                        report.unchanged += 1;
-                    }
-                }
-                Ok(None) => {}
-                Err(e) => {
-                    let _ = self.conn.execute_batch("ROLLBACK");
-                    return Err(e);
+            if let Some((id, reprocessed, sections)) =
+                self.process(d, config, git, &mut projects, &mut states, report)?
+            {
+                seen.insert(id);
+                report.fts_sections += sections;
+                if reprocessed {
+                    report.reprocessed += 1;
+                } else {
+                    report.unchanged += 1;
                 }
             }
             if (n + 1) % BATCH == 0 {
-                self.conn.execute_batch("COMMIT; BEGIN").map_err(sql)?;
+                self.conn
+                    .execute_batch("COMMIT; BEGIN IMMEDIATE")
+                    .map_err(sql)?;
                 on_event(IndexEvent::Progress {
                     processed: n + 1,
                     total: discoveries.len(),
@@ -507,12 +547,7 @@ impl Index {
             )
             .map_err(sql)?;
         crate::search::gc(&self.conn)?;
-        self.conn.execute_batch("COMMIT").map_err(sql)?;
-        on_event(IndexEvent::Progress {
-            processed: discoveries.len(),
-            total: discoveries.len(),
-        });
-        Ok(report)
+        self.conn.execute_batch("COMMIT").map_err(sql)
     }
 
     /// Upserts one folder. Returns the instance id, whether it was re-read and how many search

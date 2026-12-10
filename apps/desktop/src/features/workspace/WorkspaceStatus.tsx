@@ -11,6 +11,8 @@ function errorText(error: StatusError): string {
       return t("statusbar.scanFailed", { message: error.message });
     case "scan_panicked":
       return t("statusbar.scanPanicked");
+    case "index_busy":
+      return t("statusbar.indexBusy");
     case "watch_start":
       return t("statusbar.watchStart", { message: error.message });
     case "user_state_full":

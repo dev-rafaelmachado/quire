@@ -95,10 +95,34 @@ impl ConfigError {
 pub enum IndexError {
     #[error("sqlite: {0}")]
     Sqlite(String),
+    /// Another connection (another Quire process, an external tool) kept the cache locked
+    /// past the busy timeout. Transient: the cache is intact and the next scan tries again.
+    #[error("index busy: {0}")]
+    Busy(String),
     #[error("cache schema version {found}, expected {expected}")]
     SchemaMismatch { found: i64, expected: i64 },
     #[error("cannot use {path}: {message}")]
     Io { path: PathBuf, message: String },
+}
+
+impl IndexError {
+    /// SQLite's `SQLITE_BUSY` and `SQLITE_LOCKED` ("database is locked") become [`Self::Busy`];
+    /// any other failure is [`Self::Sqlite`].
+    pub fn from_sqlite(e: &rusqlite::Error) -> Self {
+        use rusqlite::ErrorCode::{DatabaseBusy, DatabaseLocked};
+        match e.sqlite_error_code() {
+            Some(DatabaseBusy | DatabaseLocked) => Self::Busy(e.to_string()),
+            _ => Self::Sqlite(e.to_string()),
+        }
+    }
+
+    /// Stable code for the UI, which translates it (DEB-02).
+    pub fn code(&self) -> &'static str {
+        match self {
+            Self::Busy(_) => "index_busy",
+            Self::Sqlite(_) | Self::SchemaMismatch { .. } | Self::Io { .. } => "index",
+        }
+    }
 }
 
 /// The file watcher could not start.
