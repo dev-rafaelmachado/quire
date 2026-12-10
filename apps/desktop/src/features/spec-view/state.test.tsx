@@ -49,7 +49,7 @@ describe("review note against requirement chip (ERR-02 exception)", () => {
     render(
       <>
         <NoteBadge note="aguardando revisão do autor" category="review" />
-        <ChipList items={["TOK-01"]} />
+        <ChipList items={["TOK-01"]} label="Requisitos: TOK-01" />
       </>,
     );
     const note = screen.getByText("aguardando revisão do autor").closest("span.inline-flex");
