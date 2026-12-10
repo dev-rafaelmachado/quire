@@ -17,7 +17,7 @@ Siga o `AGENTS.md`. Implemente **uma tarefa por vez, na ordem dos lotes**. Antes
 
 **Spec**: `.specs/features/quire-v0-4/spec.md`
 **Design**: `.specs/features/quire-v0-4/design.md`
-**Status**: backlog aprovado em 2026-12-10; lote 1 em execução
+**Status**: backlog aprovado em 2026-12-10; lote 1 aprovado (Iris, rodada 3); lote 2 em execução
 
 **Condições obrigatórias da execução:**
 
@@ -45,15 +45,15 @@ T9   T10
 ```
 
 - [x] T1: Convenção de estado e inventário generalizado (A1a) (27a0709)
-- [ ] T2: Estado de tarefa e de spec no núcleo (A1b) (e464490) (gate passou, aguardando revisão visual)
-- [ ] T3: Resultado de gate explícito no núcleo (C2) (f7a8b16) (gate passou, aguardando revisão visual)
-- [ ] T4: Fila de varredura sem pedido perdido (C1) (fdf9fe7) (gate passou, aguardando revisão visual)
-- [ ] T5: Verificação comum de escopo de arquivo (C4a) (3827bd2) (gate passou, aguardando revisão visual)
-- [ ] T6: Armazenamento local descartável do estado do usuário (A3a) (20f2b11) (gate passou, aguardando revisão visual)
-- [ ] T7: `--line-strong` e alvos mínimos (B6a) (7025584) (gate passou, aguardando revisão visual)
-- [ ] T8: Token `--err` (B6b, cobre B1.4) (8c6d077) (gate passou, aguardando revisão visual)
-- [ ] T9: Layout adaptável (B7, cobre B1.7). Inclui, da pré-revisão da Iris: a 960 px a barra de abas esconde as últimas abas sem indício; mostrar indicador de excesso ou menu (feito no `Tabs.tsx`, junto com a T10) (77890c4, dcf2ae9, 65a6f15; rodada 2 da Iris: `--scrim` por tema e Esc de qualquer foco em 01610fd) (gate passou, aprovada com ressalvas, ajustes aguardando reconferência)
-- [ ] T10: Primitiva de teclado e abas (B4a) (6f6a455, ab92ac2, f30ee64, 66254d2; rodada 2 da Iris: aba que não cabe inteira só no menu "+n" em 3f13971) (gate passou, aprovada com ressalvas, ajustes aguardando reconferência)
+- [x] T2: Estado de tarefa e de spec no núcleo (A1b) (e464490) (aprovada na revisão visual da Iris, rodadas 1 a 3 em `revisao-v0-4-lote1.md`, sobre e8a78ff)
+- [x] T3: Resultado de gate explícito no núcleo (C2) (f7a8b16) (aprovada na revisão visual da Iris, rodadas 1 a 3 em `revisao-v0-4-lote1.md`, sobre e8a78ff)
+- [x] T4: Fila de varredura sem pedido perdido (C1) (fdf9fe7) (aprovada na revisão visual da Iris, rodadas 1 a 3 em `revisao-v0-4-lote1.md`, sobre e8a78ff)
+- [x] T5: Verificação comum de escopo de arquivo (C4a) (3827bd2) (aprovada na revisão visual da Iris, rodadas 1 a 3 em `revisao-v0-4-lote1.md`, sobre e8a78ff)
+- [x] T6: Armazenamento local descartável do estado do usuário (A3a) (20f2b11) (aprovada na revisão visual da Iris, rodadas 1 a 3 em `revisao-v0-4-lote1.md`, sobre e8a78ff)
+- [x] T7: `--line-strong` e alvos mínimos (B6a) (7025584) (aprovada na revisão visual da Iris, rodadas 1 a 3 em `revisao-v0-4-lote1.md`, sobre e8a78ff)
+- [x] T8: Token `--err` (B6b, cobre B1.4) (8c6d077) (aprovada na revisão visual da Iris, rodadas 1 a 3 em `revisao-v0-4-lote1.md`, sobre e8a78ff)
+- [x] T9: Layout adaptável (B7, cobre B1.7). Inclui, da pré-revisão da Iris: a 960 px a barra de abas esconde as últimas abas sem indício; mostrar indicador de excesso ou menu (feito no `Tabs.tsx`, junto com a T10) (77890c4, dcf2ae9, 65a6f15; rodada 2 da Iris: `--scrim` por tema e Esc de qualquer foco em 01610fd) (aprovada na revisão visual da Iris, rodadas 1 a 3 em `revisao-v0-4-lote1.md`, sobre e8a78ff)
+- [x] T10: Primitiva de teclado e abas (B4a) (6f6a455, ab92ac2, f30ee64, 66254d2; rodada 2 da Iris: aba que não cabe inteira só no menu "+n" em 3f13971) (aprovada na revisão visual da Iris, rodadas 1 a 3 em `revisao-v0-4-lote1.md`, sobre e8a78ff)
 
 ### Fase 2: Lote 2, núcleo da triagem
 
@@ -67,7 +67,7 @@ T14 → T15 → (changed entra em T11/T12)
 - [ ] T13: Retomar de onde parei (A2c)
 - [ ] T14: Marcar o que eu vi (A3b)
 - [ ] T15: O que mudou desde o visto (A3c)
-- [ ] T29: Ressalvas da rodada 2 do lote 1 (Iris, `revisao-v0-4-lote1.md`): com painel ou gaveta abertos, cabeçalho e barra de status inertes não podem parecer ativos (escurecer junto ou mostrar desativados); o botão da barra lateral diz "Mostrar" com a gaveta aberta e precisa refletir o estado (Mostrar/Ocultar) e o `aria-expanded`; a 640 px CSS (960 com zoom de 150%) a trilha perde o nome da spec, que deve ter prioridade sobre o do projeto; o painel "Neste arquivo" tem uma parada de Tab por tópico e passa a foco rotativo (uma parada e setas, `useRovingFocus`); ao fechar um painel aberto por atalho com o foco no `body`, o foco volta a um lugar visível
+- [ ] T29: Ressalvas das rodadas 2 e 3 do lote 1 (Iris, `revisao-v0-4-lote1.md`): com painel ou gaveta abertos, o cabeçalho e a barra de status não escurecem sob o `--scrim` e os botões do cabeçalho parecem ativos sem responder; escurecer os dois junto com o fundo (ou mostrá-los desativados); o botão da barra lateral diz "Mostrar" com a gaveta aberta e precisa refletir o estado (Mostrar/Ocultar) e o `aria-expanded`; a 640 px CSS (960 com zoom de 150%) a trilha perde o nome da spec, que deve ter prioridade sobre o do projeto; o painel "Neste arquivo" tem uma parada de Tab por tópico e passa a foco rotativo (uma parada e setas, `useRovingFocus`); ao fechar um painel aberto por atalho com o foco no `body`, o foco volta a um lugar visível
 - [ ] T30: "database is locked" na barra de varredura (rodada 2): investigar se há concorrência real no SQLite (fila do C1 contra o armazenamento do A3a, ou leitura e gravação do índice), com um teste que reproduza; corrigir na origem (`busy_timeout`, WAL ou retry) e mostrar o motivo em pt-BR, não o texto cru do SQLite
 
 ### Fase 3: Lote 3, Should
