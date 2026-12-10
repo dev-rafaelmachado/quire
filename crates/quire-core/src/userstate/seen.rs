@@ -123,6 +123,10 @@ impl SeenStore {
         self.dir.join(FILE)
     }
 
+    pub fn limits(&self) -> Limits {
+        self.limits
+    }
+
     fn marker(&self) -> PathBuf {
         self.dir.join(MARKER)
     }
@@ -255,6 +259,57 @@ impl SeenStore {
         Ok(removed > 0)
     }
 
+    /// The marks of `identities`, in the same order (`None` where there is none).
+    pub fn entries(&self, identities: &[String]) -> Result<Vec<Option<SeenEntry>>, UserStateError> {
+        identities.iter().map(|i| self.get(i)).collect()
+    }
+
+    /// Sets (`Some`) or removes (`None`) the mark of each identity, all in one transaction:
+    /// a failure leaves every mark as it was (SEEN-07, SEEN-08). A base over the per-file limit
+    /// is dropped and the budget is applied as in `mark`.
+    pub fn apply(&mut self, changes: &[(String, Option<SeenEntry>)]) -> Result<(), UserStateError> {
+        let limits = self.limits;
+        let fail = |e: rusqlite::Error| UserStateError::from_sql(FILE, &e);
+        let conn = self.conn.as_mut().ok_or(UserStateError {
+            file: FILE,
+            failure: Failure::Other,
+            identity: None,
+        })?;
+        let tx = conn.transaction().map_err(fail)?;
+        for (identity, entry) in changes {
+            let about = |e: rusqlite::Error| UserStateError::from_sql(FILE, &e).about(identity);
+            match entry {
+                None => {
+                    tx.execute("DELETE FROM seen WHERE identity = ?1", [identity])
+                        .map_err(about)?;
+                }
+                Some(entry) => {
+                    let kept = entry
+                        .base
+                        .as_deref()
+                        .filter(|b| b.len() as u64 <= limits.max_file_bytes);
+                    tx.execute(
+                        "INSERT INTO seen (identity, hash, seen_at, base, base_len)
+                         VALUES (?1, ?2, ?3, ?4, ?5)
+                         ON CONFLICT (identity) DO UPDATE SET hash = excluded.hash,
+                             seen_at = excluded.seen_at, base = excluded.base,
+                             base_len = excluded.base_len",
+                        params![
+                            identity,
+                            entry.hash,
+                            entry.seen_at,
+                            kept,
+                            kept.map_or(0, |b| b.len() as i64)
+                        ],
+                    )
+                    .map_err(about)?;
+                }
+            }
+        }
+        evict(&tx, limits.budget_bytes).map_err(fail)?;
+        tx.commit().map_err(fail)
+    }
+
     pub fn usage(&self) -> Result<Usage, UserStateError> {
         let (marks, bases, base_bytes) = self
             .conn()?
@@ -276,6 +331,16 @@ impl SeenStore {
             base_bytes: base_bytes as u64,
             file_bytes: fs::metadata(self.path()).map_or(0, |m| m.len()),
         })
+    }
+
+    /// Makes the next write that grows the database fail as a full disk would (tests).
+    #[cfg(test)]
+    pub(crate) fn fill_disk(&self) {
+        let conn = self.conn().unwrap();
+        let pages: i64 = conn
+            .pragma_query_value(None, "page_count", |r| r.get(0))
+            .unwrap();
+        conn.pragma_update(None, "max_page_count", pages).unwrap();
     }
 
     /// "Esquecer o que vi" (USR-06, USR-07): closes the database, removes it with its journal

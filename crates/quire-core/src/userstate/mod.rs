@@ -10,9 +10,13 @@ use std::io;
 use std::path::{Path, PathBuf};
 
 pub mod navigation;
+pub mod reading;
 pub mod seen;
 
 pub use navigation::{Layout, Navigation, NavigationStore};
+pub use reading::{
+    Bulk, BulkAction, Disk, OpenOrigin, Pair, PairInfo, Reading, SeenKey, SeenState, Shown,
+};
 pub use seen::{Limits, Mark, SeenEntry, SeenStore, Usage};
 
 /// Folder of the state, inside the index's folder.
