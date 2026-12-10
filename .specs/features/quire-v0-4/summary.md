@@ -1,6 +1,6 @@
 # QUIRE v0.4 — Triagem
 
-**Status:** backlog aprovado em 2026-12-10; lote 1 em execução · 0 de 5 fases completas · branch `feat/v0-4` · 1/28 tarefas
+**Status:** lote 1 em execução (backlog do autor de 2026-12-10) · 0 de 5 fases completas · branch `feat/v0-4` · 1/28 tarefas
 **Spec:** `spec.md` · **Design:** `design.md` · **Tarefas:** `tasks.md` · **Idioma:** pt-BR
 
 ## Em uma frase
@@ -20,10 +20,10 @@ Abrir o Quire e ver, entre projetos e cópias, qual spec precisa do autor e por 
 
 ## Onde parou
 
-- **Fase / tarefa:** Fase 1, T3 (C2) com gate verde, aguardando a revisão visual dos filtros e marcas de gate
+- **Fase / tarefa:** Fase 1, T2 (A1b) e T3 (C2) com gate verde, aguardando revisão visual
 - **Concluídas:** T1
-- **Em andamento:** T3 (revisão visual)
-- **Próximo passo:** T2 (A1b), liberada pela aprovação da convenção; depois T4 (C1)
+- **Em andamento:** T2 e T3 (revisão visual)
+- **Próximo passo:** T4 (C1)
 - **Bloqueios:** nenhum
 - **Arquivos sem commit:** nenhum
 - **Branch / worktree:** `feat/v0-4`, criada do `a4b00d6` da `feat/v0-3`
@@ -43,3 +43,4 @@ Aprovadas em 2026-12-10, todas sem mudança:
 - 2026-12-10 · dev · T1: inventário generalizado sobre as specs do Quire e um corpus privado no formato `exban`, lido localmente. No corpus privado as notas de tarefa são raras (6 em 1352 tarefas), o estado vem do `Status` e dos gates, e 29 de 52 resumos não têm `Bloqueios` (daí o estado "desconhecido"). Doze resumos escrevem "nenhum" seguido de observação: virou a regra "sem bloqueio com observação". A regra de "concluído" perdia plurais e "revisado pelo"; corrigida antes das contagens.
 - 2026-12-10 · autor · Convenção A1a, TEC-10, limites do B7 e orçamento do A3a aprovados sem mudança. T1 concluída; T2 liberada.
 - 2026-12-10 · dev · T3: o resultado do gate (aprovado, falho, desconhecido) é calculado no núcleo ao ler cada linha, e a ordem R2 também. A interface perdeu `isFail` e as comparações com `status`; um teste de contrato impede que voltem. `get_gates` agora separa arquivo ausente de arquivo ilegível. Sem biblioteca de datas no workspace, o RFC 3339 é lido por um parser pequeno com testes de datas inválidas.
+- 2026-12-10 · dev · T2: categoria da nota, tom do `Status` e `Bloqueios` calculados no núcleo a partir do vocabulário do preset, estendível em `[presets.<p>.state]` e `[projects.<p>.state]` (o escopo mais específico vence; entradas inválidas viram aviso). A interface perdeu as regex de status. Frases casam por palavra inteira, então "ci" não casa dentro de "decisão". O exemplo de `Status` em `spec-format.md` contradizia a regra e foi corrigido. Pela regra aprovada, "nenhum bloqueio" lê como bloqueio; quem quiser o contrário acrescenta a frase em `blockers.none`.
