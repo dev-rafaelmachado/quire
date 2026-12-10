@@ -2,19 +2,26 @@
 //! `<index folder>/user-state/`. Nothing here reaches the network; nothing of a base text is
 //! logged or shown (USR-04). A write that fails keeps the last good version and is shown in
 //! the status bar as a `user-state://status` event (USR-08).
+//!
+//! The "seen" mark (A3b) moves here: the interface reports a file it finished showing, with the
+//! fingerprint of the version shown, and the mark moves to that version only when the disk still
+//! holds it (SEEN-03). The rules live in `quire_core::userstate::reading`.
 
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
+use quire_core::index::InstanceInfo;
+use quire_core::userstate::reading::{self, Pair};
 use quire_core::userstate::{
-    self, Limits, Navigation, NavigationStore, SeenStore, UserStateError, navigation, seen,
+    self, Bulk, Disk, Failure, Limits, Navigation, NavigationStore, OpenOrigin, PairInfo, Reading,
+    SeenKey, SeenState, SeenStore, Shown, UserStateError, navigation, seen,
 };
 use serde::{Deserialize, Serialize};
 use specta::Type;
 use tauri::{AppHandle, Runtime, State};
 use tauri_specta::Event;
 
-use crate::commands::{CmdError, err};
+use crate::commands::{CmdError, copy_instances, err, instance, read_known};
 use crate::events::StatusError;
 use crate::state::AppState;
 
@@ -28,6 +35,8 @@ pub struct UserState {
     navigation: Mutex<Option<(NavigationStore, Navigation)>>,
     /// `None` when the store could not be opened; the reason is in `warning`.
     seen: Mutex<Option<SeenStore>>,
+    /// Pairs V1→V2 and the undo of the session (memory only). Locked after `seen`.
+    reading: Mutex<Reading>,
     /// Last failure of a write, shown in the status bar until a write succeeds.
     warning: Mutex<Option<StatusError>>,
 }
@@ -92,6 +101,7 @@ impl UserState {
             limits,
             navigation: Mutex::new(None),
             seen: Mutex::new(None),
+            reading: Mutex::new(Reading::new()),
             warning: Mutex::new(None),
         };
         if let Err(e) = userstate::ensure_dir(dir) {
@@ -167,6 +177,8 @@ impl UserState {
 
     fn forget_seen(&self) -> Result<(), UserStateError> {
         let mut slot = lock(&self.seen);
+        // The pairs hold texts seen and the undo holds marks: neither outlives a forget.
+        lock(&self.reading).clear();
         match slot.as_mut() {
             Some(store) => store.forget(),
             // Never opened: opening finishes any forget left halfway, then starts over.
@@ -177,6 +189,72 @@ impl UserState {
                 done
             }
         }
+    }
+
+    /// Runs `f` on the store and the reading, in that lock order.
+    fn with_seen<T>(
+        &self,
+        f: impl FnOnce(&mut SeenStore, &mut Reading) -> Result<T, UserStateError>,
+    ) -> Result<T, UserStateError> {
+        let mut slot = lock(&self.seen);
+        let store = slot.as_mut().ok_or(UserStateError {
+            file: seen::FILE,
+            failure: Failure::Other,
+            identity: None,
+        })?;
+        let mut reading = lock(&self.reading);
+        f(store, &mut reading)
+    }
+
+    pub(crate) fn shown(
+        &self,
+        key: &SeenKey,
+        disk: &Disk,
+        fingerprint: &str,
+        origin: OpenOrigin,
+        now: i64,
+    ) -> Result<(Shown, Option<PairInfo>), UserStateError> {
+        self.with_seen(|store, reading| {
+            let shown = reading.shown(store, key, disk, fingerprint, origin, now)?;
+            Ok((shown, reading.pair(key).map(Pair::info)))
+        })
+    }
+
+    pub(crate) fn states(
+        &self,
+        files: &[(SeenKey, Disk)],
+    ) -> Result<Vec<SeenState>, UserStateError> {
+        self.with_seen(|store, _| {
+            files
+                .iter()
+                .map(|(key, disk)| {
+                    Ok(reading::state_of(
+                        store.get(&key.identity())?.as_ref(),
+                        disk,
+                    ))
+                })
+                .collect()
+        })
+    }
+
+    pub(crate) fn pair(&self, key: &SeenKey) -> Option<Pair> {
+        lock(&self.reading).pair(key).cloned()
+    }
+
+    pub(crate) fn unmark(&self, keys: &[SeenKey]) -> Result<Bulk, UserStateError> {
+        self.with_seen(|store, reading| reading.unmark(store, keys))
+    }
+
+    pub(crate) fn mark_all(
+        &self,
+        files: &[(SeenKey, Disk)],
+        now: i64,
+    ) -> Result<Bulk, UserStateError> {
+        self.with_seen(|store, reading| reading.mark_all(store, files, now))
+    }
+
+    pub(crate) fn undo(&self, token: u32) -> Result<bool, UserStateError> {
+        self.with_seen(|store, reading| reading.undo(store, token))
     }
 
     fn forget_navigation(&self) -> Result<(), UserStateError> {
@@ -233,6 +311,218 @@ fn report<R: Runtime, T>(
         .emit(app);
     }
     result.map_err(|e| err(e.code(), &e))
+}
+
+/// Milliseconds since the Unix epoch, the time of a mark.
+fn now() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| i64::try_from(d.as_millis()).unwrap_or(i64::MAX))
+}
+
+/// A file of an instance as it is on disk now, through the scope check of C4a. A name the index
+/// no longer lists is gone; any other failure leaves the file "indisponível" (SEEN-04).
+fn disk_of(info: &InstanceInfo, name: &str) -> Disk {
+    match read_known(info, name) {
+        Ok(Some(bytes)) => Disk::Bytes(bytes),
+        Ok(None) => Disk::Gone,
+        Err(e) if e.code == "not_found" => Disk::Gone,
+        Err(_) => Disk::Failed,
+    }
+}
+
+fn key_of(info: &InstanceInfo, name: &str) -> SeenKey {
+    SeenKey::new(&info.repo_root, &info.path, name)
+}
+
+/// The spec's Markdown files of an instance, read now (SEEN-06: JSONL and the rest are out).
+fn eligible_files(info: &InstanceInfo) -> Vec<(SeenKey, Disk)> {
+    info.files
+        .iter()
+        .filter(|(name, _, _)| reading::eligible(name))
+        .map(|(name, _, _)| (key_of(info, name), disk_of(info, name)))
+        .collect()
+}
+
+/// What happened when the interface reported a file shown.
+#[derive(Debug, Clone, Serialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct SeenOutcome {
+    /// `None` when "lembrar o que vi" is off: nothing was read or written.
+    pub shown: Option<Shown>,
+    /// The pair V1→V2 of this file while its spec copy is read (SEEN-01, SEEN-02).
+    pub pair: Option<PairInfo>,
+}
+
+/// The "seen" state of one Markdown file of a spec copy (for the badges of A3c).
+#[derive(Debug, Clone, Serialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct FileSeen {
+    pub name: String,
+    pub state: SeenState,
+}
+
+/// The pair V1→V2 with its texts, for "Ver o que mudou" (T15). Memory only.
+#[derive(Debug, Clone, Serialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct SeenPair {
+    pub base_hash: String,
+    /// Text of V1; `None` when only its fingerprint was kept ("diff indisponível").
+    pub base: Option<String>,
+    /// When V1 was seen, in milliseconds since the Unix epoch.
+    pub base_seen_at: f64,
+    pub current_hash: String,
+    /// Text of V2, the version shown when the pair was captured.
+    pub current: String,
+    /// A later version reached the disk while the pair was open: "nova versão" (SEEN-02).
+    pub newer: bool,
+}
+
+/// The file `name` of the instance finished being shown with the version `fingerprint` (the
+/// shell checks it was the visible, active file of a focused window, with no unsaved buffer,
+/// conflict or dialog over it). The mark moves to that version only when the disk still holds
+/// it (SEEN-03). `origin` is `queue` when it was opened from "Precisa de mim": a changed file
+/// then keeps the pair V1→V2 before the mark moves (SEEN-01).
+#[tauri::command]
+#[specta::specta]
+pub async fn mark_seen<R: Runtime>(
+    app: AppHandle<R>,
+    state: State<'_, AppState>,
+    instance_id: u32,
+    name: String,
+    fingerprint: String,
+    origin: OpenOrigin,
+) -> Result<SeenOutcome, CmdError> {
+    if !remember_seen(&state) {
+        return Ok(SeenOutcome {
+            shown: None,
+            pair: None,
+        });
+    }
+    let info = instance(&state, instance_id)?;
+    let key = key_of(&info, &name);
+    // A file that is never marked is not even read (SEEN-06).
+    let disk = if reading::eligible(&name) {
+        disk_of(&info, &name)
+    } else {
+        Disk::Gone
+    };
+    let result = state
+        .user_state
+        .shown(&key, &disk, &fingerprint, origin, now());
+    let (shown, pair) = match result {
+        // Nothing was written: the status bar keeps whatever it shows.
+        Ok((shown, pair)) if !matches!(shown, Shown::Marked { .. }) => (shown, pair),
+        other => report(&app, &state, other)?,
+    };
+    Ok(SeenOutcome {
+        shown: Some(shown),
+        pair,
+    })
+}
+
+/// The "seen" state of each Markdown file of the instance. Empty when "lembrar o que vi" is off.
+#[tauri::command]
+#[specta::specta]
+pub async fn seen_states(
+    state: State<'_, AppState>,
+    instance_id: u32,
+) -> Result<Vec<FileSeen>, CmdError> {
+    if !remember_seen(&state) {
+        return Ok(vec![]);
+    }
+    let info = instance(&state, instance_id)?;
+    let files = eligible_files(&info);
+    let states = state
+        .user_state
+        .states(&files)
+        .map_err(|e| err(e.code(), &e))?;
+    Ok(files
+        .into_iter()
+        .zip(states)
+        .map(|((key, _), state)| FileSeen {
+            name: key.file,
+            state,
+        })
+        .collect())
+}
+
+/// The pair V1→V2 kept for the file while its spec copy is read, with both texts (T15).
+#[tauri::command]
+#[specta::specta]
+pub async fn seen_pair(
+    state: State<'_, AppState>,
+    instance_id: u32,
+    name: String,
+) -> Result<Option<SeenPair>, CmdError> {
+    let info = instance(&state, instance_id)?;
+    Ok(state
+        .user_state
+        .pair(&key_of(&info, &name))
+        .map(|p| SeenPair {
+            base_hash: p.base_hash,
+            base: p.base,
+            #[allow(clippy::cast_precision_loss)]
+            base_seen_at: p.base_seen_at as f64,
+            current_hash: p.current_hash,
+            current: p.current,
+            newer: p.newer.is_some(),
+        }))
+}
+
+/// "Marcar como não visto": the Markdown files of this copy of the spec lose their mark. Other
+/// copies keep theirs (SEEN-07). `None` when "lembrar o que vi" is off.
+#[tauri::command]
+#[specta::specta]
+pub async fn mark_spec_unseen<R: Runtime>(
+    app: AppHandle<R>,
+    state: State<'_, AppState>,
+    instance_id: u32,
+) -> Result<Option<Bulk>, CmdError> {
+    if !remember_seen(&state) {
+        return Ok(None);
+    }
+    let info = instance(&state, instance_id)?;
+    let keys: Vec<SeenKey> = info
+        .files
+        .iter()
+        .filter(|(name, _, _)| reading::eligible(name))
+        .map(|(name, _, _)| key_of(&info, name))
+        .collect();
+    report(&app, &state, state.user_state.unmark(&keys)).map(Some)
+}
+
+/// "Marcar tudo como visto": every Markdown file of every spec of the project in this copy is
+/// fixed at its version on disk. Other copies are left alone (SEEN-07); a file that cannot be
+/// read keeps its last mark (SEEN-04). `None` when "lembrar o que vi" is off.
+#[tauri::command]
+#[specta::specta]
+pub async fn mark_project_seen<R: Runtime>(
+    app: AppHandle<R>,
+    state: State<'_, AppState>,
+    instance_id: u32,
+) -> Result<Option<Bulk>, CmdError> {
+    if !remember_seen(&state) {
+        return Ok(None);
+    }
+    let info = instance(&state, instance_id)?;
+    let files: Vec<(SeenKey, Disk)> = copy_instances(&state, &info)?
+        .iter()
+        .flat_map(eligible_files)
+        .collect();
+    report(&app, &state, state.user_state.mark_all(&files, now())).map(Some)
+}
+
+/// Undoes the last "Marcar como não visto" or "Marcar tudo como visto" (`token` from its
+/// result). `false` when that action is no longer the last one.
+#[tauri::command]
+#[specta::specta]
+pub async fn undo_seen<R: Runtime>(
+    app: AppHandle<R>,
+    state: State<'_, AppState>,
+    token: u32,
+) -> Result<bool, CmdError> {
+    report(&app, &state, state.user_state.undo(token))
 }
 
 /// Where the local state lives, what it holds and its limits (USR-06).
@@ -335,6 +625,29 @@ mod tests {
         assert!(w.code.starts_with("user_state_"), "{w:?}");
         assert_eq!(us.info(true).marks, 0);
         assert!(us.forget_navigation().is_err());
+    }
+
+    #[test]
+    fn seen_08_a_mark_without_a_store_fails_with_a_warning_and_nothing_else_breaks() {
+        let tmp = tempfile::tempdir().unwrap();
+        let blocker = tmp.path().join("file");
+        std::fs::write(&blocker, "").unwrap();
+        let us = UserState::open(&blocker.join("user-state"));
+        let key = SeenKey::new(
+            Path::new("/sintetico"),
+            Path::new("/sintetico/spec"),
+            "spec.md",
+        );
+        let bytes = b"# Spec\n".to_vec();
+        let fp = reading::fingerprint(&bytes);
+        let failed = us.shown(&key, &Disk::Bytes(bytes), &fp, OpenOrigin::Queue, 1);
+        assert_eq!(failed.as_ref().unwrap_err().code(), "user_state_failed");
+        us.note(&failed);
+        assert_eq!(us.warning().unwrap().code, "user_state_failed");
+        assert!(us.unmark(std::slice::from_ref(&key)).is_err());
+        assert_eq!(us.pair(&key), None);
+        // The rest of the local state still answers.
+        assert_eq!(us.info(true).marks, 0);
     }
 
     #[test]

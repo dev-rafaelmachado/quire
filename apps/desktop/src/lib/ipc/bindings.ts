@@ -141,6 +141,34 @@ export const commands = {
 	setNavigation: (navigation: Navigation_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<null>("set_navigation", { navigation }, options),
 	/**  The status bar part, for a window that opens after a warning was sent. */
 	getUserStateStatus: (options?: InvokeOptions) => __TAURI_INVOKE<UserStateStatus_Serialize>("get_user_state_status", undefined, options),
+	/**
+	 *  The file `name` of the instance finished being shown with the version `fingerprint` (the
+	 *  shell checks it was the visible, active file of a focused window, with no unsaved buffer,
+	 *  conflict or dialog over it). The mark moves to that version only when the disk still holds
+	 *  it (SEEN-03). `origin` is `queue` when it was opened from "Precisa de mim": a changed file
+	 *  then keeps the pair V1→V2 before the mark moves (SEEN-01).
+	 */
+	markSeen: (instanceId: number, name: string, fingerprint: string, origin: OpenOrigin, options?: InvokeOptions) => __TAURI_INVOKE<SeenOutcome_Serialize>("mark_seen", { instanceId, name, fingerprint, origin }, options),
+	/**  The "seen" state of each Markdown file of the instance. Empty when "lembrar o que vi" is off. */
+	seenStates: (instanceId: number, options?: InvokeOptions) => __TAURI_INVOKE<FileSeen[]>("seen_states", { instanceId }, options),
+	/**  The pair V1→V2 kept for the file while its spec copy is read, with both texts (T15). */
+	seenPair: (instanceId: number, name: string, options?: InvokeOptions) => __TAURI_INVOKE<SeenPair_Serialize | null>("seen_pair", { instanceId, name }, options),
+	/**
+	 *  "Marcar como não visto": the Markdown files of this copy of the spec lose their mark. Other
+	 *  copies keep theirs (SEEN-07). `None` when "lembrar o que vi" is off.
+	 */
+	markSpecUnseen: (instanceId: number, options?: InvokeOptions) => __TAURI_INVOKE<Bulk | null>("mark_spec_unseen", { instanceId }, options),
+	/**
+	 *  "Marcar tudo como visto": every Markdown file of every spec of the project in this copy is
+	 *  fixed at its version on disk. Other copies are left alone (SEEN-07); a file that cannot be
+	 *  read keeps its last mark (SEEN-04). `None` when "lembrar o que vi" is off.
+	 */
+	markProjectSeen: (instanceId: number, options?: InvokeOptions) => __TAURI_INVOKE<Bulk | null>("mark_project_seen", { instanceId }, options),
+	/**
+	 *  Undoes the last "Marcar como não visto" or "Marcar tudo como visto" (`token` from its
+	 *  result). `false` when that action is no longer the last one.
+	 */
+	undoSeen: (token: number, options?: InvokeOptions) => __TAURI_INVOKE<boolean>("undo_seen", { token }, options),
 };
 
 /** Events */
@@ -175,6 +203,24 @@ export type Blockers_Serialize =
 { kind: "blocked"; text: string } | 
 /**  No field, no `## Onde parou` or no `summary.md`: never read as "no blocker". */
 { kind: "unknown" };
+
+/**  The outcome of a bulk action. */
+export type Bulk = {
+	action: BulkAction,
+	/**  Hands the action back to `undo`; only the last action can be undone. */
+	token: number,
+	/**  Files whose mark changed. */
+	changed: number,
+	/**  Files that could not be read and kept their last mark (SEEN-04). */
+	unavailable: number,
+};
+
+/**  The two bulk actions, for the undo message. */
+export type BulkAction = 
+/**  "Marcar como não visto", one copy of one spec. */
+"unseen" | 
+/**  "Marcar tudo como visto", every spec of a project in one copy. */
+"allSeen";
 
 export type ChainGate = ChainGate_Serialize | ChainGate_Deserialize;
 
@@ -444,6 +490,8 @@ export type FileContent_Deserialize = {
 	text?: string | null,
 	/**  Above 2 MB: shown with a warning and without highlighting. */
 	large: boolean,
+	/**  Fingerprint token of the bytes read: the version shown, for the "seen" mark (A3b). */
+	fingerprint: string,
 };
 
 export type FileContent_Serialize = {
@@ -454,6 +502,8 @@ export type FileContent_Serialize = {
 	text: string | null,
 	/**  Above 2 MB: shown with a warning and without highlighting. */
 	large: boolean,
+	/**  Fingerprint token of the bytes read: the version shown, for the "seen" mark (A3b). */
+	fingerprint: string,
 };
 
 export type FileEntry = FileEntry_Serialize | FileEntry_Deserialize;
@@ -473,6 +523,12 @@ export type FileEntry_Serialize = {
 };
 
 export type FileKind = "markdown" | "json" | "jsonl" | "text" | "binary";
+
+/**  The "seen" state of one Markdown file of a spec copy (for the badges of A3c). */
+export type FileSeen = {
+	name: string,
+	state: SeenState,
+};
 
 /**  A file of the spec folder before and after a change; `None` when absent or binary. */
 export type FileVersions = FileVersions_Serialize | FileVersions_Deserialize;
@@ -843,6 +899,22 @@ export type NoteCategory =
 "ci" | 
 /**  Anything else, shown as text only. */
 "other";
+
+/**
+ *  How the file was opened. Opening from the queue ("Precisa de mim") keeps the pair V1→V2
+ *  before the mark moves (SEEN-01); any other way just moves the mark.
+ */
+export type OpenOrigin = "queue" | "direct";
+
+/**  What the interface needs of a pair, without its texts. */
+export type PairInfo = {
+	baseHash: string,
+	currentHash: string,
+	/**  The text of V1 is kept (a diff is possible). */
+	base: boolean,
+	/**  A later version reached the disk while the pair was open (SEEN-02). */
+	newer: boolean,
+};
 
 export type Phase = Phase_Serialize | Phase_Deserialize;
 
@@ -1244,6 +1316,72 @@ export type SearchResults_Serialize = {
 	terms: string[],
 };
 
+/**  What happened when the interface reported a file shown. */
+export type SeenOutcome = SeenOutcome_Serialize | SeenOutcome_Deserialize;
+
+/**  What happened when the interface reported a file shown. */
+export type SeenOutcome_Deserialize = {
+	/**  `None` when "lembrar o que vi" is off: nothing was read or written. */
+	shown?: Shown | null,
+	/**  The pair V1→V2 of this file while its spec copy is read (SEEN-01, SEEN-02). */
+	pair?: PairInfo | null,
+};
+
+/**  What happened when the interface reported a file shown. */
+export type SeenOutcome_Serialize = {
+	/**  `None` when "lembrar o que vi" is off: nothing was read or written. */
+	shown: Shown | null,
+	/**  The pair V1→V2 of this file while its spec copy is read (SEEN-01, SEEN-02). */
+	pair: PairInfo | null,
+};
+
+/**  The pair V1→V2 with its texts, for "Ver o que mudou" (T15). Memory only. */
+export type SeenPair = SeenPair_Serialize | SeenPair_Deserialize;
+
+/**  The pair V1→V2 with its texts, for "Ver o que mudou" (T15). Memory only. */
+export type SeenPair_Deserialize = {
+	baseHash: string,
+	/**  Text of V1; `None` when only its fingerprint was kept ("diff indisponível"). */
+	base?: string | null,
+	/**  When V1 was seen, in milliseconds since the Unix epoch. */
+	baseSeenAt: number | null,
+	currentHash: string,
+	/**  Text of V2, the version shown when the pair was captured. */
+	current: string,
+	/**  A later version reached the disk while the pair was open: "nova versão" (SEEN-02). */
+	newer: boolean,
+};
+
+/**  The pair V1→V2 with its texts, for "Ver o que mudou" (T15). Memory only. */
+export type SeenPair_Serialize = {
+	baseHash: string,
+	/**  Text of V1; `None` when only its fingerprint was kept ("diff indisponível"). */
+	base: string | null,
+	/**  When V1 was seen, in milliseconds since the Unix epoch. */
+	baseSeenAt: number | null,
+	currentHash: string,
+	/**  Text of V2, the version shown when the pair was captured. */
+	current: string,
+	/**  A later version reached the disk while the pair was open: "nova versão" (SEEN-02). */
+	newer: boolean,
+};
+
+/**  State of a file against its mark, for the badges of A3c. */
+export type SeenState = 
+/**  The version on disk is the one seen. */
+{ kind: "seen" } | 
+/**
+ *  Changed since it was seen; `base` says whether the text seen is kept for a diff
+ *  ("diff indisponível" when not: over the limit, out of the budget or never shown).
+ */
+{ kind: "changed"; base: boolean } | 
+/**  No mark: never seen, or marked as not seen. */
+{ kind: "unseen" } | 
+/**  The file could not be read: the last fingerprint stays and nothing is claimed (SEEN-04). */
+{ kind: "unavailable" } | 
+/**  The file is gone. */
+{ kind: "gone" };
+
 /**  What the preferences screen saves (T23). */
 export type SettingsInput = SettingsInput_Serialize | SettingsInput_Deserialize;
 
@@ -1271,6 +1409,25 @@ export type SettingsInput_Serialize = {
 
 /**  How much a problem matters (LNT-03). `Off` silences a rule. */
 export type Severity = "error" | "warning" | "info" | "off";
+
+/**  What happened when a shown file was reported. */
+export type Shown = 
+/**
+ *  The mark moved to the version shown. `base` says whether its text was kept: a file
+ *  over the limit, or not UTF-8, keeps only the fingerprint (SEEN-05).
+ */
+{ kind: "marked"; base: boolean } | 
+/**  The mark already pointed at this version and its text. */
+{ kind: "alreadySeen" } | 
+/**
+ *  The disk no longer holds the version shown (a newer one arrived, or what was shown was
+ *  not the disk's): nothing was written (SEEN-03).
+ */
+{ kind: "stale" } | 
+/**  Reading failed: the last fingerprint stays and the state is "indisponível" (SEEN-04). */
+{ kind: "unavailable" } | { kind: "gone" } | 
+/**  Not a Markdown file of the spec: never marked (SEEN-06). */
+{ kind: "notEligible" };
 
 /**  Files of these spec folders changed on disk (WAT-01); the index is already updated. */
 export type SpecChanged = {

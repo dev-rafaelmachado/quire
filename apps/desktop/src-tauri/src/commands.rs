@@ -555,6 +555,33 @@ pub(crate) fn instance(state: &AppState, instance_id: u32) -> Result<InstanceInf
         .ok_or_else(|| err("not_found", format!("instance {instance_id} not found")))
 }
 
+/// The instances of the project of `info` in the same copy (worktree): what "Marcar tudo como
+/// visto" covers. Another worktree of the project is another copy and is left alone (SEEN-07).
+pub(crate) fn copy_instances(
+    state: &AppState,
+    info: &InstanceInfo,
+) -> Result<Vec<InstanceInfo>, CmdError> {
+    let index = lock(&state.index);
+    let fail = |e: quire_core::IndexError| err("index", e);
+    let ids: Vec<i64> = index
+        .list()
+        .map_err(fail)?
+        .iter()
+        .filter(|p| p.id == info.project_id)
+        .flat_map(|p| &p.specs)
+        .flat_map(|s| &s.instances)
+        .filter(|i| i.repo_root == info.repo_root)
+        .map(|i| i.id)
+        .collect();
+    let mut out = Vec::with_capacity(ids.len());
+    for id in ids {
+        if let Some(i) = index.instance_info(id).map_err(fail)? {
+            out.push(i);
+        }
+    }
+    Ok(out)
+}
+
 /// Reads a file of an instance. Only names recorded for that instance are accepted, so no
 /// path can escape the spec folder, and a link is followed only inside the worktree.
 pub(crate) fn read_known(info: &InstanceInfo, name: &str) -> Result<Option<Vec<u8>>, CmdError> {
@@ -590,6 +617,8 @@ pub struct FileContent {
     pub text: Option<String>,
     /// Above 2 MB: shown with a warning and without highlighting.
     pub large: bool,
+    /// Fingerprint token of the bytes read: the version shown, for the "seen" mark (A3b).
+    pub fingerprint: String,
 }
 
 fn kind_of(name: &str) -> FileKind {
@@ -616,6 +645,7 @@ pub async fn read_file(
     let bytes =
         read_known(&info, &name)?.ok_or_else(|| err("gone", format!("{name} was removed")))?;
     let size = bytes.len() as u64;
+    let fingerprint = quire_core::fingerprint::Fingerprint::of_bytes(&bytes).token();
     let looks_binary = bytes.iter().take(8192).any(|b| *b == 0);
     let text = if looks_binary {
         None
@@ -632,6 +662,7 @@ pub async fn read_file(
         size: u32::try_from(size).unwrap_or(u32::MAX),
         text,
         large: size > LARGE_FILE_BYTES,
+        fingerprint,
     })
 }
 
