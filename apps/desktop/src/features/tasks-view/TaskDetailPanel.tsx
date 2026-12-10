@@ -2,7 +2,8 @@ import { CircleCheck, Lock, PartyPopper } from "lucide-react";
 import type { ReactNode } from "react";
 import { t } from "../../lib/i18n";
 import { Chip } from "../../ui";
-import { CommitChip, NoteBadge } from "./TasksPanel";
+import { CommitChip } from "./TasksPanel";
+import { NoteBadge } from "../spec-view/state";
 import { dependsOn, fieldItems, fieldList, fieldText, gateRunOf, markOf, nextTaskId } from "./model";
 import { InlineMd, stripMd } from "../../lib/markdown/InlineMd";
 import { useTasks } from "./store";
@@ -56,7 +57,7 @@ export function TaskDetailPanel() {
         </div>
         {task?.note ? (
           <div>
-            <NoteBadge note={task.note} />
+            <NoteBadge note={task.note} category={task.category} />
           </div>
         ) : null}
         <h3 className="m-0 text-base leading-snug font-semibold [overflow-wrap:anywhere]">

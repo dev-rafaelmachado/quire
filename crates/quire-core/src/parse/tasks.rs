@@ -19,6 +19,7 @@ use std::sync::OnceLock;
 use regex::Regex;
 
 use super::{Fence, bold_field};
+use crate::state::{NoteCategory, StateVocabulary};
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
 #[cfg_attr(feature = "specta", derive(specta::Type))]
@@ -31,6 +32,11 @@ pub struct Task {
     /// Annotation of the task: the text between the id and the colon (`T4 (aguardando CI):`)
     /// and the parenthesized text after the hashes (`(a1b2c3d) (aguardando revisão)`).
     pub note: Option<String>,
+    /// The same annotations, one per group as written, so precedence applies per segment.
+    pub notes: Vec<String>,
+    /// Category of the notes (STA-12): set by [`TasksDoc::classify`] with the project's
+    /// vocabulary; `None` when there is no note or before classifying.
+    pub category: Option<NoteCategory>,
     /// Requirement ids from the task's detail section (TSK-03).
     pub requirements: Vec<String>,
     #[cfg_attr(feature = "specta", specta(type = u32))]
@@ -121,6 +127,13 @@ pub struct TasksDoc {
 }
 
 impl TasksDoc {
+    /// Sets the note category of every task with `vocab` (STA-12, STA-13).
+    pub fn classify(&mut self, vocab: &StateVocabulary) {
+        for task in self.phases.iter_mut().flat_map(|p| p.tasks.iter_mut()) {
+            task.category = vocab.note_category(&task.notes);
+        }
+    }
+
     /// (done, total) over every checkbox line.
     pub fn progress(&self) -> (usize, usize) {
         self.phases
@@ -354,6 +367,8 @@ pub fn tasks(md: &str, id_pattern: Option<&Regex>) -> TasksDoc {
                 done: &c[1] != " ",
                 commits,
                 note: (!notes.is_empty()).then(|| notes.join(" · ")),
+                notes,
+                category: None,
                 requirements: vec![],
                 line: line_no,
             };

@@ -362,10 +362,11 @@ fn lint_all(
                     .as_deref()
                     .map(|v| format!(" ({v})"))
                     .unwrap_or_default();
-                let what = if w.code == "unknown_rule" {
-                    "unknown rule"
-                } else {
-                    "unknown level for"
+                let what = match w.code.as_str() {
+                    "unknown_rule" => "unknown rule",
+                    "unknown_state_key" => "unknown state key",
+                    "invalid_phrase" => "invalid phrase for",
+                    _ => "unknown level for",
                 };
                 let _ = writeln!(
                     err,

@@ -12,6 +12,14 @@ import { useProblems } from "./store";
 
 const ORDER: Record<Severity, number> = { error: 0, warning: 1, info: 2, off: 3 };
 
+/** Text of each code of an ignored `config.toml` entry (LNT-03, STA-15). */
+const WARNING_TEXT: Record<string, "problems.unknownRule" | "problems.unknownLevel" | "problems.unknownStateKey" | "problems.invalidPhrase"> = {
+  unknown_rule: "problems.unknownRule",
+  unknown_level: "problems.unknownLevel",
+  unknown_state_key: "problems.unknownStateKey",
+  invalid_phrase: "problems.invalidPhrase",
+};
+
 function SeverityIcon({ severity }: { severity: Severity }) {
   if (severity === "error") return <CircleAlert aria-hidden="true" className="size-3.5 flex-none text-warn" />;
   if (severity === "warning") return <TriangleAlert aria-hidden="true" className="size-3.5 flex-none text-warn" />;
@@ -91,9 +99,9 @@ export function ProblemsPanel() {
           <div className="mt-3 border-t border-line px-3 pt-2 text-[12px] text-muted">
             <p className="m-0 pb-1 font-semibold">{t("problems.configIgnored")}</p>
             <ul className="m-0 list-none p-0">
-              {report.warnings.map((w) => (
-                <li key={`${w.scope}.${w.key}`} className="font-mono text-[11px]">
-                  {t(w.code === "unknown_rule" ? "problems.unknownRule" : "problems.unknownLevel", { scope: w.scope, key: w.key, value: w.value ?? "" })}
+              {report.warnings.map((w, i) => (
+                <li key={`${w.scope}.${w.key}.${i}`} className="font-mono text-[11px]">
+                  {t(WARNING_TEXT[w.code] ?? "problems.unknownLevel", { scope: w.scope, key: w.key, value: w.value ?? "" })}
                 </li>
               ))}
             </ul>

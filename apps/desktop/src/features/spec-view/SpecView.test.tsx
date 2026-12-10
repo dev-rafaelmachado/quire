@@ -49,6 +49,8 @@ function detail(over: Partial<SpecDetail> = {}): SpecDetail {
     ],
     headerFiles: ["spec.md", "summary.md"],
     missingFiles: [],
+    statusTone: "active",
+    blockers: { kind: "unknown" },
     ...over,
   };
 }
@@ -110,6 +112,20 @@ describe("spec view", () => {
     expect(within(strip).getByText("quire").tagName).toBe("CODE");
     const exportButton = within(strip).getByRole("button", { name: /export/i });
     expect(exportButton.parentElement?.className).toContain("ml-auto");
+  });
+
+  it("takes the status tone from the core, never from its own reading of the text (STA-16)", () => {
+    // The text says "Concluído", the core says "stopped": the chip follows the core.
+    const header = [{ key: "Status", value: "", text: "Concluído · fase 2", url: null, line: 3 }];
+    const { rerender } = render(<MetaStrip detail={detail({ header, statusTone: "stopped" })} />);
+    const chip = screen.getByText("Concluído").closest("span.inline-flex");
+    expect(chip?.className).toContain("bg-warn-bg");
+    expect(screen.getByText("Status (parado):", { exact: false })).toBeTruthy();
+    expect(screen.getByText("fase 2").closest("span.inline-flex")?.className).toContain("bg-raise");
+    rerender(<MetaStrip detail={detail({ header: [{ ...header[0]!, text: "rascunho" }], statusTone: "unrecognized" })} />);
+    // Visible, not only for screen readers.
+    expect(screen.getAllByText(/não reconhecido/).some((e) => e.className.includes("text-faint"))).toBe(true);
+    expect(screen.getByText("rascunho").closest("span.inline-flex")?.className).toContain("bg-raise");
   });
 
   it("shows a notice for binaries and a warning for large files (VIW-08)", () => {

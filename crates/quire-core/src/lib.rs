@@ -19,6 +19,7 @@ pub mod reference_index;
 pub mod refs;
 pub mod scan;
 pub mod search;
+pub mod state;
 pub mod tasks_edit;
 pub mod template;
 pub mod watch;

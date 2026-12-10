@@ -142,6 +142,27 @@ export const events = {
 };
 
 /* Types */
+/**  The `Bloqueios` field of a spec (STA-14). */
+export type Blockers = Blockers_Serialize | Blockers_Deserialize;
+
+/**  The `Bloqueios` field of a spec (STA-14). */
+export type Blockers_Deserialize = 
+/**  `nenhum`, empty, `-`…; text after the word and a punctuation mark is a remark. */
+{ kind: "clear"; remark?: string | null } | 
+/**  Any other text: the blocker, as written. */
+{ kind: "blocked"; text: string } | 
+/**  No field, no `## Onde parou` or no `summary.md`: never read as "no blocker". */
+{ kind: "unknown" };
+
+/**  The `Bloqueios` field of a spec (STA-14). */
+export type Blockers_Serialize = 
+/**  `nenhum`, empty, `-`…; text after the word and a punctuation mark is a remark. */
+{ kind: "clear"; remark: string | null } | 
+/**  Any other text: the blocker, as written. */
+{ kind: "blocked"; text: string } | 
+/**  No field, no `## Onde parou` or no `summary.md`: never read as "no blocker". */
+{ kind: "unknown" };
+
 export type ChainGate = ChainGate_Serialize | ChainGate_Deserialize;
 
 export type ChainGate_Deserialize = {
@@ -679,7 +700,10 @@ export type LintWarning_Deserialize = {
 	/**  Where, as written in TOML, e.g. `projects.acme_gateway.lint`. */
 	scope: string,
 	key: string,
-	/**  `unknown_rule` or `unknown_level`. */
+	/**
+	 *  `unknown_rule` or `unknown_level`; for the `state` tables, `unknown_state_key` or
+	 *  `invalid_phrase` (STA-15).
+	 */
 	code: string,
 	/**  The value, when it is text. */
 	value?: string | null,
@@ -690,7 +714,10 @@ export type LintWarning_Serialize = {
 	/**  Where, as written in TOML, e.g. `projects.acme_gateway.lint`. */
 	scope: string,
 	key: string,
-	/**  `unknown_rule` or `unknown_level`. */
+	/**
+	 *  `unknown_rule` or `unknown_level`; for the `state` tables, `unknown_state_key` or
+	 *  `invalid_phrase` (STA-15).
+	 */
 	code: string,
 	/**  The value, when it is text. */
 	value: string | null,
@@ -717,6 +744,17 @@ export type LogPage = {
 	/**  Shallow clone: history ends early (edge case). */
 	shallow: boolean,
 };
+
+/**  Category of a task note, in precedence order (the first one wins). */
+export type NoteCategory = 
+/**  Explicit block: the agent stopped. */
+"blocked" | 
+/**  Waits for a person. */
+"review" | 
+/**  Waits for a machine (CI, build, release). */
+"ci" | 
+/**  Anything else, shown as text only. */
+"other";
 
 export type Phase = Phase_Serialize | Phase_Deserialize;
 
@@ -1168,6 +1206,13 @@ export type SpecDetail_Deserialize = {
 	 *  preset's template (NEW-01).
 	 */
 	missingFiles: string[],
+	/**
+	 *  Tone of the first segment of `**Status:**`, from the preset's vocabulary (STA-16);
+	 *  `None` without a status field.
+	 */
+	statusTone?: StatusTone | null,
+	/**  `Bloqueios` of `## Onde parou` in `summary.md` (STA-14). */
+	blockers: Blockers_Deserialize,
 };
 
 export type SpecDetail_Serialize = {
@@ -1189,6 +1234,13 @@ export type SpecDetail_Serialize = {
 	 *  preset's template (NEW-01).
 	 */
 	missingFiles: string[],
+	/**
+	 *  Tone of the first segment of `**Status:**`, from the preset's vocabulary (STA-16);
+	 *  `None` without a status field.
+	 */
+	statusTone: StatusTone | null,
+	/**  `Bloqueios` of `## Onde parou` in `summary.md` (STA-14). */
+	blockers: Blockers_Serialize,
 };
 
 /**  A spec an issue key leads to. */
@@ -1249,6 +1301,19 @@ export type SpecSummary_Serialize = {
 /**  The list in the index changed; the sidebar should call `list_projects` again. */
 export type SpecsChanged = null;
 
+/**  Tone of the `**Status:**` chip, in precedence order (the first one wins). */
+export type StatusTone = 
+/**  Stopped: blocked, `agente-parou`. */
+"stopped" | 
+/**  Waits for a person. */
+"review" | 
+/**  Done, approved, published. */
+"done" | 
+/**  In progress or paused. */
+"active" | 
+/**  No phrase of the vocabulary matched: neutral, labelled "not recognized". */
+"unrecognized";
+
 /**  What a reference leads to (REF-04, REF-08). */
 export type TargetKind = 
 /**  A requirement of this spec: `lines` in its `spec.md`. */
@@ -1287,6 +1352,13 @@ export type Task_Deserialize = {
 	 *  and the parenthesized text after the hashes (`(a1b2c3d) (aguardando revisão)`).
 	 */
 	note?: string | null,
+	/**  The same annotations, one per group as written, so precedence applies per segment. */
+	notes: string[],
+	/**
+	 *  Category of the notes (STA-12): set by [`TasksDoc::classify`] with the project's
+	 *  vocabulary; `None` when there is no note or before classifying.
+	 */
+	category?: NoteCategory | null,
 	/**  Requirement ids from the task's detail section (TSK-03). */
 	requirements: string[],
 	line: number,
@@ -1303,6 +1375,13 @@ export type Task_Serialize = {
 	 *  and the parenthesized text after the hashes (`(a1b2c3d) (aguardando revisão)`).
 	 */
 	note: string | null,
+	/**  The same annotations, one per group as written, so precedence applies per segment. */
+	notes: string[],
+	/**
+	 *  Category of the notes (STA-12): set by [`TasksDoc::classify`] with the project's
+	 *  vocabulary; `None` when there is no note or before classifying.
+	 */
+	category: NoteCategory | null,
 	/**  Requirement ids from the task's detail section (TSK-03). */
 	requirements: string[],
 	line: number,

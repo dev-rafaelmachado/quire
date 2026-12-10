@@ -6,6 +6,8 @@
 
 use regex::Regex;
 
+use crate::state::StateVocabulary;
+
 pub const GENERIC: &str = "generic";
 pub const EXBAN: &str = "exban";
 
@@ -47,6 +49,8 @@ pub struct Preset {
     pub token_pattern: Option<Regex>,
     /// Templates of the Markdown primary files, by name (NEW-02, TD-36).
     pub templates: std::collections::BTreeMap<String, String>,
+    /// How task notes, `Bloqueios` and `**Status:**` are read (STA-15, STA-16).
+    pub state: StateVocabulary,
 }
 
 impl PartialEq for Preset {
@@ -62,6 +66,7 @@ impl PartialEq for Preset {
             && self.file_line == other.file_line
             && re(&self.token_pattern) == re(&other.token_pattern)
             && self.templates == other.templates
+            && self.state == other.state
     }
 }
 
@@ -97,6 +102,7 @@ impl Preset {
             file_line: true,
             token_pattern: regex(TOKEN_PATTERN),
             templates: std::collections::BTreeMap::new(),
+            state: StateVocabulary::standard(),
         }
     }
 
@@ -115,6 +121,7 @@ impl Preset {
             file_line: true,
             token_pattern: regex(TOKEN_PATTERN),
             templates: crate::template::exban_templates(),
+            state: StateVocabulary::standard(),
         }
     }
 

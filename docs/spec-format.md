@@ -141,7 +141,7 @@ Antes de casar uma frase, o texto passa por: minúsculas, acentos removidos (`re
 
 **Tarefa sem nota:** nenhuma categoria. Tarefa concluída sem commit registrado não gera sinal; o detalhe mostra "não verificável".
 
-**Fora das categorias, por decisão pendente do autor:** notas do tipo `testes não rodados` ou `fechamento pendente` aparecem em tarefas concluídas. A proposta é deixá-las em `other` nesta versão (visíveis, sem sinal). A alternativa é uma quinta categoria `unverified` que alimenta o sinal `done-without-gate`.
+**Notas de verificação:** `testes não rodados` e `fechamento pendente` aparecem em tarefas concluídas e ficam em `other` nesta versão (visíveis, sem sinal), por decisão do autor em 2026-12-10. Não há categoria `unverified`.
 
 ### Bloqueios
 
@@ -152,7 +152,7 @@ Antes de casar uma frase, o texto passa por: minúsculas, acentos removidos (`re
 | qualquer outro texto | bloqueio, com o texto |
 | campo ausente, sem `## Onde parou` ou sem `summary.md` | **desconhecido** (nunca "sem bloqueio") |
 
-O campo pode vir como `- **Bloqueios:** …` ou `- Bloqueios: …`. Vale a primeira ocorrência na lista.
+O campo pode vir como `- **Bloqueios:** …` ou `- Bloqueios: …`. Vale a primeira ocorrência na lista. O complemento que conta como observação começa com `.`, `;`, `,` ou `:`, ou com uma destas palavras: `para`, `no`, `na`, `nos`, `nas`, `for`, `in`. Por isso `nenhum bloqueio real` é lido como bloqueio; quem escreve assim pode acrescentar a frase ao vocabulário (abaixo).
 
 ### Status do cabeçalho
 
@@ -166,22 +166,28 @@ O tom do chip vem do vocabulário do preset. Só o primeiro trecho antes de ` ·
 | em andamento ou pausado | `em andamento`, `em execucao`, `implementando`, `pausado`, `in progress`, `paused` |
 | neutro | qualquer outro, com o rótulo visível "não reconhecido" |
 
-Precedência: parado > espera pessoa > concluído > em andamento ou pausado. Um status `pausado · agente-concluiu` fica em "espera pessoa".
+Precedência: parado > espera pessoa > concluído > em andamento ou pausado. Exemplo sintético: `pausado, agente-concluiu` fica em "espera pessoa" (um só trecho, duas frases); já `pausado · agente-concluiu` fica em "em andamento ou pausado", porque o trecho depois de ` · ` não é avaliado.
 
 ### Estender o vocabulário
 
 O vocabulário vem do preset e pode ser estendido no `config.toml`, por preset ou por projeto (o mais específico vence; uma regra inválida vira aviso do lint de config e não afeta as outras):
 
 ```toml
-[presets.exban.state.note]
+[presets.exban.state.note]          # blocked, review, ci
 review = ["aguardando homologacao"]
-ci = ["aguardando deploy"]
+ci = ["aguardando … deploy"]
+
+[presets.exban.state.status]        # stopped, review, done, active
+done = ["entregue"]
+
+[presets.exban.state.blockers]
+none = ["nenhum bloqueio"]
 
 [projects.meu-projeto.state.note]
 blocked = ["travado"]
 ```
 
-As frases são comparadas já normalizadas e casam como trecho contido na nota. Uma frase nova não muda a precedência.
+As frases são comparadas já normalizadas e casam como palavras contidas no trecho: cada parte começa e termina em fronteira de palavra (um `s` de plural no fim é aceito), então `ci` não casa dentro de `decisao` e `bloqueado` casa com `bloqueados`. `…` (ou `...`) na frase é qualquer texto do mesmo trecho. Uma frase nova não muda a precedência. A mesma frase escrita no projeto e no preset fica só na categoria do projeto. Chave desconhecida ou frase vazia vira aviso do lint de config (`unknown_state_key`, `invalid_phrase`) e as outras entradas continuam valendo.
 
 ### Frases recomendadas
 

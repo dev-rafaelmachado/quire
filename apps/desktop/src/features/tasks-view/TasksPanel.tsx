@@ -1,4 +1,4 @@
-import { Check, ChevronDown, ChevronRight, CircleCheck, CircleDot, Circle, Hourglass, Lock, X } from "lucide-react";
+import { Check, ChevronDown, ChevronRight, CircleCheck, CircleDot, Circle, Lock, X } from "lucide-react";
 import { t } from "../../lib/i18n";
 import { errorText } from "../../lib/i18n/errors";
 import { useEditor } from "../editor/store";
@@ -11,6 +11,7 @@ import { useHistory } from "../history/store";
 import { displayed } from "../spec-view/labels";
 import { useSpecView } from "../spec-view/store";
 import { OutcomeIcon, outcomeText } from "../logs-view/outcome";
+import { NoteBadge } from "../spec-view/state";
 
 const STATE = {
   complete: { label: "tasks.phaseComplete", tone: "ok", bar: "ok" },
@@ -49,15 +50,6 @@ export function CommitChip({ hash, open = false }: { hash: string; open?: boolea
 }
 
 /** Annotation of a task line, such as "aguardando revisão visual"; never part of the title. */
-export function NoteBadge({ note }: { note: string }) {
-  return (
-    <Chip tone="warn" icon={<Hourglass aria-hidden="true" className="size-3 flex-none" />} className="max-w-full min-w-0 overflow-hidden">
-      <span className="sr-only">{t("tasks.note")} </span>
-      <span className="min-w-0 truncate">{note}</span>
-    </Chip>
-  );
-}
-
 /** Why the checkboxes of this view cannot be used now, if they are on at all. */
 function useCheckboxBlock(view: TasksView | null): string | null {
   const editingTasks = useEditor((s) => s.dirty && s.buffer?.name === "tasks.md");
@@ -122,7 +114,7 @@ function TaskRow({ task, mark, selected, gate }: { task: Task; mark: TaskMark; s
         {task.note ? (
           // Gives way before the title does: shrinks down to the icon in narrow windows.
           <span className="flex min-w-7 max-w-56 shrink">
-            <NoteBadge note={task.note} />
+            <NoteBadge note={task.note} category={task.category} />
           </span>
         ) : null}
         {task.requirements.length > 0 ? (

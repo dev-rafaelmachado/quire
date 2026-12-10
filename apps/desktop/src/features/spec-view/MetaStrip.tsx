@@ -1,7 +1,8 @@
-import { Check, ExternalLink, FileDown, History } from "lucide-react";
+import { ExternalLink, FileDown, History } from "lucide-react";
 import { t } from "../../lib/i18n";
 import { commands, type SpecDetail } from "../../lib/ipc";
-import { Chip, type Tone } from "../../ui";
+import { Chip } from "../../ui";
+import { STATUS } from "./state";
 import { useReferences } from "../references/store";
 import { displayed, issueUrl } from "./labels";
 import { ProblemBadge } from "../problems/ProblemsPanel";
@@ -9,12 +10,6 @@ import { useProblems } from "../problems/store";
 import { useHistory } from "../history/store";
 import { useExport } from "../export/store";
 import { InlineMd } from "../../lib/markdown/InlineMd";
-
-function statusTone(part: string): Tone {
-  if (/conclu|aprovad|pass|done/i.test(part)) return "ok";
-  if (/fail|bloque|erro|block/i.test(part)) return "warn";
-  return "neutral";
-}
 
 /** Header fields as chips and the issue link (VIW-07). */
 export function MetaStrip({ detail }: { detail: SpecDetail }) {
@@ -27,14 +22,19 @@ export function MetaStrip({ detail }: { detail: SpecDetail }) {
   return (
     <div aria-label={t("specView.metaLabel")} role="group" className="flex min-h-12 flex-none flex-wrap items-center gap-2.5 border-b border-line px-6 py-2">
       {parts.map((p, i) => {
-        const tone = i === 0 ? statusTone(p) : "neutral";
+        // Only the first segment has a tone, and it comes from the core (STA-16).
+        const tone = i === 0 ? (detail.statusTone ?? "unrecognized") : null;
+        const look = tone ? STATUS[tone] : null;
+        const toneText = tone ? t(`specView.statusTone.${tone}` as "specView.statusTone.done") : "";
         return (
           // Free text in a header (a long status, `**Design:** ...`) wraps inside the strip with its
           // marks rendered, instead of running past the edge with raw asterisks (RL-04, RL-05).
-          <Chip key={p} block tone={tone} icon={tone === "ok" ? <Check aria-hidden="true" className="size-3 flex-none" /> : undefined}>
+          <Chip key={p} block tone={look?.tone ?? "neutral"} icon={look?.icon}>
+            {tone ? <span className="sr-only">{t("specView.statusOf", { tone: toneText })}: </span> : null}
             <span>
               <InlineMd text={p} />
             </span>
+            {tone === "unrecognized" ? <span className="text-faint"> · {toneText}</span> : null}
           </Chip>
         );
       })}

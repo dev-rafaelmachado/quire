@@ -73,7 +73,7 @@ Toda regra de estado mora no núcleo (P1). A interface recebe valores prontos (`
 ### A1b: estado de tarefa e de spec (`state.rs`, novo; depois da aprovação)
 
 - `NoteCategory { Blocked, Review, Ci, Other }`, `TaskState { category: Option<NoteCategory>, note: Option<String> }`.
-- `Blockers { None { remark: Option<String> }, Some(String), Unknown }`, lido do `## Onde parou`.
+- `Blockers { Clear { remark: Option<String> }, Blocked { text: String }, Unknown }`, lido do `## Onde parou` (nomes `Clear`/`Blocked` no lugar de `None`/`Some` para não colidir com `Option`).
 - `StatusTone { Done, Review, Stopped, Active, Unrecognized }`.
 - Vocabulário: `StateVocabulary { note: BTreeMap<NoteCategory, Vec<String>>, status: … , none_words: … }` no `Preset`, com extensão por `[presets.<p>.state.*]` e `[projects.<p>.state.*]` (o mais específico vence; uma frase inválida vira aviso do lint de config).
 - O `Task` mantém os trechos separados (`notes: Vec<String>`) para que a precedência seja aplicada por trecho; `note` continua existindo para a interface atual.
@@ -168,7 +168,7 @@ pub struct GateCounts { pub passed: usize, pub failed: usize, pub unknown: usize
 pub enum GatesState { Missing, Unreadable { reason: String }, Read { runs: Vec<GateRunView>, skipped_lines: Vec<usize> } }
 
 pub enum NoteCategory { Blocked, Review, Ci, Other }
-pub enum Blockers { None { remark: Option<String> }, Some(String), Unknown }
+pub enum Blockers { Clear { remark: Option<String> }, Blocked { text: String }, Unknown }
 pub enum StatusTone { Done, Review, Stopped, Active, Unrecognized }
 
 pub enum Scope { Inside(PathBuf), Outside, Broken }

@@ -33,6 +33,8 @@ const detail = (shown: InstanceSummary): SpecDetail => ({
   header: [],
   headerFiles: [],
   missingFiles: [],
+  statusTone: null,
+  blockers: { kind: "unknown" },
 });
 
 describe("live updates", () => {

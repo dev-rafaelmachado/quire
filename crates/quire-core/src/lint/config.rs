@@ -16,7 +16,8 @@ pub struct LintWarning {
     /// Where, as written in TOML, e.g. `projects.acme_gateway.lint`.
     pub scope: String,
     pub key: String,
-    /// `unknown_rule` or `unknown_level`.
+    /// `unknown_rule` or `unknown_level`; for the `state` tables, `unknown_state_key` or
+    /// `invalid_phrase` (STA-15).
     pub code: String,
     /// The value, when it is text.
     pub value: Option<String>,
@@ -120,6 +121,7 @@ impl Levels {
                 }),
             }
         }
+        warnings.extend(crate::state::warnings_for(config, project, preset));
         (levels, warnings)
     }
 
@@ -152,6 +154,7 @@ impl Levels {
                 }
             }
         }
+        warnings.extend(crate::state::all_warnings(config));
         warnings
     }
 }

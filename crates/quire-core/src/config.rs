@@ -27,6 +27,7 @@ use toml::Spanned;
 
 use crate::error::ConfigError;
 use crate::preset::{self, Preset, PrimaryFiles, TasksGrammar};
+use crate::state::StateSettings;
 
 pub const DEFAULT_POLL_INTERVAL_MS: u64 = 3000;
 
@@ -91,6 +92,8 @@ pub struct Config {
     pub language: Option<String>,
     /// Lint levels as written (LNT-03); read by `lint::Levels`.
     pub lint: LintSettings,
+    /// `state` tables as written (STA-15); read by `state::StateVocabulary::resolve`.
+    pub state: StateSettings,
     presets: BTreeMap<String, Preset>,
 }
 
@@ -115,6 +118,7 @@ impl Default for Config {
             theme: None,
             language: None,
             lint: LintSettings::default(),
+            state: StateSettings::default(),
             presets: builtin_presets(),
         }
     }
@@ -159,6 +163,7 @@ struct RawProject {
     alias: Option<String>,
     issue_url_base: Option<String>,
     lint: Option<BTreeMap<String, toml::Value>>,
+    state: Option<toml::Value>,
 }
 
 #[derive(Deserialize)]
@@ -174,6 +179,7 @@ struct RawPreset {
     decision_pattern: Option<Spanned<String>>,
     file_line: Option<bool>,
     lint: Option<BTreeMap<String, toml::Value>>,
+    state: Option<toml::Value>,
     templates: Option<BTreeMap<String, String>>,
 }
 
@@ -221,9 +227,13 @@ impl Config {
         })?;
         let mut presets = builtin_presets();
         let mut lint = LintSettings::default();
+        let mut state = StateSettings::default();
         for (name, rp) in &raw.presets {
             if let Some(t) = &rp.lint {
                 lint.presets.insert(name.clone(), t.clone());
+            }
+            if let Some(t) = &rp.state {
+                state.presets.insert(name.clone(), t.clone());
             }
             let base_name = match &rp.extends {
                 Some(b) => {
@@ -294,6 +304,9 @@ impl Config {
             if let Some(t) = rp.lint {
                 lint.projects.insert(name.clone(), t);
             }
+            if let Some(t) = rp.state {
+                state.projects.insert(name.clone(), t);
+            }
             if let Some(p) = rp
                 .preset
                 .as_ref()
@@ -360,6 +373,7 @@ impl Config {
         Ok(Self {
             theme,
             lint,
+            state,
             language: raw.language.filter(|l| !l.trim().is_empty()),
             watch_mode,
             watch_paths,

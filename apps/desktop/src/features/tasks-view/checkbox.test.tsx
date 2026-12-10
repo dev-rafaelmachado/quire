@@ -18,7 +18,7 @@ const { TasksPanel } = await import("./TasksPanel");
 const { setToggledHandler, useTasks } = await import("./store");
 const { useEditor } = await import("../editor/store");
 
-const task = (id: string, done: boolean, line: number) => ({ id, title: `Tarefa ${id}`, done, commits: [], note: null, requirements: [], line });
+const task = (id: string, done: boolean, line: number) => ({ id, title: `Tarefa ${id}`, done, commits: [], note: null, notes: [], category: null, requirements: [], line });
 function view(over: Partial<TasksView> = {}): TasksView {
   const tasks = [task("T1", true, 5), task("T2", false, 6)];
   return {

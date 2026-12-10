@@ -40,6 +40,8 @@ const detail: SpecDetail = {
   header: [],
   headerFiles: [],
   missingFiles: [],
+  statusTone: null,
+  blockers: { kind: "unknown" },
 };
 const config: ConfigView = {
   path: "/cfg/config.toml",
@@ -59,7 +61,10 @@ let report: LintReport = {
     { rule: "task-without-requirement", severity: "warning", file: "tasks.md", line: 3, params: { task: "T3" } },
     { rule: "criterion-without-evidence", severity: "info", file: "spec.md", line: 9, params: { id: "DEF-02" } },
   ],
-  warnings: [{ scope: "projects.acme_lab.lint", key: "unknwon-id", code: "unknown_rule", value: "off" }],
+  warnings: [
+    { scope: "projects.acme_lab.lint", key: "unknwon-id", code: "unknown_rule", value: "off" },
+    { scope: "presets.exban.state.note", key: "ci", code: "invalid_phrase", value: " … " },
+  ],
 };
 const TEXT = "# SPEC-11\n\nlinha\n";
 const handlers: Record<string, (...a: unknown[]) => unknown> = {
@@ -108,6 +113,7 @@ describe("structure problems", () => {
     expect(panel.textContent).toContain("DEF-01 está definido mais de uma vez (a primeira na linha 8)");
     expect(panel.textContent).toContain("informação · criterion-without-evidence · spec.md:9");
     expect(panel.textContent).toContain('regra desconhecida "unknwon-id"');
+    expect(panel.textContent).toContain('presets.exban.state.note: frase inválida em ci (" … ")');
     fireEvent.click(screen.getByRole("button", { name: /T3 não tem o campo Requirement/ }));
     await waitFor(() => expect(useSpecView.getState().file).toBe("tasks.md"));
 

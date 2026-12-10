@@ -13,6 +13,7 @@ use quire_core::git::GitResolver;
 use quire_core::index::{Index, IndexEvent, InstanceInfo, ProjectSummary, SpecSummary};
 use quire_core::parse::{self, GateRun, HeaderField, Lesson, Phase, PhaseState, TaskDetail};
 use quire_core::preset::TasksGrammar;
+use quire_core::state::{Blockers, StateVocabulary, StatusTone};
 use serde::{Deserialize, Serialize};
 use specta::Type;
 use tauri::{AppHandle, Manager, Runtime, State};
@@ -390,6 +391,11 @@ pub struct SpecDetail {
     /// Markdown primary files of the preset this copy lacks; each can be created from the
     /// preset's template (NEW-01).
     pub missing_files: Vec<String>,
+    /// Tone of the first segment of `**Status:**`, from the preset's vocabulary (STA-16);
+    /// `None` without a status field.
+    pub status_tone: Option<StatusTone>,
+    /// `Bloqueios` of `## Onde parou` in `summary.md` (STA-14).
+    pub blockers: Blockers,
 }
 
 fn id(n: u32) -> i64 {
@@ -468,7 +474,17 @@ pub async fn get_spec(
             }
         }
     }
+    let (vocab, _) = StateVocabulary::resolve(&config, &project.name, preset);
+    let summary = names
+        .iter()
+        .any(|n| n == "summary.md")
+        .then(|| fs::read_to_string(info.path.join("summary.md")).ok())
+        .flatten();
+    let status_tone = vocab.status_of(&header);
+    let blockers = vocab.blockers(summary.as_deref());
     Ok(SpecDetail {
+        status_tone,
+        blockers,
         project: ProjectRef {
             id: to_u32(project.id),
             display_name: project.display_name().to_owned(),
@@ -667,10 +683,11 @@ pub(crate) fn tasks_view_of(
         )
     });
     let text = bytes.map(|b| String::from_utf8_lossy(b).into_owned());
-    let doc = match (preset.tasks, text) {
+    let mut doc = match (preset.tasks, text) {
         (TasksGrammar::Phases, Some(t)) => parse::tasks(&t, preset.id_pattern.as_ref()),
         _ => parse::TasksDoc::default(),
     };
+    doc.classify(&StateVocabulary::resolve(&config, &info.project_name, preset).0);
     let (done, total) = doc.progress();
     TasksView {
         structured: !doc.is_empty(),

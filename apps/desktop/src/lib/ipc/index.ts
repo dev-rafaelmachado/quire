@@ -19,6 +19,7 @@ import type {
   SearchHit,
   SearchResults_Serialize,
   SpecDetail_Serialize,
+  Blockers_Serialize,
   SpecSummary_Serialize,
   TaskDetail,
   Task_Serialize,
@@ -38,7 +39,7 @@ import type {
 } from "./bindings";
 
 export { commands, events } from "./bindings";
-export type { CmdError, Eol, FileKind, GateOutcome, InstanceKind, ListFilter, PhaseState, ScanPhase, SettingsInput, TextFormat, WatchStatus } from "./bindings";
+export type { CmdError, Eol, FileKind, GateOutcome, NoteCategory, StatusTone, InstanceKind, ListFilter, PhaseState, ScanPhase, SettingsInput, TextFormat, WatchStatus } from "./bindings";
 export type { CliOpen_Serialize as CliOpen } from "./bindings";
 export type { TargetKind, UsedKind, ChainTask, ChainValidation, LintCount, Problem, Rule, Severity, Commit, LogPage, ChangeStatus, Leak, LeakKind } from "./bindings";
 
@@ -47,6 +48,7 @@ export type ProjectSummary = ProjectSummary_Serialize;
 export type SpecSummary = SpecSummary_Serialize;
 export type InstanceSummary = InstanceSummary_Serialize;
 export type SpecDetail = SpecDetail_Serialize;
+export type Blockers = Blockers_Serialize;
 export type FileEntry = FileEntry_Serialize;
 export type FileContent = FileContent_Serialize;
 export type HeaderField = HeaderField_Serialize;

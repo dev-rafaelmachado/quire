@@ -44,6 +44,8 @@ const detailOf = (id: number): SpecDetail => ({
   header: [],
   headerFiles: [],
   missingFiles: [],
+  statusTone: null,
+  blockers: { kind: "unknown" },
 });
 const config: ConfigView = {
   path: "/cfg/config.toml",

@@ -6,13 +6,16 @@ import { TaskDetailPanel } from "./TaskDetailPanel";
 import { TasksPanel } from "./TasksPanel";
 import { useTasks } from "./store";
 import { defaultExpanded, nextTaskId } from "./model";
+import type { NoteCategory } from "../../lib/ipc";
 
-const task = (id: string, done: boolean, hash: string | null = null, requirements: string[] = [], note: string | null = null) => ({
+const task = (id: string, done: boolean, hash: string | null = null, requirements: string[] = [], note: string | null = null, category: NoteCategory | null = note ? "review" : null) => ({
   id,
   title: `Tarefa ${id}`,
   done,
   commits: hash === null ? [] : hash.split(","),
   note,
+  notes: note ? [note] : [],
+  category,
   requirements,
   line: 1,
 });
@@ -77,7 +80,7 @@ describe("tasks view", () => {
     expect(within(row).getByText("79ae831")).toBeTruthy();
     expect(within(row).getByText("36609d2")).toBeTruthy();
     expect(within(row).getByText("gate passou, aguardando revisão visual")).toBeTruthy();
-    expect(within(row).getByText("Nota:")).toBeTruthy();
+    expect(within(row).getByText("Nota (espera pessoa):")).toBeTruthy();
   });
 
   it("selects a task and shows its detail; everything is read-only (TSK-04, TSK-05)", () => {

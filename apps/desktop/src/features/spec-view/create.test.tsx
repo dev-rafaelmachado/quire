@@ -32,12 +32,16 @@ const before: SpecDetail = {
   header: [],
   headerFiles: ["spec.md", "summary.md"],
   missingFiles: ["design.md", "validation.md"],
+  statusTone: null,
+  blockers: { kind: "unknown" },
 };
 const after: SpecDetail = {
   ...before,
   files: ["spec.md", "tasks.md", "validation.md"].map(file),
   tabs: ["spec.md", "tasks.md", "validation.md"],
   missingFiles: ["design.md"],
+  statusTone: null,
+  blockers: { kind: "unknown" },
 };
 const config: ConfigView = {
   path: "/cfg/config.toml",
