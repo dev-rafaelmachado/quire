@@ -506,6 +506,9 @@ export const ptBR = {
     count: { one: "{n} trecho", other: "{n} trechos" },
     specs: { one: "{n} spec", other: "{n} specs" },
     truncated: "mostrando os primeiros; refine a busca",
+    gone: "Esse trecho não está mais nesta cópia; nada foi aberto. A lista foi atualizada.",
+    ambiguous: "Esse trecho agora aparece mais de uma vez nesta cópia; nada foi aberto. A lista foi atualizada: escolha de novo.",
+    checkFailed: "Não deu para conferir o trecho antes de abrir; nada foi aberto:",
   },
   palette: {
     title: "Paleta de comandos",

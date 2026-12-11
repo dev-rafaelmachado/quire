@@ -4,6 +4,8 @@ import { t } from "../../lib/i18n";
 import { ErrorText, IconButton } from "../../ui";
 import { useSpecView } from "../spec-view/store";
 import { useWorkspace } from "../workspace/store";
+import type { SearchGroup, SearchHit } from "../../lib/ipc";
+import { HitNotice } from "./HitNotice";
 import { Snippet } from "./Snippet";
 import { useSearch } from "./store";
 
@@ -22,7 +24,8 @@ export function SearchPanel() {
   const results = useSearch((s) => s.results);
   const loading = useSearch((s) => s.loading);
   const error = useSearch((s) => s.error);
-  const { setText, setFilters, setOpen, openHit } = useSearch.getState();
+  const notice = useSearch((s) => s.notice);
+  const { setText, setFilters, setOpen } = useSearch.getState();
   const projects = useWorkspace((s) => s.projects);
   const specOpen = useSpecView((s) => s.specId !== null);
   const input = useRef<HTMLInputElement>(null);
@@ -36,6 +39,14 @@ export function SearchPanel() {
   useEffect(() => {
     if (useSearch.getState().text.trim() !== "") void useSearch.getState().run();
   }, [projects]);
+
+  // R4: a result that moved away or became ambiguous is not opened; the list is refreshed.
+  const choose = async (g: SearchGroup, h: SearchHit) => {
+    const check = await useSearch.getState().openHit(g, h);
+    if (check.kind === "found") return;
+    useSearch.setState({ notice: check });
+    if (check.kind !== "failed") void useSearch.getState().run();
+  };
 
   const hits = results ? results.groups.reduce((n, g) => n + g.hits.length, 0) : 0;
   return (
@@ -85,6 +96,7 @@ export function SearchPanel() {
             <ErrorText error={error} />
           </p>
         ) : null}
+        {notice ? <HitNotice notice={notice} /> : null}
         <p role="status" className="m-0 text-[12.5px] text-muted">
           {results === null
             ? t("search.hint")
@@ -104,7 +116,7 @@ export function SearchPanel() {
                 <li key={`${h.instanceId}-${h.file}-${h.line}`}>
                   <button
                     type="button"
-                    onClick={() => openHit(g, h)}
+                    onClick={() => void choose(g, h)}
                     className="flex w-full flex-col gap-0.5 rounded-[var(--radius-md)] px-3 py-2 text-left hover:bg-raise focus-visible:bg-raise"
                   >
                     <span className="flex items-center gap-2 text-[12px] text-muted">

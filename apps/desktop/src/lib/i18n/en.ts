@@ -508,6 +508,9 @@ export const en: Catalog = {
     count: { one: "{n} excerpt", other: "{n} excerpts" },
     specs: { one: "{n} spec", other: "{n} specs" },
     truncated: "showing the first ones; refine the search",
+    gone: "That excerpt is no longer in this copy; nothing was opened. The list was refreshed.",
+    ambiguous: "That excerpt now appears more than once in this copy; nothing was opened. The list was refreshed: choose again.",
+    checkFailed: "Could not check the excerpt before opening; nothing was opened:",
   },
   palette: {
     title: "Command palette",
