@@ -9,7 +9,7 @@ import { filterProjects, specState, specTitle, type SpecState, type StatusFilter
 import { ScanFooter } from "./ScanFooter";
 import { guard } from "../unsaved/store";
 import { useWorkspace } from "./store";
-import { ProblemBadge } from "../problems/ProblemsPanel";
+import { ProblemBadge, useProblemsLabel } from "../problems/ProblemsPanel";
 import { SpecChanged } from "../seen/Changed";
 import { remember } from "../navigation/store";
 import { scrollWithin } from "../spec-view/scrollWithin";
@@ -44,7 +44,10 @@ function SpecRow({ spec, selected, highlighted, onSelect, item }: { spec: SpecSu
   const stateText = t(STATE_LABEL[state]);
   // The name says key, title and state (KSB-04); the rest of the row is its description.
   const name = title !== key ? t("sidebar.specName", { key, title, state: stateText }) : t("sidebar.specNameBare", { key, state: stateText });
+  const instanceId = spec.instances[spec.defaultIndex]?.id;
+  const problems = useProblemsLabel(instanceId);
   const details = [
+    problems,
     progress ? t("progress.label", { n: progress[1], done: progress[0], total: progress[1] }) : null,
     spec.versionsBadge ? t("sidebar.versions", { n: spec.versionsBadge }) : null,
   ].filter((d): d is string => d !== null);
@@ -54,7 +57,7 @@ function SpecRow({ spec, selected, highlighted, onSelect, item }: { spec: SpecSu
       {...item}
       data-sidebar-item
       aria-label={name}
-      aria-describedby={`${id}-details ${id}-problems ${id}-changed`}
+      aria-describedby={`${id}-details ${id}-changed`}
       aria-current={selected ? "true" : undefined}
       onClick={onSelect}
       className={cx(
@@ -73,9 +76,7 @@ function SpecRow({ spec, selected, highlighted, onSelect, item }: { spec: SpecSu
         ) : (
           <span className="flex-1" />
         )}
-        <span id={`${id}-problems`} className="contents">
-          <ProblemBadge instanceId={spec.instances[spec.defaultIndex]?.id} />
-        </span>
+        <ProblemBadge instanceId={instanceId} />
         {spec.versionsBadge ? (
           <span className="flex items-center gap-[3px] text-xs text-faint" aria-hidden="true">
             <Layers aria-hidden="true" className="size-3" />

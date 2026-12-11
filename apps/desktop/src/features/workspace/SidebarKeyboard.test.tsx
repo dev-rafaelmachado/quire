@@ -1,9 +1,11 @@
 // @vitest-environment jsdom
 // Keyboard in the sidebar (B4b): KSB-01 to KSB-04.
-import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { InstanceSummary, ProjectSummary, SpecSummary } from "../../lib/ipc";
 import { setLocale } from "../../lib/i18n";
+import { tipOf } from "../../ui/tooltip.testing";
+import { useProblems } from "../problems/store";
 import { useNavigation } from "../navigation/store";
 import { Sidebar } from "./Sidebar";
 import { useWorkspace } from "./store";
@@ -239,6 +241,17 @@ describe("focus visible and announced (KSB-04)", () => {
     expect(screen.getByRole("button", { name: "ACME-103 Fila de eventos, Sem tarefas" })).toBeTruthy();
     // The rest of the row (progress) is its description.
     expect(screen.getByRole("button", { name: "ACME-101 Tokens de serviço, Em andamento", description: /Progresso: 2 de 4 tarefas/ })).toBe(open);
+  });
+
+  it("describes the problems of a row, with the app tooltip on its badge", () => {
+    useProblems.setState({ counts: { 1: { instanceId: 1, specId: 1, errors: 1, warnings: 0 } } });
+    try {
+      render(<Sidebar />);
+      const row = screen.getByRole("button", { name: "ACME-101 Tokens de serviço, Em andamento", description: /1 erro e 0 avisos de estrutura/ });
+      expect(tipOf(within(row).getByRole("img", { name: "1 erro e 0 avisos de estrutura" }))).toBe("1 erro e 0 avisos de estrutura");
+    } finally {
+      useProblems.setState({ counts: {} });
+    }
   });
 
   it("names a spec without an issue key by its folder", () => {
