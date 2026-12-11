@@ -52,7 +52,7 @@ function Item({ item, label, tip, onClick, children }: { item: StripItem; label:
 function openTasks(taskId?: string): void {
   guard(async () => {
     await useSpecView.getState().selectTab("tasks.md");
-    if (taskId !== undefined) useTasks.getState().select(taskId);
+    if (taskId !== undefined) useTasks.getState().revealTask(taskId);
   });
 }
 

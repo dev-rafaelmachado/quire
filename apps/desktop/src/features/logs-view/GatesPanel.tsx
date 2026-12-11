@@ -1,8 +1,8 @@
 import { AlertTriangle, ChevronDown, ChevronRight, Lock } from "lucide-react";
-import { Fragment } from "react";
+import { Fragment, type MouseEvent } from "react";
 import { t } from "../../lib/i18n";
 import type { GateRun, GatesView } from "../../lib/ipc";
-import { Chip, Segmented } from "../../ui";
+import { Chip, cx, Segmented } from "../../ui";
 import { formatDuration, formatWhen, shortPath } from "./format";
 import { OutcomeChip, OutcomeIcon, outcomeText } from "./outcome";
 import { type LevelFilter, type StatusFilter, useLogs } from "./store";
@@ -122,7 +122,13 @@ export function GatesPanel({ gates }: { gates: GatesView }) {
                 const when = formatWhen(run.ts);
                 return (
                   <Fragment key={index}>
-                    <tr className="h-10 border-b border-line">
+                    <tr
+                      data-run={index}
+                      // A failed run opens from anywhere in its row, not only from the arrow (TSK-03);
+                      // the keyboard path is the row's own toggle button, the first stop in it.
+                      onClick={fail ? (e) => onRowClick(e, () => toggleRun(index)) : undefined}
+                      className={cx("h-10 border-b border-line", fail && "cursor-pointer hover:bg-raise")}
+                    >
                       <td className="pl-6 whitespace-nowrap">
                         {fail ? (
                           <button
@@ -174,6 +180,15 @@ export function GatesPanel({ gates }: { gates: GatesView }) {
       </div>
     </>
   );
+}
+
+/** A click on a failed row toggles its output, unless it was meant for a control inside the row
+ *  (the toggle itself, the commit) or ended a text selection (copying the command). */
+function onRowClick(e: MouseEvent<HTMLTableRowElement>, toggle: () => void): void {
+  const target = e.target as Element | null;
+  if (target?.closest("button, a, input, select, textarea, summary, [role='button']")) return;
+  if ((window.getSelection()?.toString() ?? "") !== "") return;
+  toggle();
 }
 
 /** Opens the commit a gate ran on (HIS-04). */

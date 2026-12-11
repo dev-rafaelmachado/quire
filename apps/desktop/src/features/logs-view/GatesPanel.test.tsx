@@ -1,10 +1,10 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { GateRun, GatesView } from "../../lib/ipc";
 import { GatesPanel } from "./GatesPanel";
 import { LessonCards, LessonsPanel } from "./Lessons";
-import { LogsError } from "./LogsError";
+import { LogsError, LogsSkeleton } from "./LogsError";
 import { useLogs } from "./store";
 
 const run = (over: Partial<GateRun>): GateRun => ({
@@ -90,6 +90,71 @@ describe("gates view", () => {
     render(<LogsError file="gates.jsonl" error={{ code: "io", message: "permission denied" }} />);
     expect(screen.getByRole("alert").textContent).toMatch(/^Gates ilegíveis: /);
     expect(screen.queryByText("Nenhum gate registrado.")).toBeNull();
+  });
+
+  it("an unreadable file says what still works and offers to read it again, in --warn (TSK-06)", () => {
+    const retry = vi.fn();
+    render(<LogsError file="gates.jsonl" error={{ code: "io", message: "permission denied" }} onRetry={retry} />);
+    const alert = screen.getByRole("alert");
+    expect(alert.textContent).toContain("O resto da spec continua aberto");
+    expect(alert.className).toContain("text-warn");
+    expect(alert.className).not.toContain("text-err");
+    expect(alert.querySelector("svg")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Tentar de novo" }));
+    expect(retry).toHaveBeenCalledOnce();
+  });
+
+  it("the gates on their way show a skeleton, not the raw file (TSK-06)", () => {
+    render(<LogsSkeleton file="gates.jsonl" />);
+    expect(screen.getByText("Carregando gates.jsonl…")).toBeTruthy();
+    expect(document.querySelector("[aria-busy='true']")).toBeTruthy();
+  });
+});
+
+describe("failed run rows (TSK-03)", () => {
+  /** The row of the failed run (index 1 in `gates`). */
+  const failedRow = () => document.querySelector("tr[data-run='1']") as HTMLElement;
+
+  it("the whole row opens and closes the output, not only the arrow", () => {
+    useLogs.setState({ open: new Set() });
+    render(<GatesPanel gates={gates} />);
+    expect(screen.queryByText(/FAILED/)).toBeNull();
+    // A click on the duration cell, far from the arrow.
+    fireEvent.click(failedRow().querySelectorAll("td")[4]!);
+    expect(screen.getByText(/test export_large \.\.\. FAILED/)).toBeTruthy();
+    expect(screen.getByRole("button", { name: /Esconder saída/ }).getAttribute("aria-expanded")).toBe("true");
+    fireEvent.click(failedRow().querySelectorAll("td")[5]!);
+    expect(screen.queryByText(/FAILED/)).toBeNull();
+    expect(failedRow().className).toContain("cursor-pointer");
+  });
+
+  it("by keyboard: the toggle is a real button, the first stop of the row, with aria-expanded", () => {
+    useLogs.setState({ open: new Set() });
+    render(<GatesPanel gates={gates} />);
+    const toggle = within(failedRow()).getByRole("button", { name: /Mostrar saída/ });
+    expect(toggle.tagName).toBe("BUTTON");
+    expect(failedRow().querySelector("button")).toBe(toggle);
+    toggle.focus();
+    expect(document.activeElement).toBe(toggle);
+    // Enter and Space on a native button are a click.
+    fireEvent.click(toggle);
+    expect(toggle.getAttribute("aria-expanded")).toBe("true");
+    expect(screen.getByText(/test export_large \.\.\. FAILED/)).toBeTruthy();
+  });
+
+  it("a click meant for the commit, or ending a text selection, does not toggle; passed rows never do", () => {
+    useLogs.setState({ open: new Set() });
+    render(<GatesPanel gates={gates} />);
+    fireEvent.click(within(failedRow()).getByRole("button", { name: /7d6c5b4/ }));
+    expect(useLogs.getState().open.has(1)).toBe(false);
+    const selection = vi.spyOn(window, "getSelection").mockReturnValue({ toString: () => "cargo test" } as Selection);
+    fireEvent.click(failedRow().querySelectorAll("td")[5]!);
+    expect(useLogs.getState().open.has(1)).toBe(false);
+    selection.mockRestore();
+    const passed = document.querySelector("tr[data-run='0']") as HTMLElement;
+    fireEvent.click(passed.querySelectorAll("td")[4]!);
+    expect(useLogs.getState().open.size).toBe(0);
+    expect(passed.className).not.toContain("cursor-pointer");
   });
 });
 

@@ -17,9 +17,12 @@ import { useSeen } from "../features/seen/store";
 import { useSpecView } from "../features/spec-view/store";
 import { holdSpecStatus, useSpecStatus } from "../features/spec-status/store";
 import { useWorkspace } from "../features/workspace/store";
+import { useLogs } from "../features/logs-view/store";
+import { defaultExpanded, phaseKey } from "../features/tasks-view/model";
+import { useTasks } from "../features/tasks-view/store";
 import { guard, useUnsaved } from "../features/unsaved/store";
 import { devParam } from "../lib/devParams";
-import { commands, type CopyChanged, type SpecStatus } from "../lib/ipc";
+import { commands, type CopyChanged, type SpecStatus, type TasksView } from "../lib/ipc";
 import { setWindowTitle } from "../lib/window";
 import { setZoom } from "./zoom";
 
@@ -389,6 +392,81 @@ function specStatusHook(): void {
   });
 }
 
+const TASKS_DEMOS = ["tasksloading", "taskserror", "tasksempty", "tasksalldone", "tasksnotes", "tasksnarrow", "tasksgatesunreadable", "gatesloading", "gateserror"] as const;
+type TasksDemo = (typeof TASKS_DEMOS)[number];
+
+/** A read failure in memory: what an unreadable file would answer. */
+const DEMO_IO = { code: "io", message: "Permission denied (os error 13)" } as const;
+
+/** Synthetic notes, one per category, put on the first pending (or last) tasks of the view. */
+const DEMO_NOTES = [
+  { note: "gate passou, aguardando revisão visual do relatório do acme_billing", category: "review" },
+  { note: "bloqueada: o acme_gateway ainda não publicou o contrato do endpoint", category: "blocked" },
+  { note: "esperando a pipeline noturna do acme_lab", category: "ci" },
+] as const;
+
+function demoTasks(demo: TasksDemo, view: TasksView): TasksView {
+  if (demo === "tasksempty") return { ...view, phases: [], details: [], done: 0, total: 0, next: null };
+  if (demo === "tasksalldone") {
+    const phases = view.phases.map((p) => ({ ...p, tasks: p.tasks.map((x) => ({ ...x, done: true, note: null, notes: [], category: null })), done: p.total, state: "complete" as const }));
+    return { ...view, phases, done: view.total, next: null };
+  }
+  // tasksnotes: notes on up to three tasks, the next one first.
+  const all = view.phases.flatMap((p) => p.tasks);
+  const pending = all.filter((x) => !x.done);
+  const targets = new Map((pending.length > 0 ? pending : all.slice(-3)).slice(0, 3).map((x, i) => [x.id, DEMO_NOTES[i]!] as const));
+  const phases = view.phases.map((p) => ({
+    ...p,
+    tasks: p.tasks.map((x) => {
+      const n = targets.get(x.id);
+      return n ? { ...x, note: n.note, notes: [n.note], category: n.category } : x;
+    }),
+  }));
+  return { ...view, phases };
+}
+
+/** `?demo=tasksloading|taskserror|tasksempty|tasksalldone|tasksnotes|tasksnarrow|tasksgatesunreadable`
+ *  (with `&tab=tasks.md`) and `?demo=gatesloading|gateserror` (with `&tab=gates.jsonl`): the
+ *  tasks and gates tabs in the states the fixtures cannot show (T17, TSK-01, TSK-02, TSK-06), in
+ *  memory: the tasks skeleton; a read failure with "Tentar de novo"; a tasks.md with no task;
+ *  every task done (the summary); notes on three tasks (title first, RL-01); the task list
+ *  capped at 480 px so the gate is the icon of a narrow card; unreadable gates beside the tasks;
+ *  the gates skeleton and an unreadable gates.jsonl. A live reload or "Tentar de novo" brings the
+ *  real data back. */
+function tasksHook(): void {
+  const demo = devParam("demo");
+  const which = TASKS_DEMOS.find((d) => d === demo);
+  if (!which) return;
+  if (which === "tasksnarrow") {
+    const style = document.createElement("style");
+    style.textContent = "[data-tasks-list] > div { max-width: 480px; margin-inline: 0; }";
+    document.head.append(style);
+    return;
+  }
+  const unsubscribe = useSpecView.subscribe((s) => {
+    if (!s.detail || s.doc === null) return;
+    const id = displayed(s.detail)?.id;
+    if (id === undefined) return;
+    unsubscribe();
+    // After the real first answers, so they do not replace the demo.
+    setTimeout(() => {
+      if (which === "gatesloading") useLogs.setState({ instanceId: id, gates: null, loading: true, gatesError: null });
+      else if (which === "gateserror") useLogs.setState({ instanceId: id, gates: null, loading: false, gatesError: DEMO_IO });
+      else if (which === "tasksloading") useTasks.setState({ instanceId: id, view: null, loading: true, error: null, selected: null });
+      else if (which === "taskserror") useTasks.setState({ instanceId: id, view: null, loading: false, error: DEMO_IO, selected: null });
+      else if (which === "tasksgatesunreadable") useTasks.setState({ gates: [], gatesError: DEMO_IO });
+      else {
+        const view = useTasks.getState().view;
+        if (!view) return;
+        const next = demoTasks(which, view);
+        // The notes show on every phase; all done keeps the rule of TSK-05 (complete phases closed).
+        if (which === "tasksnotes") useTasks.setState({ view: next, expanded: new Set(next.phases.map((p, i) => phaseKey(p, i))) });
+        else useTasks.setState({ view: next, selected: next.next, expanded: defaultExpanded(next.phases) });
+      }
+    }, 1200);
+  });
+}
+
 /** `?demo=palette-indexing|palette-error|palette-loading|palette-gone`, with `?palette=<text>`
  *  (B2, FND-04, FND-05): the palette while the index is updating (the scan held at "indexing";
  *  the answers are the real ones), its content search failing (index busy), still waiting, or
@@ -445,6 +523,7 @@ export function startDevHooks(): void {
   resumeHook();
   queueActionsHook();
   specStatusHook();
+  tasksHook();
   paletteHook();
   const demo = devParam("demo");
   if (demo !== "conflict" && demo !== "notice") return;
