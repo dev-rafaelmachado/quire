@@ -4,13 +4,16 @@
 //! Scheduling is [`ScanQueue`] (C1): the decision to run again or stop is one critical
 //! section, so a request that arrives while the worker is leaving is never lost (WAT-01,
 //! WAT-02). A round that fails, or a watcher that cannot start, puts its reason in
-//! [`WatchStatus::error`]; the next round that succeeds clears it (WAT-03).
+//! [`WatchStatus::error`]; the next round that succeeds clears it (WAT-03). That includes a
+//! watcher that cannot read the repositories from the index: it says so, and a busy index is
+//! read again by the automatic retry (T30) instead of leaving the watcher off unexplained.
 
 use std::collections::VecDeque;
 use std::path::PathBuf;
 use std::sync::{Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
+use quire_core::IndexError;
 use quire_core::index::Index;
 use quire_core::watch::{
     self, Requested, ScanBatch, ScanQueue, SpecWatcher, WatchEvent, WatchTarget,
@@ -58,6 +61,9 @@ pub struct Live {
     /// Tests: makes the next round fail (WAT-03).
     #[cfg(test)]
     fault: Mutex<Option<Fault>>,
+    /// Tests: makes the watcher's next read of the index find it busy.
+    #[cfg(test)]
+    watcher_busy: std::sync::atomic::AtomicBool,
 }
 
 #[derive(Default)]
@@ -86,6 +92,14 @@ impl Live {
     #[cfg(test)]
     pub fn fail_next_round(&self, fault: Fault) {
         *lock(&self.fault) = Some(fault);
+    }
+
+    /// The next round's scan gets through, but the watcher then finds the index locked by
+    /// another connection past the busy timeout.
+    #[cfg(test)]
+    pub fn fail_next_watcher_read(&self) {
+        self.watcher_busy
+            .store(true, std::sync::atomic::Ordering::SeqCst);
     }
 }
 
@@ -192,16 +206,26 @@ fn round<R: Runtime>(app: &AppHandle<R>, batch: ScanBatch) {
             ));
         }
     }
-    let restarted = refresh_watcher(app);
+    // A watcher that could not read the index keeps the one already running, if any, and
+    // says why; a busy index is read again by the automatic retry below.
+    let (restarted, unread) = match refresh_watcher(app) {
+        Ok(restarted) => (restarted, None),
+        Err(e) => (None, Some(e)),
+    };
     crate::cli_delivery::after_scan(app);
     let mut status = restarted.unwrap_or_else(|| lock(&state.live.status).clone());
-    retry_if_busy(app, matches!(&scanned, Err(e) if e.code == "index_busy"));
-    status.error = match scanned {
-        Err(e) => Some(StatusError {
+    retry_if_busy(
+        app,
+        matches!(&scanned, Err(e) if e.code == "index_busy")
+            || matches!(unread, Some(IndexError::Busy(_))),
+    );
+    status.error = match (scanned, unread) {
+        (Err(e), _) => Some(StatusError {
             code: e.code,
             message: e.message,
         }),
-        Ok(()) => status
+        (Ok(()), Some(e)) => Some(watcher_error(&e)),
+        (Ok(()), None) => status
             .fallbacks
             .iter()
             .find(|f| f.code == "watch_start")
@@ -278,18 +302,46 @@ pub fn timings<R: Runtime>(app: &AppHandle<R>) -> Vec<String> {
     lock(&state.live.timings).iter().cloned().collect()
 }
 
+/// Why the watcher could not read the repositories to watch from the index: `index_busy` when
+/// another connection kept it locked (the automatic retry reads it again), `watch_start`
+/// otherwise.
+fn watcher_error(e: &IndexError) -> StatusError {
+    StatusError {
+        code: match e {
+            IndexError::Busy(_) => e.code(),
+            _ => "watch_start",
+        }
+        .to_owned(),
+        message: e.to_string(),
+    }
+}
+
+/// The index as the watcher reads it (tests can make it busy).
+fn watched_projects(
+    state: &AppState,
+) -> Result<Vec<quire_core::index::ProjectSummary>, IndexError> {
+    #[cfg(test)]
+    if state
+        .live
+        .watcher_busy
+        .swap(false, std::sync::atomic::Ordering::SeqCst)
+    {
+        return Err(IndexError::Busy("database is locked".to_owned()));
+    }
+    Index::open(&state.index_path).and_then(|i| i.list())
+}
+
 /// Watches the repositories currently in the index; restarts only when the targets change.
-/// Returns the new status when it restarted.
-fn refresh_watcher<R: Runtime>(app: &AppHandle<R>) -> Option<WatchStatus> {
+/// Returns the new status when it restarted, and the error when it could not read the index
+/// (the running watcher, if any, stays).
+fn refresh_watcher<R: Runtime>(app: &AppHandle<R>) -> Result<Option<WatchStatus>, IndexError> {
     let state = app.state::<AppState>();
     let config = state
         .config
         .read()
         .unwrap_or_else(std::sync::PoisonError::into_inner)
         .clone();
-    let roots: Vec<PathBuf> = Index::open(&state.index_path)
-        .and_then(|i| i.list())
-        .ok()?
+    let roots: Vec<PathBuf> = watched_projects(&state)?
         .iter()
         .flat_map(|p| {
             p.specs
@@ -303,7 +355,7 @@ fn refresh_watcher<R: Runtime>(app: &AppHandle<R>) -> Option<WatchStatus> {
         .as_ref()
         .is_some_and(|(t, ms, _)| *t == targets && *ms == config.poll_interval_ms)
     {
-        return None;
+        return Ok(None);
     }
     *slot = None; // stop the old watcher before starting the new one
     let handle = app.clone();
@@ -349,5 +401,5 @@ fn refresh_watcher<R: Runtime>(app: &AppHandle<R>) -> Option<WatchStatus> {
     if let Ok(w) = started {
         *slot = Some((targets, config.poll_interval_ms, w));
     }
-    Some(status)
+    Ok(Some(status))
 }
