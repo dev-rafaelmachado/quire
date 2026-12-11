@@ -2,10 +2,10 @@
 //!
 //! This crate must not depend on Tauri, so it can be tested on its own.
 //!
-//! No `unsafe` outside `userstate::acl`, which exists only on Windows (TD-07 of the v0.4
-//! design); every other build of this crate forbids it, so no module can allow it back.
+//! No `unsafe`, on every system: the Win32 calls that make the local state private on Windows
+//! live in `crates/quire-win-acl` (TD-07 of the v0.4 design), reached through `userstate::acl`.
 
-#![cfg_attr(not(windows), forbid(unsafe_code))]
+#![forbid(unsafe_code)]
 
 pub mod config;
 pub mod error;

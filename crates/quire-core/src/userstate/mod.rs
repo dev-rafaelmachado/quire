@@ -10,13 +10,18 @@ use std::fs::{self, File, OpenOptions};
 use std::io;
 use std::path::{Path, PathBuf};
 
+/// The Win32 side of USR-04 (`crates/quire-win-acl`, the workspace's one `unsafe` exception,
+/// TD-07): owner-only access lists.
 #[cfg(windows)]
-pub mod acl;
+pub use quire_win_acl as acl;
 pub mod changes;
 pub mod navigation;
 pub mod reading;
 pub mod resume;
 pub mod seen;
+#[cfg(test)]
+#[cfg(windows)]
+mod windows_tests;
 
 pub use changes::{ChangeStats, ChangeTracker, ChangedFile, CopyChanges, DiffSource, NoDiff};
 pub use navigation::{Layout, Navigation, NavigationPatch, NavigationStore, Recent, Saved};

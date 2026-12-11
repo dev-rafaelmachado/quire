@@ -29,16 +29,10 @@ toml_edit = "0.25"
 [target.'cfg(unix)'.dependencies]
 libc = "0.2.191"
 
-# USR-04: the owner-only access list of the local state on Windows (`userstate/acl.rs`).
+# USR-04: the owner-only access list of the local state on Windows, and the refusal of a
+# location other accounts control. The Win32 calls (`unsafe`) live in that crate alone (TD-07).
 [target.'cfg(windows)'.dependencies]
-windows-sys = { version = "0.61.2", features = [
-  "Win32_Foundation",
-  "Win32_Security",
-  "Win32_Security_Authorization",
-  "Win32_Storage_FileSystem",
-  "Win32_System_SystemServices",
-  "Win32_System_Threading",
-] }
+quire-win-acl = { path = "../quire-win-acl" }
 
 [lints]
 workspace = true
