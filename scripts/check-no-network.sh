@@ -9,8 +9,12 @@
 # down (`unshare --net`, user namespace mapped to the current user, so no extra privilege),
 # under `strace -f` on connect, sendto, sendmsg and sendmmsg. Any attempt to reach an
 # AF_INET/AF_INET6 address (loopback included, so a DNS query to a local stub counts) or the
-# systemd-resolved/nscd sockets fails the check, even if the attempt itself failed: the point is
+# systemd-resolved socket fails the check, even if the attempt itself failed: the point is
 # zero attempts, not "it worked offline". The operation must also exit 0.
+# The nscd socket is not counted: glibc asks it for user and group names too (Node does at
+# startup), so it is not a sign of network. Without nscd, a host lookup still shows up as an
+# AF_INET attempt; with nscd running, a host lookup through it would not be seen, but the
+# namespace still has no route out.
 #
 # Default suite (nothing here may touch the network; builds run first and offline):
 #   1. cargo test --workspace --frozen: scan, index, triage, lint, state, watcher, history,
@@ -50,7 +54,7 @@ observe() {
   strace -f -qq --seccomp-bpf -e trace=connect,sendto,sendmsg,sendmmsg -e signal=none \
     -o "$log" -- "${netns[@]}" "$@" || code=$?
   local hits
-  hits=$(grep -E 'sa_family=AF_INET6?[,}]|/run/systemd/resolve/|/nscd/socket' "$log" || true)
+  hits=$(grep -E 'sa_family=AF_INET6?[,}]|/run/systemd/resolve/' "$log" || true)
   local calls
   calls=$(grep -cE '(connect|sendto|sendmsg|sendmmsg)\(' "$log" || true)
   if [ -n "$hits" ]; then
