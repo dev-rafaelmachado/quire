@@ -341,11 +341,11 @@ mod tests {
 
         let (ls, secret) = (links.clone(), away.join("secret.md"));
         let hook = crate::scope::swap_hook::install(move |path, _| {
-            if let Some(l) = ls.iter().find(|l| path == l.as_path()) {
-                if fs::read_link(l).is_ok_and(|t| t != secret) {
-                    fs::remove_file(l).unwrap();
-                    symlink(&secret, l).unwrap();
-                }
+            if let Some(l) = ls.iter().find(|l| path == l.as_path())
+                && fs::read_link(l).is_ok_and(|t| t != secret)
+            {
+                fs::remove_file(l).unwrap();
+                symlink(&secret, l).unwrap();
             }
         });
         let input = SpecInput::read(&dir, &work);
