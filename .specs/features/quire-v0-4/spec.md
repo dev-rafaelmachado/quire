@@ -203,9 +203,90 @@ Sinais e pesos: `gate-failed` 1, `unreadable` 1, `lint-error` 2, `blocked` 3, `a
 6. Marcar a cópia A não limpa a cópia B divergente. <!-- CHG-06 -->
 7. TEC-10 com contadores. <!-- CHG-07 -->
 
-### Lotes 3 e 4
+### Lote 3: UX e robustez
 
-Os critérios de A4 (BAR-01 a BAR-07), B3 (TSK-01 a TSK-06), B4b (KSB-01 a KSB-04), B4c (KTS-01 a KTS-04), B2 (FND-01 a FND-06), B1 (LYT-01 a LYT-05 e os itens B1.1 a B1.7), B5 (LED-01 a LED-06), C3 (RTY-01 a RTY-05), C4b (SCU-01 a SCU-05), A5 (CTX-01 a CTX-09) e C5 (ATM-01 a ATM-04) seguem a numeração das stories, na mesma ordem. Cada um ganha o texto completo nesta spec quando o lote começar, antes da primeira tarefa dele.
+#### A4: faixa de estado no topo da spec (Should)
+
+1. A faixa mostra progresso, "Próxima Txx" (R1; sem pendente, "concluído"), "Último gate ✕/✓/?" (R2) e a contagem de problemas; cada item leva à tarefa, ao gate ou ao painel. A mesma regra vale no painel de tasks, na triagem e em B3. <!-- BAR-01 -->
+2. Trocar de cópia invalida as respostas pendentes da cópia anterior (UX-09). <!-- BAR-02 -->
+3. Carregando, cada item tem esqueleto próprio e a faixa não muda de altura. <!-- BAR-03 -->
+4. `tasks.md` ausente, `gates.jsonl` ausente ou ilegível e lint em erro dizem "sem tasks", "nenhum gate registrado", "gates ilegíveis" e "lint indisponível"; os outros itens seguem. <!-- BAR-04 -->
+5. Histórico, Exportar e "Citado por" ficam num menu "···" operável pelo teclado; os metadados do cabeçalho, numa linha secundária recolhível. <!-- BAR-05 -->
+6. A 960 px com 150% os itens passam para uma segunda linha ou colapsam em menu, sem corte; hashes e branches longos seguem UX-08. <!-- BAR-06 -->
+7. TEC-10 aplicado (tasks, gates e lint ao abrir); se o orçamento estourar, carregar sob demanda sem mudar o contrato visual. <!-- BAR-07 -->
+
+#### B3: tasks mais ágeis e sem painel vazio (Should)
+
+1. Sem seleção, a coluna direita mostra o resumo de conclusão quando há tarefas e todas estão concluídas (último gate R2, commits); senão, as fases com contagem; sem tarefas, o vazio de tasks. Os estados não se sobrepõem. <!-- TSK-01 -->
+2. Com contêiner abaixo de 520 px, o gate segue visível como ícone de forma distinta com nome acessível; a palavra fica na dica e no detalhe. <!-- TSK-02 -->
+3. A linha inteira de um gate falho expande, não só a seta, também pelo teclado. <!-- TSK-03 -->
+4. "Ir para a próxima (Txx)" (R1) seleciona e rola até a tarefa; sem próxima, fica desabilitado com explicação. <!-- TSK-04 -->
+5. Fase concluída começa recolhida (regra atual, com teste). <!-- TSK-05 -->
+6. Estados carregando e erro das tasks e dos gates (UX-09). <!-- TSK-06 -->
+
+Prioridade da pré-revisão do lote 1: a 960 px o chip da nota não pode espremer o título da tarefa; o título vem primeiro.
+
+#### B4c: teclado nas tasks e folha de atalhos (Should)
+
+1. Na lista de tarefas, ↑/↓ entre tarefas, Enter abre o detalhe e `n` vai à próxima pendente (R1). <!-- KTS-01 -->
+2. Espaço no checkbox faz exatamente a operação explícita do clique, só com o opt-in do projeto ligado e o foco na tarefa, preservando os conflitos; com opt-in desligado, texto em edição ou modal aberto, o arquivo não muda (teste com hash; TEC-07b). <!-- KTS-02 -->
+3. `?` fora de campo de texto, ou a paleta, abre a folha de atalhos por área, em PT e EN, com foco preso e Esc devolvendo o foco; folha e dicas saem do mesmo catálogo. <!-- KTS-03 -->
+4. Atalhos do editor (CodeMirror) não são interceptados dentro dele. <!-- KTS-04 -->
+
+#### B2: busca única na barra superior (Should)
+
+1. A barra superior tem o campo "Buscar spec ou texto… Ctrl K", que abre a paleta; em largura estreita vira só o ícone, com `aria-label` e dica. <!-- FND-01 -->
+2. A paleta mostra num só fluxo specs, comandos e, depois de `/` ou de N letras, trechos de conteúdo por spec; N fica no `design.md` e é testado em N−1, N e no prefixo; Ctrl+Shift+F continua abrindo a tela cheia. <!-- FND-02 -->
+3. Em troca rápida de termo ou de projeto, só a consulta atual atualiza a lista (UX-09). <!-- FND-03 -->
+4. Índice atualizando mostra "Índice atualizando…" com o que já tem; sem resultado, "Nada encontrado" com sugestão; erro, mensagem e "Tentar de novo". <!-- FND-04 -->
+5. Enter num resultado revalida a origem (R4) e abre na cópia e na seção certas. <!-- FND-05 -->
+6. A paleta só lê; nenhum comando novo escreve em spec. <!-- FND-06 -->
+
+#### B4b: teclado na sidebar (Should)
+
+1. Na lista, ↑/↓ entre specs, ←/→ recolhem e expandem o projeto, Enter abre, Home/End vão às pontas; um só item tabulável (roving); os atalhos atuam só no componente ativo. <!-- KSB-01 -->
+2. Item focado removido pelo watcher: o foco vai ao próximo irmão visível ou, sem irmãos, ao controle da lista vazia. <!-- KSB-02 -->
+3. Filtro ativo e lista vazia: "Nenhuma spec com esse filtro" com "Limpar filtro". <!-- KSB-03 -->
+4. Foco visível, item atual anunciado (`aria-current`; nome com chave, título e estado) e rolado para dentro da vista. <!-- KSB-04 -->
+
+#### C3: salvar repetido não sobrescreve edição externa (Should)
+
+1. Primeira tentativa bloqueada, edição externa durante a espera e liberação: conflito, conteúdo externo preservado e texto local no editor. <!-- RTY-01 -->
+2. Liberação sem edição externa: uma substituição completa e nenhum conflito. <!-- RTY-02 -->
+3. Bloqueio persistente: a mensagem atual de "arquivo em uso" permanece. <!-- RTY-03 -->
+4. A impressão digital é conferida imediatamente antes de cada tentativa em arquivo existente. <!-- RTY-04 -->
+5. Teste determinístico nos dois sistemas; o caso Windows valida o bloqueio nativo. A pequena janela entre a última conferência e a substituição fica documentada. <!-- RTY-05 -->
+
+#### C4b: interface para links externos (Should)
+
+1. Link para fora mostra o vínculo (origem → destino) antes de ler os bytes; abrir para leitura exige escolha específica. <!-- SCU-01 -->
+2. Editar exige escolha específica para o destino atual; destino mudado invalida a escolha (C4a-4). <!-- SCU-02 -->
+3. No export, imagem com destino externo é omitida por padrão, com o motivo; o aviso lista o item. <!-- SCU-03 -->
+4. Link quebrado tem mensagem própria, sem tocar o destino. <!-- SCU-04 -->
+5. A mesma política no backend e na interface; testes com dados fictícios (interno, externo, quebrado). <!-- SCU-05 -->
+
+#### B1: restante da revisão de layout (Must, guarda-chuva)
+
+1. Cada achado da Iris tem destino explícito (tabela das stories, B1). <!-- LYT-01 -->
+2. Item que bloqueia leitura ou corta conteúdo entra no lote 1 (B1.4 coberto pela B6b, B1.7 pela B7). <!-- LYT-02 -->
+3. Cada item feito cumpre a DoD 2A e tem a evidência aprovada pela Iris. <!-- LYT-03 -->
+4. Item que muda o guia atualiza `docs/design/` no mesmo commit. <!-- LYT-04 -->
+5. Os critérios da B7 (zoom, foco, conteúdo não salvo) seguem preservados um a um. <!-- LYT-05 -->
+
+Itens: B1.1 (RL-10) selects e checkboxes com os tokens do guia, foco visível e teclado nativo, nos dois temas; B1.2 (RL-12) a partir de 1908 px o conteúdo de tasks segue a largura máxima de leitura, centrado como nas outras abas; B1.3 (RL-14) a seta de expandir dos gates alinhada à grade da linha em toda largura e zoom; B1.5 (RL-16) cada contagem num só lugar, detalhes do watcher só sob demanda; B1.6 (RL-17) na paleta o título tem prioridade e o projeto trunca primeiro, com o nome completo na dica e no nome acessível. Mais as sugestões das pré-revisões listadas na T23.
+
+#### B7 (parte): zoom do app (decisão do autor de 2026-12-10)
+
+1. `Ctrl+=` (e `Ctrl++`), `Ctrl+-` e `Ctrl+0` aumentam, diminuem e voltam a 100%, por atalho próprio do app, sem `zoomHotkeysEnabled`. <!-- ZOM-01 -->
+2. O zoom vai de 80% a 200%, em passos de 10%; nos limites, o atalho não faz nada. <!-- ZOM-02 -->
+3. O valor fica em `navigation.json`, junto do `layout`, e volta na próxima abertura; um valor fora da faixa volta a 100%. <!-- ZOM-03 -->
+4. Preferências tem o controle do zoom, operável pelo teclado. <!-- ZOM-04 -->
+5. Mudar o zoom mostra um aviso breve na barra de status. <!-- ZOM-05 -->
+6. Os limites L1 e L2 continuam lendo `window.innerWidth`, sem segunda divisão pelo zoom. <!-- ZOM-06 -->
+
+### Lote 4
+
+Os critérios de B5 (LED-01 a LED-06), A5 (CTX-01 a CTX-09) e C5 (ATM-01 a ATM-04) seguem a numeração das stories, na mesma ordem, e ganham o texto completo nesta spec quando o lote começar.
 
 ### Definition of Done
 
