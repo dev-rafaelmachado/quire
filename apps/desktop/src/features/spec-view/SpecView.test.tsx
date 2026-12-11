@@ -9,6 +9,7 @@ vi.mock("../../lib/markdown/highlight", () => ({ highlight: async () => null, ca
 
 const { Tabs, revealOffset } = await import("./Tabs");
 const { MetaStrip } = await import("./MetaStrip");
+const { tipOf } = await import("../../ui/tooltip.testing");
 const { FileView } = await import("./FileView");
 const { InstanceBadge } = await import("./InstanceBadge");
 const { OTHERS, useSpecView } = await import("./store");
@@ -178,10 +179,10 @@ describe("spec view", () => {
     // Each action can shrink to an ellipsis and keeps its full name in the tooltip.
     for (const button of within(group).getAllByRole("button")) {
       expect(button.className).toContain("min-w-0");
-      expect(button.getAttribute("title")).toBeTruthy();
+      expect(tipOf(button)).toBeTruthy();
       expect(button.className.includes("truncate") || button.querySelector(".truncate") !== null).toBe(true);
     }
-    expect(cited.getAttribute("title")).toBe("Specs que citam ACME-170");
+    expect(tipOf(cited)).toBe("Specs que citam ACME-170");
   });
 
   it("shows a notice for binaries and a warning for large files (VIW-08)", () => {

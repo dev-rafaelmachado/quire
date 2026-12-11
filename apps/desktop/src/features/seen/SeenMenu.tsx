@@ -2,6 +2,7 @@ import { ChevronDown, Eye } from "lucide-react";
 import { useEffect, useId, useRef, useState } from "react";
 import { t } from "../../lib/i18n";
 import type { SpecDetail } from "../../lib/ipc";
+import { tooltipProps } from "../../ui";
 import { useRovingFocus } from "../../ui/roving";
 import { displayed } from "../spec-view/labels";
 import { useSeen } from "./store";
@@ -55,7 +56,8 @@ export function SeenMenu({ detail }: { detail: SpecDetail }) {
         aria-expanded={open}
         aria-controls={open ? menuId : undefined}
         aria-label={t("seen.menuLabel")}
-        title={t("seen.menuLabel")}
+        // The app's tooltip: the native one covered the menu's first item for a moment (T14).
+        {...tooltipProps(t("seen.menuLabel"))}
         disabled={busy}
         onClick={() => {
           setStart("first");

@@ -1,5 +1,6 @@
 import type { ButtonHTMLAttributes, ReactNode, Ref } from "react";
 import { cx } from "./cx";
+import { tooltipProps } from "./Tooltip";
 
 type Variant = "outline" | "ghost";
 
@@ -33,20 +34,24 @@ interface IconButtonProps extends Omit<ButtonHTMLAttributes<HTMLButtonElement>, 
   label: string;
   icon: ReactNode;
   ref?: Ref<HTMLButtonElement>;
+  /** The app's own tooltip (`Tooltip.tsx`) instead of the native `title`; for the header, where
+   *  a click opens something on top and the native tooltip outlived it (T29). */
+  tip?: string;
 }
 
 /** 28 px icon-only button; `label` becomes its `aria-label` and tooltip. */
-export function IconButton({ label, icon, className, type = "button", ...rest }: IconButtonProps) {
+export function IconButton({ label, icon, className, type = "button", tip, ...rest }: IconButtonProps) {
   return (
     <button
       type={type}
       aria-label={label}
-      title={label}
+      title={tip === undefined ? label : undefined}
       className={cx(
         "inline-flex size-7 flex-none items-center justify-center rounded-[var(--radius-md)] text-muted hover:bg-raise hover:text-text",
         className,
       )}
       {...rest}
+      {...(tip === undefined ? {} : tooltipProps(tip, rest))}
     >
       {icon}
     </button>

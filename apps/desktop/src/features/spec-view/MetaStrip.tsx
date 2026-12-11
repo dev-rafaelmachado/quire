@@ -1,7 +1,7 @@
 import { ExternalLink, FileDown, History } from "lucide-react";
 import { t } from "../../lib/i18n";
 import { commands, type SpecDetail } from "../../lib/ipc";
-import { Chip } from "../../ui";
+import { Chip, tooltipProps } from "../../ui";
 import { STATUS } from "./state";
 import { useReferences } from "../references/store";
 import { displayed, issueUrl } from "./labels";
@@ -77,7 +77,7 @@ export function MetaStrip({ detail }: { detail: SpecDetail }) {
           type="button"
           className="inline-flex min-w-0 max-w-full items-center gap-1 text-[12px] text-muted underline hover:text-acc"
           aria-label={t("history.openLabel")}
-          title={t("history.openLabel")}
+          {...tooltipProps(t("history.openLabel"))}
           onClick={() => void useHistory.getState().show(instanceId)}
         >
           <History aria-hidden="true" className="size-3.5 flex-none" />
@@ -88,7 +88,7 @@ export function MetaStrip({ detail }: { detail: SpecDetail }) {
         type="button"
         className="inline-flex min-w-0 max-w-full items-center gap-1 text-[12px] text-muted underline hover:text-acc"
         aria-label={t("export.openLabel")}
-        title={t("export.openLabel")}
+        {...tooltipProps(t("export.openLabel"))}
         onClick={() => useExport.getState().show(detail)}
       >
         <FileDown aria-hidden="true" className="size-3.5 flex-none" />
@@ -101,7 +101,7 @@ export function MetaStrip({ detail }: { detail: SpecDetail }) {
         <button
           type="button"
           className="min-w-0 max-w-full truncate text-[12px] text-muted underline hover:text-acc"
-          title={t("references.citedBy", { key })}
+          {...tooltipProps(t("references.citedBy", { key }))}
           onClick={() => void useReferences.getState().showUses("issueKey", key)}
         >
           {t("references.citedBy", { key })}

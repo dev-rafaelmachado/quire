@@ -9,7 +9,7 @@ import {
   type Ref,
 } from "react";
 import { t } from "../lib/i18n";
-import { cx, IconButton } from "../ui";
+import { cx, hideTooltip, IconButton, TooltipLayer } from "../ui";
 import { columnMode, shortcutColumn, SHORTCUTS, useColumns, type Column, type ColumnMode } from "./columns";
 
 interface ShellProps {
@@ -70,6 +70,12 @@ export function Shell({ top, side, main, right, rightWidth = 248, status, overla
   useEffect(() => {
     void useColumns.getState().load();
   }, []);
+
+  // An opening panel closes any tooltip, shown or about to show: the header goes inert under
+  // the scrim and a tooltip from it would sit over the panel (T29).
+  useLayoutEffect(() => {
+    if (overlay !== null) hideTooltip();
+  }, [overlay]);
 
   // A panel whose column is docked again (wider window) or went away is no longer open.
   useEffect(() => {
@@ -249,6 +255,7 @@ export function Shell({ top, side, main, right, rightWidth = 248, status, overla
         <div aria-hidden="true" data-shell-backdrop className="fixed inset-0 z-30 bg-scrim" onMouseDown={() => useColumns.getState().setOpen(null)} />
       ) : null}
       {overlays}
+      <TooltipLayer />
     </div>
   );
 }
@@ -274,9 +281,10 @@ function ColumnToggle({ column, mode, controls, buttonRef, onToggle }: ColumnTog
     <IconButton
       ref={buttonRef}
       label={label}
-      // No tooltip while its panel is open: the header is inert under the scrim then, and
-      // WebKitGTK kept the old "Mostrar…" tooltip over the panel's close button (T29).
-      title={mode === "overlay" ? undefined : t("layout.withShortcut", { label, keys })}
+      // The app's tooltip, not the native one: WebKitGTK showed a "Mostrar…" tooltip scheduled
+      // by the hover after the click, over the panel's close button, even with the title gone
+      // (T29). Ours closes on pointerdown and when the panel opens.
+      tip={t("layout.withShortcut", { label, keys })}
       aria-keyshortcuts={aria}
       aria-expanded={mode === "docked" || mode === "overlay"}
       aria-controls={controls}

@@ -25,6 +25,8 @@ const { SeenMarker, DWELL_MS } = await import("./marker");
 const { useSpecView } = await import("../spec-view/store");
 const { useEditor } = await import("../editor/store");
 const { useConflict } = await import("../conflict/store");
+const { TIP_DELAY, TooltipLayer, hideTooltip, useTooltip } = await import("../../ui");
+const { tipOf } = await import("../../ui/tooltip.testing");
 
 const LF = { bom: false, eol: "lf" as const, mixed: false, finalNewline: true };
 
@@ -105,6 +107,33 @@ describe("the Visto menu (SEEN-07)", () => {
     expect(screen.queryByRole("menu")).toBeNull();
     expect(document.activeElement).toBe(menuButton());
     expect(menuButton().getAttribute("aria-expanded")).toBe("false");
+  });
+
+  it.each([
+    ["a click", (b: HTMLElement) => {
+      fireEvent.pointerDown(b);
+      fireEvent.click(b);
+    }],
+    ["↓", (b: HTMLElement) => fireEvent.keyDown(b, { key: "ArrowDown" })],
+  ] as const)("its tooltip is the app's and is gone once %s opens the menu, never over the first item (T14)", (_how, openIt) => {
+    render(
+      <>
+        <Screen />
+        <TooltipLayer />
+      </>,
+    );
+    const button = menuButton();
+    expect(tipOf(button)).toBe(t("seen.menuLabel"));
+    vi.useFakeTimers();
+    fireEvent.pointerEnter(button);
+    act(() => vi.advanceTimersByTime(TIP_DELAY + 10));
+    expect(document.querySelector("[data-tooltip]")?.textContent).toBe(t("seen.menuLabel"));
+    act(() => openIt(button));
+    act(() => vi.advanceTimersByTime(5000));
+    expect(screen.getByRole("menu")).toBeTruthy();
+    expect(useTooltip.getState().tip).toBeNull();
+    expect(document.querySelector("[data-tooltip]")).toBeNull();
+    hideTooltip();
   });
 
   it("↑ opens on the last item", () => {

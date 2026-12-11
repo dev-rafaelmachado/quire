@@ -1,7 +1,7 @@
 import { ArrowLeft, ArrowRight, Layers, Moon, Search, SlidersHorizontal, Sun } from "lucide-react";
 import type { ReactNode } from "react";
 import { t } from "../lib/i18n";
-import { IconButton } from "../ui";
+import { IconButton, tooltipProps } from "../ui";
 import { useTheme } from "./theme";
 
 interface TopBarProps {
@@ -31,6 +31,7 @@ export function TopBar({ crumbs, actions, onPreferences, onSearch, navigation }:
         <div className="flex flex-none items-center gap-0.5">
           <IconButton
             label={t("navigation.back")}
+            tip={t("navigation.back")}
             icon={<ArrowLeft className="size-4" />}
             disabled={!navigation.canBack}
             className="disabled:opacity-40 disabled:hover:bg-transparent"
@@ -38,6 +39,7 @@ export function TopBar({ crumbs, actions, onPreferences, onSearch, navigation }:
           />
           <IconButton
             label={t("navigation.forward")}
+            tip={t("navigation.forward")}
             icon={<ArrowRight className="size-4" />}
             disabled={!navigation.canForward}
             className="disabled:opacity-40 disabled:hover:bg-transparent"
@@ -50,15 +52,15 @@ export function TopBar({ crumbs, actions, onPreferences, onSearch, navigation }:
         // priority: the project name gives its width up first (its shrink factor dwarfs the
         // spec's, so the spec only shrinks once the project is gone), and below L2 (640 px CSS at
         // 960 px and 150% zoom) it collapses altogether, still read by screen readers and kept in
-        // the spec's tooltip (RL-06).
+        // the spec's tooltip (RL-06). Tooltips here are the app's own, like the rest of the header.
         <nav aria-label={t("topbar.breadcrumb")} className="flex min-w-0 flex-1 items-center gap-2 whitespace-nowrap">
-          <span data-crumb="project" className="min-w-0 shrink-[999] truncate text-muted @max-[800px]:sr-only" title={crumbs.project}>
+          <span data-crumb="project" className="min-w-0 shrink-[999] truncate text-muted @max-[800px]:sr-only" {...tooltipProps(crumbs.project)}>
             {crumbs.project}
           </span>
           <span aria-hidden="true" className="text-faint @max-[800px]:hidden">
             /
           </span>
-          <span data-crumb="spec" className="min-w-0 truncate font-medium" title={`${crumbs.project} / ${crumbs.spec}`}>
+          <span data-crumb="spec" className="min-w-0 truncate font-medium" {...tooltipProps(`${crumbs.project} / ${crumbs.spec}`)}>
             {crumbs.spec}
           </span>
         </nav>
@@ -66,14 +68,15 @@ export function TopBar({ crumbs, actions, onPreferences, onSearch, navigation }:
         <div className="flex-1" />
       )}
       {actions}
-      {onSearch ? <IconButton label={t("search.open")} icon={<Search className="size-4" />} onClick={onSearch} /> : null}
+      {onSearch ? <IconButton label={t("search.open")} tip={t("search.open")} icon={<Search className="size-4" />} onClick={onSearch} /> : null}
       <IconButton
         label={theme === "dark" ? t("topbar.themeToLight") : t("topbar.themeToDark")}
+        tip={theme === "dark" ? t("topbar.themeToLight") : t("topbar.themeToDark")}
         icon={theme === "dark" ? <Sun className="size-4" /> : <Moon className="size-4" />}
         onClick={toggle}
       />
       {onPreferences ? (
-        <IconButton label={t("prefs.open")} icon={<SlidersHorizontal className="size-4" />} onClick={onPreferences} />
+        <IconButton label={t("prefs.open")} tip={t("prefs.open")} icon={<SlidersHorizontal className="size-4" />} onClick={onPreferences} />
       ) : null}
     </>
   );

@@ -6,3 +6,4 @@ export { Segmented, type SegmentOption } from "./Segmented";
 export { StatusDot, type DotTone } from "./StatusDot";
 export { ErrorDetail, ErrorText, SaveFailure } from "./ErrorText";
 export { ChipList, chipsThatFit } from "./ChipList";
+export { TooltipLayer, hideTooltip, tooltipProps, useTooltip, TIP_DELAY } from "./Tooltip";

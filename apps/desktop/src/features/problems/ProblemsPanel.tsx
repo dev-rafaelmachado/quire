@@ -3,7 +3,7 @@
 import { CircleX, Info, TriangleAlert, X } from "lucide-react";
 import { t } from "../../lib/i18n";
 import type { Problem, Severity } from "../../lib/ipc";
-import { cx, ErrorText, IconButton } from "../../ui";
+import { cx, ErrorText, IconButton, tooltipProps } from "../../ui";
 import { useNavigation } from "../navigation/store";
 import { displayed } from "../spec-view/labels";
 import { useSpecView } from "../spec-view/store";
@@ -49,7 +49,7 @@ export function ProblemBadge({ instanceId, onClick }: { instanceId: number | und
   );
   const cls = "inline-flex flex-none items-center gap-1.5 font-code text-xs";
   return onClick ? (
-    <button type="button" className={cx(cls, "rounded-[var(--radius-sm)] px-1 hover:bg-raise")} aria-label={label} title={label} onClick={onClick}>
+    <button type="button" className={cx(cls, "rounded-[var(--radius-sm)] px-1 hover:bg-raise")} aria-label={label} {...tooltipProps(label)} onClick={onClick}>
       {body}
     </button>
   ) : (

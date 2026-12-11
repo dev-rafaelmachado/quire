@@ -110,6 +110,8 @@ const { pinDocument } = await import("../features/spec-view/scrollWithin");
 const { Shell } = await import("./Shell");
 const { L1, L2, resetColumns, settled, shortcutColumn, useColumns } = await import("./columns");
 const { TopBar } = await import("./TopBar");
+const { hideTooltip, TIP_DELAY, TooltipLayer } = await import("../ui");
+const { tipOf } = await import("../ui/tooltip.testing");
 
 beforeEach(() => {
   resetColumns();
@@ -534,11 +536,11 @@ describe("adaptive layout (B7)", () => {
   it("the collapse buttons have an aria-label and show their shortcut (LAY-07)", () => {
     renderShell();
     const side = screen.getByRole("button", { name: "Recolher barra lateral" });
-    expect(side.getAttribute("title")).toBe("Recolher barra lateral (Ctrl+B)");
+    expect(tipOf(side)).toBe("Recolher barra lateral (Ctrl+B)");
     expect(side.getAttribute("aria-keyshortcuts")).toBe("Control+B");
     expect(side.getAttribute("aria-controls")).toBe("shell-side");
     const right = screen.getByRole("button", { name: "Recolher painel de contexto" });
-    expect(right.getAttribute("title")).toBe("Recolher painel de contexto (Ctrl+Shift+B)");
+    expect(tipOf(right)).toBe("Recolher painel de contexto (Ctrl+Shift+B)");
     expect(right.getAttribute("aria-keyshortcuts")).toBe("Control+Shift+B");
   });
 
@@ -612,6 +614,70 @@ describe("adaptive layout (B7), docking an open panel", () => {
 
 const toggleOf = (column: "side" | "right") => document.querySelector<HTMLButtonElement>(`header button[aria-controls="shell-${column}"]`) as HTMLButtonElement;
 
+describe("header tooltips (T29: the native one outlived the click and covered the panel's ✕)", () => {
+  afterEach(() => {
+    hideTooltip();
+    vi.useRealTimers();
+  });
+  const shown = () => document.querySelector<HTMLElement>("[data-tooltip]");
+
+  it.each([
+    ["side", "Mostrar barra lateral (Ctrl+B)"],
+    ["right", "Mostrar painel de contexto (Ctrl+Shift+B)"],
+  ] as const)("a %s toggle tooltip shown by a hover is gone once its click opens the panel, and stays gone", (column, text) => {
+    vi.useFakeTimers();
+    window.innerWidth = 640;
+    renderShell();
+    const button = toggleOf(column);
+    expect(button.hasAttribute("title")).toBe(false);
+    fireEvent.pointerEnter(button);
+    act(() => vi.advanceTimersByTime(TIP_DELAY + 400));
+    expect(shown()?.textContent).toBe(text);
+    fireEvent.pointerDown(button);
+    fireEvent.click(button);
+    expect(screen.getByRole("dialog")).toBeTruthy();
+    act(() => vi.advanceTimersByTime(5000));
+    expect(shown()).toBeNull();
+    expect(button.hasAttribute("title")).toBe(false);
+  });
+
+  it("a tooltip about to show is cancelled when a shortcut opens the panel under the pointer", () => {
+    vi.useFakeTimers();
+    window.innerWidth = 640;
+    renderShell();
+    fireEvent.pointerEnter(toggleOf("right"));
+    act(() => vi.advanceTimersByTime(TIP_DELAY / 2));
+    act(() => press("B", { ctrl: true, shift: true }));
+    act(() => vi.advanceTimersByTime(5000));
+    expect(screen.getByRole("dialog")).toBeTruthy();
+    expect(shown()).toBeNull();
+  });
+
+  it("Esc and a press anywhere close a shown tooltip; leaving the button too", () => {
+    vi.useFakeTimers();
+    renderShell();
+    const button = toggleOf("side");
+    const showIt = () => {
+      fireEvent.pointerEnter(button);
+      act(() => vi.advanceTimersByTime(TIP_DELAY + 10));
+      expect(shown()).not.toBeNull();
+    };
+    showIt();
+    act(() => press("Escape"));
+    expect(shown()).toBeNull();
+    fireEvent.pointerLeave(button);
+    act(() => vi.advanceTimersByTime(1000));
+    showIt();
+    fireEvent.pointerDown(document.body);
+    expect(shown()).toBeNull();
+    fireEvent.pointerLeave(button);
+    act(() => vi.advanceTimersByTime(1000));
+    showIt();
+    fireEvent.pointerLeave(button);
+    expect(shown()).toBeNull();
+  });
+});
+
 describe("adaptive layout (B7), review polish (T29)", () => {
   it("an open panel or drawer dims the header and the status bar with the rest of the window, under the panel", () => {
     window.innerWidth = 640;
@@ -651,12 +717,10 @@ describe("adaptive layout (B7), review polish (T29)", () => {
     window.innerWidth = 640;
     renderShell();
     const button = toggleOf(column);
-    expect([button.getAttribute("aria-label"), button.getAttribute("aria-expanded"), button.title]).toEqual([show, "false", `${show} (${keys})`]);
+    expect([button.getAttribute("aria-label"), button.getAttribute("aria-expanded"), tipOf(button)]).toEqual([show, "false", `${show} (${keys})`]);
     open();
     expect(screen.getByRole("dialog")).toBeTruthy();
-    // No tooltip while open: the header is inert under the scrim, and WebKitGTK left the
-    // old "Mostrar…" tooltip over the panel's close button (Iris, round T29).
-    expect([button.getAttribute("aria-label"), button.getAttribute("aria-expanded"), button.hasAttribute("title")]).toEqual([hide, "true", false]);
+    expect([button.getAttribute("aria-label"), button.getAttribute("aria-expanded")]).toEqual([hide, "true"]);
     press("Escape");
     expect([button.getAttribute("aria-label"), button.getAttribute("aria-expanded")]).toEqual([show, "false"]);
   });
@@ -683,6 +747,7 @@ describe("adaptive layout (B7), review polish (T29)", () => {
     render(
       <header className="@container">
         <TopBar crumbs={{ project: "acme-gateway-monorepo", spec: "acme-142-service-tokens" }} />
+        <TooltipLayer />
       </header>,
     );
     const trail = screen.getByRole("navigation", { name: "Localização" });
@@ -700,7 +765,7 @@ describe("adaptive layout (B7), review polish (T29)", () => {
     const shrink = (el: HTMLElement) => Number(/(?:^|\s)shrink-\[(\d+)\]/.exec(el.className)?.[1] ?? 1);
     expect(shrink(project)).toBeGreaterThanOrEqual(100 * shrink(spec));
     // Nothing is lost: the full trail stays in the spec's tooltip and in the accessible text.
-    expect(spec.title).toBe("acme-gateway-monorepo / acme-142-service-tokens");
+    expect(tipOf(spec)).toBe("acme-gateway-monorepo / acme-142-service-tokens");
     expect(trail.textContent).toContain("acme-gateway-monorepo");
     expect(trail.textContent).toContain("acme-142-service-tokens");
     // The wordmark leaves its room to the trail too; the icon stays.
