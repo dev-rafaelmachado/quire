@@ -687,11 +687,15 @@ impl Source<'_> {
                     ScopeError::Outside => WriteError::Outside,
                     ScopeError::Broken => WriteError::BrokenLink,
                     ScopeError::Io(e) => io(e),
-                    // `Missing` is `Ok(None)`; `Changed` kept moving while it was opened.
-                    e @ (ScopeError::Missing | ScopeError::Changed) => WriteError::Io {
-                        step: Step::Resolve,
-                        message: e.to_string(),
-                    },
+                    // `Missing` is `Ok(None)`; `Changed` kept moving while it was opened; a
+                    // folder, pipe, socket or device is refused before it is opened, as a
+                    // folder already failed to read here.
+                    e @ (ScopeError::Missing | ScopeError::Changed | ScopeError::NotAFile) => {
+                        WriteError::Io {
+                            step: Step::Resolve,
+                            message: e.to_string(),
+                        }
+                    }
                 })
             }
             Source::Chosen {
