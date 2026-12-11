@@ -475,13 +475,97 @@ describe("adaptive layout (B7)", () => {
     return panel;
   }
 
-  it("at 960x700 in 100% the metadata line starts open and the actions stay inline in the strip (T16 review)", async () => {
-    resize(960, 700);
-    await openWithMeta();
-    expect(screen.getByRole("group", { name: "Metadados da spec" })).toBeTruthy();
-    const strip = screen.getByRole("group", { name: "Estado da spec" });
-    expect(within(strip).getByRole("button", { name: "Ocultar os metadados da spec" }).getAttribute("aria-expanded")).toBe("true");
-    expect(within(strip).getByRole("button", { name: "Visto: marcar esta spec ou o projeto" })).toBeTruthy();
+  /** The strip as the app lays it out, for jsdom, which has none. The strip is as wide as the spec
+   *  column: the window minus the docked columns (the sidebar's `w-[272px]`, the right column's
+   *  own width), so at 960 px with the sidebar docked it has 688 px, not 960. The items and the
+   *  actions get the widths measured in the app (WebKitGTK, 100%) for `demo=statusnogates`:
+   *  "5/9 tarefas", "Próxima T6" (its title takes 181.7 px more, which the strip gives up first),
+   *  "nenhum gate registrado", "1 erro 2 avisos", then "Visto", "Metadados" and "···". jsdom has no
+   *  stylesheet, so the padding (2 × 20 px) and the gaps (12 px between items, 10 px between
+   *  actions) are folded into those widths. Only the fold of the actions is decided in script; the
+   *  rest (the title giving way, the wrap) is CSS, checked in the app (T16 review, round 2). */
+  function modelStrip() {
+    const ITEMS: Record<string, number> = { progress: 116.6, next: 97.8, gate: 163.2, problems: 128.3 };
+    const TITLE = 181.7;
+    const column = (): number => {
+      const main = document.querySelector("main");
+      let width = window.innerWidth;
+      for (const col of main?.parentElement?.children ?? []) {
+        if (col === main || !(col instanceof HTMLElement) || col.hidden || !col.classList.contains("flex-none")) continue;
+        width -= col.style.width ? Number.parseFloat(col.style.width) : Number(/\bw-\[(\d+)px\]/.exec(col.className)?.[1] ?? 0);
+      }
+      return width;
+    };
+    const widthOf = (el: Element): number | null => {
+      if (el.matches("[data-next-title]")) return TITLE;
+      const item = el.getAttribute("data-status-item");
+      if (item) return (ITEMS[item] ?? 0) + 12 + (item === "next" ? TITLE : 0);
+      if (el.parentElement?.matches("[data-strip-actions]")) {
+        if (el.querySelector("[data-more-menu]")) return 28;
+        if (el.querySelector("[data-seen-menu]")) return 62.5 + 10;
+        if (el.matches("button[aria-expanded]")) return 81.5 + 10;
+      }
+      return null;
+    };
+    const rect = Element.prototype.getBoundingClientRect;
+    vi.spyOn(Element.prototype, "getBoundingClientRect").mockImplementation(function (this: Element) {
+      const width = widthOf(this);
+      return width === null ? rect.call(this) : ({ width, height: 24, x: 0, y: 0, top: 0, left: 0, right: width, bottom: 24, toJSON: () => null } as DOMRect);
+    });
+    vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockImplementation(function (this: HTMLElement) {
+      return this.hasAttribute("data-status-strip") ? column() - 40 : 0;
+    });
+    handlers["getSpecStatus"] = () => ({
+      tasks: { kind: "read", done: 5, total: 9, next: { id: "T6", title: "Medir o limite por cliente no acme_gateway", line: 40 } },
+      gate: { kind: "missing" },
+    });
+    handlers["lintSpec"] = () => ({ problems: [], warnings: [], errorCount: 1, warningCount: 2 });
+    return { column };
+  }
+
+  describe("with the strip laid out as in the app (T16 review, round 2)", () => {
+    afterEach(() => {
+      vi.restoreAllMocks();
+      delete handlers["getSpecStatus"];
+      delete handlers["lintSpec"];
+    });
+
+    it("at 960x700 in 100% the sidebar leaves the strip 688 px: the metadata line starts open, and Visto and Metadados go into ···", async () => {
+      resize(960, 700);
+      const { column } = modelStrip();
+      await openWithMeta();
+      expect(column()).toBe(688);
+      const strip = screen.getByRole("group", { name: "Estado da spec" });
+      await within(strip).findByText("1 erro");
+      expect(screen.getByRole("group", { name: "Metadados da spec" })).toBeTruthy();
+      // The items without the title and the actions need 746 px; the strip has 648 inside.
+      await waitFor(() => expect(within(strip).queryByRole("button", { name: /Visto/ })).toBeNull());
+      expect(within(strip).queryByRole("button", { name: /metadados/ })).toBeNull();
+      expect(within(strip).getByRole("button", { name: "Mais ações" })).toBeTruthy();
+      // Without the title the items and "···" need 582 px: one line, and the title gets the
+      // remaining 66 px (measured in the app: 66 px). The whole title is in the item's name.
+      expect(within(strip).getByRole("img", { name: /^Próxima tarefa: T6, Medir o limite por cliente no acme_gateway\./ })).toBeTruthy();
+    });
+
+    it("at 960x700 in 100% with the sidebar collapsed the strip has 920 px inside: Visto and Metadados stay on its line, the title gives way first", async () => {
+      navigation = { ...saved, layout: { sidebarCollapsed: true, rightCollapsed: false } };
+      resize(960, 700);
+      const { column } = modelStrip();
+      await openWithMeta();
+      await waitFor(() => expect(column()).toBe(960));
+      const strip = screen.getByRole("group", { name: "Estado da spec" });
+      await within(strip).findByText("1 erro");
+      // 746 px without the title fit in 920; with the whole title (928 px) they would not: the
+      // title is cut, the actions stay inline.
+      expect(within(strip).getByRole("button", { name: "Visto: marcar esta spec ou o projeto" })).toBeTruthy();
+      expect(within(strip).getByRole("button", { name: "Ocultar os metadados da spec" }).getAttribute("aria-expanded")).toBe("true");
+      // Docking the sidebar back narrows the strip to 688 px and the actions fold. (jsdom has no
+      // ResizeObserver: the resize event stands for the one the app gets from the strip.)
+      act(() => useColumns.getState().setCollapsed("side", false));
+      resize(960, 700);
+      expect(column()).toBe(688);
+      await waitFor(() => expect(within(strip).queryByRole("button", { name: /Visto/ })).toBeNull());
+    });
   });
 
   it("at 960x700 in 150% the metadata line starts closed and Visto and Metadados go into ··· so the strip keeps one line (T16 review)", async () => {

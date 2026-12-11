@@ -25,10 +25,18 @@ function rowWidth(container: Element, elements: Element[]): number {
   return elements.reduce((sum, el) => sum + el.getBoundingClientRect().width, 0) + gap * (elements.length - 1);
 }
 
+/** Width of an item of the strip without the next task's title, the part that gives way first. */
+function floorWidth(item: Element): number {
+  const title = item.querySelector("[data-next-title]");
+  return item.getBoundingClientRect().width - (title ? title.getBoundingClientRect().width : 0);
+}
+
 /** Whether "Visto" and "Metadados" go into "···": only when, next to the items of the strip,
  *  they would not fit on its line (at 640 px they used to wrap to a line of their own, T16
  *  review). The decision compares the items with the natural width of the actions, measured
  *  while they are inline, so it never depends on its own result and never flips back and forth.
+ *  The items count without the next task's title: the title gives way before the actions fold
+ *  (T16 review, round 2), so a longer or shorter title never moves them in or out of "···".
  *  The items keep their height either way (BAR-03). */
 function useFoldedActions(enabled: boolean) {
   const ref = useRef<HTMLDivElement>(null);
@@ -46,7 +54,8 @@ function useFoldedActions(enabled: boolean) {
       const box = getComputedStyle(strip);
       const room = strip.clientWidth - px(box.paddingLeft) - px(box.paddingRight);
       const items = [...strip.children].filter((el) => el.hasAttribute("data-status-item"));
-      const used = rowWidth(strip, items) + (items.length > 0 ? px(box.columnGap) : 0) + natural.current;
+      const gap = px(box.columnGap);
+      const used = items.reduce((sum, el) => sum + floorWidth(el) + gap, 0) + natural.current;
       return used > room + 0.5;
     };
     const apply = (sync: boolean) => {
