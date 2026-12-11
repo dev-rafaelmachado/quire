@@ -35,7 +35,7 @@ Para o CLI, use o binário gerado pelo `tauri dev` (`target/debug/quire`) com as
 | 10 | DUP-06 | Ver o topo com uma spec aberta | Branch e worktree da cópia exibida | sim |
 | 11 | IDX-01 | Fechar o app, apagar `/tmp/quire-e2e.sqlite*`, abrir de novo | Mesma lista depois da varredura | sim |
 | 12 | IDX-02, IDX-03 | Abrir o app de novo sem mudar nada | A lista aparece imediatamente, a partir do cache (medido: 300 specs em ~2 ms) | sim |
-| 13 | PST-01 | Abrir Preferências com o `config.toml` sem preset para um projeto | O projeto usa `generic`; o índice registra a sugestão do `exban` | sim |
+| 13 | PST-01 | Abrir Preferências com o `config.toml` sem preset para um projeto | O projeto usa `generic`; o índice registra a sugestão do `sdd` | sim |
 | 14 | PST-02 | Trocar o preset de `acme_billing` para `generic` e salvar | Sem reiniciar, as abas e o progresso passam a seguir o `generic` | sim |
 | 15 | PST-03 | Abrir `design.md` (não é tasks) e `payload.json` | Nenhum erro; markdown e JSON exibidos normalmente | sim |
 
