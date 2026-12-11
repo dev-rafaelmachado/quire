@@ -13,7 +13,7 @@ pub mod resolve;
 
 use std::collections::BTreeMap;
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 use crate::evidence::MIN_HASH;
 use crate::gate::{self, GateOutcome};
@@ -36,8 +36,9 @@ pub struct CopyIdentity {
     pub copy: String,
 }
 
-/// The eight signals, in weight order (the lower, the more urgent).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize)]
+/// The eight signals, in weight order (the lower, the more urgent). Also read back from the UI,
+/// as the type filter of the queue (QUE-03).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 #[cfg_attr(feature = "specta", derive(specta::Type))]
 pub enum SignalKind {
