@@ -1,6 +1,6 @@
 # QUIRE v0.4 — Triagem
 
-**Status:** lotes 1 e 2 concluídos · lote 3 em execução · 2 de 5 fases completas · branch `feat/v0-4` · 18/32 tarefas
+**Status:** lotes 1, 2 e 3 concluídos · lote 4 adiado para a v0.5 · fase 5 em execução · 3 de 5 fases completas · branch `feat/v0-4` · 27/33 tarefas
 **Spec:** `spec.md` · **Design:** `design.md` · **Tarefas:** `tasks.md` · **Idioma:** pt-BR
 
 ## Em uma frase
@@ -10,19 +10,19 @@ Abrir o Quire e ver, entre projetos e cópias, qual spec precisa do autor e por 
 <!-- progress:start -->
 | Fase | Repositório | Tarefas |
 |---|---|---|
-| 1: Lote 1, habilitadores | quire | 10/10 |
+| 1: Lote 1, habilitadores | quire | 10/10 ✓ |
 | 2: Lote 2, núcleo da triagem | quire | 7/7 ✓ |
-| 3: Lote 3, Should | quire | 1/10 |
-| 4: Lote 4, Could | quire | 0/3 |
-| 5: Fechamento | quire | 0/2 |
-| **Total** | | **18/32** |
+| 3: Lote 3, Should | quire | 10/10 ✓ |
+| 4: Lote 4, Could (adiado para a v0.5) | quire | 0/3 |
+| 5: Fechamento | quire | 0/3 |
+| **Total** | | **27/33** |
 <!-- progress:end -->
 
 ## Onde parou
 
 - **Fase / tarefa:** Fase 5 (fechamento). Lote 3 fechado; lote 4 adiado para a v0.5; T27 feita, menos a parte ao vivo do roteiro (mouse de verdade e leitor de tela)
-- **Concluídas:** T1 a T15 (lotes 1 e 2), T21, T29, T30
-- **Em andamento:** T28: candidata 0.4.0 com pacotes construídos pelo `release.yml` no branch `candidate/v0.4.0` (artefatos do run, sem tag nem release) e PR #6 atualizada; nada de merge, tag ou release antes do GO do autor
+- **Concluídas:** T1 a T23, T29 a T32
+- **Em andamento:** T33: preset estruturado renomeado para `sdd` (código, documentação e apelido interno com teste), falta a revisão visual; T28: candidata 0.4.0 com pacotes construídos pelo `release.yml` no branch `candidate/v0.4.0` (artefatos do run, sem tag nem release) e PR #6 atualizada; nada de merge, tag ou release antes do GO do autor
 - **Próximo passo:** baixar os pacotes da candidata para `release-v0-4-validacao/`, preencher o roteiro e as notas, e a parte ao vivo da T27
 - **Bloqueios:** nenhum
 - **Arquivos sem commit:** nenhum
