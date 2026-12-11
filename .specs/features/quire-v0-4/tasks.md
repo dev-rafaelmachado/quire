@@ -97,6 +97,15 @@ T12 → T32
 - [ ] T25: Lint visível enquanto edito (B5) (adiada para a v0.5)
 - [ ] T26: Criação atômica em todo "criar exclusivo" (C5) (adiada para a v0.5)
 
+#### Para a v0.5: ressalvas do teste interativo da Iris (`teste-interativo-v0-4-iris.md`, 2026-12-11)
+
+> Não bloqueiam a v0.4. Na v0.4 entraram só as correções triviais: o "Zoom N%" aparece por 2 s ao abrir com zoom salvo, e o painel de link externo leva o foco ao próximo botão depois de "Abrir para leitura", "Permitir edição" e "Fechar acesso".
+
+- [ ] Cabeçalho a 150% numa janela de 960 px: a trilha some e os ícones da direita (Preferências, coluna direita) são cortados. Esconder a trilha primeiro e reservar a largura dos ícones.
+- [ ] "Alterações não salvas" que não some depois de um Ctrl+Z que volta ao texto salvo: não reproduzido nos testes (o estado sujo já compara o texto com o salvo, e um teste de regressão cobre o fluxo). Pedir os passos exatos (houve Ctrl+S antes?) e reproduzir no app real.
+- [ ] Zoom: mostrar "Zoom N%" fixo na barra de status enquanto o zoom for diferente de 100%, com o aviso breve só para anunciar a mudança (muda a ZOM-05).
+- [ ] Painel de link externo: depois de "Permitir edição" o foco vai para o editor; avaliar se deve ir para "Fechar acesso".
+
 ### Fase 5: Fechamento
 
 ```
