@@ -8,6 +8,7 @@
 
 use std::collections::{BTreeMap, HashMap};
 use std::fs;
+use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::time::UNIX_EPOCH;
 
@@ -144,9 +145,10 @@ pub fn fingerprint(
 /// [`fingerprint`], plus whether some primary file could not be read (its marker is in the
 /// hash, so the hash is only good until the file reads again).
 ///
-/// Each file is read through [`scope::read`]: a file that leads out of `worktree` when it is
-/// opened (a link pointed elsewhere after the listing) is never read and counts as unreadable
-/// (SCP-02, SCP-05).
+/// Each file is opened through [`scope::open_checked`]: a file that leads out of `worktree` when
+/// it is opened (a link pointed elsewhere after the listing) is never read and counts as
+/// unreadable (SCP-02, SCP-05). The mtime is the open file's; for a file that is not opened it is
+/// the link's own, so nothing about an outside target is taken.
 pub fn fingerprint_checked(
     worktree: &Path,
     spec_dir: &Path,
@@ -160,20 +162,28 @@ pub fn fingerprint_checked(
         let path = spec_dir.join(name);
         hasher.update(name.as_bytes());
         hasher.update(&[0]);
-        match scope::read(worktree, &path) {
-            Ok(bytes) => {
+        let (read, meta) = match scope::open_checked(worktree, &path) {
+            Ok((mut file, _)) => {
+                let mut bytes = Vec::new();
+                let read = file.read_to_end(&mut bytes).map(|_| bytes);
+                (read.ok(), file.metadata())
+            }
+            Err(_) => (None, fs::symlink_metadata(&path)),
+        };
+        match read {
+            Some(bytes) => {
                 let normalized = normalize_newlines(&bytes);
                 hasher.update(&(normalized.len() as u64).to_le_bytes());
                 hasher.update(&normalized);
             }
             // Unreadable files, and files that lead out of the worktree, still count as
             // "present but different from readable ones".
-            Err(_) => {
+            None => {
                 unreadable = true;
                 hasher.update(b"\xffunreadable");
             }
         }
-        let mtime = fs::metadata(&path)
+        let mtime = meta
             .and_then(|m| m.modified())
             .ok()
             .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
@@ -289,6 +299,41 @@ pub fn build_projects(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// C4a (SCP-02): the newest mtime of a copy is the opened file's; a link out of the worktree
+    /// gives its own mtime, never its target's. A link inside still gives its target's.
+    #[cfg(unix)]
+    #[test]
+    fn the_mtime_of_a_link_out_of_the_worktree_is_its_own() {
+        use std::os::unix::fs::symlink;
+        use std::time::{Duration, SystemTime};
+        let tmp = tempfile::tempdir().unwrap();
+        let (work, away) = (tmp.path().join("work"), tmp.path().join("away"));
+        let dir = work.join("spec");
+        fs::create_dir_all(&dir).unwrap();
+        fs::create_dir_all(&away).unwrap();
+        let future = UNIX_EPOCH + Duration::from_secs(4_102_444_800); // 2100-01-01
+        let future_ms = i64::try_from(future.duration_since(UNIX_EPOCH).unwrap().as_millis()).ok();
+        for target in [away.join("t.md"), work.join("t.md")] {
+            fs::write(&target, "x").unwrap();
+            fs::File::options()
+                .write(true)
+                .open(&target)
+                .unwrap()
+                .set_modified(future)
+                .unwrap();
+        }
+        let files = ["spec.md".to_owned()];
+        let md = |_: &str| true;
+        symlink(away.join("t.md"), dir.join("spec.md")).unwrap();
+        let (_, newest) = fingerprint(&work, &dir, &files, &md);
+        assert!(newest.is_some() && newest < future_ms, "{newest:?}");
+        assert!(SystemTime::now() < future);
+
+        fs::remove_file(dir.join("spec.md")).unwrap();
+        symlink(work.join("t.md"), dir.join("spec.md")).unwrap();
+        assert_eq!(fingerprint(&work, &dir, &files, &md).1, future_ms);
+    }
 
     fn inst(path: &str, mtime: Option<i64>, hash: &str) -> Instance {
         Instance {
