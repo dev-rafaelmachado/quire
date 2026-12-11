@@ -1,6 +1,6 @@
 import { create } from "zustand";
 import { asCmdError, type CmdError, commands, type GateRun, type Task, type TasksView } from "../../lib/ipc";
-import { defaultExpanded, nextTaskId } from "./model";
+import { defaultExpanded } from "./model";
 
 export type TaskFilter = "all" | "pending";
 
@@ -75,7 +75,7 @@ export const useTasks = create<TasksState>((set, get) => ({
         commands.getGates(instanceId).then((g) => g.runs).catch(() => [] as GateRun[]),
       ]);
       if (get().instanceId !== instanceId) return;
-      set({ view, gates, selected: nextTaskId(view.phases), expanded: defaultExpanded(view.phases) });
+      set({ view, gates, selected: view.next, expanded: defaultExpanded(view.phases) });
     } catch (e) {
       set({ error: asCmdError(e) });
     }
@@ -90,7 +90,7 @@ export const useTasks = create<TasksState>((set, get) => ({
       ]);
       if (get().instanceId !== instanceId) return;
       const ids = new Set(view.phases.flatMap((p) => p.tasks.map((t) => t.id)));
-      set({ view, gates, selected: selected !== null && ids.has(selected) ? selected : nextTaskId(view.phases) });
+      set({ view, gates, selected: selected !== null && ids.has(selected) ? selected : view.next });
     } catch {
       // Keep what is on screen; the next change or list reload settles it.
     }

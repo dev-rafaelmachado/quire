@@ -6,7 +6,7 @@ import { TaskDetailPanel } from "./TaskDetailPanel";
 import { TasksPanel } from "./TasksPanel";
 import { tipOf } from "../../ui/tooltip.testing";
 import { useTasks } from "./store";
-import { defaultExpanded, nextTaskId } from "./model";
+import { defaultExpanded } from "./model";
 import type { NoteCategory } from "../../lib/ipc";
 
 const task = (id: string, done: boolean, hash: string | null = null, requirements: string[] = [], note: string | null = null, category: NoteCategory | null = note ? "review" : null) => ({
@@ -25,6 +25,7 @@ const view: TasksView = {
   structured: true,
   done: 3,
   total: 5,
+  next: "T4",
   fingerprint: "1-00000000000000000000000000000000",
   checkbox: false,
   locked: null,
@@ -50,7 +51,7 @@ const view: TasksView = {
 };
 
 beforeEach(() => {
-  useTasks.setState({ view, gates: [], selected: nextTaskId(view.phases), expanded: defaultExpanded(view.phases), filter: "all" });
+  useTasks.setState({ view, gates: [], selected: view.next, expanded: defaultExpanded(view.phases), filter: "all" });
 });
 afterEach(cleanup);
 
@@ -146,10 +147,10 @@ describe("tasks view", () => {
   });
 
   it("when every task is done, the right column says so with the last gate (RL-13)", () => {
-    const done: TasksView = { ...view, done: 2, total: 2, phases: [view.phases[0]!] };
+    const done: TasksView = { ...view, done: 2, total: 2, next: null, phases: [view.phases[0]!] };
     useTasks.setState({
       view: done,
-      selected: nextTaskId(done.phases),
+      selected: done.next,
       gates: [{ ts: "2026-11-20T10:00:00Z", repo: null, level: "full", cmd: null, cwd: null, head: "79ae8310ff", exit: 0, status: "pass", duration_s: null, tail: [], outcome: "passed" }],
     });
     render(<TaskDetailPanel />);

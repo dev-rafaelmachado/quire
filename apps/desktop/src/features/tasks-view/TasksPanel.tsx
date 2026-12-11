@@ -4,7 +4,7 @@ import { errorText } from "../../lib/i18n/errors";
 import { useEditor } from "../editor/store";
 import type { PhaseView, Task, TasksView } from "../../lib/ipc";
 import { Chip, ChipList, cx, ErrorText, IconButton, ProgressBar, Segmented, tooltipProps, type BarTone, type Tone } from "../../ui";
-import { fieldText, gateRunOf, markOf, nextTaskId, phaseKey, type TaskMark } from "./model";
+import { fieldText, gateRunOf, markOf, phaseKey, type TaskMark } from "./model";
 import { InlineMd, stripMd } from "../../lib/markdown/InlineMd";
 import { type TaskFilter, useTasks } from "./store";
 import { useHistory } from "../history/store";
@@ -244,7 +244,8 @@ function CheckboxState({ view }: { view: TasksView }) {
 export function TasksPanel({ view }: { view: TasksView }) {
   const filter = useTasks((s) => s.filter);
   const setFilter = useTasks((s) => s.setFilter);
-  const next = nextTaskId(view.phases);
+  // R1 comes from the core, the same rule as the status strip (A4).
+  const next = view.next;
   const phasesDone = view.phases.filter((p) => p.state === "complete").length;
   const visible = filter === "pending" ? view.phases.filter((p) => p.tasks.some((x) => !x.done)) : view.phases;
   return (

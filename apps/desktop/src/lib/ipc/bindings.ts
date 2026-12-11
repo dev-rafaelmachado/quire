@@ -57,6 +57,12 @@ export const commands = {
 	/**  `tasks.md` by phase (TSK-01..04). */
 	getTasks: (instanceId: number, options?: InvokeOptions) => __TAURI_INVOKE<TasksView_Serialize>("get_tasks", { instanceId }, options),
 	getGates: (instanceId: number, options?: InvokeOptions) => __TAURI_INVOKE<GatesView_Serialize>("get_gates", { instanceId }, options),
+	/**
+	 *  The status strip of a copy (A4): progress and next task (R1), last gate (R2). Each part is
+	 *  read on its own, so a missing or unreadable file only changes its own item (BAR-04). The lint
+	 *  count is the one of `lint_spec`, which the problems panel already runs for the open copy.
+	 */
+	getSpecStatus: (instanceId: number, options?: InvokeOptions) => __TAURI_INVOKE<SpecStatus_Serialize>("get_spec_status", { instanceId }, options),
 	getLessons: (instanceId: number, options?: InvokeOptions) => __TAURI_INVOKE<LessonsView_Serialize>("get_lessons", { instanceId }, options),
 	/**  Opens an http(s) link in the system browser (VIW-07). Nothing else is accepted. */
 	openExternal: (url: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("open_external", { url }, options),
@@ -753,6 +759,28 @@ export type GateRun_Serialize = {
 	outcome: GateOutcome,
 };
 
+export type GateStatus = GateStatus_Serialize | GateStatus_Deserialize;
+
+export type GateStatus_Deserialize = 
+/**  No `gates.jsonl`: "nenhum gate registrado" (GAT-05). */
+{ kind: "missing" } | 
+/**  `gates.jsonl` exists but could not be read: "gates ilegíveis". */
+{ kind: "unreadable"; reason: string } | 
+/**  The file has no readable record: also "nenhum gate registrado". */
+{ kind: "empty" } | 
+/**  The last run by R2 and the number of runs. */
+{ kind: "read"; runs: number; last: LastGate_Deserialize };
+
+export type GateStatus_Serialize = 
+/**  No `gates.jsonl`: "nenhum gate registrado" (GAT-05). */
+{ kind: "missing" } | 
+/**  `gates.jsonl` exists but could not be read: "gates ilegíveis". */
+{ kind: "unreadable"; reason: string } | 
+/**  The file has no readable record: also "nenhum gate registrado". */
+{ kind: "empty" } | 
+/**  The last run by R2 and the number of runs. */
+{ kind: "read"; runs: number; last: LastGate_Serialize };
+
 export type GatesView = GatesView_Serialize | GatesView_Deserialize;
 
 export type GatesView_Deserialize = {
@@ -852,6 +880,33 @@ export type KindOption = {
 	count: number,
 };
 
+/**  The last gate of a copy by R2, with the fields that identify the record (as in the triage). */
+export type LastGate = LastGate_Serialize | LastGate_Deserialize;
+
+/**  The last gate of a copy by R2, with the fields that identify the record (as in the triage). */
+export type LastGate_Deserialize = {
+	/**  1-based physical line in `gates.jsonl`. */
+	line: number,
+	outcome: GateOutcome,
+	ts?: string | null,
+	level?: string | null,
+	head?: string | null,
+	cmd?: string | null,
+	status?: string | null,
+};
+
+/**  The last gate of a copy by R2, with the fields that identify the record (as in the triage). */
+export type LastGate_Serialize = {
+	/**  1-based physical line in `gates.jsonl`. */
+	line: number,
+	outcome: GateOutcome,
+	ts: string | null,
+	level: string | null,
+	head: string | null,
+	cmd: string | null,
+	status: string | null,
+};
+
 /**  Which columns of the window the reader collapsed on purpose (LAY-05). */
 export type Layout = Layout_Serialize | Layout_Deserialize;
 
@@ -937,12 +992,24 @@ export type LintReport = LintReport_Serialize | LintReport_Deserialize;
 export type LintReport_Deserialize = {
 	problems: Problem[],
 	warnings: LintWarning_Deserialize[],
+	/**
+	 *  Errors and warnings among `problems` (LNT-04), counted here so the status strip, the badge
+	 *  and the panel show the same number.
+	 */
+	errorCount: number,
+	warningCount: number,
 };
 
 /**  Problems of one copy, and the `config.toml` entries the lint ignored for it. */
 export type LintReport_Serialize = {
 	problems: Problem[],
 	warnings: LintWarning_Serialize[],
+	/**
+	 *  Errors and warnings among `problems` (LNT-04), counted here so the status strip, the badge
+	 *  and the panel show the same number.
+	 */
+	errorCount: number,
+	warningCount: number,
 };
 
 /**  A `config.toml` entry the lint ignored. */
@@ -1061,6 +1128,14 @@ export type Navigation_Serialize = {
 	 *  without writing here. Absent in files written before it, read as both shown.
 	 */
 	layout: Layout_Serialize,
+};
+
+/**  The next task by R1, with what is needed to open it. */
+export type NextTask = {
+	id: string,
+	title: string,
+	/**  1-based line of the task in `tasks.md`. */
+	line: number,
 };
 
 /**
@@ -2136,6 +2211,30 @@ export type SpecLink_Serialize = {
 	otherProject: boolean,
 };
 
+/**
+ *  Tasks and gate of one copy. The lint count comes from the lint itself (LNT-04), which the
+ *  problems panel runs anyway when the copy opens.
+ */
+export type SpecStatus = SpecStatus_Serialize | SpecStatus_Deserialize;
+
+/**
+ *  Tasks and gate of one copy. The lint count comes from the lint itself (LNT-04), which the
+ *  problems panel runs anyway when the copy opens.
+ */
+export type SpecStatus_Deserialize = {
+	tasks: TasksStatus_Deserialize,
+	gate: GateStatus_Deserialize,
+};
+
+/**
+ *  Tasks and gate of one copy. The lint count comes from the lint itself (LNT-04), which the
+ *  problems panel runs anyway when the copy opens.
+ */
+export type SpecStatus_Serialize = {
+	tasks: TasksStatus_Serialize,
+	gate: GateStatus_Serialize,
+};
+
 export type SpecSummary = SpecSummary_Serialize | SpecSummary_Deserialize;
 
 export type SpecSummary_Deserialize = {
@@ -2261,6 +2360,35 @@ export type Task_Serialize = {
 	line: number,
 };
 
+/**  Progress and the next task of a copy. */
+export type TasksStatus = TasksStatus_Serialize | TasksStatus_Deserialize;
+
+/**  Progress and the next task of a copy. */
+export type TasksStatus_Deserialize = 
+/**  No `tasks.md` in this copy: "sem tasks". */
+{ kind: "missing" } | 
+/**  The project's preset reads no phases: `tasks.md` is plain markdown. */
+{ kind: "notApplicable" } | 
+/**  `tasks.md` exists but could not be read. */
+{ kind: "unreadable"; reason: string } | 
+/**  `tasks.md` has no task line: also "sem tasks". */
+{ kind: "empty" } | 
+/**  `next` is R1; `None` means every task is done ("concluído"). */
+{ kind: "read"; done: number; total: number; next?: NextTask | null };
+
+/**  Progress and the next task of a copy. */
+export type TasksStatus_Serialize = 
+/**  No `tasks.md` in this copy: "sem tasks". */
+{ kind: "missing" } | 
+/**  The project's preset reads no phases: `tasks.md` is plain markdown. */
+{ kind: "notApplicable" } | 
+/**  `tasks.md` exists but could not be read. */
+{ kind: "unreadable"; reason: string } | 
+/**  `tasks.md` has no task line: also "sem tasks". */
+{ kind: "empty" } | 
+/**  `next` is R1; `None` means every task is done ("concluído"). */
+{ kind: "read"; done: number; total: number; next: NextTask | null };
+
 export type TasksView = TasksView_Serialize | TasksView_Deserialize;
 
 export type TasksView_Deserialize = {
@@ -2270,6 +2398,8 @@ export type TasksView_Deserialize = {
 	details: TaskDetail[],
 	done: number,
 	total: number,
+	/**  R1, the next task (`TasksDoc::next_task`): the same rule as the status strip (A4, B3). */
+	next?: string | null,
 	/**
 	 *  Fingerprint token of the `tasks.md` this view was built from: the base of a checkbox
 	 *  write (CHK-03).
@@ -2288,6 +2418,8 @@ export type TasksView_Serialize = {
 	details: TaskDetail[],
 	done: number,
 	total: number,
+	/**  R1, the next task (`TasksDoc::next_task`): the same rule as the status strip (A4, B3). */
+	next: string | null,
 	/**
 	 *  Fingerprint token of the `tasks.md` this view was built from: the base of a checkbox
 	 *  write (CHK-03).

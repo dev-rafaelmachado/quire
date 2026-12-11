@@ -69,6 +69,8 @@ let report: LintReport = {
     { scope: "projects.acme_lab.lint", key: "unknwon-id", code: "unknown_rule", value: "off" },
     { scope: "presets.exban.state.note", key: "ci", code: "invalid_phrase", value: " … " },
   ],
+  errorCount: 1,
+  warningCount: 1,
 };
 const TEXT = "# SPEC-11\n\nlinha\n";
 const handlers: Record<string, (...a: unknown[]) => unknown> = {
@@ -122,7 +124,7 @@ describe("structure problems", () => {
     await waitFor(() => expect(useSpecView.getState().file).toBe("tasks.md"));
 
     // The scan thread linted again after a change: the panel and the counts follow.
-    report = { problems: report.problems.filter((p) => p.rule !== "duplicate-id"), warnings: [] };
+    report = { problems: report.problems.filter((p) => p.rule !== "duplicate-id"), warnings: [], errorCount: 0, warningCount: 1 };
     await act(async () => lintChanged?.({ payload: { instanceIds: [10] } }));
     await waitFor(() => expect(screen.queryByText(/DEF-01 está definido/)).toBeNull());
     await waitFor(() => expect(screen.getAllByLabelText("0 erros e 1 aviso de estrutura")).toHaveLength(2));

@@ -42,6 +42,7 @@ fn specta_builder() -> tauri_specta::Builder<Rt> {
             commands::read_file,
             commands::get_tasks,
             commands::get_gates,
+            commands::get_spec_status,
             commands::get_lessons,
             commands::open_external::<Rt>,
             edit::open_for_edit,
@@ -1029,6 +1030,17 @@ mod tests {
             .collect();
         assert!(!rules.contains(&"duplicate-id"), "{rules:?}");
         assert!(rules.contains(&"unknown-id"));
+        // The counts the status strip shows are those of the report (LNT-04: info does not count).
+        let of = |sev: &str| {
+            report["problems"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .filter(|p| p["severity"] == sev)
+                .count() as u64
+        };
+        assert_eq!(report["errorCount"].as_u64(), Some(of("error")));
+        assert_eq!(report["warningCount"].as_u64(), Some(of("warning")));
     }
 
     #[test]
@@ -2848,6 +2860,40 @@ mod tests {
         assert_eq!(gates["runs"][0]["level"], "final", "newest first");
         assert_eq!(gates["missing"], false);
         assert_eq!(gates["runs"][0]["outcome"], "passed");
+
+        // The status strip (A4): the same R1 as the tasks panel, the same R2 as the gates tab.
+        let strip = invoke(
+            &webview,
+            "get_spec_status",
+            json!({ "instanceId": instance_id }),
+        )
+        .unwrap();
+        assert_eq!(strip["tasks"]["kind"], "read");
+        assert_eq!(
+            (
+                strip["tasks"]["done"].as_u64(),
+                strip["tasks"]["total"].as_u64()
+            ),
+            (Some(7), Some(8))
+        );
+        assert!(tasks["next"].is_string());
+        assert_eq!(strip["tasks"]["next"]["id"], tasks["next"]);
+        let bill_strip = invoke(
+            &webview,
+            "get_spec_status",
+            json!({ "instanceId": bill_instance }),
+        )
+        .unwrap();
+        assert_eq!(bill_strip["gate"]["kind"], "read");
+        assert_eq!(bill_strip["gate"]["runs"], 3);
+        assert_eq!(
+            bill_strip["gate"]["last"]["level"],
+            gates["runs"][0]["level"]
+        );
+        assert_eq!(
+            bill_strip["gate"]["last"]["outcome"],
+            gates["runs"][0]["outcome"]
+        );
         let lessons = invoke(
             &webview,
             "get_lessons",

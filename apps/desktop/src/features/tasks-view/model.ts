@@ -2,15 +2,6 @@ import type { GateRun, PhaseView, Task, TaskDetail } from "../../lib/ipc";
 
 export type TaskMark = "done" | "next" | "pending";
 
-/** The next task: first pending task of the first phase that is not complete. */
-export function nextTaskId(phases: readonly PhaseView[]): string | null {
-  for (const p of phases) {
-    const t = p.tasks.find((x) => !x.done);
-    if (t) return t.id;
-  }
-  return null;
-}
-
 export function markOf(task: Pick<Task, "id" | "done">, next: string | null): TaskMark {
   if (task.done) return "done";
   return task.id === next ? "next" : "pending";
