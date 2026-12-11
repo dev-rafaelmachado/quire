@@ -58,7 +58,11 @@ What needs you, what changed since you saw it, the keyboard and the zoom.
   ends after the watcher started, and says why when the watcher cannot read the index.
 - **Preset name:** the structured built-in preset is now called `sdd`. A `config.toml` that
   still uses the old name keeps working (it is accepted as an alias), and saving from
-  Preferences writes `sdd`.
+  Preferences writes `sdd`. The problems panel and `quire lint` point to the entry to change
+  without repeating the old name.
+- **Preset inheritance:** a preset is built after the preset it extends, whatever their names or
+  order in the file, so a derived preset gets the configured base (under either name of `sdd`)
+  instead of the built-in one; a cycle of `extends` is reported with its line.
 - **Visual:** stronger control edges, 24 px targets, an error color always paired with an icon
   and a word, and the app's own tooltips.
 
