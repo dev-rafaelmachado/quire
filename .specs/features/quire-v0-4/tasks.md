@@ -306,7 +306,7 @@ Cada critério aponta para o teste que o prova ou para a evidência em `evidenci
 | LAY-01 a LAY-07 | T9 | — |
 | KBD-01 a KBD-05 | T10 | — |
 | TRG-01 a TRG-09 | T11 | `crates/quire-core/src/triage/tests.rs`, `crates/quire-core/tests/triage.rs` (TEC-10: contadores e tempos) |
-| QUE-01 a QUE-08 | T12 | — |
+| QUE-01 a QUE-08 | T12 | `apps/desktop/src/features/queue/queue.test.tsx`, `apps/desktop/src-tauri/src/main.rs` (`triage_queue_filters_by_intersection_and_resolves_in_the_same_copy`, `the_queue_lists_a_copy_changed_since_seen_until_it_is_seen_again`); QUE-08: capturas em `v0-4-review/T12`, aguardando a Iris |
 | RES-01 a RES-07 | T13 | — |
 | SEEN-01 a SEEN-08 | T14 | `crates/quire-core/src/userstate/reading.rs` (testes), `apps/desktop/src-tauri/src/main.rs`, `apps/desktop/src/features/seen/seen.test.tsx` |
-| CHG-01 a CHG-07 | T15 | — |
+| CHG-01 a CHG-07 | T15 | `crates/quire-core/src/userstate/changes.rs` (testes), `crates/quire-core/tests/changes.rs` (CHG-07 e TEC-10), `apps/desktop/src-tauri/src/main.rs`, `apps/desktop/src/features/seen/changed.test.tsx` |
