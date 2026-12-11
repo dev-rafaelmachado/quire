@@ -17,11 +17,14 @@ interface SegmentedProps<V extends string> {
   value: V;
   /** May answer `false` (or a promise of it) to refuse the change; focus then goes back (KBD-03). */
   onChange: (value: V) => SelectResult;
+  /** Lets the options wrap onto more lines inside the frame instead of running past a narrow
+   *  column (the queue's kind filter at 960 px). */
+  wrap?: boolean;
 }
 
 /** Segmented control (wireframes: "Todas / Em andamento / Concluídas", "Ler / Dividir / Editar"):
  *  a radio group with one tab stop, arrows, Home and End (KBD-01). */
-export function Segmented<V extends string>({ label, options, value, onChange }: SegmentedProps<V>) {
+export function Segmented<V extends string>({ label, options, value, onChange, wrap = false }: SegmentedProps<V>) {
   const roving = useRovingFocus<V>({
     items: options.map((o) => o.value),
     selected: value,
@@ -32,7 +35,7 @@ export function Segmented<V extends string>({ label, options, value, onChange }:
     <div
       role="radiogroup"
       aria-label={label}
-      className="flex flex-none gap-0.5 rounded-[7px] border border-line-strong bg-panel p-0.5"
+      className={cx("flex gap-0.5 rounded-[7px] border border-line-strong bg-panel p-0.5", wrap ? "max-w-full min-w-0 flex-wrap" : "flex-none")}
     >
       {options.map((o) => (
         <button

@@ -117,6 +117,7 @@ function Filters({ view, projectRef }: { view: View; projectRef: RefObject<HTMLS
           options={options}
           value={kind}
           onChange={(v) => setFilter({ ...filter, kinds: v === "all" ? [] : [v] })}
+          wrap
         />
       </div>
       {isFiltered(filter) ? (
