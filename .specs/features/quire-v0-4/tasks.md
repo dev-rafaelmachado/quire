@@ -136,6 +136,13 @@ T12 → T32
 - [ ] Fluxo de temporários: a listagem e a remoção com clique usam o caminho da instância sem revalidar a pasta. Revalidar o escopo da pasta antes de listar e de remover.
 - [ ] Migração de WAL legado: com `journal_mode=DELETE` o journal passa na checagem, mas a migração de um `seen.sqlite` antigo em WAL com acesso de uma segunda conta real não foi verificada. Cobrir com teste no Windows.
 
+#### Para a v0.5: ressalvas do teste de usuário do Wayne em `b6ab3f8` (`teste-usuario-v0-4-wayne-b6ab3f8.md`, 2026-12-11)
+
+> Não bloqueiam a v0.4: sem regressão desde `0ba1249`, e pipes não travam nem o app nem o lint.
+
+- [ ] Faixa do `quire open` presa (119d, só a parte visual): a faixa "Nenhuma spec encontrada para …" continua na tela quando uma linha sai da fila pelo watcher. Decidir quando ela some (ao navegar, ao mudar a fila ou depois de um tempo) e cobrir com teste.
+- [ ] N5, pipe sem explicação: um pipe no lugar de um arquivo da spec some sem explicação. A spec fica "Sem tarefas", uma pasta cujo `spec.md` é pipe nem aparece, a fila só diz "N cópias sem estado reconhecido" e `quire lint` diz "0 spec(s)" sem motivo. Dizer "arquivo especial, não lido" na spec, na fila e no lint.
+
 ### Fase 5: Fechamento
 
 ```
