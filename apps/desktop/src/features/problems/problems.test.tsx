@@ -24,14 +24,14 @@ const projects: ProjectSummary[] = [
     key: "k",
     name: "acme_lab",
     alias: null,
-    preset: "exban",
+    preset: "sdd",
     suggestedPreset: null,
     gitWarning: null,
     specs: [{ id: 5, folder: "spec-11-defects", issueKey: "SPEC-11", instances: [instance], defaultIndex: 0, versionsBadge: null }],
   },
 ];
 const detail: SpecDetail = {
-  project: { id: 1, name: "acme_lab", displayName: "acme_lab", preset: "exban", issueUrlBase: null },
+  project: { id: 1, name: "acme_lab", displayName: "acme_lab", preset: "sdd", issueUrlBase: null },
   spec: projects[0]!.specs[0]!,
   instanceIndex: 0,
   files: [],
@@ -50,7 +50,7 @@ const config: ConfigView = {
   scanPaths: ["/ws"],
   pollIntervalMs: 3000,
   projects: [],
-  presets: ["exban"],
+  presets: ["sdd"],
   theme: null,
   language: null,
   scanPathStatus: [],
@@ -67,7 +67,9 @@ let report: LintReport = {
   ],
   warnings: [
     { scope: "projects.acme_lab.lint", key: "unknwon-id", code: "unknown_rule", value: "off" },
-    { scope: "presets.exban.state.note", key: "ci", code: "invalid_phrase", value: " … " },
+    { scope: "presets.sdd.state.note", key: "ci", code: "invalid_phrase", value: " … " },
+    // T33: the old name of the sdd preset, read as sdd and said once.
+    { scope: "projects.acme_lab", key: "preset", code: "legacy_preset_name", value: "exban" },
   ],
   errorCount: 1,
   warningCount: 1,
@@ -120,7 +122,8 @@ describe("structure problems", () => {
     expect(panel.textContent).toContain("DEF-01 está definido mais de uma vez (a primeira na linha 8)");
     expect(panel.textContent).toContain("informação · criterion-without-evidence · spec.md:9");
     expect(panel.textContent).toContain('regra desconhecida "unknwon-id"');
-    expect(panel.textContent).toContain('presets.exban.state.note: frase inválida em ci (" … ")');
+    expect(panel.textContent).toContain('presets.sdd.state.note: frase inválida em ci (" … ")');
+    expect(panel.textContent).toContain('projects.acme_lab.preset: "exban" é um nome antigo; use "sdd"');
     fireEvent.click(screen.getByRole("button", { name: /T3 não tem o campo Requirement/ }));
     await waitFor(() => expect(useSpecView.getState().file).toBe("tasks.md"));
 

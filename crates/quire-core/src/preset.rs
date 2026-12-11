@@ -1,7 +1,7 @@
 //! Presets: how a project's spec folders are read (PST-01, PST-02).
 //!
 //! The core only knows the `generic` rules (any `.md` and `.jsonl`). Team conventions live in
-//! presets; the built-in `exban` preset describes the format in `docs/spec-format.md`.
+//! presets; the built-in `sdd` preset describes the format in `docs/spec-format.md`.
 //! `config.toml` can override built-in presets or define new ones (see [`crate::config`]).
 
 use regex::Regex;
@@ -9,7 +9,21 @@ use regex::Regex;
 use crate::state::StateVocabulary;
 
 pub const GENERIC: &str = "generic";
-pub const EXBAN: &str = "exban";
+pub const SDD: &str = "sdd";
+
+/// Old name of the `sdd` preset (renamed in v0.4, T33). Accepted wherever `config.toml` names
+/// a preset and read as `sdd`, never listed. The only place the old name is written.
+const LEGACY_SDD_ALIAS: &str = "exban";
+
+/// The preset `name` refers to: `sdd` for its old name, else `name` itself.
+pub fn canonical_name(name: &str) -> &str {
+    if is_legacy_name(name) { SDD } else { name }
+}
+
+/// Whether `name` is the old name of a preset (T33).
+pub fn is_legacy_name(name: &str) -> bool {
+    name == LEGACY_SDD_ALIAS
+}
 
 /// Which files of a spec folder are primary (get their own tab and enter the content hash).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -70,8 +84,8 @@ impl PartialEq for Preset {
     }
 }
 
-/// Files of the `exban` preset, in tab order (VIW-01).
-pub const EXBAN_FILES: [&str; 7] = [
+/// Files of the `sdd` preset, in tab order (VIW-01).
+pub const SDD_FILES: [&str; 7] = [
     "spec.md",
     "design.md",
     "tasks.md",
@@ -107,12 +121,10 @@ impl Preset {
     }
 
     /// The convention described in `docs/spec-format.md`.
-    pub fn exban() -> Self {
+    pub fn sdd() -> Self {
         Self {
-            name: EXBAN.into(),
-            primary_files: PrimaryFiles::Names(
-                EXBAN_FILES.iter().map(|s| (*s).to_owned()).collect(),
-            ),
+            name: SDD.into(),
+            primary_files: PrimaryFiles::Names(SDD_FILES.iter().map(|s| (*s).to_owned()).collect()),
             header_files: vec!["spec.md".into(), "summary.md".into()],
             tasks: TasksGrammar::Phases,
             id_pattern: regex(r"[A-Z]{2,5}-\d{2}"),
@@ -120,7 +132,7 @@ impl Preset {
             decision_pattern: regex(r"AD-\d{3}"),
             file_line: true,
             token_pattern: regex(TOKEN_PATTERN),
-            templates: crate::template::exban_templates(),
+            templates: crate::template::sdd_templates(),
             state: StateVocabulary::standard(),
         }
     }
@@ -161,7 +173,7 @@ impl Preset {
     }
 }
 
-/// Suggests the `exban` preset for a project read as `generic` whose folders look like it:
+/// Suggests the `sdd` preset for a project read as `generic` whose folders look like it:
 /// some spec folder holds at least `spec.md`, `tasks.md` and one of `summary.md` or
 /// `gates.jsonl` (PST-01).
 pub fn suggest(current: &str, folders: &[&[String]]) -> Option<&'static str> {
@@ -176,7 +188,7 @@ pub fn suggest(current: &str, folders: &[&[String]]) -> Option<&'static str> {
                 && has(f, "tasks.md")
                 && (has(f, "summary.md") || has(f, "gates.jsonl"))
         })
-        .then_some(EXBAN)
+        .then_some(SDD)
 }
 
 #[cfg(test)]
@@ -202,8 +214,8 @@ mod tests {
     }
 
     #[test]
-    fn exban_uses_names_in_tab_order() {
-        let p = Preset::exban();
+    fn sdd_uses_names_in_tab_order() {
+        let p = Preset::sdd();
         assert!(p.is_primary("tasks.md"));
         assert!(!p.is_primary("notes.md"));
         let present = files(&["lessons.jsonl", "notes.md", "spec.md", "tasks.md"]);
@@ -221,11 +233,21 @@ mod tests {
     }
 
     #[test]
-    fn suggests_exban_only_for_generic_projects_with_its_structure() {
+    fn suggests_sdd_only_for_generic_projects_with_its_structure() {
         let full = files(&["spec.md", "tasks.md", "summary.md"]);
         let loose = files(&["README.md", "notes.md"]);
-        assert_eq!(suggest(GENERIC, &[&loose, &full]), Some(EXBAN));
+        assert_eq!(suggest(GENERIC, &[&loose, &full]), Some(SDD));
         assert_eq!(suggest(GENERIC, &[&loose]), None);
-        assert_eq!(suggest(EXBAN, &[&full]), None);
+        assert_eq!(suggest(SDD, &[&full]), None);
+    }
+
+    #[test]
+    fn the_old_name_of_sdd_is_read_as_sdd() {
+        assert_eq!(LEGACY_SDD_ALIAS, "exban");
+        assert!(is_legacy_name("exban"));
+        assert_eq!(canonical_name("exban"), SDD);
+        assert_eq!(canonical_name(SDD), SDD);
+        assert_eq!(canonical_name("team"), "team");
+        assert!(!is_legacy_name(SDD) && !is_legacy_name(GENERIC));
     }
 }

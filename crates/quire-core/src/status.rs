@@ -209,7 +209,7 @@ pub fn read(src: &StatusSource) -> (SpecStatus, StatusStats) {
 mod tests {
     use super::*;
     fn preset() -> Preset {
-        Preset::exban()
+        Preset::sdd()
     }
 
     const TASKS: &str = "### Fase 1: Base\n\n- [x] T1: Um (a1b2c3d)\n- [ ] T2: Dois\n\n### Fase 2: Resto\n\n- [ ] T3: Três\n";

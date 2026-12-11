@@ -22,7 +22,7 @@ fn main_id() -> CopyIdentity {
 }
 
 fn tasks(md: &str) -> Input<TasksDoc> {
-    let mut doc = crate::parse::tasks(md, Preset::exban().id_pattern.as_ref());
+    let mut doc = crate::parse::tasks(md, Preset::sdd().id_pattern.as_ref());
     doc.classify(&StateVocabulary::standard());
     Input::Read(doc)
 }

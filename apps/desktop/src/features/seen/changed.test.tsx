@@ -49,7 +49,7 @@ function copy(instanceId: number, files: string[], minutesAgo = 12): CopyChanged
 
 function detail(): SpecDetail {
   return {
-    project: { id: 1, name: "acme_gateway", displayName: "acme_gateway", preset: "exban", issueUrlBase: null },
+    project: { id: 1, name: "acme_gateway", displayName: "acme_gateway", preset: "sdd", issueUrlBase: null },
     spec: {
       id: 1,
       folder: "acme-170-rate-limit",

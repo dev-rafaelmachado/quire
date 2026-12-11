@@ -19,10 +19,10 @@ const instance = {
   progress: null,
 };
 const spec = { id: 5, folder: "acme-142-service-tokens", issueKey: "ACME-142", instances: [instance], defaultIndex: 0, versionsBadge: null };
-const projects: ProjectSummary[] = [{ id: 1, key: "k", name: "acme_gateway", alias: null, preset: "exban", suggestedPreset: null, gitWarning: null, specs: [spec] }];
+const projects: ProjectSummary[] = [{ id: 1, key: "k", name: "acme_gateway", alias: null, preset: "sdd", suggestedPreset: null, gitWarning: null, specs: [spec] }];
 const file = (name: string) => ({ name, size: 1, mtimeMs: 1, primary: true });
 const detail: SpecDetail = {
-  project: { id: 1, name: "acme_gateway", displayName: "acme_gateway", preset: "exban", issueUrlBase: null },
+  project: { id: 1, name: "acme_gateway", displayName: "acme_gateway", preset: "sdd", issueUrlBase: null },
   spec,
   instanceIndex: 0,
   files: ["spec.md", "tasks.md", "gates.jsonl", "lessons.jsonl", "notes.md", "payload.json", "README.MD"].map(file),
@@ -41,7 +41,7 @@ const config: ConfigView = {
   scanPaths: ["/ws"],
   pollIntervalMs: 3000,
   projects: [],
-  presets: ["exban"],
+  presets: ["sdd"],
   theme: null,
   language: null,
   scanPathStatus: [],

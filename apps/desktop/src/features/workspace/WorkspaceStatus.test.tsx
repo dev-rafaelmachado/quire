@@ -143,7 +143,7 @@ describe("status bar: one place per count, watcher details on demand (RL-16)", (
       key: `k${id}`,
       name: `p${id}`,
       alias: null,
-      preset: "exban",
+      preset: "sdd",
       suggestedPreset: null,
       gitWarning: null,
       specs: [{ id, folder: `s${id}`, issueKey: null, instances: kinds.map((k, i) => copy(id * 10 + i, k, `/r${id}/${k}${i}`)), defaultIndex: 0, versionsBadge: null }],

@@ -43,14 +43,14 @@ fn the_lab_gives_exactly_the_planted_problems_and_writes_nothing() {
     let lab = f.lab();
     let before = snapshot(&lab);
     let expected = Fixtures::expected_lint();
-    let exban = Preset::exban();
+    let sdd = Preset::sdd();
     let features = lab.join(".specs").join("features");
     for spec in expected["clean"].as_array().unwrap() {
-        let problems = lint_dir(&features.join(spec.as_str().unwrap()), &lab, &exban);
+        let problems = lint_dir(&features.join(spec.as_str().unwrap()), &lab, &sdd);
         assert!(problems.is_empty(), "{spec}: {problems:#?}");
     }
     let got: Vec<(String, String, String, usize)> =
-        lint_dir(&features.join("spec-11-defects"), &lab, &exban)
+        lint_dir(&features.join("spec-11-defects"), &lab, &sdd)
             .into_iter()
             .map(|p| {
                 (
@@ -101,30 +101,30 @@ const SPEC: &str =
 
 #[test]
 fn rules_need_the_structure_they_check() {
-    let exban = Preset::exban();
+    let sdd = Preset::sdd();
     // spec.md alone: no tasks.md, no validation.md: nothing about tasks or evidence.
     let (tmp, dir) = spec(&[("spec.md", SPEC)]);
-    assert!(lint_dir(&dir, tmp.path(), &exban).is_empty());
+    assert!(lint_dir(&dir, tmp.path(), &sdd).is_empty());
 
     // tasks.md without phases is plain markdown: no task rule.
     let (tmp, dir) = spec(&[
         ("spec.md", SPEC),
         ("tasks.md", "# Tarefas\n\nFazer coisas.\n"),
     ]);
-    assert!(lint_dir(&dir, tmp.path(), &exban).is_empty());
+    assert!(lint_dir(&dir, tmp.path(), &sdd).is_empty());
 
     // Phases but no task cites any requirement: tasks are flagged, criteria are not (LNT-06).
     let tasks = "### Fase 1: A\n\n- [ ] T1: um\n\n### T1: um\n\n**Depende de**: nenhuma\n**Pronto quando**:\n\n- feito\n";
     let (tmp, dir) = spec(&[("spec.md", SPEC), ("tasks.md", tasks)]);
     assert_eq!(
-        rules(&lint_dir(&dir, tmp.path(), &exban)),
+        rules(&lint_dir(&dir, tmp.path(), &sdd)),
         ["task-without-requirement"]
     );
 
     // A validation.md that covers one of two criteria.
     let validation = "| ID | R | E | S |\n|---|---|---|---|\n| ABC-01 | ok | x | PASS |\n";
     let (tmp, dir) = spec(&[("spec.md", SPEC), ("validation.md", validation)]);
-    let p = lint_dir(&dir, tmp.path(), &exban);
+    let p = lint_dir(&dir, tmp.path(), &sdd);
     assert_eq!(rules(&p), ["criterion-without-evidence"]);
     assert_eq!((p[0].severity, p[0].line), (Severity::Info, 4));
 }
@@ -145,10 +145,10 @@ fn generic_checks_only_links_and_paths() {
 
 #[test]
 fn prose_tokens_never_become_problems() {
-    let exban = Preset::exban();
+    let sdd = Preset::sdd();
     let text = format!("{SPEC}\nCita TD-12, PRG-02, BILL-31 e ABC-99 em texto.\n");
     let (tmp, dir) = spec(&[("spec.md", text.as_str())]);
-    assert!(lint_dir(&dir, tmp.path(), &exban).is_empty());
+    assert!(lint_dir(&dir, tmp.path(), &sdd).is_empty());
 }
 
 #[test]
@@ -156,7 +156,7 @@ fn levels_come_from_preset_project_and_spec_with_warnings() {
     let config = Config::parse(
         r#"
 [presets.team]
-extends = "exban"
+extends = "sdd"
 [presets.team.lint]
 criterion-without-evidence = "off"
 dead-link = "loud"
@@ -217,7 +217,7 @@ fn messages_have_an_english_text() {
     let f = Fixtures::new();
     let lab = f.lab();
     let dir = lab.join(".specs").join("features").join("spec-11-defects");
-    let problems = lint_dir(&dir, &lab, &Preset::exban());
+    let problems = lint_dir(&dir, &lab, &Preset::sdd());
     let far = problems
         .iter()
         .find(|p| p.params.get("key").map(String::as_str) == Some("src/catalog.rs:999"))
@@ -240,7 +240,7 @@ fn lint_the_quire_specs() {
         .unwrap();
     let features = root.join(".specs").join("features");
     for e in fs::read_dir(&features).unwrap().flatten() {
-        let problems = lint_dir(&e.path(), &root, &Preset::exban());
+        let problems = lint_dir(&e.path(), &root, &Preset::sdd());
         let mut by_rule: BTreeMap<&str, usize> = BTreeMap::new();
         for p in &problems {
             *by_rule.entry(p.rule.name()).or_default() += 1;

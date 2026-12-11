@@ -362,6 +362,17 @@ fn lint_all(
                     .as_deref()
                     .map(|v| format!(" ({v})"))
                     .unwrap_or_default();
+                if w.code == "legacy_preset_name" {
+                    let _ = writeln!(
+                        err,
+                        "quire: config: {}.{}: \"{}\" is an old name; use \"{}\"",
+                        w.scope,
+                        w.key,
+                        w.value.as_deref().unwrap_or_default(),
+                        preset::SDD
+                    );
+                    continue;
+                }
                 let what = match w.code.as_str() {
                     "unknown_rule" => "unknown rule",
                     "unknown_state_key" => "unknown state key",

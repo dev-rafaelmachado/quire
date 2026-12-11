@@ -68,8 +68,8 @@ const VALIDATION: &str = "# {key} — {title}
 ## Não verificado
 ";
 
-/// The built-in templates of the `exban` preset, by file name.
-pub fn exban_templates() -> BTreeMap<String, String> {
+/// The built-in templates of the `sdd` preset, by file name.
+pub fn sdd_templates() -> BTreeMap<String, String> {
     [
         ("spec.md", SPEC),
         ("design.md", DESIGN),
@@ -223,7 +223,7 @@ mod tests {
     fn creates_a_missing_file_from_the_template() {
         let (_tmp, dir) = folder();
         std::fs::write(dir.join("spec.md"), "# ACME-9 — Tokens de serviço\n").unwrap();
-        let p = Preset::exban();
+        let p = Preset::sdd();
         let files = vec!["spec.md".to_owned()];
         assert_eq!(
             missing_files(&p, &files),
@@ -249,7 +249,7 @@ mod tests {
         let (_tmp, dir) = folder();
         // Created by someone else meanwhile: kept byte for byte.
         std::fs::write(dir.join("validation.md"), "do agente\n").unwrap();
-        let p = Preset::exban();
+        let p = Preset::sdd();
         assert!(matches!(
             create_missing(&dir, &dir, &p, "validation.md", "K", "T"),
             Err(WriteError::Conflict { .. })
@@ -323,7 +323,7 @@ mod tests {
             }
         }
         let (_tmp, dir) = folder();
-        let e = create_missing_with(&Blocked, &dir, &dir, &Preset::exban(), "spec.md", "K", "T")
+        let e = create_missing_with(&Blocked, &dir, &dir, &Preset::sdd(), "spec.md", "K", "T")
             .unwrap_err();
         assert!(matches!(e, WriteError::UnreliableFs(_)), "{e:?}");
         assert!(!dir.join("spec.md").exists());
@@ -335,7 +335,7 @@ mod tests {
         use std::os::unix::fs::PermissionsExt;
         let (_tmp, dir) = folder();
         std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o555)).unwrap();
-        let result = create_missing(&dir, &dir, &Preset::exban(), "spec.md", "K", "T");
+        let result = create_missing(&dir, &dir, &Preset::sdd(), "spec.md", "K", "T");
         std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o755)).unwrap();
         assert!(result.is_err());
         assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 0);

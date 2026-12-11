@@ -43,7 +43,7 @@ const project = (id: number, name: string, specs: SpecSummary[]): ProjectSummary
   key: `/ws/${name}/.git`,
   name,
   alias: null,
-  preset: "exban",
+  preset: "sdd",
   suggestedPreset: null,
   gitWarning: null,
   specs,

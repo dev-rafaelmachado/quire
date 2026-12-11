@@ -1111,7 +1111,8 @@ export type LintWarning_Deserialize = {
 	key: string,
 	/**
 	 *  `unknown_rule` or `unknown_level`; for the `state` tables, `unknown_state_key` or
-	 *  `invalid_phrase` (STA-15).
+	 *  `invalid_phrase` (STA-15); `legacy_preset_name` for the old name of `sdd` (T33), which is
+	 *  read, not ignored.
 	 */
 	code: string,
 	/**  The value, when it is text. */
@@ -1125,7 +1126,8 @@ export type LintWarning_Serialize = {
 	key: string,
 	/**
 	 *  `unknown_rule` or `unknown_level`; for the `state` tables, `unknown_state_key` or
-	 *  `invalid_phrase` (STA-15).
+	 *  `invalid_phrase` (STA-15); `legacy_preset_name` for the old name of `sdd` (T33), which is
+	 *  read, not ignored.
 	 */
 	code: string,
 	/**  The value, when it is text. */

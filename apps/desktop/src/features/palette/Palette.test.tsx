@@ -29,7 +29,7 @@ const spec = (id: number, folder: string, key: string, title: string): SpecSumma
   versionsBadge: null,
 });
 const projects: ProjectSummary[] = [
-  { id: 1, key: "k", name: "acme_gateway", alias: null, preset: "exban", suggestedPreset: null, gitWarning: null, specs: [spec(1, "acme-142-service-tokens", "ACME-142", "Tokens de serviço"), spec(2, "acme-170-rate-limit", "ACME-170", "Limite de taxa por cliente")] },
+  { id: 1, key: "k", name: "acme_gateway", alias: null, preset: "sdd", suggestedPreset: null, gitWarning: null, specs: [spec(1, "acme-142-service-tokens", "ACME-142", "Tokens de serviço"), spec(2, "acme-170-rate-limit", "ACME-170", "Limite de taxa por cliente")] },
 ];
 
 function Harness() {

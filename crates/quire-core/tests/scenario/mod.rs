@@ -53,9 +53,9 @@ pub const HEAD_NOTES: &str = "c3d4e5f";
 pub const BLOCKER: &str = "falta acesso ao banco de testes";
 
 /// `quire.toml` of the scenario: the three projects with the task grammar.
-pub const CONFIG: &str = "[projects.acme-ledger]\npreset = \"exban\"\n\
-[projects.acme-portal]\npreset = \"exban\"\n\
-[projects.acme-notes]\npreset = \"exban\"\n";
+pub const CONFIG: &str = "[projects.acme-ledger]\npreset = \"sdd\"\n\
+[projects.acme-portal]\npreset = \"sdd\"\n\
+[projects.acme-notes]\npreset = \"sdd\"\n";
 
 pub const SUMMARY_CLEAR: &str = "# Resumo\n\n## Onde parou\n\n- **Bloqueios:** nenhum\n";
 pub const RECONCILE_TASKS: &str =

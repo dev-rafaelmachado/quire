@@ -119,7 +119,7 @@ fn workspace() -> Workspace {
     ));
     let text: String = names
         .iter()
-        .map(|p| format!("[projects.{p}]\npreset = \"exban\"\n"))
+        .map(|p| format!("[projects.{p}]\npreset = \"sdd\"\n"))
         .collect();
     let config = Config::parse(&text).unwrap();
     let mut index = Index::open_in_memory().unwrap();

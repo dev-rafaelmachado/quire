@@ -133,7 +133,7 @@ const config: ConfigView = {
   scanPaths: [ROOT],
   pollIntervalMs: 3000,
   projects: [],
-  presets: ["exban", "generic"],
+  presets: ["sdd", "generic"],
   theme: null,
   language: null,
   scanPathStatus: [],
