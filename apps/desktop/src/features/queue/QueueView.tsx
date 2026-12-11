@@ -1,13 +1,13 @@
 import { Ban, ChevronDown, ChevronRight, CircleCheck, CircleX, Clock, FilePen, FileX, FolderX, GitCompare, RefreshCw, Settings, ShieldQuestion, TriangleAlert, UserRound, X } from "lucide-react";
 import { type ReactNode, type RefObject, useEffect, useLayoutEffect, useRef } from "react";
 import { t } from "../../lib/i18n";
-import { events, type QueueGroupView, type QueueView as View, type SignalKind } from "../../lib/ipc";
-import { Button, Chip, ErrorText, IconButton, Segmented, type SegmentOption, type Tone, cx } from "../../ui";
+import { type CopyRef, events, type QueueGroupView, type QueueView as View, type SignalKind } from "../../lib/ipc";
+import { Button, Chip, ErrorText, IconButton, Segmented, type SegmentOption, type Tone, cx, tooltipProps } from "../../ui";
 import { type ItemProps, useRovingFocus } from "../../ui/roving";
 import { ago } from "../spec-view/labels";
 import { guard } from "../unsaved/store";
 import { useWorkspace } from "../workspace/store";
-import { copyLabel, groupId, type GroupRow, isFiltered, kindLabel, reasonText, type Row, rowsOf, specName, type WaitingRow, waitingRows } from "./model";
+import { copyLabel, groupId, type GroupRow, isFiltered, kindLabel, reasonText, type Row, rowsOf, specFolder, specName, type WaitingRow, waitingRows } from "./model";
 import { useQueue } from "./store";
 
 // ERR-02: a failure is `--err` with an ✕-like icon and a word; a person waiting is the blue
@@ -26,6 +26,19 @@ const LOOK: Readonly<Record<SignalKind, { tone: Tone; Icon: typeof X }>> = {
 
 const control =
   "h-[30px] min-w-0 rounded-[var(--radius-md)] border border-line-strong bg-bg px-2.5 text-[12.5px] text-text outline-none focus-visible:border-acc";
+
+/** Where a row's copy is: the spec folder first, never squeezed by the rest and cut at its end
+ *  only when it alone is wider than the card; then the copy, which gives way first. The whole
+ *  path is the row's tooltip. */
+function CopyLine({ copy, lead }: { copy: CopyRef; lead?: string | null }) {
+  return (
+    <span data-copy-line className="flex min-w-0 gap-1.5 pl-0.5 font-code text-xs text-muted">
+      {lead ? <span className="min-w-0 truncate">{lead}</span> : <span className="max-w-full flex-none truncate">{specFolder(copy)}</span>}
+      <span aria-hidden="true">·</span>
+      <span className="min-w-0 truncate">{copyLabel(copy)}</span>
+    </span>
+  );
+}
 
 function KindChip({ kind }: { kind: SignalKind }) {
   const { tone, Icon } = LOOK[kind];
@@ -201,6 +214,13 @@ function NoticeBar() {
   );
 }
 
+/** The whole path of the copy a row is about; a divergence names its copies already. */
+function rowTip(row: Row): string | undefined {
+  if (row.type === "reason") return row.copy.path;
+  if (row.type === "waiting") return row.item.copy.path;
+  return undefined;
+}
+
 function RowButton({ row, item, children, label }: { row: Row; item: ItemProps; children: ReactNode; label: string }) {
   const open = useQueue((s) => s.open);
   const setFocused = useQueue((s) => s.setFocused);
@@ -217,6 +237,7 @@ function RowButton({ row, item, children, label }: { row: Row; item: ItemProps; 
       aria-busy={opening || undefined}
       data-row={row.id}
       onClick={() => void open(row)}
+      {...tooltipProps(rowTip(row))}
       className="flex w-full flex-col gap-0.5 rounded-[var(--radius-md)] px-3 py-2 text-left hover:bg-raise focus-visible:bg-raise"
     >
       {children}
@@ -240,11 +261,7 @@ function GroupRows({ group, item, now }: { group: QueueGroupView; item: (id: str
               <span className="flex-none text-xs text-muted">{when(row.at, now)}</span>
             </span>
             {row.type === "reason" ? (
-              <span className="flex min-w-0 gap-1.5 pl-0.5 font-code text-xs text-muted" title={row.copy.path}>
-                <span className="min-w-0 truncate">{row.copy.relPath}</span>
-                <span aria-hidden="true">·</span>
-                <span className="flex-none">{copyLabel(row.copy)}</span>
-              </span>
+              <CopyLine copy={row.copy} />
             ) : (
               <span className="pl-0.5 text-xs text-muted">{row.divergence.pair ? t("queue.compare") : t("queue.choose")}</span>
             )}
@@ -296,11 +313,7 @@ function WaitingSection({ rows, item }: { rows: WaitingRow[]; item: (id: string)
                     <span className="min-w-0 flex-1 truncate text-[13px]">{specName(row.item)}</span>
                     <span className="flex-none text-xs text-muted">{row.item.projectLabel}</span>
                   </span>
-                  <span className="flex min-w-0 gap-1.5 pl-0.5 font-code text-xs text-muted" title={row.item.copy.path}>
-                    {row.item.note ? <span className="min-w-0 truncate">{row.item.note}</span> : <span className="min-w-0 truncate">{row.item.copy.relPath}</span>}
-                    <span aria-hidden="true">·</span>
-                    <span className="flex-none">{copyLabel(row.item.copy)}</span>
-                  </span>
+                  <CopyLine copy={row.item.copy} lead={row.item.note} />
                 </RowButton>
               </li>
             ))}

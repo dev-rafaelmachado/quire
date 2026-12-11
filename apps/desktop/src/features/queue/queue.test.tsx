@@ -24,6 +24,8 @@ const { useSpecView } = await import("../spec-view/store");
 const { useNavigation, installNavigationKeys } = await import("../navigation/store");
 const { useEditor } = await import("../editor/store");
 
+const { tipOf } = await import("../../ui/tooltip.testing");
+
 const NOW = Date.UTC(2026, 11, 10, 12, 0, 0);
 const queue = (filter: QueueFilter = NO_FILTER) => demoView("queue", filter, NOW);
 
@@ -64,7 +66,7 @@ describe("Precisa de mim (A2b)", () => {
     // Most urgent first; a failure is a word and an icon, not a colour alone.
     expect(gate?.textContent).toContain("Gate falhou");
     expect(gate?.textContent).toContain("review, linha 14 de gates.jsonl");
-    expect(gate?.textContent).toContain("specs/ACME-101-invoice-retry");
+    expect(gate?.textContent).toContain("ACME-101-invoice-retry");
     expect(gate?.textContent).toContain("feat/invoice-retry · acme_billing-wt/invoice-retry");
     expect(gate?.textContent).toContain("há 1 hora");
     expect(gate?.querySelector("svg")).toBeTruthy();
@@ -76,6 +78,24 @@ describe("Precisa de mim (A2b)", () => {
     expect(review.querySelector(".text-acc, .bg-acc-bg")).toBeTruthy();
     expect(rows().some((r) => r.textContent?.includes("Cópias divergem"))).toBe(true);
     expect(rows().some((r) => r.textContent?.includes("Concluída sem gate"))).toBe(true);
+  });
+
+  it("leads the path line with the spec folder, which the copy never squeezes; the whole path is the tooltip", async () => {
+    render(<QueueView />);
+    await screen.findByRole("heading", { name: /Repetir cobrança/ });
+    const gate = rows()[0] as HTMLElement;
+    const line = gate.querySelector("[data-copy-line]") as HTMLElement;
+    const [folder, , copy] = Array.from(line.children) as HTMLElement[];
+    // At 960 px "specs/ACME-101-invoice-re…" lost the name: now the name comes first and holds
+    // its width, cut at its end only when it alone overflows; the copy label gives way first.
+    expect(folder?.textContent).toBe("ACME-101-invoice-retry");
+    expect(folder?.className).toMatch(/\bflex-none\b/);
+    expect(folder?.className).toMatch(/\btruncate\b/);
+    expect(folder?.className).toMatch(/\bmax-w-full\b/);
+    expect(copy?.textContent).toBe("feat/invoice-retry · acme_billing-wt/invoice-retry");
+    expect(copy?.className).toMatch(/\bmin-w-0\b.*\btruncate\b/);
+    expect(line.hasAttribute("title")).toBe(false);
+    expect(tipOf(gate)).toBe("/home/dev/acme/acme_billing-wt/invoice-retry/specs/ACME-101-invoice-retry");
   });
 
   it("names tasks waiting on the author with their note, short and cut at the end", () => {

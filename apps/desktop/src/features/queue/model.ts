@@ -95,6 +95,11 @@ export function copyLabel(copy: CopyRef): string {
   return copy.branch ? t("queue.copy", { branch: copy.branch, worktree }) : worktree;
 }
 
+/** The spec folder of a copy, the part of its path that names it ("ACME-101-invoice-retry"). */
+export function specFolder(copy: CopyRef): string {
+  return copy.relPath.split("/").filter(Boolean).pop() ?? copy.identity.spec;
+}
+
 export function kindLabel(kind: SignalKind): string {
   return t(`queue.kinds.${kind}`);
 }
