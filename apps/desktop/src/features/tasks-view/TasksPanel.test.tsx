@@ -7,7 +7,7 @@ import { TasksPanel } from "./TasksPanel";
 import { tipOf } from "../../ui/tooltip.testing";
 import { useTasks } from "./store";
 import { defaultExpanded } from "./model";
-import type { GateRun, NoteCategory } from "../../lib/ipc";
+import type { GateRun, NoteCategory, SpecStatus } from "../../lib/ipc";
 import { useSpecStatus } from "../spec-status/store";
 import { scrollWithin } from "../spec-view/scrollWithin";
 
@@ -161,13 +161,10 @@ describe("tasks view", () => {
     expect(last.querySelector("svg")).toBeNull();
   });
 
-  it("when every task is done, the right column says so with the last gate (RL-13)", () => {
+  it("when every task is done, the right column says so with the last gate by R2 (RL-13)", () => {
     const done: TasksView = { ...view, done: 2, total: 2, next: null, phases: [view.phases[0]!] };
-    useTasks.setState({
-      view: done,
-      selected: done.next,
-      gates: [{ ts: "2026-11-20T10:00:00Z", repo: null, level: "full", cmd: null, cwd: null, head: "79ae8310ff", exit: 0, status: "pass", duration_s: null, tail: [], outcome: "passed" }],
-    });
+    useTasks.setState({ view: done, selected: done.next });
+    useSpecStatus.setState({ instanceId: 7, status: status({ kind: "read", runs: 3, last: { line: 3, outcome: "passed", ts: null, level: "full", head: "79ae8310ff", cmd: null, status: "pass" } }), error: null });
     render(<TaskDetailPanel />);
     expect(screen.getByText("Todas as tarefas concluídas")).toBeTruthy();
     expect(screen.getByText("Último gate registrado: full no commit 79ae831, aprovado.")).toBeTruthy();
@@ -182,6 +179,10 @@ describe("tasks view", () => {
 });
 
 /** A status of copy 7 whose tasks are all done, with the given last gate (R2 from the core). */
+function status(gate: SpecStatus["gate"]): SpecStatus {
+  return { tasks: { kind: "read", done: 2, total: 2, next: null }, gate };
+}
+
 const allDone: TasksView = {
   ...view,
   done: 3,
@@ -189,6 +190,95 @@ const allDone: TasksView = {
   next: null,
   phases: [view.phases[0]!, { number: 2, title: "Emissão", repo: null, diagram: [], tasks: [task("T3", true)], line: 5, done: 1, total: 1, state: "complete" }],
 };
+
+function regionState(): string | null {
+  return screen.getByRole("region", { name: "Resumo das tarefas" }).getAttribute("data-tasks-state");
+}
+
+describe("right column with no task selected (TSK-01)", () => {
+  it("all done: the summary with the last gate by R2, the commits and the tasks without one", () => {
+    useTasks.setState({ view: allDone, selected: null });
+    const last = { line: 4, outcome: "failed" as const, ts: null, level: "final", head: "36609d2aa1", cmd: null, status: "fail" };
+    useSpecStatus.setState({ instanceId: 7, status: status({ kind: "read", runs: 4, last }), error: null });
+    render(<TaskDetailPanel />);
+    expect(regionState()).toBe("done");
+    expect(screen.getByText("Todas as tarefas concluídas")).toBeTruthy();
+    const gate = screen.getByText("Último gate registrado: final no commit 36609d2, falho.");
+    // The word, the shape and `--err` only for the failure (UX-04).
+    expect(gate.className).toContain("text-err");
+    expect(gate.parentElement?.querySelector("svg.lucide-x")).toBeTruthy();
+    expect(screen.getByText("3 commits")).toBeTruthy();
+    for (const hash of ["a1b2c3d", "79ae831", "36609d2"]) expect(screen.getByRole("button", { name: new RegExp(hash) })).toBeTruthy();
+    expect(screen.getByText("1 tarefa sem commit: não verificável")).toBeTruthy();
+    // Never the phases overview or the empty state at the same time.
+    expect(screen.queryByText("Fases")).toBeNull();
+    expect(screen.queryByText("Nenhuma tarefa encontrada no tasks.md.")).toBeNull();
+  });
+
+  it("all done: says when no gate was recorded, the gates are unreadable or still on their way", () => {
+    useTasks.setState({ view: allDone, selected: null });
+    render(<TaskDetailPanel />);
+    expect(screen.getByText("Lendo o último gate…")).toBeTruthy();
+    act(() => useSpecStatus.setState({ instanceId: 7, status: status({ kind: "missing" }), error: null }));
+    expect(screen.getByText("Nenhum gate registrado.")).toBeTruthy();
+    act(() => useSpecStatus.setState({ instanceId: 7, status: status({ kind: "unreadable", reason: "permissão negada" }), error: null }));
+    expect(screen.getByText("Gates ilegíveis: permissão negada").className).toContain("text-warn");
+    // The status of another copy is not this one's.
+    act(() => useSpecStatus.setState({ instanceId: 8, status: status({ kind: "missing" }), error: null }));
+    expect(screen.getByText("Lendo o último gate…")).toBeTruthy();
+  });
+
+  it("tasks pending: the phases with their counts and the way to the next one", () => {
+    useTasks.setState({ selected: null });
+    render(<TaskDetailPanel />);
+    expect(regionState()).toBe("phases");
+    const region = screen.getByRole("region", { name: "Resumo das tarefas" });
+    expect(within(region).getByText("Fase 1: Fundações")).toBeTruthy();
+    expect(within(region).getByText("2/2")).toBeTruthy();
+    expect(within(region).getByText("1/3")).toBeTruthy();
+    expect(within(region).getByRole("progressbar", { name: "Progresso: 1 de 3 tarefas" })).toBeTruthy();
+    expect(within(region).getByRole("button", { name: "Ir para a próxima (T4)" })).toBeTruthy();
+    expect(screen.queryByText("Todas as tarefas concluídas")).toBeNull();
+  });
+
+  it("no tasks: the empty state, in the list and in the column, and nothing else", () => {
+    const empty: TasksView = { ...view, phases: [], details: [], done: 0, total: 0, next: null };
+    useTasks.setState({ view: empty, selected: null });
+    render(<TaskDetailPanel />);
+    expect(regionState()).toBe("empty");
+    expect(screen.getByText("Nenhuma tarefa encontrada no tasks.md.")).toBeTruthy();
+    expect(screen.queryByText("Todas as tarefas concluídas")).toBeNull();
+    expect(screen.queryByText("Fases")).toBeNull();
+    cleanup();
+    render(<TasksPanel view={empty} />);
+    expect(screen.getByText("Nenhuma tarefa encontrada no tasks.md.")).toBeTruthy();
+    expect(screen.getByText(/Uma tarefa é uma linha como/)).toBeTruthy();
+  });
+
+  it("closing the detail shows the summary; selecting a task brings the detail back", () => {
+    render(
+      <>
+        <TasksPanel view={view} />
+        <TaskDetailPanel />
+      </>,
+    );
+    expect(screen.getByRole("region", { name: "Detalhe da tarefa" })).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Fechar detalhe" }));
+    expect(useTasks.getState().selected).toBeNull();
+    expect(regionState()).toBe("phases");
+    expect(screen.queryByRole("region", { name: "Detalhe da tarefa" })).toBeNull();
+    fireEvent.click(row("T5"));
+    expect(screen.getByRole("region", { name: "Detalhe da tarefa" })).toBeTruthy();
+    expect(screen.queryByRole("region", { name: "Resumo das tarefas" })).toBeNull();
+  });
+
+  it("while the tasks are on their way, a skeleton rather than an empty column (TSK-06)", () => {
+    useTasks.setState({ view: null, loading: true });
+    render(<TaskDetailPanel />);
+    expect(screen.getByRole("region", { name: "Detalhe da tarefa" }).getAttribute("aria-busy")).toBe("true");
+    expect(screen.getByText("Carregando tarefas…")).toBeTruthy();
+  });
+});
 
 describe("gate of a task row (TSK-02)", () => {
   it("is a shape with an accessible name and a tooltip, the word in both, never colour alone", () => {
@@ -217,6 +307,18 @@ describe("gate of a task row (TSK-02)", () => {
     expect(wide?.textContent).toBe("fase");
     // The container is the card (`@container`), so the app zoom (T31) moves it as it should.
     expect(row("T3").closest(".\\@container")).toBeTruthy();
+  });
+
+  it("the detail says the outcome in words, including a gate that has not run", () => {
+    const v: TasksView = { ...view, phases: [view.phases[0]!, { ...view.phases[1]!, tasks: [task("T3", true), task("T4", false, "c0ffee1")] }] };
+    useTasks.setState({ view: v, selected: "T4", gates: [gateRun({ head: "c0ffee1234", status: "fail", exit: 1, outcome: "failed" })] });
+    render(<TaskDetailPanel />);
+    const text = screen.getByText("Último gate fase no commit c0ffee1: falho");
+    expect(text.className).toContain("text-err");
+    cleanup();
+    useTasks.setState({ gates: [] });
+    render(<TaskDetailPanel />);
+    expect(screen.getByText("ainda não rodou")).toBeTruthy();
   });
 
   it("unreadable gates leave the tasks on screen, with the reason and a retry, in --warn (TSK-06)", () => {
