@@ -137,6 +137,10 @@ Dois limites em pixels CSS (largura de `window.innerWidth`, que já vem ajustada
 - `Tabs` e `Segmented` passam a usar o hook; `Segmented` vira `role="radiogroup"` com `role="radio"` e `aria-checked`.
 - `Ctrl+1…5`, `Ctrl+[` e `Ctrl+]` ficam num registro de atalhos que só entrega ao componente ativo. A troca passa pelo `confirmLeave` que já existe para texto não salvo; cancelar restaura seleção e foco (KBD-03).
 
+### B4b: teclado na sidebar (T20)
+
+- Enter numa spec abre a spec e leva o foco ao documento, de propósito: quem abriu quer ler, e é o mesmo comportamento do clique. A lista guarda a spec aberta como a sua única parada de Tab, então voltar por Shift+Tab ou Tab cai nela, e não no topo da lista. Observação da Iris na revisão da T20 (2026-12-11), registrada como decisão.
+
 ### A2a: motor de sinais (lote 2, resumo)
 
 - `triage::signals(copy: &CopyInput) -> Vec<Signal>`; cada sinal lê só as suas entradas (TRG-01). `CopyInput` vem do índice mais leituras sob demanda por `scope`.
