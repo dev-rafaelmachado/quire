@@ -96,6 +96,7 @@ function Row({ item, props, now, first }: { item: ResumeItem; props: ItemProps; 
   const target = item.target;
   const gone = target.state === "gone";
   const showGone = gone && (first || expanded);
+  const where = target.state === "available" ? whereOf(item, target.found) : item.projectName;
   return (
     <li className={first ? "rounded-[var(--radius-md)] border border-line bg-panel p-1" : undefined}>
       <button
@@ -104,11 +105,13 @@ function Row({ item, props, now, first }: { item: ResumeItem; props: ItemProps; 
         aria-label={itemLabel(item, now)}
         aria-expanded={gone && !first ? expanded : undefined}
         onClick={() => (target.state === "available" ? open(item, target.found.copy) : setExpanded(!expanded))}
-        className={`flex w-full flex-col gap-0.5 rounded-[var(--radius-md)] px-3 text-left hover:bg-raise focus-visible:bg-raise ${first ? "py-2" : "py-1.5"}`}
+        className={`flex w-full flex-col gap-0.5 rounded-[var(--radius-md)] px-3 text-left hover:bg-raise focus-visible:bg-raise ${first ? "py-2" : "py-1"}`}
       >
         <span className="flex min-w-0 items-center gap-2">
           {gone && !first ? expanded ? <ChevronDown aria-hidden="true" className="size-3.5 flex-none text-muted" /> : <ChevronRight aria-hidden="true" className="size-3.5 flex-none text-muted" /> : null}
-          <span className={first ? "min-w-0 flex-1 truncate text-[14px] font-semibold" : "min-w-0 flex-1 truncate text-[13px]"}>{nameOf(item)}</span>
+          <span className={first ? "min-w-0 flex-1 truncate text-[14px] font-semibold" : "max-w-[55%] min-w-0 flex-none truncate text-[13px]"}>{nameOf(item)}</span>
+          {/* A recent is one line, so the first card of the queue still shows at 960x700 (Iris, T13 r2). */}
+          {first ? null : <span className="min-w-0 flex-1 truncate font-code text-xs text-muted">{where}</span>}
           {target.state === "available" && target.found.issueKey && !nameOf(item).includes(target.found.issueKey) ? (
             <span className="flex-none font-code text-xs text-muted">{target.found.issueKey}</span>
           ) : null}
@@ -119,9 +122,7 @@ function Row({ item, props, now, first }: { item: ResumeItem; props: ItemProps; 
           ) : null}
           <span className="flex-none text-xs text-muted">{ago(item.at, now, t)}</span>
         </span>
-        <span className="min-w-0 truncate pl-0.5 font-code text-xs text-muted">
-          {target.state === "available" ? whereOf(item, target.found) : item.projectName}
-        </span>
+        {first ? <span className="min-w-0 truncate pl-0.5 font-code text-xs text-muted">{where}</span> : null}
       </button>
       {showGone ? <Gone item={item} alternatives={target.alternatives} /> : null}
     </li>
