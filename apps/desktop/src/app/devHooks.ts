@@ -307,12 +307,13 @@ function queueHook(): void {
   });
 }
 
-/** `?demo=queueactions|queuenoseen|queueskipped|queueannounce`: the queue of `?demo=queue` with
- *  the T32 row actions in view: a changed row focused (actions shown), the failed gate focused
- *  with why it cannot be marked as seen, "Pulados (2)" open, and "Marcada como vista: …". */
+/** `?demo=queueactions|queuenoseen|queueskipped|queueannounce|queuehover`: the queue of
+ *  `?demo=queue` with the T32 row actions in view: a changed row focused (actions shown), the
+ *  failed gate focused with why it cannot be marked as seen, "Pulados (2)" open, "Marcada como
+ *  vista: …", and the first row as under the pointer (its actions shown in an inactive window). */
 function queueActionsHook(): void {
   const demo = devParam("demo");
-  if (demo !== "queueactions" && demo !== "queuenoseen" && demo !== "queueskipped" && demo !== "queueannounce") return;
+  if (demo !== "queueactions" && demo !== "queuenoseen" && demo !== "queueskipped" && demo !== "queueannounce" && demo !== "queuehover") return;
   void import("../features/queue/actionsDemo").then(({ startQueueActionsDemo }) => startQueueActionsDemo(demo));
 }
 

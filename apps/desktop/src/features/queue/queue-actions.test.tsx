@@ -22,7 +22,7 @@ vi.mock("../../lib/ipc", () => ({
 
 const { QueueView } = await import("./QueueView");
 const { setQueueSource, useQueue } = await import("./store");
-const { startQueueActionsDemo } = await import("./actionsDemo");
+const { pretendHover, startQueueActionsDemo } = await import("./actionsDemo");
 const { demoView } = await import("./demo");
 const { NO_FILTER, rowsOf } = await import("./model");
 const { notSeeable, rowFingerprint, useQueueActions } = await import("./actions");
@@ -361,6 +361,57 @@ describe("Atalhos (QAC-06)", () => {
   });
 });
 
+/** A Tailwind spacing class's length in rem (`right-1`, `size-7`, `gap-0.5`…: n × 0.25rem). */
+function spacing(className: string, prefix: string, absent?: number): number {
+  const m = new RegExp(`(?:^|\\s)${prefix}-(\\d+(?:\\.\\d+)?)(?:\\s|$)`).exec(className);
+  if (m) return Number(m[1]) * 0.25;
+  if (absent !== undefined) return absent;
+  throw new Error(`${prefix} in ${className}`);
+}
+
+describe("A hora da linha sob as ações (T23)", () => {
+  it("hides on the same hover and focus that show the actions, keeping its slot, and stays in the row's name", async () => {
+    render(<QueueView />);
+    await shown();
+    const gate = row(INVOICE, "Gate falhou");
+    fireEvent.keyDown(gate, { key: "p" });
+    fireEvent.click(screen.getByRole("button", { name: "Pulados (1)" }));
+    const all = [...document.querySelectorAll<HTMLElement>("[data-row]")].filter((r) => r.closest("li")?.querySelector("[data-row-actions]"));
+    expect(all.length).toBeGreaterThan(5);
+    for (const r of all) {
+      const time = r.querySelector<HTMLElement>("[data-row-time]");
+      if (!time) throw new Error(r.getAttribute("aria-label") ?? "");
+      const actions = actionsOf(r);
+      // Every state that shows the actions hides the time; `invisible` keeps its width, so the
+      // row does not move between rest and hover or focus.
+      const shows = [...actions.className.matchAll(/(group-[\w-]+\/row):opacity-100/g)].map((m) => m[1]);
+      expect(shows.sort()).toEqual(["group-focus-within/row", "group-hover/row"]);
+      for (const on of shows) expect(time.className.split(/\s+/)).toContain(`${on}:invisible`);
+      expect(time.className).not.toMatch(/:hidden\b/);
+      // The full time is still said with the row.
+      expect(time.textContent).toMatch(/^há \d+ (min|horas?|dias?)$|^agora$/);
+      expect(r.getAttribute("aria-label")?.endsWith(`, ${time.textContent}`)).toBe(true);
+    }
+  });
+
+  it("its slot reaches as far into the row as the actions, so they never cover the reason", async () => {
+    render(<QueueView />);
+    await shown();
+    const r = row(BACKUP, "Mudou desde o visto");
+    const actions = actionsOf(r);
+    const buttons = within(actions).getAllByRole("button");
+    const reach =
+      spacing(actions.className, "right") + buttons.reduce((w, b) => w + spacing(b.className, "size"), 0) + spacing(actions.className, "gap") * (buttons.length - 1) + 2 * spacing(actions.className, "p", 0);
+    const time = r.querySelector<HTMLElement>("[data-row-time]") as HTMLElement;
+    const slot = Number(/min-w-\[(\d+(?:\.\d+)?)rem\]/.exec(time.className)?.[1]);
+    expect(slot + spacing(r.className, "px")).toBeGreaterThanOrEqual(reach);
+    expect(actions.className).toMatch(/(?:^|\s)absolute(?:\s|$)/);
+    // No taller than the first line: `top-1` and the buttons, with no padding over the path below.
+    expect(actions.className).toMatch(/(?:^|\s)top-1(?:\s|$)/);
+    expect(spacing(actions.className, "p", 0) + spacing(actions.className, "py", 0)).toBe(0);
+  });
+});
+
 describe("?demo= states", () => {
   afterEach(() => setQueueSource(null));
 
@@ -383,5 +434,29 @@ describe("?demo= states", () => {
     startQueueActionsDemo("queueannounce");
     await waitFor(() => expect(live().textContent).toContain(`Marcada como vista: spec.md em ${BACKUP}.`));
     expect(() => row(BACKUP, "Mudou desde o visto")).toThrow();
+  });
+
+  it("queuehover shows the first row as under the pointer: every :hover rule also matches it and its ancestors", async () => {
+    const style = document.createElement("style");
+    style.textContent = ".a:hover { color: red } .hover\\:b:hover { color: red } @media (hover: hover) { .c:is(:where(.group\\/row):hover *) { opacity: 1 } } .d { color: red }";
+    document.head.append(style);
+    try {
+      render(<QueueView />);
+      await shown();
+      startQueueActionsDemo("queuehover");
+      const first = document.querySelector<HTMLElement>("[data-row]") as HTMLElement;
+      await waitFor(() => expect(first.hasAttribute("data-demo-hover")).toBe(true));
+      expect(first.closest("li")?.hasAttribute("data-demo-hover")).toBe(true);
+      expect(document.querySelectorAll("[data-row][data-demo-hover]")).toHaveLength(1);
+      const rules = [...(style.sheet as CSSStyleSheet).cssRules];
+      const text = rules.map((r) => r.cssText).join(" ");
+      expect(text).toContain(".a:is(:hover, [data-demo-hover])");
+      expect(text).toContain(".hover\\:b:is(:hover, [data-demo-hover])");
+      expect(text).toContain(":where(.group\\/row):is(:hover, [data-demo-hover]) *");
+      expect(text).toContain("(hover: hover)");
+      expect(pretendHover(first)).toBe(0);
+    } finally {
+      style.remove();
+    }
   });
 });
