@@ -87,7 +87,7 @@ T12 → T32
 - [ ] T22: Interface para links externos (C4b) (0eb62ae: ac228e1 a ee3d595; escolha por destino só na memória da sessão; capturas em `v0-4-review/T22`, aguardando a Iris)
 - [ ] T23: Restante da revisão de layout: B1.1, B1.2, B1.3, B1.5, B1.6. Mais as sugestões leves da pré-revisão do lote 1 (Iris): na aba "outros" (T5), o motivo de um arquivo fora da worktree também pelo teclado, não só no `title`, e uma mensagem para o estado vazio; no Estado local (T6), os botões "Esquecer" com cara de botão antes do hover. E da pré-revisão do lote 2 (Iris, T29): o projeto cede largura antes da spec na trilha em qualquer largura (a 960 px e 100% o nome da spec ainda corta com o projeto visível); o foco inicial de "Neste arquivo" vai ao tópico destacado, não ao último. E da revisão da T14 (Iris): a aba "outros" vira "+1" depois de carregar porque o `useEdges` do `Tabs.tsx` só observa o contêiner e mede antes das fontes; medir de novo em `document.fonts.ready` e observar as abas, não só a faixa
 - [ ] T32: Pular e marcar como visto direto na fila (A2b, decisão do autor de 2026-12-11) (8acf987: b930dcb a 9268730; atalhos V e P; capturas em `v0-4-review/T32`, aguardando a Iris)
-- [ ] T31: Zoom do app (parte do B7; decisão do autor de 2026-12-10) (36ddac3: df86643 a 5ad2ab2; capturas em `v0-4-review/T31`, aguardando a Iris)
+- [ ] T31: Zoom do app (parte do B7; decisão do autor de 2026-12-10) (36ddac3: df86643 a 5ad2ab2; ressalvas em 82fd6dd e 0ad48b9; capturas em `v0-4-review/T31/rodada2`; aguardando reconferência da Iris)
 
 ### Fase 4: Lote 4, Could
 
@@ -285,6 +285,8 @@ T27 → T28
 **Pronto quando**:
 - a 960 px com 150% a gaveta da sidebar aparece (cerca de 640 px CSS);
 - a 130% o B7 segue os limites aprovados (125% não é um passo do zoom; ver a nota da T31 no `design.md`);
+- a 200% em 960×700, a gaveta mostra projetos e a spec abre com pelo menos 60% da altura para o documento no modo Ler. "Estado e ações" permite acessar a faixa e os modos pelo teclado;
+- a 130% e 150% em 960×700, a fila mostra o título e o primeiro motivo do primeiro card na abertura, com ou sem a cópia indisponível. Repetir a 150% em 960×600. "Ver mais" dá acesso aos demais recentes;
 - nada de layout quebrado de 80% a 200% nas larguras da matriz UX-12;
 - o zoom não interfere na exportação HTML e PDF.
 **Gate**: fase · revisão visual da Iris
