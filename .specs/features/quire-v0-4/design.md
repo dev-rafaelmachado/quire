@@ -142,6 +142,15 @@ Dois limites em pixels CSS (largura de `window.innerWidth`, que já vem ajustada
 
 - Enter numa spec abre a spec e leva o foco ao documento, de propósito: quem abriu quer ler, e é o mesmo comportamento do clique. A lista guarda a spec aberta como a sua única parada de Tab, então voltar por Shift+Tab ou Tab cai nela, e não no topo da lista. Observação da Iris na revisão da T20 (2026-12-11), registrada como decisão.
 
+### B4c: teclado nas tasks e folha de atalhos (T18)
+
+- **Catálogo único** em `features/shortcuts/catalog.ts`. As constantes de tecla e todas as dicas e textos de ajuda pegam as teclas dele (`{keys}`), então a folha e as dicas não se desencontram. A folha (`?` ou o comando da paleta) desenha o catálogo na ordem dele, por área.
+- **Colisão (QAC-06):** uma combinação é única dentro do seu escopo, e as globais são únicas entre todos os escopos. Um teste confere isso e outro confere que cada entrada bate com o tratador real (zoom, colunas, tela inicial, abas).
+- **Lista de tasks:** uma parada de Tab por linha, com ↑/↓ e Home/End, sem volta nas pontas, pulando linhas em fases recolhidas ou fora do filtro. O checkbox sai da ordem de Tab: Espaço na linha focada faz o mesmo que o clique. Com a edição de checkbox desligada, Espaço anuncia o motivo em vez de não fazer nada. `N` vai à próxima task pendente e só vale com o foco na lista.
+- **Enter e clique numa task** selecionam e, em janela estreita, abrem o detalhe. O Shell lembra quem abriu um painel por programa, e Esc devolve o foco a ele.
+- **`?`** aceita AltGr, abre sobre os painéis laterais da janela estreita e não abre sobre outro modal. Num campo de texto ou no editor, `?`, `N` e Espaço chegam ao campo. A folha fica abaixo da paleta na pilha e o corpo rolável recebe o primeiro foco.
+- Anúncios das tasks vão para uma região `aria-live` educada (`data-tasks-live`).
+
 ### A2a: motor de sinais (lote 2, resumo)
 
 - `triage::signals(copy: &CopyInput) -> Vec<Signal>`; cada sinal lê só as suas entradas (TRG-01). `CopyInput` vem do índice mais leituras sob demanda por `scope`.
