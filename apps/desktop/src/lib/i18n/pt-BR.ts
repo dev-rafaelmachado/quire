@@ -699,6 +699,8 @@ export const ptBR = {
     failed: "Nada foi marcado:",
     newer: "{file} mudou de novo no disco depois que você abriu. A comparação continua sendo com a versão que você abriu.",
     dismiss: "Fechar aviso",
+    queueDone: "Marcada como vista: {subject}.",
+    queueUndone: "Desfeito: {subject} voltou à fila.",
   },
   changes: {
     badge: "alterada",

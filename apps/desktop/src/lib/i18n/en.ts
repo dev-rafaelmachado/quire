@@ -701,6 +701,8 @@ export const en: Catalog = {
     failed: "Nothing was marked:",
     newer: "{file} changed again on disk after you opened it. The comparison is still with the version you opened.",
     dismiss: "Close notice",
+    queueDone: "Marked as seen: {subject}.",
+    queueUndone: "Undone: {subject} is back in the queue.",
   },
   changes: {
     badge: "changed",
