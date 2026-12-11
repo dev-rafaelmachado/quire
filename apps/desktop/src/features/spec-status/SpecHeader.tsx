@@ -25,10 +25,15 @@ function rowWidth(container: Element, elements: Element[]): number {
   return elements.reduce((sum, el) => sum + el.getBoundingClientRect().width, 0) + gap * (elements.length - 1);
 }
 
-/** Width of an item of the strip without the next task's title, the part that gives way first. */
+/** Width of an item of the strip without the next task's title, the part that gives way first.
+ *  The gate and the problems count whole, with any text cut by an ellipsis: they give way only
+ *  after "Visto" and "Metadados" go into "···" (T23). */
 function floorWidth(item: Element): number {
   const title = item.querySelector("[data-next-title]");
-  return item.getBoundingClientRect().width - (title ? title.getBoundingClientRect().width : 0);
+  if (title) return item.getBoundingClientRect().width - title.getBoundingClientRect().width;
+  let cut = 0;
+  for (const text of item.querySelectorAll(".truncate")) cut += Math.max(0, text.scrollWidth - text.clientWidth);
+  return item.getBoundingClientRect().width + cut;
 }
 
 /** Whether "Visto" and "Metadados" go into "···": only when, next to the items of the strip,
@@ -37,6 +42,8 @@ function floorWidth(item: Element): number {
  *  while they are inline, so it never depends on its own result and never flips back and forth.
  *  The items count without the next task's title: the title gives way before the actions fold
  *  (T16 review, round 2), so a longer or shorter title never moves them in or out of "···".
+ *  The gate and the problems count with their whole text: they are cut only once the actions
+ *  are in "···", which the strip's CSS keeps on the line down to about 400 px (T23).
  *  The items keep their height either way (BAR-03). */
 function useFoldedActions(enabled: boolean) {
   const ref = useRef<HTMLDivElement>(null);

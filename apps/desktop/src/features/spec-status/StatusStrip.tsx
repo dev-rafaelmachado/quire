@@ -24,6 +24,13 @@ export const ITEM = "flex h-6 min-w-0 max-w-full flex-none items-center";
  *  the gap that pushes the actions to the right end. Its floor, "Próxima Txx", stays whole and is
  *  far narrower than the narrowest strip. Same height as the others (BAR-03). */
 export const NEXT_ITEM = "flex h-6 max-w-[max-content] grow basis-0 items-center";
+/** The last gate and the problem count (or their failures): they give way after the next task's
+ *  title, and before anything wraps (T23). Like that item, each enters the line with a small fixed
+ *  floor (`basis-0`, `min-w-16`: the icon and two or three letters) and grows up to its natural
+ *  width; their large `grow` gives them the free space before the title gets any. Short of their
+ *  natural width the text ends in an ellipsis; the whole of it is in the tooltip and the name.
+ *  With these floors and "···", the strip keeps one line down to about 400 px. */
+export const FIT_ITEM = "flex h-6 min-w-16 max-w-[max-content] grow-[1000] basis-0 items-center";
 const BODY = "inline-flex h-6 min-w-0 max-w-full items-center gap-1.5 rounded-[var(--radius-sm)] px-1 text-[12px] text-muted";
 const ACTION = cx(BODY, "hover:bg-raise hover:text-text focus-visible:bg-raise");
 const ICON = "size-3.5 flex-none";
@@ -35,6 +42,11 @@ export const NEXT_TITLE = "grid min-w-0 grid-cols-[minmax(0,max-content)] overfl
 export const NEXT_TITLE_TEXT = "max-w-[24ch] truncate";
 
 export type StripItem = "progress" | "next" | "gate" | "problems";
+
+/** The box of an item: the gate and the problems give way before anything wraps (T23). */
+function boxOf(item: StripItem): string {
+  return item === "gate" || item === "problems" ? FIT_ITEM : ITEM;
+}
 
 /** A grey bar about as wide as the item it stands for, so the items wrap the same way before
  *  and after they load (BAR-03). The next task's bar has a fixed part for "Próxima Txx" and a
@@ -54,14 +66,14 @@ function Skeleton({ item, width }: { item: StripItem; width: string }) {
     );
   }
   return (
-    <div data-status-item={item} data-loading="" className={ITEM}>
-      <span aria-hidden="true" className={cx("mx-1", bar, width)} />
+    <div data-status-item={item} data-loading="" className={boxOf(item)}>
+      <span aria-hidden="true" className={cx("mx-1 min-w-0", bar, width)} />
     </div>
   );
 }
 
 /** One item: a button when it leads somewhere, plain text otherwise; the tooltip is the app's. */
-function Item({ item, label, tip, onClick, box = ITEM, children }: { item: StripItem; label: string; tip: string; onClick?: (() => void) | undefined; box?: string; children: ReactNode }) {
+function Item({ item, label, tip, onClick, box = boxOf(item), children }: { item: StripItem; label: string; tip: string; onClick?: (() => void) | undefined; box?: string; children: ReactNode }) {
   return (
     <div data-status-item={item} className={box}>
       {onClick ? (
@@ -160,6 +172,11 @@ export function gateDetail(last: LastGate): string {
   return parts.join(" · ");
 }
 
+/** The commit of the last gate, at most 9 characters (the rest is in the tooltip). */
+export function shortHead(head: string): string {
+  return head.length > 9 ? `${head.slice(0, 8)}…` : head;
+}
+
 function GateItem({ gate, canOpen }: { gate: GateStatus; canOpen: boolean }) {
   const go = canOpen ? openGates : undefined;
   switch (gate.kind) {
@@ -186,9 +203,13 @@ function GateItem({ gate, canOpen }: { gate: GateStatus; canOpen: boolean }) {
       return (
         <Item item="gate" label={t("statusStrip.gateLabel", { detail })} tip={detail} onClick={go}>
           <OutcomeIcon outcome={last.outcome} className={ICON} />
-          <span className="flex-none">{t("statusStrip.lastGate")}</span>
-          <span className={cx("flex-none", last.outcome === "failed" ? "text-err" : last.outcome === "passed" ? "text-ok" : undefined)}>{outcomeText(last.outcome)}</span>
-          {last.head ? <span className="min-w-0 max-w-[9ch] truncate font-code text-faint">{last.head}</span> : null}
+          {/* One line, cut from its end when the strip is short of room: the commit goes first,
+              then the outcome (T23). */}
+          <span className="min-w-0 truncate">
+            {t("statusStrip.lastGate")}
+            <span className={cx("ml-1.5", last.outcome === "failed" ? "text-err" : last.outcome === "passed" ? "text-ok" : undefined)}>{outcomeText(last.outcome)}</span>
+            {last.head ? <span className="ml-1.5 font-code text-faint">{shortHead(last.head)}</span> : null}
+          </span>
         </Item>
       );
     }
@@ -222,15 +243,15 @@ function ProblemsItem({ instanceId }: { instanceId: number }) {
   return (
     <Item item="problems" label={t("statusStrip.problemsLabel", { errors: t("problems.errors", { n: errors }), warnings: t("problems.warnings", { n: warnings }) })} tip={counts} onClick={openProblems}>
       {errors > 0 ? (
-        <span className="inline-flex flex-none items-center gap-1 text-err">
+        <span className="inline-flex min-w-0 items-center gap-1 text-err">
           <CircleX aria-hidden="true" className={ICON} />
-          {t("problems.errors", { n: errors })}
+          <span className="truncate">{t("problems.errors", { n: errors })}</span>
         </span>
       ) : null}
       {warnings > 0 ? (
-        <span className="inline-flex flex-none items-center gap-1 text-warn">
+        <span className="inline-flex min-w-0 items-center gap-1 text-warn">
           <TriangleAlert aria-hidden="true" className={ICON} />
-          {t("problems.warnings", { n: warnings })}
+          <span className="truncate">{t("problems.warnings", { n: warnings })}</span>
         </span>
       ) : null}
     </Item>
