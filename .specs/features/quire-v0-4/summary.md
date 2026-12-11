@@ -22,7 +22,7 @@ Abrir o Quire e ver, entre projetos e cópias, qual spec precisa do autor e por 
 
 - **Fase / tarefa:** Fase 3 (lote 3). T21, T20 e T31 fechadas; T31, T16, T17, T19, T22 e T32 integradas; ressalvas da T31 corrigidas em duas worktrees em paralelo
 - **Concluídas:** T1 a T15 (lotes 1 e 2), T21, T29, T30
-- **Em andamento:** T19, T22 e T32 (aguardando a Iris), T18 (capturas entregues, aguardando a Iris)
+- **Em andamento:** T22 e T32 (aguardando a Iris), T23 (em andamento, parte d integrada em ace8101), T18 (capturas entregues, aguardando a Iris)
 - **Próximo passo:** integrar a T18 (folha de atalhos com zoom, barra lateral, fila e paleta); por último, T23
 - **Bloqueios:** nenhum
 - **Arquivos sem commit:** nenhum
@@ -104,3 +104,4 @@ Publicada em 2026-12-10 com ressalva (decisão do autor, opção "publicar com a
 - 2026-12-11 · dev · T16 aprovada pela Iris na rodada 2 (`revisao-v0-4-T16-r2.md`, 54 capturas) e marcada [x]: as quatro ressalvas da rodada 1 vistas ao vivo. Respostas dela: não medir o título com JS agora; 33% do documento a 200% com "Estado e ações" aberto é aceitável; os pontos não vistos ao vivo também. Foram para a T23: o "···" que cai sozinho para a 2ª linha em algumas larguras e zooms (contar o "···" no piso de largura) e o demo `?demo=statuserror`, que falta na branch.
 - 2026-12-11 · dev · Lote 4 (T24 copiar contexto, T25 lint ao editar, T26 criação atômica; LED, CTX e ATM) adiado para a v0.5 por decisão do Alfred, pela pressa do autor em fechar a v0.4; o autor pode reverter. As tarefas ficam no `tasks.md` como registro. Ordem até a candidata: T23, ressalvas da Iris conforme chegarem, T27 e T28 (PR para a `main` e pacotes, sem merge, tag ou release antes do GO do autor).
 - 2026-12-11 · dev · T17 aprovada pela Iris sem bloqueio (ao vivo a 960×700, 1280×800 e 1600×900, claro e escuro) e marcada [x]. Para a T23: falta um ponto no aviso de gates ilegíveis, e a demo `gateserror` mostrou os dados reais no rig dela. Para o roteiro ao vivo da T27: a dica do "Ir para a próxima" desabilitado e a tela de erro dos gates.
+- 2026-12-11 · dev · T19 aprovada pela Iris sem bloqueio (ao vivo a 960×700 em 100% e 150% e a 1280×800) e marcada [x]. Opcional para a T23: a mesma spec aparece com dois visuais na paleta (ícone de documento na linha e chave em mono azul no grupo de trechos). Para o roteiro ao vivo da T27: Ctrl+Shift+F abrindo a tela cheia e a digitação rápida atualizando só com a consulta atual. T23, parte d, integrada em ace8101 (anel de foco dos selects, "Esquecer" com cara de botão, nome inteiro no cartão "Continuar" a 200%).
