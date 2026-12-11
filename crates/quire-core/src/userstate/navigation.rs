@@ -195,6 +195,20 @@ enum Loaded {
     Recreated,
 }
 
+/// How a save ended, once the new file is in place (a failure before that is an error).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Saved {
+    /// Written, renamed over the previous file, narrowed again and flushed.
+    Done,
+    /// The new file replaced the previous one, but a step after the swap failed: narrowing it
+    /// again, a best-effort repeat (the temporary file is made private before anything is
+    /// written in it, and the rename keeps that), or flushing the folder entry. Not a failed
+    /// save: the file holds the new navigation, and the previous one is gone; the error says
+    /// what was not confirmed. A file narrowed by hand later is narrowed at the next start
+    /// (`ensure_dir`).
+    AfterSwap(UserStateError),
+}
+
 /// The file in its folder. Holds no handle: each save replaces the file.
 #[derive(Debug, Clone)]
 pub struct NavigationStore {
@@ -251,17 +265,26 @@ impl NavigationStore {
         }
     }
 
-    /// Replaces the file with `navigation`. On any failure the previous file stays as it was
-    /// and no temporary file is left (USR-08).
-    pub fn save(&self, navigation: &Navigation) -> Result<(), UserStateError> {
-        self.save_with(navigation, &mut |file, bytes| file.write_all(bytes))
+    /// Replaces the file with `navigation`. On a failure before the swap (making, writing or
+    /// flushing the temporary file, or the rename) the previous file stays as it was, no
+    /// temporary file is left and the error is returned (USR-08). A failure after the swap is
+    /// [`Saved::AfterSwap`], not an error: the new file is already in place.
+    pub fn save(&self, navigation: &Navigation) -> Result<Saved, UserStateError> {
+        self.save_with(
+            navigation,
+            &mut |file, bytes| file.write_all(bytes),
+            &mut |path| after_swap(path),
+        )
     }
 
+    /// [`Self::save`], with `write` filling the temporary file and `after` run on the file once
+    /// it is in place (tests make either fail).
     pub(crate) fn save_with(
         &self,
         navigation: &Navigation,
         write: &mut dyn FnMut(&mut fs::File, &[u8]) -> io::Result<()>,
-    ) -> Result<(), UserStateError> {
+        after: &mut dyn FnMut(&Path) -> io::Result<()>,
+    ) -> Result<Saved, UserStateError> {
         let bytes = serde_json::to_vec_pretty(&OnDisk {
             version: VERSION,
             navigation: navigation.clone(),
@@ -272,28 +295,31 @@ impl NavigationStore {
             std::process::id(),
             next_counter(),
         ));
-        let result = (|| {
+        let swapped = (|| {
             let mut file = create_private(&temp)?;
             write(&mut file, &bytes)?;
             file.sync_all()?;
             drop(file);
-            fs::rename(&temp, self.path())?;
-            make_private(&self.path())?;
-            sync_dir(&self.dir)
+            fs::rename(&temp, self.path())
         })();
-        result.map_err(|e| {
+        if let Err(e) = swapped {
             let _ = fs::remove_file(&temp);
-            UserStateError::from_io(FILE, &e)
+            return Err(UserStateError::from_io(FILE, &e));
+        }
+        Ok(match after(&self.path()) {
+            Ok(()) => Saved::Done,
+            Err(e) => Saved::AfterSwap(UserStateError::from_io(FILE, &e)),
         })
     }
 
     /// "Esquecer o estado" (USR-06): removes the file and any temporary, then writes an empty
     /// one. Interrupted after the removal, the next start finds no file and opens empty.
+    /// The empty file in place counts as forgotten, even if a step after its swap failed.
     pub fn forget(&self) -> Result<(), UserStateError> {
         self.remove_temps();
         remove_if_present(&self.path()).map_err(|e| UserStateError::from_io(FILE, &e))?;
         sync_dir(&self.dir).map_err(|e| UserStateError::from_io(FILE, &e))?;
-        self.save(&Navigation::default())
+        self.save(&Navigation::default()).map(|_| ())
     }
 
     /// Size of the file on disk, 0 when absent.
@@ -314,6 +340,12 @@ impl NavigationStore {
             }
         }
     }
+}
+
+/// After the rename: narrows the file again and flushes the folder entry.
+fn after_swap(path: &Path) -> io::Result<()> {
+    make_private(path)?;
+    sync_dir(path.parent().unwrap_or_else(|| Path::new(".")))
 }
 
 fn next_counter() -> u64 {
@@ -391,7 +423,7 @@ mod tests {
         let mut full =
             |_: &mut fs::File, _: &[u8]| Err(io::Error::from(io::ErrorKind::StorageFull));
         let err = store
-            .save_with(&Navigation::default(), &mut full)
+            .save_with(&Navigation::default(), &mut full, &mut after_swap)
             .unwrap_err();
         assert_eq!(err.failure, Failure::Full);
         assert_eq!(err.code(), "user_state_full");
@@ -402,9 +434,35 @@ mod tests {
             f.write_all(&b[..b.len() / 2])?;
             Err(io::Error::from(io::ErrorKind::StorageFull))
         };
-        assert!(store.save_with(&Navigation::default(), &mut half).is_err());
+        assert!(
+            store
+                .save_with(&Navigation::default(), &mut half, &mut after_swap)
+                .is_err()
+        );
         assert_eq!(fs::read(store.path()).unwrap(), before);
         assert_eq!(names(&store.dir), [FILE]);
+    }
+
+    #[test]
+    fn a_failure_after_the_swap_keeps_the_new_file_and_is_not_a_failed_save() {
+        // The rename is done: the file holds the new navigation, the save is not reported as
+        // failed, and the step that failed is said apart; no temporary file is left.
+        let (_tmp, store) = store();
+        store.save(&sample()).unwrap();
+        let mut write = |f: &mut fs::File, b: &[u8]| f.write_all(b);
+        let mut denied = |_: &Path| Err(io::Error::from(io::ErrorKind::PermissionDenied));
+        let saved = store
+            .save_with(&Navigation::default(), &mut write, &mut denied)
+            .unwrap();
+        let Saved::AfterSwap(err) = saved else {
+            panic!("{saved:?}");
+        };
+        assert_eq!(err.failure, Failure::Denied);
+        let (_, nav, recreated) = NavigationStore::open(&store.dir);
+        assert_eq!((nav, recreated), (Navigation::default(), None));
+        assert_eq!(names(&store.dir), [FILE]);
+        // Without a failure the same save is `Done`.
+        assert_eq!(store.save(&sample()).unwrap(), Saved::Done);
     }
 
     #[test]

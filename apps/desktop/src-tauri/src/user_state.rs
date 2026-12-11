@@ -358,7 +358,9 @@ impl UserState {
     }
 
     /// Applies `change` to the navigation and writes it when `change` says it moved. On a
-    /// failed write the navigation in memory stays as it was on disk.
+    /// failed write the navigation in memory stays as it was on disk. A failure after the new
+    /// file was swapped in (`Saved::AfterSwap`) is not a failed write: the file holds `next`, so
+    /// the memory follows it and the step that failed is only logged (no content).
     pub(crate) fn change_navigation(
         &self,
         change: impl FnOnce(&mut Navigation) -> bool,
@@ -376,7 +378,9 @@ impl UserState {
         if !change(&mut next) {
             return Ok(());
         }
-        store.save(&next)?;
+        if let userstate::Saved::AfterSwap(e) = store.save(&next)? {
+            eprintln!("quire: {e} (after the new file was in place)");
+        }
         *nav = next;
         Ok(())
     }

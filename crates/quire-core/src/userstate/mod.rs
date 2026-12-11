@@ -19,7 +19,7 @@ pub mod resume;
 pub mod seen;
 
 pub use changes::{ChangeStats, ChangeTracker, ChangedFile, CopyChanges, DiffSource, NoDiff};
-pub use navigation::{Layout, Navigation, NavigationPatch, NavigationStore, Recent};
+pub use navigation::{Layout, Navigation, NavigationPatch, NavigationStore, Recent, Saved};
 pub use reading::{
     Bulk, BulkAction, Disk, OpenOrigin, Pair, PairInfo, Reading, SeenKey, SeenState, Shown,
 };
