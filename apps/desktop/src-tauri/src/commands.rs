@@ -225,6 +225,7 @@ pub async fn set_config<R: Runtime>(
         .config
         .write()
         .unwrap_or_else(std::sync::PoisonError::into_inner) = config;
+    crate::triage_view::reset(&app);
     crate::live::request_scan(&app, Vec::new()).map_err(|e| err("scan", e))?;
     Ok(config_view(&state))
 }
@@ -324,6 +325,7 @@ pub(crate) fn run_scan<R: Runtime>(app: &AppHandle<R>) -> Result<(), CmdError> {
             Err(failure)
         }
     };
+    state.triage.set_path_errors(progress.errors.clone());
     let _ = progress.emit(app);
     let _ = SpecsChanged.emit(app);
     outcome
