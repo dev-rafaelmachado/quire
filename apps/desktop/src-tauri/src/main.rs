@@ -7,6 +7,7 @@ mod commands;
 mod edit;
 mod events;
 mod export_view;
+mod external;
 mod history_view;
 mod lint_view;
 mod live;
@@ -51,6 +52,9 @@ fn specta_builder() -> tauri_specta::Builder<Rt> {
             edit::save_copy::<Rt>,
             edit::toggle_task::<Rt>,
             edit::orphan_temps,
+            external::external_link,
+            external::allow_external,
+            external::revoke_external,
             edit::remove_orphan_temp,
             edit::create_spec_file::<Rt>,
             edit::create_lock,
@@ -1291,14 +1295,18 @@ mod tests {
             detail["missingFiles"],
             json!(["summary.md", "validation.md"])
         );
-        for name in ["design.md", "shot.png", "tasks.md"] {
+        for (name, code) in [
+            ("design.md", "outside_worktree"),
+            ("shot.png", "outside_worktree"),
+            ("tasks.md", "broken_link"),
+        ] {
             let e = invoke(
                 &webview,
                 "read_file",
                 json!({ "instanceId": id, "name": name }),
             )
             .unwrap_err();
-            assert_eq!(e["code"], "not_found", "{name}");
+            assert_eq!(e["code"], code, "{name}");
         }
         // SCP-01: the internal link reads as today.
         let notes = invoke(
@@ -1323,6 +1331,222 @@ mod tests {
             std::fs::read_to_string(away.join("design.md")).unwrap(),
             "# fora\n"
         );
+    }
+
+    /// C4b over IPC (SCU-01 to SCU-05), on fictitious data: an internal link, an external
+    /// Markdown file, an external image and a broken link. The backend refuses every read and
+    /// write the user did not choose for the destination the link leads to now, whatever the UI
+    /// sends.
+    #[cfg(unix)]
+    #[test]
+    fn external_links_open_only_by_a_choice_for_their_destination() {
+        use std::os::unix::fs::symlink;
+        let config = "scan_paths = [\"ws/lab\"]\n[projects.acme_lab]\npreset = \"exban\"\n";
+        let (app, webview, tmp) = app_on_fixtures_with("external", config);
+        let dir = tmp
+            .path()
+            .join("ws/lab/acme_lab/.specs/features/spec-12-collide");
+        let away = tmp.path().join("away");
+        std::fs::create_dir_all(&away).unwrap();
+        std::fs::write(away.join("design.md"), "# fora\n").unwrap();
+        std::fs::write(away.join("other.md"), "# outro\n").unwrap();
+        std::fs::write(away.join("shot.png"), [0x89, b'P', b'N', b'G']).unwrap();
+        symlink(away.join("design.md"), dir.join("design.md")).unwrap();
+        symlink(away.join("shot.png"), dir.join("shot.png")).unwrap();
+        symlink(away.join("lost.png"), dir.join("lost.png")).unwrap();
+        symlink(dir.join("gone.md"), dir.join("tasks.md")).unwrap();
+        symlink(dir.join("spec.md"), dir.join("notes.md")).unwrap();
+        scan_and_wait(&app, &webview);
+        let list = invoke(&webview, "list_projects", json!({})).unwrap();
+        let id = instance_at(&list, "lab/acme_lab/.specs/features/spec-12-collide");
+        let link = |name: &str| {
+            invoke(
+                &webview,
+                "external_link",
+                json!({ "instanceId": id, "name": name }),
+            )
+        };
+        let read = |name: &str| {
+            invoke(
+                &webview,
+                "read_file",
+                json!({ "instanceId": id, "name": name }),
+            )
+        };
+        let open = |name: &str| {
+            invoke(
+                &webview,
+                "open_for_edit",
+                json!({ "instanceId": id, "name": name }),
+            )
+        };
+        let allow = |name: &str, access: &str, token: &Value| {
+            invoke(
+                &webview,
+                "allow_external",
+                json!({ "instanceId": id, "name": name, "access": access, "token": token }),
+            )
+        };
+        let format = open("notes.md").unwrap()["format"].clone();
+        let save = |text: &str, base: &str| {
+            invoke(
+                &webview,
+                "save_file",
+                json!({ "input": {
+                "instanceId": id, "name": "design.md", "text": text, "format": format,
+                "base": base, "confirmMixed": false } }),
+            )
+        };
+        let base_of = |bytes: &[u8]| quire_core::fingerprint::Fingerprint::of_bytes(bytes).token();
+
+        // SCU-01: origin and destination are shown before anything of the destination is read.
+        let design = link("design.md").unwrap();
+        assert_eq!(design["state"], "external");
+        assert_eq!(
+            design["origin"],
+            ".specs/features/spec-12-collide/design.md"
+        );
+        assert_eq!(
+            design["destination"],
+            away.join("design.md")
+                .canonicalize()
+                .unwrap()
+                .display()
+                .to_string()
+        );
+        assert_eq!(
+            design["written"],
+            away.join("design.md").display().to_string()
+        );
+        assert_eq!(design["access"], Value::Null);
+        assert_eq!(design["changed"], false);
+        assert_eq!(design["editable"], true);
+        let token = design["token"].clone();
+        assert!(token.is_string());
+        assert_eq!(link("shot.png").unwrap()["editable"], false);
+        // An internal link is a file of the spec, not an external link.
+        assert_eq!(link("notes.md").unwrap_err()["code"], "not_found");
+        assert_eq!(
+            read("notes.md").unwrap()["text"].as_str().unwrap().get(..9),
+            Some("# SPEC-12")
+        );
+
+        // SCU-04: a broken link has its own state and no destination; its target is untouched,
+        // and no choice applies to it.
+        let broken = link("tasks.md").unwrap();
+        assert_eq!(broken["state"], "broken");
+        assert_eq!(broken["destination"], Value::Null);
+        assert_eq!(broken["token"], Value::Null);
+        assert_eq!(broken["written"], dir.join("gone.md").display().to_string());
+        assert_eq!(read("tasks.md").unwrap_err()["code"], "broken_link");
+        assert_eq!(
+            allow("tasks.md", "read", &json!("0")).unwrap_err()["code"],
+            "broken_link"
+        );
+        assert!(!dir.join("gone.md").exists());
+
+        // SCU-05: a UI that skips the choice is refused by the backend, for reading and writing.
+        assert_eq!(read("design.md").unwrap_err()["code"], "outside_worktree");
+        assert_eq!(open("design.md").unwrap_err()["code"], "outside_worktree");
+        let r = save("mine", &base_of(b"# fora\n"));
+        assert_eq!(r.unwrap_err()["code"], "write_outside_worktree");
+        // A choice for another destination than the one shown is refused.
+        assert_eq!(
+            allow("design.md", "read", &json!("0000000000000000")).unwrap_err()["code"],
+            "external_changed"
+        );
+
+        // SCU-01: reading is a choice for this file only.
+        let granted = allow("design.md", "read", &token).unwrap();
+        assert_eq!(granted["access"], "read");
+        assert_eq!(read("design.md").unwrap()["text"], "# fora\n");
+        assert_eq!(read("shot.png").unwrap_err()["code"], "outside_worktree");
+        // SCU-02: reading does not allow editing.
+        let locked = open("design.md").unwrap();
+        assert_eq!(locked["locked"]["code"], "edit_external");
+        let r = save("mine", &base_of(b"# fora\n"));
+        assert_eq!(r.unwrap_err()["code"], "write_outside_worktree");
+        assert_eq!(
+            std::fs::read_to_string(away.join("design.md")).unwrap(),
+            "# fora\n"
+        );
+        // Only Markdown can be allowed for editing.
+        let shot_token = link("shot.png").unwrap()["token"].clone();
+        assert_eq!(
+            allow("shot.png", "edit", &shot_token).unwrap_err()["code"],
+            "write_refused"
+        );
+
+        // SCU-02: editing allowed for the current destination writes it and keeps the link.
+        assert_eq!(
+            allow("design.md", "edit", &token).unwrap()["access"],
+            "edit"
+        );
+        let editable = open("design.md").unwrap();
+        assert_eq!(editable["locked"], Value::Null);
+        assert_eq!(editable["text"], "# fora\n");
+        let saved = save("# editado\n", editable["fingerprint"].as_str().unwrap()).unwrap();
+        assert_eq!(
+            std::fs::read_to_string(away.join("design.md")).unwrap(),
+            "# editado\n"
+        );
+        assert!(
+            std::fs::symlink_metadata(dir.join("design.md"))
+                .unwrap()
+                .file_type()
+                .is_symlink()
+        );
+        // The save replaced the file at the same destination: the choice follows it.
+        let after = link("design.md").unwrap();
+        assert_eq!(after["access"], "edit");
+        save("# de novo\n", saved["fingerprint"].as_str().unwrap()).unwrap();
+
+        // SCU-02: repointed, the choice is void for reading and writing; the new destination is
+        // untouched and shown as changed.
+        std::fs::remove_file(dir.join("design.md")).unwrap();
+        symlink(away.join("other.md"), dir.join("design.md")).unwrap();
+        let moved = link("design.md").unwrap();
+        assert_eq!(moved["access"], Value::Null);
+        assert_eq!(moved["changed"], true);
+        assert_ne!(moved["token"], after["token"]);
+        assert_eq!(read("design.md").unwrap_err()["code"], "external_changed");
+        let r = save("mine", &base_of(b"# outro\n"));
+        assert_eq!(r.unwrap_err()["code"], "write_external_changed");
+        assert_eq!(
+            std::fs::read_to_string(away.join("other.md")).unwrap(),
+            "# outro\n"
+        );
+        // Closing the access clears the notice; a new choice is needed.
+        let closed = invoke(
+            &webview,
+            "revoke_external",
+            json!({ "instanceId": id, "name": "design.md" }),
+        )
+        .unwrap();
+        assert_eq!(closed["changed"], false);
+        assert_eq!(read("design.md").unwrap_err()["code"], "outside_worktree");
+
+        // SCU-03: in the export an external or broken image is omitted with the reason, even
+        // after reading it was allowed in the app.
+        allow("shot.png", "read", &shot_token).unwrap();
+        let image = |name: &str| {
+            invoke(
+                &webview,
+                "export_image",
+                json!({ "instanceId": id, "name": name }),
+            )
+            .unwrap()
+        };
+        assert_eq!(
+            image("shot.png"),
+            json!({ "kind": "omitted", "reason": "outside" })
+        );
+        assert_eq!(
+            image("lost.png"),
+            json!({ "kind": "omitted", "reason": "broken" })
+        );
+        assert_eq!(image("absent.png"), json!({ "kind": "unavailable" }));
+        assert!(!away.join("lost.png").exists());
     }
 
     #[test]
