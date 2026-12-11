@@ -667,7 +667,7 @@ impl Index {
             model::fingerprint_checked(&d.repo_root, &d.spec_dir, &d.files, &|f| {
                 preset.is_primary(f)
             });
-        let meta = derive_meta(&d.spec_dir, &d.files, preset);
+        let meta = derive_meta(&d.repo_root, &d.spec_dir, &d.files, preset);
         let id: i64 = self
             .conn
             .query_row(
@@ -917,9 +917,10 @@ pub struct InstanceMeta {
 }
 
 /// Reads the files that feed the list: title (first `# ` of the first tab), header `Status`
-/// and `Issue` link, and task progress when the preset has a tasks grammar.
-pub fn derive_meta(dir: &Path, files: &[String], preset: &Preset) -> InstanceMeta {
-    let read = |name: &str| fs::read_to_string(dir.join(name)).ok();
+/// and `Issue` link, and task progress when the preset has a tasks grammar. Each file is read
+/// through the scope reader of `worktree`: one that leads out of it is not read (SCP-05).
+pub fn derive_meta(worktree: &Path, dir: &Path, files: &[String], preset: &Preset) -> InstanceMeta {
+    let read = |name: &str| crate::scope::read_to_string(worktree, &dir.join(name));
     let mut meta = InstanceMeta::default();
     let tabs = preset.tabs(files);
     if let Some(text) = tabs
@@ -969,12 +970,12 @@ mod tests {
         )
         .unwrap();
         let files = vec!["spec.md".to_owned(), "tasks.md".to_owned()];
-        let meta = derive_meta(tmp.path(), &files, &Preset::sdd());
+        let meta = derive_meta(tmp.path(), tmp.path(), &files, &Preset::sdd());
         assert_eq!(meta.title.as_deref(), Some("ACME-1 — Título"));
         assert_eq!(meta.status.as_deref(), Some("Em andamento"));
         assert_eq!(meta.issue_url.as_deref(), Some("https://t.example/ACME-1"));
         assert_eq!(meta.progress, Some((1, 2)));
-        let generic = derive_meta(tmp.path(), &files, &Preset::generic());
+        let generic = derive_meta(tmp.path(), tmp.path(), &files, &Preset::generic());
         assert_eq!(generic.status, None);
         assert_eq!(generic.progress, None);
         assert_eq!(generic.title.as_deref(), Some("ACME-1 — Título"));
@@ -1024,10 +1025,11 @@ mod tests {
 
     /// C4a (SCP-02, SCP-05): `spec.md` is a link inside the worktree when the scan lists it and
     /// is pointed out of the worktree between the open and the second check of its read. The
-    /// index never hashes the outside content: the copy is fingerprinted as unreadable.
+    /// index never hashes the outside content (the copy is fingerprinted as unreadable) and
+    /// never takes its title.
     #[cfg(unix)]
     #[test]
-    fn a_primary_file_swapped_out_of_the_worktree_is_not_fingerprinted() {
+    fn a_primary_file_swapped_out_of_the_worktree_is_not_indexed() {
         use std::os::unix::fs::symlink;
         let tmp = tempfile::tempdir().unwrap();
         let work = tmp.path().join("work");
@@ -1078,5 +1080,10 @@ mod tests {
         assert_ne!(hash, model::fingerprint(&probe, &probe, &files, &md).0);
         // The marker of a file that is not read.
         assert_eq!(hash, model::fingerprint(&work, &dir, &files, &md).0);
+        let title: Option<String> = index
+            .conn
+            .query_row("SELECT title FROM spec_meta", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(title, None);
     }
 }
