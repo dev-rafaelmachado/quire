@@ -85,6 +85,11 @@ pub fn newest_first(runs: &mut Vec<GateRun>) {
 
 /// The last gate by R2, optionally within one level (compared without case). `runs` in file order.
 pub fn last_gate<'a>(runs: &'a [GateRun], level: Option<&str>) -> Option<&'a GateRun> {
+    last_gate_index(runs, level).map(|i| &runs[i])
+}
+
+/// [`last_gate`] as a position into `runs` (file order), for callers that keep the line.
+pub fn last_gate_index(runs: &[GateRun], level: Option<&str>) -> Option<usize> {
     order_keys(runs)
         .into_iter()
         .zip(runs)
@@ -96,7 +101,7 @@ pub fn last_gate<'a>(runs: &'a [GateRun], level: Option<&str>) -> Option<&'a Gat
                 .is_some_and(|x| x.trim().eq_ignore_ascii_case(l)),
         })
         .max_by_key(|(k, _)| *k)
-        .map(|(_, r)| r)
+        .map(|((_, i), _)| i)
 }
 
 /// The last gate of every level by R2, as positions into `runs` (file order), in the order each

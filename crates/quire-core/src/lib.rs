@@ -21,6 +21,7 @@ pub mod scan;
 pub mod scope;
 pub mod search;
 pub mod state;
+pub mod status;
 pub mod tasks_edit;
 pub mod template;
 pub mod triage;
