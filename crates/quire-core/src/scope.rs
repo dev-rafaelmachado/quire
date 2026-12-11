@@ -115,6 +115,8 @@ pub(crate) mod swap_hook {
     }
 
     /// Removes the hook when dropped.
+    // The swap tests that use it build symlinks, so they are Unix-only.
+    #[cfg_attr(not(unix), allow(dead_code))]
     pub(crate) struct Installed;
 
     impl Drop for Installed {
@@ -124,6 +126,7 @@ pub(crate) mod swap_hook {
     }
 
     /// Runs `hook` with the path asked for and the attempt, on this thread, until dropped.
+    #[cfg_attr(not(unix), allow(dead_code))]
     #[must_use]
     pub(crate) fn install(hook: impl FnMut(&Path, usize) + 'static) -> Installed {
         HOOK.with(|h| *h.borrow_mut() = Some(Box::new(hook)));

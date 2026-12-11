@@ -313,7 +313,8 @@ pub fn message_en(p: &Problem) -> String {
     }
 }
 
-#[cfg(test)]
+// The only test here builds symlinks, so the module is Unix-only.
+#[cfg(all(test, unix))]
 mod tests {
     use super::*;
 

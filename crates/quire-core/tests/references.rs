@@ -495,6 +495,7 @@ fn referenced_by_never_shows_a_line_of_a_file_pointed_out_of_the_worktree() {
     }
 }
 
+#[cfg(unix)]
 fn git_init(repo: &Path) {
     assert!(
         std::process::Command::new("git")
