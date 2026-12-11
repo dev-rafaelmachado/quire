@@ -3044,6 +3044,7 @@ dependencies = [
  "cpu-time",
  "dirs",
  "ignore",
+ "libc",
  "notify",
  "regex",
  "rusqlite",

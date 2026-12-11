@@ -25,6 +25,10 @@ xxhash-rust = { version = "0.8.19", features = ["xxh3"] }
 notify = "8.2.2"
 toml_edit = "0.25"
 
+# The scope reader opens spec files with `O_NONBLOCK`, so a named pipe never blocks it (C4a).
+[target.'cfg(unix)'.dependencies]
+libc = "0.2.191"
+
 # USR-04: the owner-only access list of the local state on Windows (`userstate/acl.rs`).
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.61.2", features = [

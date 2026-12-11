@@ -129,7 +129,9 @@ fn read_file(
     match scope::read_if_present(src.repo_root, &src.dir.join(name)) {
         Ok(Some(bytes)) => Ok(Some(String::from_utf8_lossy(&bytes).into_owned())),
         Ok(None) | Err(ScopeError::Outside | ScopeError::Broken | ScopeError::Missing) => Ok(None),
-        Err(e @ (ScopeError::Changed | ScopeError::Io(_))) => Err(e.to_string()),
+        Err(e @ (ScopeError::Changed | ScopeError::NotAFile | ScopeError::Io(_))) => {
+            Err(e.to_string())
+        }
     }
 }
 

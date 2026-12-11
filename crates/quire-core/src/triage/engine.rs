@@ -160,9 +160,11 @@ fn load_checked(source: &CopySource, siblings: Vec<Sibling>) -> (CopyInput, usiz
             Ok(None) | Err(ScopeError::Outside | ScopeError::Broken | ScopeError::Missing) => {
                 Input::Missing
             }
-            Err(e @ (ScopeError::Changed | ScopeError::Io(_))) => Input::Unreadable {
-                reason: e.to_string(),
-            },
+            Err(e @ (ScopeError::Changed | ScopeError::NotAFile | ScopeError::Io(_))) => {
+                Input::Unreadable {
+                    reason: e.to_string(),
+                }
+            }
         }
     } else {
         Input::Missing

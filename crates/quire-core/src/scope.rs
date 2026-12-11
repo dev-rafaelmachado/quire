@@ -10,11 +10,16 @@
 //! [`open_checked`] opens the resolved path and then compares the identity of the open file
 //! (device and inode on Unix, volume serial and file index on Windows) with what the path
 //! resolves to now; when they differ the check runs again (SCP-04, TD-04).
+//!
+//! Only regular files are read. A named pipe, socket or device is refused before the open, and
+//! the open itself does not wait (`O_NONBLOCK` on Unix), so a special file swapped in after the
+//! check is refused too instead of blocking the reader.
 
 use std::fs::{self, File};
 use std::io::{self, Read};
 use std::path::{Path, PathBuf};
 
+#[cfg(not(unix))]
 use same_file::Handle;
 
 /// Attempts of [`open_checked`] before it gives up on a target that keeps changing.
@@ -45,6 +50,9 @@ pub enum ScopeError {
     /// The target changed between the check and the open on every attempt (SCP-04).
     #[error("the file kept changing while it was opened")]
     Changed,
+    /// A folder, named pipe, socket or device: only regular files are read.
+    #[error("the path is not a regular file")]
+    NotAFile,
     #[error(transparent)]
     Io(#[from] io::Error),
 }
@@ -57,6 +65,7 @@ impl ScopeError {
             Self::Broken => "broken_link",
             Self::Missing => "missing",
             Self::Changed => "changed",
+            Self::NotAFile => "not_a_file",
             Self::Io(_) => "io",
         }
     }
@@ -90,9 +99,33 @@ pub fn check(worktree: &Path, path: &Path) -> Scope {
 }
 
 /// Opens `path` for reading only when it is inside `worktree`, and only the file that was
-/// checked (SCP-04). Returns the open file and its resolved path.
+/// checked (SCP-04), and only a regular file. Returns the open file and its resolved path.
 pub fn open_checked(worktree: &Path, path: &Path) -> Result<(File, PathBuf), ScopeError> {
+    open_checked_meta(worktree, path).map(|(file, real, _)| (file, real))
+}
+
+/// [`open_checked`], plus the metadata of the open file (size, type), so the caller needs no
+/// second look at the path.
+pub fn open_checked_meta(
+    worktree: &Path,
+    path: &Path,
+) -> Result<(File, PathBuf, fs::Metadata), ScopeError> {
     open_checked_with(worktree, path, |attempt| between_hook(path, attempt))
+}
+
+/// Opens `path` for reading without waiting: on Unix with `O_NONBLOCK`, so opening a named pipe
+/// returns at once instead of waiting for a writer. The flag stays on the open file; for a
+/// regular file it changes nothing (reads of regular files never return `EAGAIN` on Linux,
+/// macOS or the BSDs), and anything else is refused by the callers before a read.
+fn open_nonblocking(path: &Path) -> io::Result<File> {
+    let mut options = fs::OpenOptions::new();
+    options.read(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.custom_flags(libc::O_NONBLOCK);
+    }
+    options.open(path)
 }
 
 #[cfg(not(test))]
@@ -142,12 +175,40 @@ pub(crate) mod swap_hook {
     }
 }
 
+/// Named pipes for the tests of the scope reader and its callers: a reader that blocks on one
+/// fails the test instead of hanging it.
+#[cfg(all(test, unix))]
+pub(crate) mod pipe {
+    use std::path::Path;
+    use std::sync::mpsc;
+    use std::time::Duration;
+
+    /// Creates a named pipe at `at` (no writer ever opens it).
+    pub(crate) fn make(at: &Path) {
+        let status = std::process::Command::new("mkfifo")
+            .arg(at)
+            .status()
+            .expect("mkfifo runs");
+        assert!(status.success(), "mkfifo {}", at.display());
+    }
+
+    /// Runs `f` on its own thread and fails when it has not returned within five seconds.
+    pub(crate) fn within<T: Send + 'static>(f: impl FnOnce() -> T + Send + 'static) -> T {
+        let (tx, rx) = mpsc::channel();
+        std::thread::spawn(move || {
+            let _ = tx.send(f());
+        });
+        rx.recv_timeout(Duration::from_secs(5))
+            .expect("the read is still waiting on a named pipe after 5 s")
+    }
+}
+
 /// `open_checked` with a hook between the open and the second check; the target-swap tests use it.
 fn open_checked_with(
     worktree: &Path,
     path: &Path,
     mut between: impl FnMut(usize),
-) -> Result<(File, PathBuf), ScopeError> {
+) -> Result<(File, PathBuf, fs::Metadata), ScopeError> {
     for attempt in 0..ATTEMPTS {
         let real = match check(worktree, path) {
             Scope::Inside(real) => real,
@@ -155,7 +216,15 @@ fn open_checked_with(
             Scope::Broken => return Err(ScopeError::Broken),
             Scope::Missing => return Err(ScopeError::Missing),
         };
-        let file = match File::open(&real) {
+        // A folder or special file is not opened at all (a socket does not open, a device may
+        // act on open); one swapped in after this look is refused after the open below.
+        match fs::metadata(&real) {
+            Ok(m) if !m.is_file() => return Err(ScopeError::NotAFile),
+            Ok(_) => {}
+            Err(e) if e.kind() == io::ErrorKind::NotFound => continue,
+            Err(e) => return Err(e.into()),
+        }
+        let file = match open_nonblocking(&real) {
             Ok(f) => f,
             // Removed or replaced between the check and the open: check again.
             Err(e) if e.kind() == io::ErrorKind::NotFound => continue,
@@ -163,9 +232,15 @@ fn open_checked_with(
         };
         between(attempt);
         if let Scope::Inside(now) = check(worktree, path) {
-            let opened = Handle::from_file(file.try_clone()?)?;
-            if Handle::from_path(&now).is_ok_and(|h| h == opened) {
-                return Ok((file, now));
+            // The identity of `now` comes from its metadata, not from opening it: a named pipe
+            // swapped in after the open would block that second open.
+            let opened = file_id(&file)?;
+            if path_id(&now).is_ok_and(|(id, _)| id == opened) {
+                let meta = file.metadata()?;
+                if !meta.is_file() {
+                    return Err(ScopeError::NotAFile);
+                }
+                return Ok((file, now, meta));
             }
         }
     }
@@ -354,7 +429,8 @@ fn open_chosen_with(
         Err(e) => Err(e),
     };
     same(worktree)?;
-    let file = match File::open(&chosen.path) {
+    // Without waiting: a named pipe swapped in here has another identity and is refused below.
+    let file = match open_nonblocking(&chosen.path) {
         Ok(f) => f,
         Err(e) if e.kind() == io::ErrorKind::NotFound => return Err(ExternalError::Repointed),
         Err(e) => return Err(e.into()),
@@ -522,7 +598,7 @@ mod tests {
         link(&dir.join("inside.md"), &l);
         fs::write(dir.join("other.md"), "other").unwrap();
         let mut swapped = false;
-        let (mut f, real) = open_checked_with(&t.work, &l, |_| {
+        let (mut f, real, _) = open_checked_with(&t.work, &l, |_| {
             if !swapped {
                 swapped = true;
                 fs::remove_file(&l).unwrap();
@@ -554,6 +630,47 @@ mod tests {
             link(&dir.join(next), &l);
         });
         assert!(matches!(r, Err(ScopeError::Changed)));
+    }
+
+    /// A named pipe or a socket in a spec folder is refused at once: the open does not wait for a
+    /// writer that never comes.
+    #[cfg(unix)]
+    #[test]
+    fn a_named_pipe_or_socket_is_refused_without_waiting() {
+        let t = tree();
+        let dir = t.work.join(".specs/features/a");
+        pipe::make(&dir.join("pipe.md"));
+        let _socket = std::os::unix::net::UnixListener::bind(dir.join("socket.md")).unwrap();
+        link(&dir.join("pipe.md"), &dir.join("to-pipe.md"));
+        for name in ["pipe.md", "socket.md", "to-pipe.md"] {
+            let (work, p) = (t.work.clone(), dir.join(name));
+            let r = pipe::within(move || read(&work, &p).map(|_| ()));
+            assert!(matches!(r, Err(ScopeError::NotAFile)), "{name}: {r:?}");
+        }
+        assert!(matches!(read(&t.work, &dir), Err(ScopeError::NotAFile)));
+    }
+
+    /// A named pipe swapped in for the file after the open: the second check reads only its
+    /// metadata, so it does not wait on it either, and the read is refused.
+    #[cfg(unix)]
+    #[test]
+    fn a_named_pipe_swapped_in_after_the_open_is_refused_without_waiting() {
+        let t = tree();
+        let dir = t.work.join(".specs/features/a");
+        pipe::make(&dir.join("pipe.md"));
+        let l = dir.join("moving.md");
+        link(&dir.join("inside.md"), &l);
+        let (work, pipe_at) = (t.work.clone(), dir.join("pipe.md"));
+        let r = pipe::within(move || {
+            open_checked_with(&work, &l, |_| {
+                if fs::read_link(&l).is_ok_and(|to| to != pipe_at) {
+                    fs::remove_file(&l).unwrap();
+                    link(&pipe_at, &l);
+                }
+            })
+            .map(|_| ())
+        });
+        assert!(matches!(r, Err(ScopeError::NotAFile)), "{r:?}");
     }
 
     /// SCU-01, SCU-04, SCU-05 (core): an internal link has no external destination; an external

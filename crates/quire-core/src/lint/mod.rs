@@ -170,25 +170,22 @@ pub const MAX_BYTES: u64 = 4 * 1024 * 1024;
 /// The text of `path`; `Ok(None)` when it is missing, not a file, or not a file of the worktree
 /// `root` (a link out of it or a broken link, C4a). The file is opened through the scope reader
 /// and only the open file is read, so a link pointed out of the worktree after the check is
-/// never read (SCP-04, SCP-05).
+/// never read (SCP-04, SCP-05). The reader refuses a folder, named pipe, socket or device
+/// without waiting on it, and the size is the open file's.
 fn read_text(root: &Path, path: &Path) -> Result<Option<String>, SkipReason> {
     use crate::scope::ScopeError;
     use std::io::Read;
     let unreadable = |e: std::io::Error| SkipReason::Unreadable(e.to_string());
-    let mut file = match crate::scope::open_checked(root, path) {
-        Ok((file, _)) => file,
-        Err(ScopeError::Outside | ScopeError::Broken | ScopeError::Missing) => return Ok(None),
+    let (mut file, _, meta) = match crate::scope::open_checked_meta(root, path) {
+        Ok(opened) => opened,
+        Err(
+            ScopeError::Outside | ScopeError::Broken | ScopeError::Missing | ScopeError::NotAFile,
+        ) => return Ok(None),
         // Gone between the listing and the read: as if it was never there.
         Err(ScopeError::Io(e)) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
-        // A folder named `*.md` (it does not open as a file everywhere).
-        Err(ScopeError::Io(_)) if path.is_dir() => return Ok(None),
         Err(ScopeError::Io(e)) => return Err(unreadable(e)),
         Err(e @ ScopeError::Changed) => return Err(SkipReason::Unreadable(e.to_string())),
     };
-    let meta = file.metadata().map_err(unreadable)?;
-    if !meta.is_file() {
-        return Ok(None);
-    }
     if meta.len() > MAX_BYTES {
         return Err(SkipReason::TooLarge);
     }
@@ -313,7 +310,7 @@ pub fn message_en(p: &Problem) -> String {
     }
 }
 
-// The only test here builds symlinks, so the module is Unix-only.
+// The tests here build symlinks and named pipes, so the module is Unix-only.
 #[cfg(all(test, unix))]
 mod tests {
     use super::*;
@@ -362,5 +359,25 @@ mod tests {
         assert!(!input.files.contains_key("design.md"), "{:?}", input.files);
         assert_eq!(input.state, None);
         assert!(!format!("{input:?}").contains("OUTSIDE-MARKER"));
+    }
+
+    /// A named pipe as a Markdown file of the spec and as `STATE.md` does not hold the lint up:
+    /// both are left out like a folder named `*.md`, without waiting for a writer.
+    #[test]
+    fn named_pipes_do_not_block_the_lint() {
+        use crate::scope::pipe;
+        use std::fs;
+        let tmp = tempfile::tempdir().unwrap();
+        let work = tmp.path().to_path_buf();
+        let dir = work.join(".specs/features/acme-1");
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(dir.join("spec.md"), "# Spec\n").unwrap();
+        pipe::make(&dir.join("design.md"));
+        pipe::make(&work.join(".specs/STATE.md"));
+
+        let input = pipe::within(move || SpecInput::read(&dir, &work));
+        assert_eq!(input.files.keys().collect::<Vec<_>>(), ["spec.md"]);
+        assert_eq!(input.state, None);
+        assert!(input.skipped.is_empty(), "{:?}", input.skipped);
     }
 }
