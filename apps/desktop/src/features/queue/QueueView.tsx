@@ -57,6 +57,19 @@ function when(at: number | null, now: number): string {
   return ago(at, now, t);
 }
 
+/** A row's time. Its row's actions show over its slot on hover and while the focus is in the
+ *  row, so the time hides then (it stays in the row's accessible name) instead of peeking out
+ *  beside them as a clipped "há". The slot is at least as wide as the actions reach into the row
+ *  (`right-1` + two `size-7` buttons + `gap-0.5`, less the row's `px-3`: 3.125rem), so they never
+ *  cover the reason either; hiding keeps the slot, so nothing moves (T23). */
+function RowTime({ at, now }: { at: number | null; now: number }) {
+  return (
+    <span data-row-time className="min-w-[3.125rem] flex-none text-right text-xs text-muted group-focus-within/row:invisible group-hover/row:invisible">
+      {when(at, now)}
+    </span>
+  );
+}
+
 function rowKind(row: GroupRow): SignalKind {
   return row.type === "diverged" ? "diverged" : row.kind;
 }
@@ -265,7 +278,8 @@ interface RowAct {
 }
 
 /** "Marcar como visto" and "Pular por agora" (or "Voltar à fila" for a skipped row), shown on
- *  hover and while the focus is in the row (QAC-01). Seeing a row the core does not clear by
+ *  hover and while the focus is in the row (QAC-01), over the time's slot of the first line and
+ *  no taller than it reaches (`top-1` + `size-7`, no padding), so the path below stays whole. Seeing a row the core does not clear by
  *  seeing keeps its place, marked unavailable, and says why (QAC-04). Only the focused row's
  *  buttons are in the Tab order. */
 function RowActions({ row, act, stop, skipped }: { row: GroupRow; act: RowAct; stop: boolean; skipped: boolean }) {
@@ -278,7 +292,7 @@ function RowActions({ row, act, stop, skipped }: { row: GroupRow; act: RowAct; s
       role="group"
       aria-label={t("queue.actions.group", { subject })}
       data-row-actions
-      className="absolute top-1 right-1 flex items-center gap-0.5 rounded-[var(--radius-md)] bg-raise p-0.5 opacity-0 group-focus-within/row:opacity-100 group-hover/row:opacity-100"
+      className="absolute top-1 right-1 flex items-center gap-0.5 rounded-[var(--radius-md)] bg-raise opacity-0 group-focus-within/row:opacity-100 group-hover/row:opacity-100"
     >
       {skipped ? null : blocked === null ? (
         <IconButton label={t("queue.actions.markSeen", { subject })} tip={t("queue.actions.markSeenTip", { keys: keysText("queueSeen") })} icon={<Eye className="size-4" />} aria-keyshortcuts={SEEN_KEY} tabIndex={tabIndex} onClick={act.seen} />
@@ -340,7 +354,7 @@ function GroupRows({ group, rows, item, act, now }: { group: QueueGroupView; row
             <span className="flex min-w-0 items-center gap-2">
               <KindChip kind={rowKind(row)} />
               <span className="min-w-0 flex-1 truncate text-[13px]">{opening === row.id ? t("queue.opening") : reasonText(row)}</span>
-              <span className="flex-none text-xs text-muted">{when(row.at, now)}</span>
+              <RowTime at={row.at} now={now} />
             </span>
             {row.type === "reason" ? (
               <CopyLine copy={row.copy} />
@@ -391,7 +405,7 @@ function SkippedSection({ rows, item, act, now }: { rows: GroupRow[]; item: (id:
                   <span className="flex min-w-0 items-center gap-2">
                     <KindChip kind={rowKind(row)} />
                     <span className="min-w-0 flex-1 truncate text-[13px]">{specName(row.group)}</span>
-                    <span className="flex-none text-xs text-muted">{when(row.at, now)}</span>
+                    <RowTime at={row.at} now={now} />
                   </span>
                   {row.type === "reason" ? <CopyLine copy={row.copy} lead={reasonText(row)} /> : <span className="pl-0.5 text-xs text-muted">{reasonText(row)}</span>}
                 </RowButton>
