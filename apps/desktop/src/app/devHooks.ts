@@ -167,6 +167,27 @@ function clickHook(): void {
   });
 }
 
+/** `?focus=<CSS selector>`: like `?click=`, but moves the focus there without a pointer, so the
+ *  shot shows the keyboard focus ring (for example `[data-sidebar-item][aria-current]`). */
+function focusHook(): void {
+  const selector = devParam("focus");
+  if (!selector) return;
+  const unsubscribe = useSpecView.subscribe((s) => {
+    if (!s.detail || s.doc === null) return;
+    unsubscribe();
+    let timer = 0;
+    const arm = () => {
+      window.clearTimeout(timer);
+      timer = window.setTimeout(() => {
+        window.removeEventListener("resize", arm);
+        document.querySelector<HTMLElement>(selector)?.focus({ focusVisible: true } as FocusOptions);
+      }, 2000);
+    };
+    window.addEventListener("resize", arm);
+    arm();
+  });
+}
+
 /** `?demo=seenundo|seenfail|seennewer`: the bar after "Marcar tudo como visto" with its
  *  "Desfazer", a failed write of the marks (SEEN-07, SEEN-08), and the "nova versão" notice of an
  *  open pair (SEEN-02). In memory only: "Desfazer" in the demo reaches the backend with a token it
@@ -368,6 +389,7 @@ export function startDevHooks(): void {
   started = true;
   zoomHook();
   clickHook();
+  focusHook();
   statusHook();
   exportHook();
   compareHook();
