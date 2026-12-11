@@ -50,7 +50,9 @@ What needs you, what changed since you saw it, the keyboard and the zoom.
 - **Links out of the worktree:** a symbolic link that leads outside the worktree shows where it
   goes and is not read until you open its destination for reading or allow editing (Markdown
   only), one link at a time and only while it points to the same file. Search, the queue,
-  "seen" and the export leave these files out; a broken link is never followed.
+  "seen" and the export leave these files out; a broken link is never followed. A link
+  pointed elsewhere while a file is being read is not read, also when copies are indexed or
+  compared.
 - **Local state:** a `user-state/` folder next to the index cache keeps the recents, filters,
   collapsed groups and columns, the zoom and what you saw, with sizes, limits and "Esquecer" in
   Preferences → "Estado local". It stays on the machine; nothing goes to the network.
