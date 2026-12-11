@@ -1,0 +1,247 @@
+// @vitest-environment jsdom
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { QueueFilter, QueueView as View, ReasonResolution } from "../../lib/ipc";
+
+const triageQueue = vi.fn();
+const triageResolve = vi.fn();
+vi.mock("../../lib/ipc", () => ({
+  asCmdError: (e: unknown) => e,
+  commands: {
+    triageQueue: (...a: unknown[]) => triageQueue(...a),
+    triageResolve: (...a: unknown[]) => triageResolve(...a),
+    getSpec: async () => Promise.reject({ code: "not_found", message: "" }),
+  },
+  events: { triageChanged: { listen: async () => () => undefined } },
+}));
+
+const { QueueView } = await import("./QueueView");
+const { useQueue } = await import("./store");
+const { demoView } = await import("./demo");
+const { NO_FILTER } = await import("./model");
+const { useWorkspace } = await import("../workspace/store");
+const { useSpecView } = await import("../spec-view/store");
+const { useNavigation, installNavigationKeys } = await import("../navigation/store");
+const { useEditor } = await import("../editor/store");
+
+const NOW = Date.UTC(2026, 11, 10, 12, 0, 0);
+const queue = (filter: QueueFilter = NO_FILTER) => demoView("queue", filter, NOW);
+
+function found(view: View, kind: string, specId = 77, instanceId = 78): ReasonResolution {
+  const reason = view.groups.flatMap((g) => g.copies.flatMap((c) => c.reasons)).find((r) => r.signal.kind === kind);
+  if (!reason) throw new Error(kind);
+  return { resolution: { kind: "found", origin: reason.signal.origin }, specId, instanceId };
+}
+
+function rows(): HTMLElement[] {
+  return within(screen.getByRole("list", { name: /Motivos/ })).getAllByRole("button");
+}
+
+beforeEach(() => {
+  vi.spyOn(Date, "now").mockReturnValue(NOW + 60_000);
+  triageQueue.mockReset();
+  triageResolve.mockReset();
+  triageQueue.mockImplementation(async (filter: QueueFilter) => queue(filter));
+  useQueue.setState({ filter: NO_FILTER, view: null, answered: false, error: null, focused: null, scrollTop: 0, opening: null, notice: null, expanded: {}, waitingOpen: false });
+  useWorkspace.setState({ projects: [], selectedSpecId: null, prefsOpen: false, config: null, scan: null });
+  useSpecView.setState({ specId: null, detail: null, chosen: {}, requestedTab: null, flashLine: null });
+  useNavigation.setState({ back: [], forward: [] });
+  useEditor.setState({ dirty: false, buffer: null });
+});
+afterEach(() => {
+  cleanup();
+  vi.restoreAllMocks();
+});
+
+describe("Precisa de mim (A2b)", () => {
+  it("lists every reason grouped by spec, with kind, project, path, copy and age (QUE-01)", async () => {
+    render(<QueueView />);
+    expect(await screen.findByRole("heading", { name: /Repetir cobrança de fatura/ })).toBeTruthy();
+    expect(screen.getByText("6 specs precisam de você")).toBeTruthy();
+    const group = screen.getByRole("heading", { name: /Repetir cobrança de fatura/ }).closest("li") as HTMLElement;
+    expect(within(group).getByText("acme_billing")).toBeTruthy();
+    const [gate, lint] = within(group).getAllByRole("button");
+    // Most urgent first; a failure is a word and an icon, not a colour alone.
+    expect(gate?.textContent).toContain("Gate falhou");
+    expect(gate?.textContent).toContain("review, linha 14 de gates.jsonl");
+    expect(gate?.textContent).toContain("specs/ACME-101-invoice-retry");
+    expect(gate?.textContent).toContain("feat/invoice-retry · acme_billing-wt/invoice-retry");
+    expect(gate?.textContent).toContain("há 1 hora");
+    expect(gate?.querySelector("svg")).toBeTruthy();
+    expect(lint?.textContent).toContain("Erro de estrutura");
+    // Two tasks awaiting a person in the same copy are one row, in the accent tone.
+    const review = rows().find((r) => r.textContent?.includes("Espera pessoa")) as HTMLElement;
+    expect(review.textContent).toContain("Tarefas T4, T6");
+    expect(review.querySelector(".text-acc, .bg-acc-bg")).toBeTruthy();
+    expect(rows().some((r) => r.textContent?.includes("Cópias divergem"))).toBe(true);
+    expect(rows().some((r) => r.textContent?.includes("Concluída sem gate"))).toBe(true);
+  });
+
+  it("opens the reason in its own copy, as from the queue, and Alt+← comes back as it was (QUE-02)", async () => {
+    const uninstall = installNavigationKeys(window);
+    const { unmount } = render(<QueueView />);
+    await screen.findByRole("heading", { name: /Repetir cobrança/ });
+    fireEvent.change(screen.getByRole("combobox", { name: "Projeto" }), { target: { value: "acme_billing" } });
+    await waitFor(() => expect(triageQueue).toHaveBeenLastCalledWith({ projects: ["acme_billing"], kinds: [] }));
+    await waitFor(() => expect(rows()).toHaveLength(3));
+    const [first, second] = rows() as [HTMLElement, HTMLElement];
+    first.focus();
+    fireEvent.keyDown(first, { key: "ArrowDown" });
+    expect(document.activeElement).toBe(second);
+    const view = queue({ projects: ["acme_billing"], kinds: [] });
+    triageResolve.mockResolvedValue(found(view, "lint-error"));
+    fireEvent.click(second);
+    const lint = view.groups[0]?.copies[0]?.copy;
+    await waitFor(() => expect(useWorkspace.getState().selectedSpecId).toBe(77));
+    expect(triageResolve).toHaveBeenCalledWith(expect.objectContaining({ project: "acme_billing", spec: "ACME-101-invoice-retry", copy: lint?.identity.copy }));
+    expect(useSpecView.getState()).toMatchObject({ chosen: { 77: 78 }, requestedTab: "tasks.md", flashLine: 42 });
+    // App opens the selected spec: it is marked as opened from the queue (SEEN-01).
+    await useSpecView.getState().open(77);
+    expect(useSpecView.getState().origin).toBe("queue");
+    unmount();
+
+    fireEvent.keyDown(window, { key: "ArrowLeft", altKey: true });
+    await waitFor(() => expect(useWorkspace.getState().selectedSpecId).toBeNull());
+    render(<QueueView />);
+    expect((screen.getByRole("combobox", { name: "Projeto" }) as HTMLSelectElement).value).toBe("acme_billing");
+    expect(document.activeElement?.getAttribute("aria-label")).toContain("Erro de estrutura");
+    uninstall();
+  });
+
+  it("combines the project and kind filters, shows them as chips and clears them (QUE-03)", async () => {
+    render(<QueueView />);
+    await screen.findByRole("heading", { name: /Repetir cobrança/ });
+    fireEvent.change(screen.getByRole("combobox", { name: "Projeto" }), { target: { value: "acme_billing" } });
+    await waitFor(() => expect(rows()).toHaveLength(3));
+    fireEvent.click(screen.getByRole("radio", { name: /Gate falhou/ }));
+    await waitFor(() => expect(triageQueue).toHaveBeenLastCalledWith({ projects: ["acme_billing"], kinds: ["gate-failed"] }));
+    await waitFor(() => expect(rows()).toHaveLength(1));
+    expect(rows()[0]?.textContent).toContain("Gate falhou");
+    const chips = screen.getByRole("group", { name: "Filtros ativos" });
+    expect(within(chips).getByRole("button", { name: "Remover filtro acme_billing" })).toBeTruthy();
+    fireEvent.click(within(chips).getByRole("button", { name: "Remover filtro Gate falhou" }));
+    await waitFor(() => expect(triageQueue).toHaveBeenLastCalledWith({ projects: ["acme_billing"], kinds: [] }));
+    fireEvent.click(screen.getByRole("radio", { name: /Bloqueada/ }));
+    await waitFor(() => expect(rows()).toHaveLength(1));
+    fireEvent.click(within(screen.getByRole("group", { name: "Filtros ativos" })).getByRole("button", { name: "Limpar filtros" }));
+    await waitFor(() => expect(triageQueue).toHaveBeenLastCalledWith(NO_FILTER));
+    await waitFor(() => expect(screen.queryByRole("group", { name: "Filtros ativos" })).toBeNull());
+  });
+
+  describe("tells its states apart (QUE-04)", () => {
+    it("loading", () => {
+      triageQueue.mockReturnValue(new Promise(() => undefined));
+      useWorkspace.setState({ scan: { phase: "scanning", found: 4, processed: 0, total: 0, errors: [], message: null, code: null } });
+      render(<QueueView />);
+      expect(screen.getByRole("status").textContent).toContain("Montando a fila… 4 specs encontradas até agora");
+    });
+
+    it("no workspace", async () => {
+      triageQueue.mockResolvedValue({ ...queue(), roots: [], groups: [] });
+      render(<QueueView />);
+      expect(await screen.findByText("Nenhuma pasta de busca configurada")).toBeTruthy();
+      fireEvent.click(screen.getByRole("button", { name: /Abrir Preferências/ }));
+      expect(useWorkspace.getState().prefsOpen).toBe(true);
+    });
+
+    it("no root readable", async () => {
+      triageQueue.mockResolvedValue(demoView("queueroot", NO_FILTER, NOW));
+      render(<QueueView />);
+      expect(await screen.findByText("Não deu para ler as pastas de busca")).toBeTruthy();
+      expect(screen.getByText(/pasta não encontrada/)).toBeTruthy();
+      expect(screen.queryByText("Nada precisa de você")).toBeNull();
+    });
+
+    it("partial: the rest of the queue, with the unreadable root named", async () => {
+      triageQueue.mockResolvedValue(demoView("queuepartial", NO_FILTER, NOW));
+      render(<QueueView />);
+      expect(await screen.findByText(/1 pasta não pôde ser lida/)).toBeTruthy();
+      expect(screen.getByText(/\/mnt\/acme_share: permissão negada/)).toBeTruthy();
+      expect(rows().length).toBeGreaterThan(0);
+    });
+
+    it("no match for the filters", async () => {
+      useQueue.setState({ filter: { projects: ["acme_portal"], kinds: ["blocked"] } });
+      render(<QueueView />);
+      expect(await screen.findByText("Nada com estes filtros")).toBeTruthy();
+      expect(screen.getByText("Sem filtros, 6 specs precisam de você.")).toBeTruthy();
+      expect(screen.queryByText("Nada precisa de você")).toBeNull();
+    });
+
+    it("verified empty", async () => {
+      triageQueue.mockResolvedValue(demoView("queueempty", NO_FILTER, NOW));
+      render(<QueueView />);
+      expect(await screen.findByText("Nada precisa de você")).toBeTruthy();
+      expect(screen.getByText("Verificadas 14 specs em 3 projetos, há 3 min.")).toBeTruthy();
+    });
+  });
+
+  it("drops an older answer and one for another filter (QUE-05)", async () => {
+    const pending: Array<(v: View) => void> = [];
+    triageQueue.mockImplementation(() => new Promise<View>((resolve) => pending.push(resolve)));
+    const a = { projects: ["acme_billing"], kinds: [] };
+    const b = { projects: ["acme_infra"], kinds: [] };
+    useQueue.getState().setFilter(a);
+    useQueue.getState().setFilter(b);
+    await act(async () => pending[1]?.(queue(b)));
+    await act(async () => pending[0]?.(queue(a)));
+    expect(useQueue.getState().view?.filter).toEqual(b);
+    // A late answer echoing another filter is dropped too.
+    void useQueue.getState().load();
+    await act(async () => pending[2]?.(queue(a)));
+    expect(useQueue.getState().view?.filter).toEqual(b);
+  });
+
+  it("an unknown state is never a row; it is summed up apart (QUE-06)", async () => {
+    render(<QueueView />);
+    await screen.findByRole("heading", { name: /Repetir cobrança/ });
+    expect(screen.getByText("1 cópia sem estado reconhecido")).toBeTruthy();
+    expect(screen.getByText("sem summary.md, sem tasks.md")).toBeTruthy();
+    expect(rows().some((r) => r.textContent?.includes("ACME-099"))).toBe(false);
+  });
+
+  it("moves with the arrows, / goes to the filters, and names spec, reason and copy (QUE-07)", async () => {
+    render(<QueueView />);
+    await screen.findByRole("heading", { name: /Repetir cobrança/ });
+    const list = rows();
+    expect(list.filter((r) => r.tabIndex === 0)).toHaveLength(1);
+    list[0]?.focus();
+    fireEvent.keyDown(list[0] as HTMLElement, { key: "ArrowDown" });
+    expect(document.activeElement).toBe(list[1]);
+    fireEvent.keyDown(list[1] as HTMLElement, { key: "ArrowUp" });
+    expect(document.activeElement).toBe(list[0]);
+    expect(list[0]?.getAttribute("aria-label")).toBe(
+      "ACME-101 Repetir cobrança de fatura: Gate falhou, review, linha 14 de gates.jsonl, na cópia feat/invoice-retry · acme_billing-wt/invoice-retry, há 1 hora",
+    );
+    fireEvent.keyDown(list[0] as HTMLElement, { key: "/" });
+    expect(document.activeElement).toBe(screen.getByRole("combobox", { name: "Projeto" }));
+  });
+
+  it("a reason gone from its copy warns, refreshes and opens nothing (R4)", async () => {
+    render(<QueueView />);
+    await screen.findByRole("heading", { name: /Repetir cobrança/ });
+    triageResolve.mockResolvedValue({ resolution: { kind: "gone" }, specId: null, instanceId: null });
+    const calls = triageQueue.mock.calls.length;
+    fireEvent.click(rows()[0] as HTMLElement);
+    expect(await screen.findByText(/Esse motivo não está mais lá/)).toBeTruthy();
+    expect(triageQueue.mock.calls.length).toBeGreaterThan(calls);
+    expect(useWorkspace.getState().selectedSpecId).toBeNull();
+    triageResolve.mockResolvedValue({ resolution: { kind: "ambiguous", candidates: [] }, specId: null, instanceId: null });
+    fireEvent.click(rows()[0] as HTMLElement);
+    expect(await screen.findByText(/aparece em mais de um lugar/)).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Fechar aviso" }));
+    expect(screen.queryByText(/aparece em mais de um lugar/)).toBeNull();
+  });
+
+  it("lists what waits for something else apart, opening its task", async () => {
+    render(<QueueView />);
+    const toggle = await screen.findByRole("button", { name: "Esperando outra coisa (1)" });
+    expect(toggle.getAttribute("aria-expanded")).toBe("false");
+    fireEvent.click(toggle);
+    const waiting = screen.getByRole("button", { name: /tarefa T3 espera outra coisa/ });
+    fireEvent.click(waiting);
+    await waitFor(() => expect(useWorkspace.getState().selectedSpecId).not.toBeNull());
+    expect(useSpecView.getState()).toMatchObject({ requestedTab: "tasks.md", flashLine: 29 });
+    expect(triageResolve).not.toHaveBeenCalled();
+  });
+});
