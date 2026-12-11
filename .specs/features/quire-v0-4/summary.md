@@ -20,10 +20,10 @@ Abrir o Quire e ver, entre projetos e cópias, qual spec precisa do autor e por 
 
 ## Onde parou
 
-- **Fase / tarefa:** Fase 2. T11 a T15, T29 e T30 integradas com gate verde; T14 e T30 aprovadas pela Iris; T15 aprovada; T12 e T29 com as ressalvas do lote 2 corrigidas, aguardando a Iris reconferir; T13 aguardando revisão visual; T29 aguardando a Iris reconferir a dica própria do app; T11 e T15 aguardando o orçamento TEC-10
-- **Concluídas:** T1 a T10 (lote 1), T14, T30
-- **Em andamento:** T11, T12, T13, T15 e T29 em revisão
-- **Próximo passo:** revisão visual de T12, T13 e T15; lote 3 depois do lote 2 aprovado
+- **Fase / tarefa:** Fase 2. T11 a T15, T29 e T30 integradas com gate verde; T12, T14, T15, T29 e T30 aprovadas pela Iris (a conferência da T29 com mouse de verdade fica no roteiro da T27); T13 com as ressalvas da rodada 2 corrigidas, aguardando a Iris reconferir; T11 e T15 aguardando o orçamento TEC-10
+- **Concluídas:** T1 a T10 (lote 1), T12, T14, T15, T29, T30
+- **Em andamento:** T11 (aguarda o autor) e T13 (aguarda a Iris)
+- **Próximo passo:** Iris reconfere a T13 e o erro da T15; lote 3 (T16 a T23 e o zoom da T31) liberado
 - **Bloqueios:** T11 e T15 só fecham com o orçamento TEC-10 e as leituras "A confirmar" aprovados pelo autor
 - **Arquivos sem commit:** nenhum
 - **Branch / worktree:** `feat/v0-4`, criada do `a4b00d6` da `feat/v0-3`
@@ -85,3 +85,4 @@ Publicada em 2026-12-10 com ressalva (decisão do autor, opção "publicar com a
 > [!note] Observação (T12, ordem da fila)
 > Na fila real, um gate falho de 340 dias fica acima de uma mudança de agora, porque a ordem é gravidade primeiro e recência depois. Fica como está; mudar o peso da idade é decisão do autor.
 - 2026-12-10 · dev · Ressalvas do lote 2, em paralelo (fila e barra lateral num agente; dicas e vista do diff noutro), integradas em 9db0961 e b1b420a sem conflito. T12: item fixo "Precisa de mim" na barra lateral e Alt+Home; abrir pela barra lateral grava a fila no histórico; "Espera pessoa" virou "Aguardando você" com o texto da nota de cada tarefa; a linha "mudou" nomeia o arquivo; o caminho do card começa pela pasta da spec; menu "Projeto" desenhado pelo app; `?demo=queueloading`. T29: `IconButton` e os demais controles clicáveis usam a dica do app; a dica que reaparecia ao fechar com Esc vinha do `pointerenter` que o WebKit reenvia ao mudar o layout, não do foco; agora tecla ou mudança de foco seguram a dica até o mouse se mover. T15: diff abre na primeira mudança, frase no lugar de "base descartada", causa no erro e indicador no "Comparando…". Achado: o núcleo chama qualquer falha do estado local de "não foi gravado", mesmo numa leitura.
+- 2026-12-10 · dev · Rodada 2 do lote 2 (Iris): T12 aprovada; T29 aprovada com a conferência ao vivo, com mouse de verdade, levada ao roteiro da T27. T15: o erro do estado local passa a dizer se falhou ao ler ou ao gravar (a comparação só lê) e nomeia o estado pelo que ele guarda, não pelo arquivo, numa frase só (c3020d4). T13, num agente em paralelo e integrada em 2cf9c57 sem conflito: Continuar e 4 recentes com "Ver mais", rótulo da preferência dizendo que o Continuar conta, caminho da cópia que sumiu quebrando só depois de `/` e `-`, `quire open` e `quire .` como código, e centro vazio enquanto "Ao abrir" não responde. A 960x700 o primeiro card da fila ainda ficava abaixo da dobra; cada recente passou a ocupar uma linha (8140b8b).
