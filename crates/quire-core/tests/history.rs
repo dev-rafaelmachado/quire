@@ -17,8 +17,24 @@ use quire_core::history::{Cancel, ChangeStatus, History, HistoryError, PAGE};
 
 const FOLDER: &str = ".specs/features/spec-10-clean";
 
+/// `git` with a fixed identity. Without one, a command that writes a reflog (clone,
+/// fast-import) builds a default e-mail from the host name, and on a host missing from
+/// `/etc/hosts` that is a DNS query, which the no-network check counts.
+fn git_command() -> Command {
+    let mut cmd = Command::new("git");
+    for (key, value) in [
+        ("GIT_AUTHOR_NAME", "Fixture"),
+        ("GIT_AUTHOR_EMAIL", "fixture@example.invalid"),
+        ("GIT_COMMITTER_NAME", "Fixture"),
+        ("GIT_COMMITTER_EMAIL", "fixture@example.invalid"),
+    ] {
+        cmd.env(key, value);
+    }
+    cmd
+}
+
 fn git(repo: &Path, args: &[&str]) -> String {
-    let out = Command::new("git")
+    let out = git_command()
         .arg("-C")
         .arg(repo)
         .args(args)
@@ -293,7 +309,7 @@ fn a_hostile_repository_config_runs_nothing() {
     {
         // Retried: the hook can hit "Text file busy" while another test thread forks.
         for _ in 0..50 {
-            let _ = Command::new("git")
+            let _ = git_command()
                 .arg("-C")
                 .arg(&lab)
                 .args(["diff", "HEAD~1", "HEAD"])
@@ -415,7 +431,7 @@ fn a_shallow_clone_ends_early() {
     } else {
         format!("file:///{src}")
     };
-    let status = Command::new("git")
+    let status = git_command()
         .args(["clone", "-q", "--depth", "1", &url])
         .arg(&dest)
         .env("GIT_CONFIG_NOSYSTEM", "1")
@@ -450,7 +466,7 @@ fn an_ambiguous_prefix_lists_the_commits() {
             .as_bytes(),
         );
     }
-    let mut child = Command::new("git")
+    let mut child = git_command()
         .arg("-C")
         .arg(&repo)
         .args(["fast-import", "--quiet"])
