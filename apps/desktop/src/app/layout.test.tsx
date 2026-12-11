@@ -120,7 +120,7 @@ const { Shell } = await import("./Shell");
 const { L1, L2, resetColumns, settled, shortcutColumn, useColumns } = await import("./columns");
 const { TopBar } = await import("./TopBar");
 const { hideTooltip, TIP_DELAY, TooltipLayer } = await import("../ui");
-const { tipOf } = await import("../ui/tooltip.testing");
+const { hover, tipOf } = await import("../ui/tooltip.testing");
 
 beforeEach(() => {
   resetColumns();
@@ -668,7 +668,7 @@ describe("header tooltips (T29: the native one outlived the click and covered th
     renderShell();
     const button = toggleOf("side");
     const showIt = () => {
-      fireEvent.pointerEnter(button);
+      hover(button);
       act(() => vi.advanceTimersByTime(TIP_DELAY + 10));
       expect(shown()).not.toBeNull();
     };
@@ -684,6 +684,66 @@ describe("header tooltips (T29: the native one outlived the click and covered th
     act(() => vi.advanceTimersByTime(1000));
     showIt();
     fireEvent.pointerLeave(button);
+    expect(shown()).toBeNull();
+  });
+
+  // T29r5: Esc closed the panel, the focus went back to its toggle, and the toggle's tooltip came
+  // up and stayed. WebKit refreshes the hover after a layout change: it sends pointerover (so
+  // React's pointerenter) to whatever lies under the resting pointer, with a move at the same
+  // point. Only a pointer that really moves shows a tooltip; the focus never does.
+  const at = (n: number) => ({ screenX: n, screenY: n, clientX: n, clientY: n });
+
+  it("a panel closed by Esc hands the focus back to its toggle with no tooltip, though WebKit refreshes the hover in place", () => {
+    vi.useFakeTimers();
+    window.innerWidth = 640;
+    renderShell();
+    const button = toggleOf("right");
+    fireEvent.pointerMove(button, at(10));
+    fireEvent.pointerEnter(button, at(12));
+    fireEvent.pointerMove(button, at(12));
+    act(() => vi.advanceTimersByTime(TIP_DELAY + 10));
+    expect(shown()?.textContent).toBe("Mostrar painel de contexto (Ctrl+Shift+B)");
+    fireEvent.pointerDown(button, at(12));
+    fireEvent.click(button, at(12));
+    expect(screen.getByRole("dialog")).toBeTruthy();
+    act(() => press("Escape"));
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(document.activeElement).toBe(button);
+    // The hover refresh: an enter on the toggle and a move at the point the pointer rests on.
+    fireEvent.pointerEnter(button, at(12));
+    fireEvent.pointerMove(button, at(12));
+    act(() => vi.advanceTimersByTime(5000));
+    expect(shown()).toBeNull();
+    // Once the hand moves on the toggle, its tooltip is back.
+    fireEvent.pointerMove(button, at(14));
+    act(() => vi.advanceTimersByTime(TIP_DELAY + 10));
+    expect(shown()?.textContent).toBe("Mostrar painel de contexto (Ctrl+Shift+B)");
+  });
+
+  it("a focus moved by code, or by Tab, shows no tooltip, even with a hover refreshed in place", () => {
+    vi.useFakeTimers();
+    renderShell();
+    const button = toggleOf("side");
+    act(() => button.focus());
+    fireEvent.pointerEnter(button, at(30));
+    fireEvent.pointerMove(button, at(30));
+    act(() => vi.advanceTimersByTime(5000));
+    expect(shown()).toBeNull();
+    act(() => tab());
+    act(() => vi.advanceTimersByTime(5000));
+    expect(shown()).toBeNull();
+  });
+
+  it("a shown tooltip goes once the pointer moves onto another button, even with no pointerleave", () => {
+    vi.useFakeTimers();
+    renderShell();
+    const button = toggleOf("side");
+    hover(button);
+    act(() => vi.advanceTimersByTime(TIP_DELAY + 10));
+    expect(shown()).not.toBeNull();
+    fireEvent.pointerMove(screen.getByRole("button", { name: "acme top" }), at(400));
+    expect(shown()).toBeNull();
+    act(() => vi.advanceTimersByTime(5000));
     expect(shown()).toBeNull();
   });
 });
