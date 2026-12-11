@@ -292,7 +292,7 @@ export const en: Catalog = {
     onOpenHome: "Home screen",
     onOpenLast: "Reopen the last spec",
     onOpenEmpty: "Empty",
-    onOpenHint: "quire open and quire . always come first. A spec that is no longer available is not opened.",
+    onOpenHint: "`quire open` and `quire .` always come first. A spec that is no longer available is not opened.",
     recentsCount: "Recent specs on the home screen (Continue included)",
     appearance: "Appearance",
     theme: "Theme",

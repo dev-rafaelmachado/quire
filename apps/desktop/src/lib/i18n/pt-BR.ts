@@ -290,7 +290,7 @@ export const ptBR = {
     onOpenHome: "Tela inicial",
     onOpenLast: "Reabrir a última spec",
     onOpenEmpty: "Vazio",
-    onOpenHint: "quire open e quire . sempre têm prioridade. Uma spec que não está mais disponível não é aberta.",
+    onOpenHint: "`quire open` e `quire .` sempre têm prioridade. Uma spec que não está mais disponível não é aberta.",
     recentsCount: "Specs recentes na tela inicial (contando o Continuar)",
     appearance: "Aparência",
     theme: "Tema",
