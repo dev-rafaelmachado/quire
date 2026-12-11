@@ -1,15 +1,17 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { QueueFilter, QueueView as View, ReasonResolution } from "../../lib/ipc";
+import type { CopyRef, QueueFilter, QueueView as View, ReasonResolution } from "../../lib/ipc";
 
 const triageQueue = vi.fn();
 const triageResolve = vi.fn();
+const triageCompare = vi.fn();
 vi.mock("../../lib/ipc", () => ({
   asCmdError: (e: unknown) => e,
   commands: {
     triageQueue: (...a: unknown[]) => triageQueue(...a),
     triageResolve: (...a: unknown[]) => triageResolve(...a),
+    triageCompare: (...a: unknown[]) => triageCompare(...a),
     getSpec: async () => Promise.reject({ code: "not_found", message: "" }),
   },
   events: { triageChanged: { listen: async () => () => undefined } },
@@ -36,6 +38,33 @@ function found(view: View, kind: string, specId = 77, instanceId = 78): ReasonRe
   return { resolution: { kind: "found", origin: reason.signal.origin }, specId, instanceId };
 }
 
+type Divergence = NonNullable<View["groups"][number]["divergence"]>;
+
+const INFRA = { projects: ["acme_infra"], kinds: [] };
+
+/** The acme_infra queue with its divergence changed by `f`, or without it when `f` gives null. */
+function withDivergence(f: (d: Divergence) => Divergence | null): View {
+  const view = queue(INFRA);
+  return {
+    ...view,
+    groups: view.groups.flatMap((g) => {
+      if (!g.divergence) return [g];
+      const d = f(g.divergence);
+      return d ? [{ ...g, divergence: d }] : [];
+    }),
+  };
+}
+
+/** A third copy of the diverged spec, in another worktree. */
+function thirdCopy(like: CopyRef): CopyRef {
+  const repoRoot = like.repoRoot.replace("queue-metrics", "queue-metrics-b");
+  return { ...like, identity: { ...like.identity, copy: repoRoot }, instanceId: like.instanceId + 100, repoRoot, path: `${repoRoot}/${like.relPath}`, branch: "feat/queue-metrics-b" };
+}
+
+function divergedRow(): HTMLElement {
+  return rows().find((r) => r.textContent?.includes("Cópias divergem")) as HTMLElement;
+}
+
 function projectButton(): HTMLElement {
   return screen.getByRole("button", { name: /^Projeto / });
 }
@@ -54,6 +83,7 @@ beforeEach(() => {
   vi.spyOn(Date, "now").mockReturnValue(NOW + 60_000);
   triageQueue.mockReset();
   triageResolve.mockReset();
+  triageCompare.mockReset();
   triageQueue.mockImplementation(async (filter: QueueFilter) => queue(filter));
   useQueue.setState({ filter: NO_FILTER, view: null, answered: false, error: null, focused: null, scrollTop: 0, opening: null, notice: null, expanded: {}, waitingOpen: false });
   useWorkspace.setState({ projects: [], selectedSpecId: null, prefsOpen: false, config: null, scan: null });
@@ -404,11 +434,123 @@ describe("Precisa de mim (A2b)", () => {
     expect(await screen.findByText(/Esse motivo não está mais lá/)).toBeTruthy();
     expect(triageQueue.mock.calls.length).toBeGreaterThan(calls);
     expect(useWorkspace.getState().selectedSpecId).toBeNull();
+    // The user stays in the queue, on that row or the nearest one.
+    await waitFor(() => expect(rows()).toContain(document.activeElement));
     triageResolve.mockResolvedValue({ resolution: { kind: "ambiguous", candidates: [] }, specId: null, instanceId: null });
     fireEvent.click(rows()[0] as HTMLElement);
     expect(await screen.findByText(/aparece em mais de um lugar/)).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Fechar aviso" }));
     expect(screen.queryByText(/aparece em mais de um lugar/)).toBeNull();
+  });
+
+  it("a copy gone or copies equal again between showing and clicking open nothing, refresh and keep the focus in the queue (A2a)", async () => {
+    useQueue.setState({ filter: INFRA });
+    render(<QueueView />);
+    await screen.findByRole("heading", { name: /Métricas da fila/ });
+    const [[main], [wt]] = (queue(INFRA).groups.find((g) => g.divergence)?.divergence as Divergence).versions as [CopyRef[], CopyRef[]];
+    // The worktree copy went away after the queue was shown: the command says so.
+    triageCompare.mockResolvedValue({ resolution: { kind: "gone" }, pair: null });
+    triageQueue.mockResolvedValue(withDivergence(() => null));
+    const calls = triageQueue.mock.calls.length;
+    // The row is a native button: Enter on it is this click.
+    divergedRow().focus();
+    fireEvent.click(divergedRow());
+    expect(await screen.findByText(/Uma dessas cópias não está mais lá/)).toBeTruthy();
+    expect(triageCompare).toHaveBeenCalledWith({ project: "acme_infra", spec: "ACME-322-queue-metrics", a: main?.identity.copy, b: wt?.identity.copy });
+    expect(triageQueue.mock.calls.length).toBeGreaterThan(calls);
+    expect(useWorkspace.getState().selectedSpecId).toBeNull();
+    // The row left; the focus is on the nearest row still in the queue.
+    await waitFor(() => expect(rows().some((r) => r.textContent?.includes("Cópias divergem"))).toBe(false));
+    await waitFor(() => expect(rows()).toContain(document.activeElement));
+    cleanup();
+
+    // Both copies are the same again: the same outcome, its own words.
+    triageQueue.mockImplementation(async (f: QueueFilter) => queue(f));
+    useQueue.setState({ view: null, notice: null });
+    render(<QueueView />);
+    await screen.findByRole("heading", { name: /Métricas da fila/ });
+    triageCompare.mockResolvedValue({ resolution: { kind: "converged" }, pair: null });
+    triageQueue.mockResolvedValue(withDivergence(() => null));
+    fireEvent.click(divergedRow());
+    expect(await screen.findByText(/Essas cópias agora estão iguais/)).toBeTruthy();
+    expect(useWorkspace.getState().selectedSpecId).toBeNull();
+    await waitFor(() => expect(rows()).toContain(document.activeElement));
+    cleanup();
+
+    // Still different: they open, as the command found them.
+    triageQueue.mockImplementation(async (f: QueueFilter) => queue(f));
+    useQueue.setState({ view: null, notice: null });
+    render(<QueueView />);
+    await screen.findByRole("heading", { name: /Métricas da fila/ });
+    triageCompare.mockResolvedValue({ resolution: { kind: "diverged", a: main?.identity, b: wt?.identity }, pair: [main, wt] });
+    fireEvent.click(divergedRow());
+    await waitFor(() => expect(useWorkspace.getState().selectedSpecId).toBe(main?.specId));
+    expect(screen.queryByRole("status")?.textContent ?? "").not.toMatch(/não está mais lá|agora estão iguais/);
+  });
+
+  it("with three versions or more, two are picked with their boxes and compared once checked again (A2b)", async () => {
+    const three = withDivergence((d) => {
+      const wt = d.versions[1]?.[0] as CopyRef;
+      return { ...d, versions: [...d.versions, [thirdCopy(wt)]], pair: null };
+    });
+    const [[v1], [v2], [v3]] = (three.groups.find((g) => g.divergence)?.divergence as Divergence).versions as [CopyRef[], CopyRef[], CopyRef[]];
+    triageQueue.mockResolvedValue(three);
+    useQueue.setState({ filter: INFRA });
+    render(<QueueView />);
+    await screen.findByRole("heading", { name: /Métricas da fila/ });
+    const row = divergedRow();
+    expect(row.textContent).toContain("Escolher");
+    expect(row.getAttribute("aria-expanded")).toBe("false");
+    // Enter on the row (a native button, so a click) shows the versions; nothing is asked of the core yet.
+    row.focus();
+    fireEvent.click(row);
+    const picker = await screen.findByRole("group", { name: "Versões para comparar" });
+    expect(row.getAttribute("aria-expanded")).toBe("true");
+    expect(row.getAttribute("aria-controls")).toBe(picker.id);
+    expect(triageCompare).not.toHaveBeenCalled();
+    expect(within(picker).getByText(/Há mais de duas versões/)).toBeTruthy();
+    const boxes = within(picker).getAllByRole("checkbox") as HTMLInputElement[];
+    expect(boxes).toHaveLength(3);
+    expect(boxes[2]?.getAttribute("aria-label")).toMatch(/^Comparar a versão 3 \(feat\/queue-metrics-b/);
+    const compare = within(picker).getByRole("button", { name: "Comparar as duas" }) as HTMLButtonElement;
+    expect(compare.disabled).toBe(true);
+    // Two at most: a third pick lets the oldest go.
+    fireEvent.click(boxes[2] as HTMLElement);
+    expect(compare.disabled).toBe(true);
+    fireEvent.click(boxes[0] as HTMLElement);
+    expect(compare.disabled).toBe(false);
+    fireEvent.click(boxes[1] as HTMLElement);
+    expect(boxes.map((b) => b.checked)).toEqual([true, true, false]);
+    // Each version can still be opened as it is.
+    expect(within(picker).getAllByRole("button", { name: /^Abrir / })).toHaveLength(3);
+
+    // Between showing and comparing, version 2 went away: nothing opens, the queue is refreshed.
+    triageCompare.mockResolvedValueOnce({ resolution: { kind: "gone" }, pair: null });
+    const two = withDivergence((d) => ({ ...d, versions: [[v1 as CopyRef], [v3 as CopyRef]], pair: [v1 as CopyRef, v3 as CopyRef] }));
+    triageQueue.mockResolvedValue(two);
+    fireEvent.click(compare);
+    expect(await screen.findByText(/Uma dessas cópias não está mais lá/)).toBeTruthy();
+    // In the order of the versions, whatever the order of the picks.
+    expect(triageCompare).toHaveBeenLastCalledWith({ project: "acme_infra", spec: "ACME-322-queue-metrics", a: v1?.identity.copy, b: v2?.identity.copy });
+    expect(useWorkspace.getState().selectedSpecId).toBeNull();
+    await waitFor(() => expect(screen.queryByRole("group", { name: "Versões para comparar" })).toBeNull());
+    await waitFor(() => expect(document.activeElement).toBe(divergedRow()));
+
+    // Back to three; the picks start over and the two still different open.
+    triageQueue.mockResolvedValue(three);
+    useQueue.setState({ notice: null });
+    await act(() => useQueue.getState().load());
+    const again = await screen.findByRole("group", { name: "Versões para comparar" });
+    const boxes2 = within(again).getAllByRole("checkbox") as HTMLInputElement[];
+    expect(boxes2.map((b) => b.checked)).toEqual([false, false, false]);
+    // Native boxes: Tab reaches each one and Space checks it.
+    expect(boxes2.every((b) => b.tabIndex === 0)).toBe(true);
+    fireEvent.click(boxes2[1] as HTMLElement);
+    fireEvent.click(boxes2[2] as HTMLElement);
+    triageCompare.mockResolvedValueOnce({ resolution: { kind: "diverged", a: v2?.identity, b: v3?.identity }, pair: [v2, v3] });
+    fireEvent.click(within(again).getByRole("button", { name: "Comparar as duas" }));
+    await waitFor(() => expect(useWorkspace.getState().selectedSpecId).toBe(v2?.specId));
+    expect(triageCompare).toHaveBeenLastCalledWith({ project: "acme_infra", spec: "ACME-322-queue-metrics", a: v2?.identity.copy, b: v3?.identity.copy });
   });
 
   it("lists what waits for something else apart, opening its task", async () => {

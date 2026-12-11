@@ -11,11 +11,11 @@ import { keysText } from "../shortcuts/catalog";
 import { ago } from "../spec-view/labels";
 import { guard } from "../unsaved/store";
 import { useWorkspace } from "../workspace/store";
-import { type FocusAfter, focusAround, notSeeable, rowSubject, SEEN_KEY, SKIP_KEY, type Split, splitRows, undoSkip, useQueueActions } from "./actions";
+import { type FocusAfter, focusAround, notSeeable, rowFingerprint, rowSubject, SEEN_KEY, SKIP_KEY, type Split, splitRows, undoSkip, useQueueActions } from "./actions";
 import { HOME_COMPACT, useHomeFit } from "./home";
-import { copyLabel, groupId, type GroupRow, isFiltered, kindLabel, reasonText, type Row, specFolder, specName, type WaitingRow, waitingRows } from "./model";
+import { copyLabel, type DivergenceRow, groupId, type GroupRow, isFiltered, kindLabel, reasonText, type Row, specFolder, specName, type WaitingRow, waitingRows } from "./model";
 import { ProjectMenu } from "./ProjectMenu";
-import { useQueue } from "./store";
+import { type QueueNotice, useQueue } from "./store";
 
 // ERR-02: a failure is `--err` with an ✕-like icon and a word; a person waiting is the blue
 // accent; `--warn` only for problems (a blocker, diverging copies). Never colour alone: every
@@ -215,6 +215,13 @@ function Banners({ view }: { view: View }) {
   );
 }
 
+const NOTICE_TEXT = {
+  gone: "queue.gone",
+  ambiguous: "queue.ambiguous",
+  copyGone: "queue.copyGone",
+  converged: "queue.converged",
+} as const satisfies Record<Exclude<QueueNotice["kind"], "failed">, string>;
+
 function NoticeBar() {
   const notice = useQueue((s) => s.notice);
   const dismiss = useQueue((s) => s.dismiss);
@@ -232,7 +239,7 @@ function NoticeBar() {
             {t("queue.openFailed")} <ErrorText error={notice.error} />
           </>
         ) : (
-          t(notice.kind === "gone" ? "queue.gone" : "queue.ambiguous")
+          t(NOTICE_TEXT[notice.kind])
         )}
       </span>
       <IconButton label={t("queue.dismiss")} icon={<X className="size-3.5" />} onClick={dismiss} tip={t("queue.dismiss")} className="size-6" />
@@ -247,7 +254,23 @@ function rowTip(row: Row): string | undefined {
   return undefined;
 }
 
-function RowButton({ row, item, children, label }: { row: Row; item: ItemProps; children: ReactNode; label: string }) {
+function RowButton({
+  row,
+  item,
+  children,
+  label,
+  onOpen,
+  controls,
+}: {
+  row: Row;
+  item: ItemProps;
+  children: ReactNode;
+  label: string;
+  /** What Enter and a click do; by default the store's `open`. */
+  onOpen?: () => void;
+  /** The panel this row shows and hides (the versions of a divergence to pick from). */
+  controls?: { id: string; expanded: boolean } | undefined;
+}) {
   const open = useQueue((s) => s.open);
   const setFocused = useQueue((s) => s.setFocused);
   const opening = useQueue((s) => s.opening === row.id);
@@ -261,8 +284,10 @@ function RowButton({ row, item, children, label }: { row: Row; item: ItemProps; 
       }}
       aria-label={label}
       aria-busy={opening || undefined}
+      aria-expanded={controls?.expanded}
+      aria-controls={controls?.expanded ? controls.id : undefined}
       data-row={row.id}
-      onClick={() => void open(row)}
+      onClick={() => (onOpen ? onOpen() : void open(row))}
       {...tooltipProps(rowTip(row))}
       className="flex w-full flex-col gap-0.5 rounded-[var(--radius-md)] px-3 py-2 text-left hover:bg-raise focus-visible:bg-raise"
     >
@@ -271,10 +296,13 @@ function RowButton({ row, item, children, label }: { row: Row; item: ItemProps; 
   );
 }
 
-/** What a row's actions do; `null` for a row with none (a task waiting for something else). */
+/** What a row's actions do; `null` for a row with none (a task waiting for something else).
+ *  `open` and `compare` put the focus back in the queue when nothing opened (R4). */
 interface RowAct {
   seen: () => void;
   skip: () => void;
+  open: () => void;
+  compare: (a: CopyRef, b: CopyRef) => void;
 }
 
 /** "Marcar como visto" and "Pular por agora" (or "Voltar à fila" for a skipped row), shown on
@@ -342,43 +370,81 @@ function ActionItem({ row, act, item, skipped, children }: { row: GroupRow; act:
   );
 }
 
+/** Three or more versions of a spec (A2b): two of them to compare, picked with their boxes (two
+ *  at most, the oldest pick gives way, as in the history), or one copy opened as it is. The
+ *  pair is checked again before anything opens (R4). */
+function VersionPicker({ id, row, compare }: { id: string; row: DivergenceRow; compare: (a: CopyRef, b: CopyRef) => void }) {
+  const [picked, setPicked] = useState<number[]>([]);
+  const openCopy = useQueue((s) => s.openCopy);
+  const busy = useQueue((s) => s.opening === row.id);
+  const versions = row.divergence.versions;
+  const toggle = (i: number) => setPicked((p) => (p.includes(i) ? p.filter((x) => x !== i) : [...p, i].slice(-2)));
+  // In the order of the versions, whatever the order of the picks.
+  const [a, b] = [...picked].sort((x, y) => x - y).map((i) => versions[i]?.[0]);
+  return (
+    <div id={id} role="group" aria-label={t("queue.pickVersions")} className="mb-2 ml-3 flex flex-col gap-1.5 border-l border-line pl-3 text-[12.5px]">
+      <p className="m-0 text-muted">{t("queue.chooseHint")}</p>
+      {versions.map((copies, i) => (
+        <div key={copies[0]?.path ?? i} className="flex flex-wrap items-center gap-1.5">
+          <label className="inline-flex items-center gap-1.5 text-muted">
+            <input
+              type="checkbox"
+              checked={picked.includes(i)}
+              onChange={() => toggle(i)}
+              aria-label={t("queue.pickVersion", { n: i + 1, copies: copies.map(copyLabel).join(", ") })}
+            />
+            {t("queue.version", { n: i + 1 })}
+          </label>
+          {copies.map((c) => (
+            <Button key={c.path} className="h-6" onClick={() => openCopy(c)} {...tooltipProps(c.path)}>
+              {t("queue.openCopy", { copy: copyLabel(c) })}
+            </Button>
+          ))}
+        </div>
+      ))}
+      <div>
+        <Button
+          className="h-7"
+          icon={<GitCompare aria-hidden="true" className="size-3.5" />}
+          disabled={!a || !b || busy}
+          onClick={() => {
+            if (a && b) compare(a, b);
+          }}
+        >
+          {t("queue.compareTwo")}
+        </Button>
+      </div>
+    </div>
+  );
+}
+
 function GroupRows({ group, rows, item, act, now }: { group: QueueGroupView; rows: GroupRow[]; item: (id: string) => ItemProps; act: (row: GroupRow) => RowAct; now: number }) {
   const expanded = useQueue((s) => s.expanded[groupId(group)] === true);
   const opening = useQueue((s) => s.opening);
-  const openCopy = useQueue((s) => s.openCopy);
+  const pickerId = useId();
   return (
     <ul className="m-0 flex list-none flex-col p-0">
-      {rows.map((row) => (
-        <ActionItem key={row.id} row={row} act={act(row)} item={item(row.id)} skipped={false}>
-          <RowButton row={row} item={item(row.id)} label={rowLabel(row, now)}>
-            <span className="flex min-w-0 items-center gap-2">
-              <KindChip kind={rowKind(row)} />
-              <span className="min-w-0 flex-1 truncate text-[13px]">{opening === row.id ? t("queue.opening") : reasonText(row)}</span>
-              <RowTime at={row.at} now={now} />
-            </span>
-            {row.type === "reason" ? (
-              <CopyLine copy={row.copy} />
-            ) : (
-              <span className="pl-0.5 text-xs text-muted">{row.divergence.pair ? t("queue.compare") : t("queue.choose")}</span>
-            )}
-          </RowButton>
-          {row.type === "diverged" && !row.divergence.pair && expanded ? (
-            <div className="mb-2 ml-3 flex flex-col gap-1.5 border-l border-line pl-3 text-[12.5px]">
-              <p className="m-0 text-muted">{t("queue.chooseHint")}</p>
-              {row.divergence.versions.map((copies, i) => (
-                <div key={copies[0]?.path ?? i} className="flex flex-wrap items-center gap-1.5">
-                  <span className="text-muted">{t("queue.version", { n: i + 1 })}</span>
-                  {copies.map((c) => (
-                    <Button key={c.path} className="h-6" onClick={() => openCopy(c)} {...tooltipProps(c.path)}>
-                      {t("queue.openCopy", { copy: copyLabel(c) })}
-                    </Button>
-                  ))}
-                </div>
-              ))}
-            </div>
-          ) : null}
-        </ActionItem>
-      ))}
+      {rows.map((row) => {
+        const acts = act(row);
+        const choose = row.type === "diverged" && !row.divergence.pair;
+        return (
+          <ActionItem key={row.id} row={row} act={acts} item={item(row.id)} skipped={false}>
+            <RowButton row={row} item={item(row.id)} label={rowLabel(row, now)} onOpen={acts.open} controls={choose ? { id: pickerId, expanded } : undefined}>
+              <span className="flex min-w-0 items-center gap-2">
+                <KindChip kind={rowKind(row)} />
+                <span className="min-w-0 flex-1 truncate text-[13px]">{opening === row.id ? t("queue.opening") : reasonText(row)}</span>
+                <RowTime at={row.at} now={now} />
+              </span>
+              {row.type === "reason" ? (
+                <CopyLine copy={row.copy} />
+              ) : (
+                <span className="pl-0.5 text-xs text-muted">{row.divergence.pair ? t("queue.compare") : t("queue.choose")}</span>
+              )}
+            </RowButton>
+            {row.type === "diverged" && choose && expanded ? <VersionPicker key={rowFingerprint(row)} id={pickerId} row={row} compare={acts.compare} /> : null}
+          </ActionItem>
+        );
+      })}
     </ul>
   );
 }
@@ -401,7 +467,7 @@ function SkippedSection({ rows, item, act, now }: { rows: GroupRow[]; item: (id:
           <ul aria-label={t("queue.actions.skippedGroup", { n: rows.length })} className="m-0 flex list-none flex-col p-0">
             {rows.map((row) => (
               <ActionItem key={row.id} row={row} act={act(row)} item={item(row.id)} skipped>
-                <RowButton row={row} item={item(row.id)} label={rowLabel(row, now)}>
+                <RowButton row={row} item={item(row.id)} label={rowLabel(row, now)} onOpen={act(row).open}>
                   <span className="flex min-w-0 items-center gap-2">
                     <KindChip kind={rowKind(row)} />
                     <span className="min-w-0 flex-1 truncate text-[13px]">{specName(row.group)}</span>
@@ -530,7 +596,18 @@ function List({ view, split, now }: { view: View; split: Split; now: number }) {
   });
   const act = (row: GroupRow): RowAct => {
     const skipped = skippedIds.includes(row.id);
+    // Nothing opened (R4: the reason or a copy is gone, the copies are the same now): the focus
+    // stays on the row if the reloaded queue still has it, else goes to the nearest one left.
+    const back = (stayed: boolean) => {
+      if (!stayed) return;
+      const around = focusAround(skipped ? skippedIds : main, row.id);
+      useQueueActions.getState().focusLater({ ids: [row.id, ...around.ids], empty: true });
+    };
     return {
+      open: () => void useQueue.getState().open(row).then(back),
+      compare: (a, b) => {
+        if (row.type === "diverged") void useQueue.getState().comparePair(row, a, b).then(back);
+      },
       seen: () => {
         if (skipped) return;
         if (notSeeable(row) !== null) useQueueActions.getState().explain(row);

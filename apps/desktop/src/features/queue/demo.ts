@@ -163,6 +163,7 @@ export function demoSource(demo: QueueDemo): QueueSource {
     // `queueloading`: the queue never answers, so the skeleton stays.
     queue: demo === "queueloading" ? () => new Promise<QueueView>(() => undefined) : async (filter) => demoView(demo, filter),
     resolve: async () => ({ resolution: { kind: "gone" }, specId: null, instanceId: null }),
+    compare: async () => ({ resolution: { kind: "gone" }, pair: null }),
   };
 }
 

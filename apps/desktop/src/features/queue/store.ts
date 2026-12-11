@@ -2,13 +2,26 @@
 // what the screen keeps between visits (filters, focused row, scroll), so that coming back with
 // Alt+← finds it as it was left (QUE-02).
 import { create } from "zustand";
-import { asCmdError, type CmdError, commands, type CopyRef, type QueueFilter, type QueueView, type ReasonResolution, type ReasonTarget } from "../../lib/ipc";
+import {
+  asCmdError,
+  type CmdError,
+  commands,
+  type CopyRef,
+  type PairResolutionView,
+  type PairTarget,
+  type QueueFilter,
+  type QueueView,
+  type ReasonResolution,
+  type ReasonTarget,
+} from "../../lib/ipc";
 import { useCompare } from "../history/compare";
 import { useNavigation } from "../navigation/store";
 import { useSpecView } from "../spec-view/store";
-import { groupId, type GroupRow, NO_FILTER, originTarget, sameFilter, type WaitingRow } from "./model";
+import { type DivergenceRow, groupId, type GroupRow, NO_FILTER, originTarget, sameFilter, type WaitingRow } from "./model";
 
-export type QueueNotice = { kind: "gone" | "ambiguous" } | { kind: "failed"; error: CmdError };
+/** Why acting on a row opened nothing: the reason is gone or in several places (R4), one of the
+ *  copies to compare is gone, or they are the same now; or the action failed. */
+export type QueueNotice = { kind: "gone" | "ambiguous" | "copyGone" | "converged" } | { kind: "failed"; error: CmdError };
 
 interface QueueState {
   filter: QueueFilter;
@@ -34,8 +47,14 @@ interface QueueState {
   toggleExpanded: (groupId: string) => void;
   setWaitingOpen: (open: boolean) => void;
   dismiss: () => void;
-  /** Acts on a row: re-resolves its reason in the same copy and opens it (QUE-02, R4). */
-  open: (row: GroupRow | WaitingRow) => Promise<void>;
+  /** Acts on a row: re-resolves its reason in the same copy and opens it (QUE-02, R4); a
+   *  divergence of two versions compares them, of three or more lists them to pick two. Resolves
+   *  `true` when nothing opened and the queue was reloaded with a notice: the caller puts the
+   *  focus back in the queue. */
+  open: (row: GroupRow | WaitingRow) => Promise<boolean>;
+  /** Compares copies `a` and `b` of a divergence once the core says both are still there and
+   *  still differ (R4); same answer as `open`. */
+  comparePair: (row: DivergenceRow, a: CopyRef, b: CopyRef) => Promise<boolean>;
   /** Opens one copy of a spec as it is (a version of a divergence). */
   openCopy: (copy: CopyRef) => void;
 }
@@ -44,11 +63,13 @@ interface QueueState {
 export interface QueueSource {
   queue: (filter: QueueFilter) => Promise<QueueView | null>;
   resolve: (target: ReasonTarget) => Promise<ReasonResolution>;
+  compare: (target: PairTarget) => Promise<PairResolutionView>;
 }
 
 const ipcSource: QueueSource = {
   queue: (filter) => commands.triageQueue(filter),
   resolve: (target) => commands.triageResolve(target),
+  compare: (target) => commands.triageCompare(target),
 };
 let source: QueueSource = ipcSource;
 
@@ -125,16 +146,16 @@ export const useQueue = create<QueueState>((set, get) => ({
     set({ focused: row.id, notice: null });
     if (row.type === "waiting") {
       goToCopy(row.item.copy, "tasks.md", row.item.line);
-      return;
+      return false;
     }
     if (row.type === "diverged") {
       const pair = row.divergence.pair;
-      if (pair) compareWhenShown(pair[0], pair[1]);
-      else get().toggleExpanded(groupId(row.group));
-      return;
+      if (pair) return get().comparePair(row, pair[0], pair[1]);
+      get().toggleExpanded(groupId(row.group));
+      return false;
     }
     const reason = row.reasons[0];
-    if (!reason) return;
+    if (!reason) return false;
     const id = row.copy.identity;
     set({ opening: row.id });
     try {
@@ -145,12 +166,34 @@ export const useQueue = create<QueueState>((set, get) => ({
       if ((res.kind === "found" || res.kind === "moved") && r.specId !== null && r.instanceId !== null) {
         const { file, line } = originTarget(res.kind === "found" ? res.origin : res.to);
         goToCopy({ ...row.copy, specId: r.specId, instanceId: r.instanceId }, file, line);
-        return;
+        return false;
       }
       set({ notice: { kind: res.kind === "ambiguous" ? "ambiguous" : "gone" } });
-      void get().load();
+      await get().load();
+      return true;
     } catch (e) {
       set({ opening: null, notice: { kind: "failed", error: asCmdError(e) } });
+      return false;
+    }
+  },
+  comparePair: async (row, a, b) => {
+    if (get().opening !== null) return false;
+    set({ focused: row.id, notice: null, opening: row.id });
+    try {
+      const r = await source.compare({ project: a.identity.project, spec: a.identity.spec, a: a.identity.copy, b: b.identity.copy });
+      set({ opening: null });
+      // R4: both copies still there and still different opens them, as the index has them now;
+      // anything else warns and refreshes.
+      if (r.resolution.kind === "diverged" && r.pair) {
+        compareWhenShown(r.pair[0], r.pair[1]);
+        return false;
+      }
+      set({ notice: { kind: r.resolution.kind === "converged" ? "converged" : "copyGone" } });
+      await get().load();
+      return true;
+    } catch (e) {
+      set({ opening: null, notice: { kind: "failed", error: asCmdError(e) } });
+      return false;
     }
   },
   openCopy: (copy) => goToCopy(copy, null, null),
