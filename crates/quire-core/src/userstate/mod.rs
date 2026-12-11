@@ -1,6 +1,7 @@
 //! Local, disposable state of the user (A3a): where the reader was (`navigation.json`) and what
 //! they have seen (`seen.sqlite`). It lives next to the index, never in a repository or a spec
-//! folder (USR-01, P3); deleting it loses no spec and no setting.
+//! folder (USR-01, P3): the desktop shell refuses a custom index whose resolved location is in
+//! either. Deleting it loses no spec and no setting.
 //!
 //! Nothing here writes the text of a seen version to a log or an error: errors name the file
 //! and, at most, the identity of the spec file (USR-04).
@@ -38,7 +39,8 @@ pub fn dir_for(index_path: &Path) -> PathBuf {
 }
 
 /// Creates the folder, readable only by its owner on Unix (`0700`, USR-04). On Windows it
-/// inherits the ACL of the user's profile folder.
+/// inherits the ACL of the user's profile folder; the desktop shell refuses a custom index
+/// outside the profile, so a custom location gets the same ACL as the default one.
 pub fn ensure_dir(dir: &Path) -> Result<(), UserStateError> {
     let fail = |e: io::Error| UserStateError::from_io("user-state", &e);
     #[cfg(unix)]
