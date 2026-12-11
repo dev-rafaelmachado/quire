@@ -13,7 +13,7 @@ vi.mock("../../lib/ipc", () => ({
   },
 }));
 
-const { StatusStrip, ITEM } = await import("./StatusStrip");
+const { StatusStrip, ITEM, NEXT_TITLE } = await import("./StatusStrip");
 const { SpecHeader } = await import("./SpecHeader");
 const { useSpecStatus } = await import("./store");
 const { useProblems } = await import("../problems/store");
@@ -100,7 +100,7 @@ describe("status strip", () => {
     show(read(), lint(1, 2));
     expect(items().map((i) => i.dataset["statusItem"])).toEqual(["progress", "next", "gate", "problems"]);
     expect(strip().textContent).toContain("7/8 tarefas");
-    expect(strip().textContent).toContain("Próxima T8");
+    expect(strip().textContent).toContain("Próxima T8Medir o limite por cliente");
     expect(strip().textContent).toContain("Último gate");
     expect(strip().textContent).toContain("falho");
     expect(strip().textContent).toContain("1 erro");
@@ -115,6 +115,37 @@ describe("status strip", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "1 erro e 2 avisos de estrutura. Abrir o painel de problemas" }));
     expect(useProblems.getState().open).toBe(true);
+  });
+
+  it("shows the next task's title after its code, cut with an ellipsis and whole in the tooltip (BAR-01, BAR-06)", () => {
+    const long = "Medir o limite por cliente e por rota, com janela deslizante e alerta no painel";
+    show(read({ tasks: { kind: "read", done: 7, total: 8, next: { id: "T8", title: long, line: 40 } } }), lint(0, 0));
+    const next = screen.getByRole("button", { name: `Próxima tarefa: T8, ${long}. Abrir no tasks.md` });
+    expect(next.textContent).toBe(`Próxima T8${long}`);
+    expect(within(next).getByText("Próxima T8").className).toContain("flex-none");
+    // The title is what shrinks: it truncates, may shrink to nothing and never grows past a cap.
+    const title = within(next).getByText(long);
+    expect(title.className).toBe(NEXT_TITLE);
+    expect(NEXT_TITLE).toContain("truncate");
+    expect(NEXT_TITLE).toContain("min-w-0");
+    expect(NEXT_TITLE).toMatch(/max-w-\[\d+ch\]/);
+    expect(tipOf(next)).toBe(`T8: ${long}`);
+    // The item keeps its fixed height and still wraps as a whole unit.
+    expect(next.closest("[data-status-item=next]")!.className).toBe(ITEM);
+  });
+
+  it("says in plain words that the project has no progress to show, never the preset's jargon (BAR-01)", async () => {
+    const selectTab = vi.fn(async (_tab: string) => undefined);
+    useSpecView.setState({ selectTab });
+    show(read({ tasks: { kind: "notApplicable" } }), lint(0, 0));
+    expect(items().map((i) => i.dataset["statusItem"])).toEqual(["progress", "gate", "problems"]);
+    const progress = screen.getByRole("button", { name: "progresso indisponível neste projeto" });
+    expect(progress.textContent).toBe("progresso indisponível neste projeto");
+    expect(tipOf(progress)).toBe("Neste projeto o tasks.md é texto livre: o Quire não conta as tarefas nem aponta a próxima.");
+    expect(strip().textContent).not.toMatch(/fases|preset/);
+    expect(tipOf(progress)).not.toMatch(/fases|preset/);
+    fireEvent.click(progress);
+    await waitFor(() => expect(selectTab).toHaveBeenLastCalledWith("tasks.md"));
   });
 
   it("says concluído when nothing is pending, with an icon and a word (BAR-01)", () => {

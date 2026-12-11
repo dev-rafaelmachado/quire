@@ -19,6 +19,9 @@ export const ITEM = "flex h-6 min-w-0 max-w-full flex-none items-center";
 const BODY = "inline-flex h-6 min-w-0 max-w-full items-center gap-1.5 rounded-[var(--radius-sm)] px-1 text-[12px] text-muted";
 const ACTION = cx(BODY, "hover:bg-raise hover:text-text focus-visible:bg-raise");
 const ICON = "size-3.5 flex-none";
+/** The next task's title: the part of the strip that shrinks first, never wider than about
+ *  24 characters, so it ends in an ellipsis instead of pushing the other items to a new line. */
+export const NEXT_TITLE = "min-w-0 max-w-[24ch] truncate";
 
 export type StripItem = "progress" | "next" | "gate" | "problems";
 
@@ -104,7 +107,12 @@ function TasksItems({ tasks, canOpen }: { tasks: TasksStatus; canOpen: boolean }
           {next ? (
             <Item item="next" label={t("statusStrip.nextLabel", { id: next.id, title: next.title })} tip={`${next.id}: ${next.title}`} onClick={go && (() => go(next.id))}>
               <CircleDot aria-hidden="true" className={cx(ICON, "text-acc")} />
-              <span className="truncate">{t("statusStrip.next", { id: next.id })}</span>
+              <span className="flex-none">{t("statusStrip.next", { id: next.id })}</span>
+              {next.title ? (
+                <span data-next-title="" className={NEXT_TITLE}>
+                  {next.title}
+                </span>
+              ) : null}
             </Item>
           ) : (
             <Item item="next" label={t("statusStrip.allDoneLabel")} tip={t("tasks.allDone")} onClick={go && (() => go())}>
@@ -240,7 +248,7 @@ export function StatusStrip({ instanceId, tabs, children }: { instanceId: number
       ) : status === null ? (
         <>
           <Skeleton item="progress" width="w-26" />
-          <Skeleton item="next" width="w-22" />
+          <Skeleton item="next" width="w-56" />
           <Skeleton item="gate" width="w-48" />
         </>
       ) : (
