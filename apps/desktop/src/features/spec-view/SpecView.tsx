@@ -35,6 +35,7 @@ import { isMissing, OTHERS, registerScroller, useSpecView } from "./store";
 import { TabBoundary } from "./TabBoundary";
 import { Tabs } from "./Tabs";
 import { OthersBar } from "./OthersBar";
+import { ExternalLinkPanel } from "./ExternalLinkPanel";
 import { ProblemsPanel } from "../problems/ProblemsPanel";
 import { useProblems } from "../problems/store";
 import { HistoryView } from "../history/HistoryView";
@@ -88,6 +89,10 @@ export function SpecView() {
   const error = useSpecView((s) => s.error);
   const navigate = useSpecView((s) => s.navigate);
   const file = useSpecView((s) => s.file);
+  // A link out of the worktree or a broken one (C4b): its panel says where it leads; what is
+  // shown below follows the choice made for that destination (SCU-01).
+  const link = useSpecView((s) => s.link);
+  const linkOpen = link !== null && link.access !== null && link.access !== undefined;
   const scroller = useRef<HTMLDivElement>(null);
   const mode = useEditor((s) => s.mode);
   const buffer = useEditor((s) => s.buffer);
@@ -141,8 +146,8 @@ export function SpecView() {
   // References of the open Markdown file, resolved by the index (REF-04, REF-08).
   const refsInstance = detail ? displayed(detail)?.id : undefined;
   useEffect(() => {
-    if (refsInstance !== undefined && file !== null && content?.kind === "markdown") void useReferences.getState().load(refsInstance, file);
-  }, [refsInstance, file, content]);
+    if (refsInstance !== undefined && file !== null && content?.kind === "markdown" && link === null) void useReferences.getState().load(refsInstance, file);
+  }, [refsInstance, file, content, link]);
   const refs = useReferences((s) => (s.instanceId === refsInstance && s.file === file ? s.refs : NO_REFS));
   const shownDoc = useMemo(() => (doc && refs.length > 0 ? annotateDoc(doc, refs) : doc), [doc, refs]);
   const refsValue = useMemo<RefsValue>(
@@ -255,6 +260,7 @@ export function SpecView() {
       <>
         {tabs}
         {orphans}
+        {link ? <ExternalLinkPanel compact /> : null}
         <EditBar />
         <GoneNotice />
         <DiskNotice />
@@ -387,13 +393,15 @@ export function SpecView() {
       {tabs}
       {orphans}
       {tab === OTHERS ? <OthersBar /> : null}
-      {file !== null ? <EditBar /> : null}
+      {link ? <ExternalLinkPanel /> : null}
+      {file !== null && (link === null || linkOpen) ? <EditBar /> : null}
       {detail ? <SpecHeader detail={detail} /> : null}
-      {detail ? <SeenBar instanceId={instanceId} file={file} /> : null}
-      {detail ? <ChangedBar instanceId={instanceId} file={file} /> : null}
+      {/* "Seen" marks are for files of the spec: nothing about a file out of the worktree is kept. */}
+      {detail && link === null ? <SeenBar instanceId={instanceId} file={file} /> : null}
+      {detail && link === null ? <ChangedBar instanceId={instanceId} file={file} /> : null}
       {/* The phases could not be read: say so above the markdown, which still works. */}
       {detail && onTasks && tasksSurface === "error" ? <TasksLoadError /> : null}
-      {detail && content ? <SeenMarker instanceId={instanceId} name={content.name === file ? file : null} fingerprint={content.fingerprint} /> : null}
+      {detail && content && link === null ? <SeenMarker instanceId={instanceId} name={content.name === file ? file : null} fingerprint={content.fingerprint} /> : null}
       <div ref={scroller} role="tabpanel" tabIndex={-1} className="min-h-0 flex-1 overflow-y-auto focus-visible:outline-none">
         {/* Centered with the guide's maximum widths, so an ultrawide window keeps a readable line
             (LAY-06): 960 px for code and plain text, the reading width of .md for Markdown. */}

@@ -37,6 +37,8 @@ const WRITERS = [
   "markFilesSeen",
   "undoSeen",
   "triageResolve",
+  "allowExternal",
+  "revokeExternal",
 ];
 const READERS = [
   "getConfig",
@@ -71,6 +73,7 @@ const READERS = [
   "seenDiff",
   "changedSummary",
   "triageQueue",
+  "externalLink",
 ];
 
 const calls: string[] = [];

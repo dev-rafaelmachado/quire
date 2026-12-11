@@ -74,7 +74,8 @@ vi.mock("../../lib/ipc", () => ({
   events: new Proxy({}, { get: () => ({ listen: async () => () => undefined }) }),
 }));
 vi.mock("../../lib/markdown/highlight", () => ({ highlight: async () => null, cachedHighlight: () => undefined, canHighlight: () => false, highlightLight: async () => null }));
-vi.mock("./deps", () => ({ appDeps: () => ({ mermaid: async () => "<svg></svg>", highlight: async () => null, image: async () => null }) }));
+let images: Record<string, { omitted: "outside" | "broken" }> = {};
+vi.mock("./deps", () => ({ appDeps: () => ({ mermaid: async () => "<svg></svg>", highlight: async () => null, image: async (name: string) => images[name] ?? null }) }));
 
 const { App } = await import("../../App");
 const { useWorkspace } = await import("../workspace/store");
@@ -90,6 +91,7 @@ async function openDialog() {
 }
 
 beforeEach(() => {
+  images = {};
   leaks = [];
   savedAs = "ACME-142-tokens-de-servico.html";
   exportSave.mockClear();
@@ -102,6 +104,25 @@ afterEach(() => {
 });
 
 describe("export dialog", () => {
+  it("lists the images left out, with the reason in words, after saving (SCU-03, SCU-04)", async () => {
+    const before = TEXT["tasks.md"] ?? "";
+    TEXT["tasks.md"] = "# Tarefas\n\n![Fluxo](diagrama-externo.png)\n\n![](imagem-quebrada.png)\n";
+    images = { "diagrama-externo.png": { omitted: "outside" }, "imagem-quebrada.png": { omitted: "broken" } };
+    try {
+      const dialog = await openDialog();
+      fireEvent.click(within(dialog).getByRole("button", { name: "Exportar HTML" }));
+      const list = await within(dialog).findByRole("list", { name: "Imagens omitidas" });
+      const items = within(list).getAllByRole("listitem").map((li) => li.textContent);
+      expect(items).toEqual(["↗diagrama-externo.png em tasks.mdfora da worktree", "⛓imagem-quebrada.png em tasks.mdlink quebrado"]);
+      expect(within(dialog).getByText("2 imagens ficaram fora da exportação:")).toBeTruthy();
+      const [html] = exportSave.mock.calls[0] as unknown as [string];
+      expect(html).toContain("[imagem omitida: Fluxo (diagrama-externo.png) — fora da worktree]");
+      expect(html).toContain("[imagem omitida: imagem-quebrada.png — link quebrado]");
+    } finally {
+      TEXT["tasks.md"] = before;
+    }
+  });
+
   it("offers only Markdown files, the tabs checked (EXP-08), and saves through the backend", async () => {
     const dialog = await openDialog();
     const boxes = within(dialog).getAllByRole("checkbox") as HTMLInputElement[];

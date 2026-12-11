@@ -159,6 +159,9 @@ pub enum WriteError {
     /// The file, or the link to it, leads out of the worktree (C4a, SCP-02).
     #[error("the file is outside the worktree")]
     Outside,
+    /// The link no longer leads to the external file the editing was allowed for (C4b, SCU-02).
+    #[error("the link now points to another file")]
+    Repointed,
     #[error("the file is read-only")]
     ReadOnly,
     #[error("the file belongs to another user")]
@@ -184,6 +187,7 @@ impl WriteError {
             Self::Refused(_) => "write_refused",
             Self::BrokenLink => "write_broken_link",
             Self::Outside => "write_outside_worktree",
+            Self::Repointed => "write_external_changed",
             Self::ReadOnly => "write_read_only",
             Self::ForeignOwner => "write_foreign_owner",
             Self::UnreliableFs(_) => "write_unreliable_fs",
@@ -690,6 +694,62 @@ pub fn save_over(
         Expect::Existing,
         &Within {
             worktree,
+            inner: &inner,
+        },
+    )
+}
+
+/// Allows a write to the file out of the worktree that the link `origin` leads to, only while it
+/// still leads to `destination`, the file the editing was allowed for (C4b, SCU-02): checked at
+/// both checkpoints, then runs `inner`.
+pub struct Chosen<'a> {
+    pub worktree: &'a Path,
+    pub origin: &'a Path,
+    pub destination: &'a crate::scope::Destination,
+    pub inner: &'a dyn Guard,
+}
+
+impl Guard for Chosen<'_> {
+    fn check(&self, at: Checkpoint, target: &Path) -> Result<(), WriteError> {
+        use crate::scope::ExternalError;
+        match crate::scope::destination(self.worktree, self.origin) {
+            Ok(now) if now == *self.destination && now.path == target => {
+                self.inner.check(at, target)
+            }
+            Ok(_) | Err(ExternalError::NotExternal | ExternalError::NotAFile) => {
+                Err(WriteError::Repointed)
+            }
+            Err(ExternalError::Broken) => Err(WriteError::BrokenLink),
+            Err(ExternalError::Missing | ExternalError::Repointed) => {
+                Err(WriteError::Conflict { disk: None })
+            }
+            Err(ExternalError::Io(e)) => Err(WriteError::Io {
+                step: Step::Resolve,
+                message: e.to_string(),
+            }),
+        }
+    }
+}
+
+/// Saves over the external file the link `origin` leads to, the caller loaded with `base`,
+/// only while the link leads to `destination` (C4b, SCU-02). The link stays a link: the content
+/// goes to its target, as for any link (SAV-05).
+pub fn save_over_chosen(
+    worktree: &Path,
+    origin: &Path,
+    bytes: &[u8],
+    base: &Fingerprint,
+    destination: &crate::scope::Destination,
+) -> Result<Fingerprint, WriteError> {
+    let inner = Unchanged(*base);
+    save(
+        origin,
+        bytes,
+        Expect::Existing,
+        &Chosen {
+            worktree,
+            origin,
+            destination,
             inner: &inner,
         },
     )
@@ -2067,5 +2127,108 @@ mod tests {
                 .file_type()
                 .is_symlink()
         );
+    }
+
+    /// C4b, SCU-02: editing an external destination needs the choice for that destination.
+    /// The chosen write goes to the target and keeps the link; a link repointed after the
+    /// choice is refused at both checkpoints, and the new target is untouched.
+    #[cfg(unix)]
+    #[test]
+    fn writes_to_a_chosen_destination_need_the_same_destination() {
+        use crate::scope::destination;
+        use std::os::unix::fs::symlink;
+        let d = tmpdir();
+        let work = d.path().join("work");
+        let away = d.path().join("away");
+        fs::create_dir_all(&work).unwrap();
+        fs::create_dir_all(&away).unwrap();
+        fs::write(away.join("shared.md"), b"shared").unwrap();
+        fs::write(away.join("other.md"), b"other").unwrap();
+        fs::write(work.join("real.md"), b"inside").unwrap();
+        let l = work.join("external.md");
+        symlink(away.join("shared.md"), &l).unwrap();
+
+        let chosen = destination(&work, &l).unwrap();
+        let base = Fingerprint::of(&l).unwrap().unwrap();
+        // Without the choice the plain save is refused (SCU-05).
+        assert_eq!(
+            save_over(&work, &l, b"mine", &base),
+            Err(WriteError::Outside)
+        );
+        let fp = save_over_chosen(&work, &l, b"mine", &base, &chosen).unwrap();
+        assert_eq!(fs::read(away.join("shared.md")).unwrap(), b"mine");
+        assert!(fs::symlink_metadata(&l).unwrap().file_type().is_symlink());
+        assert!(leftovers(&away).is_empty());
+
+        // The replacement gave the destination a new identity: the old choice is void, a new
+        // one for the same path works.
+        assert_eq!(
+            save_over_chosen(&work, &l, b"again", &fp, &chosen),
+            Err(WriteError::Repointed)
+        );
+        let chosen = destination(&work, &l).unwrap();
+
+        // Repointed to another external file, or to a file inside: refused, nothing written.
+        for to in [away.join("other.md"), work.join("real.md")] {
+            fs::remove_file(&l).unwrap();
+            symlink(&to, &l).unwrap();
+            let base = Fingerprint::of(&l).unwrap().unwrap();
+            assert_eq!(
+                save_over_chosen(&work, &l, b"again", &base, &chosen),
+                Err(WriteError::Repointed)
+            );
+        }
+        assert_eq!(fs::read(away.join("other.md")).unwrap(), b"other");
+        assert_eq!(fs::read(work.join("real.md")).unwrap(), b"inside");
+
+        // Repointed between the temporary file and the rename: the second check refuses it.
+        fs::remove_file(&l).unwrap();
+        symlink(away.join("shared.md"), &l).unwrap();
+        let base = Fingerprint::of(&l).unwrap().unwrap();
+        struct Swap<'a>(&'a Path, &'a Path);
+        impl Guard for Swap<'_> {
+            fn check(&self, at: Checkpoint, _: &Path) -> Result<(), WriteError> {
+                if at == Checkpoint::BeforeRename {
+                    fs::remove_file(self.0).unwrap();
+                    symlink(self.1, self.0).unwrap();
+                }
+                Ok(())
+            }
+        }
+        /// Runs the swap, then the guard under test.
+        struct Then<'a>(&'a dyn Guard, &'a dyn Guard);
+        impl Guard for Then<'_> {
+            fn check(&self, at: Checkpoint, target: &Path) -> Result<(), WriteError> {
+                self.0.check(at, target)?;
+                self.1.check(at, target)
+            }
+        }
+        let other = away.join("other.md");
+        let unchanged = Unchanged(base);
+        let chosen_guard = Chosen {
+            worktree: &work,
+            origin: &l,
+            destination: &chosen,
+            inner: &unchanged,
+        };
+        let r = save(
+            &l,
+            b"late",
+            Expect::Existing,
+            &Then(&Swap(&l, &other), &chosen_guard),
+        );
+        assert_eq!(r, Err(WriteError::Repointed));
+        assert_eq!(fs::read(away.join("shared.md")).unwrap(), b"mine");
+        assert_eq!(fs::read(away.join("other.md")).unwrap(), b"other");
+        assert!(leftovers(&away).is_empty());
+
+        // A broken link is never followed, chosen or not (SCU-04).
+        fs::remove_file(&l).unwrap();
+        symlink(away.join("nothing.md"), &l).unwrap();
+        assert_eq!(
+            save_over_chosen(&work, &l, b"x", &base, &chosen),
+            Err(WriteError::BrokenLink)
+        );
+        assert!(!away.join("nothing.md").exists());
     }
 }

@@ -97,7 +97,11 @@ fn snapshot(root: &Path) -> BTreeMap<PathBuf, Vec<u8>> {
     while let Some(d) = stack.pop() {
         for e in fs::read_dir(&d).unwrap().flatten() {
             let p = e.path();
-            if p.is_dir() {
+            if p.is_symlink() {
+                // A link keeps its target as written: some point to names that do not exist.
+                let target = fs::read_link(&p).unwrap();
+                out.insert(p, target.to_string_lossy().as_bytes().to_vec());
+            } else if p.is_dir() {
                 stack.push(p);
             } else {
                 out.insert(p.clone(), fs::read(&p).unwrap());

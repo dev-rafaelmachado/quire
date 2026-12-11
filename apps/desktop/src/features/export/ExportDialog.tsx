@@ -5,10 +5,31 @@ import { type Ref, useEffect, useRef } from "react";
 import { t } from "../../lib/i18n";
 import { Button, ErrorText } from "../../ui";
 import { useEditor } from "../editor/store";
+import type { OmittedImage } from "./build";
 import { useExport } from "./store";
 
+/** SCU-03: the images left out of the export, each with its reason in words and an icon. */
+function OmittedList({ omitted }: { omitted: OmittedImage[] }) {
+  if (omitted.length === 0) return null;
+  return (
+    <div className="flex flex-col gap-1 text-[13px]">
+      <p className="m-0">{t("export.omittedIntro", { n: omitted.length })}</p>
+      <ul aria-label={t("export.omittedList")} className="m-0 flex max-h-40 list-none flex-col gap-1 overflow-y-auto p-0">
+        {omitted.map((o) => (
+          <li key={`${o.file}/${o.image}`} className="flex items-baseline gap-2 rounded-[var(--radius-md)] bg-raise px-3 py-1.5">
+            <span aria-hidden="true">{o.reason === "broken" ? "⛓" : "↗"}</span>
+            <span className="font-code text-[12px] break-all">{t("export.omittedItem", { image: o.image, file: o.file })}</span>
+            <span className="ml-auto shrink-0 text-[11px] font-semibold text-warn">{t(`export.reason.${o.reason}`)}</span>
+          </li>
+        ))}
+      </ul>
+      <p className="m-0 text-[12px] text-muted">{t("export.omittedHint")}</p>
+    </div>
+  );
+}
+
 export function ExportDialog() {
-  const { open, files, phase, leaks, saved, error, toggle, close, run, confirm } = useExport();
+  const { open, files, phase, leaks, omitted, saved, error, toggle, close, run, confirm } = useExport();
   const dirty = useEditor((s) => s.dirty);
   const first = useRef<HTMLInputElement | HTMLButtonElement | null>(null);
   const busy = phase === "building" || phase === "saving";
@@ -44,6 +65,7 @@ export function ExportDialog() {
               ))}
             </ul>
             <p className="m-0 text-muted">{t("export.leaksHint")}</p>
+            <OmittedList omitted={omitted} />
             <div className="flex justify-end gap-2">
               <Button ref={first as Ref<HTMLButtonElement>} variant="ghost" onClick={close}>
                 {t("export.cancel")}
@@ -56,6 +78,7 @@ export function ExportDialog() {
             <p role="status" className="m-0 rounded-[var(--radius-md)] bg-ok-bg px-3 py-2 text-ok">
               {t("export.printed")}
             </p>
+            <OmittedList omitted={omitted} />
             <div className="flex justify-end">
               <Button ref={first as Ref<HTMLButtonElement>} onClick={close}>
                 {t("export.close")}
@@ -67,6 +90,7 @@ export function ExportDialog() {
             <p role="status" className="m-0 rounded-[var(--radius-md)] bg-ok-bg px-3 py-2 text-ok">
               {t("export.saved", { name: saved ?? "" })}
             </p>
+            <OmittedList omitted={omitted} />
             <div className="flex justify-end">
               <Button ref={first as Ref<HTMLButtonElement>} onClick={close}>
                 {t("export.close")}

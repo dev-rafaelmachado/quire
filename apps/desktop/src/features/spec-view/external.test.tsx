@@ -1,0 +1,234 @@
+// @vitest-environment jsdom
+// T22 (C4b, SCU-01 to SCU-05): links out of the worktree on the whole app with a mocked IPC. The
+// mock keeps the policy the way the backend does (a grant per destination token), so the UI is
+// checked against refusals too: nothing is read before the choice, a repointed link is refused.
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { Access, ConfigView, EditableFile, ExternalLink, ProjectSummary, SpecDetail } from "../../lib/ipc";
+
+const instance = {
+  id: 10,
+  path: "/ws/acme_billing/.specs/features/bill-40-refunds",
+  repoRoot: "/ws/acme_billing",
+  branch: "main",
+  kind: "checkout" as const,
+  mtimeMs: 1,
+  sameAsDefault: true,
+  contentHash: "h",
+  title: "BILL-40 — Estornos",
+  status: null,
+  issueUrl: null,
+  progress: null,
+};
+const spec = { id: 7, folder: "bill-40-refunds", issueKey: "BILL-40", instances: [instance], defaultIndex: 0, versionsBadge: null };
+const projects: ProjectSummary[] = [{ id: 1, key: "k", name: "acme_billing", alias: null, preset: "exban", suggestedPreset: null, gitWarning: null, specs: [spec] }];
+const detail: SpecDetail = {
+  project: { id: 1, name: "acme_billing", displayName: "acme_billing", preset: "exban", issueUrlBase: null },
+  spec,
+  instanceIndex: 0,
+  files: [
+    { name: "spec.md", size: 1, mtimeMs: 1, primary: true },
+    { name: "notes.md", size: 1, mtimeMs: 1, primary: false },
+  ],
+  tabs: ["spec.md"],
+  others: ["notes.md"],
+  excluded: [
+    { name: "notas-externas.md", reason: "outside" },
+    { name: "link-quebrado.md", reason: "broken" },
+  ],
+  header: [],
+  headerFiles: [],
+  missingFiles: [],
+  statusTone: null,
+  blockers: { kind: "unknown" },
+};
+const config: ConfigView = {
+  path: "/cfg/config.toml",
+  error: null,
+  scanPaths: ["/ws"],
+  pollIntervalMs: 3000,
+  projects: [],
+  presets: ["exban"],
+  theme: null,
+  language: null,
+  scanPathStatus: [],
+  editable: true,
+  rememberSeen: true,
+  onOpen: "home",
+  recents: 8,
+};
+
+const EXTERNAL = "notas-externas.md";
+const BROKEN = "link-quebrado.md";
+const ORIGIN = ".specs/features/bill-40-refunds/notas-externas.md";
+const FIRST = "/ws/acme_shared/notas.md";
+const SECOND = "/ws/acme_shared/outra.md";
+const TEXT = "# Notas externas\n\nTexto fora da worktree.\n";
+
+/** Where each link leads now, as the file system says. */
+let leads: Record<string, { destination: string; token: string } | null>;
+/** The grants of the session, as the backend keeps them: per link, for one token. */
+let grants: Record<string, { token: string; access: Access }>;
+
+function linkOf(name: string): ExternalLink {
+  const now = leads[name] ?? null;
+  const grant = grants[name];
+  const access = now && grant && grant.token === now.token ? grant.access : null;
+  return {
+    name,
+    origin: `.specs/features/bill-40-refunds/${name}`,
+    written: now ? "../../../../acme_shared/notas.md" : "../../../../acme_shared/sumiu.md",
+    state: now ? "external" : "broken",
+    destination: now?.destination ?? null,
+    token: now?.token ?? null,
+    access,
+    changed: grant !== undefined && access === null,
+    editable: name.endsWith(".md"),
+  };
+}
+
+const readFile = vi.fn(async (_id: number, name: string) => {
+  if (name === EXTERNAL || name === BROKEN) {
+    const link = linkOf(name);
+    if (link.state === "broken") throw { code: "broken_link", message: name };
+    if (!link.access) throw { code: "outside_worktree", message: name };
+    return { name, kind: "markdown", size: TEXT.length, text: TEXT, large: false, fingerprint: "fp-ext" };
+  }
+  return { name, kind: "markdown", size: 4, text: "# x\n", large: false, fingerprint: "fp" };
+});
+const allowExternal = vi.fn(async (_id: number, name: string, access: Access, token: string) => {
+  const now = leads[name];
+  if (!now) throw { code: "broken_link", message: name };
+  if (now.token !== token) throw { code: "external_changed", message: name };
+  grants[name] = { token, access };
+  return linkOf(name);
+});
+const openForEdit = vi.fn(async (_id: number, name: string): Promise<EditableFile> => {
+  const link = linkOf(name);
+  return {
+    name,
+    text: TEXT,
+    format: { eol: "lf", mixed: false, bom: false, finalNewline: true },
+    fingerprint: "fp-ext",
+    locked: link.access === "edit" ? null : { code: "edit_external", message: name },
+    readOnly: false,
+  };
+});
+const handlers: Record<string, (...a: unknown[]) => unknown> = {
+  getConfig: () => config,
+  getWatchStatus: () => ({ repos: 1, native: 1, polled: 0, pollIntervalMs: 3000, fallbacks: [], error: null }),
+  listProjects: () => projects,
+  getSpec: () => detail,
+  readFile: (...a) => readFile(...(a as [number, string])),
+  referencesAt: () => [],
+  orphanTemps: () => [],
+  externalLink: (_id, name) => linkOf(name as string),
+  allowExternal: (...a) => allowExternal(...(a as [number, string, Access, string])),
+  revokeExternal: (_id, name) => {
+    delete grants[name as string];
+    return linkOf(name as string);
+  },
+  openForEdit: (...a) => openForEdit(...(a as [number, string])),
+  fileFingerprint: () => "fp-ext",
+};
+vi.mock("../../lib/ipc", () => ({
+  asCmdError: (e: unknown) => (typeof e === "object" && e !== null && "code" in e ? e : { code: "x", message: String(e) }),
+  commands: new Proxy({}, { get: (_, name: string) => async (...a: unknown[]) => handlers[name]?.(...a) ?? null }),
+  events: new Proxy({}, { get: () => ({ listen: async () => () => undefined }) }),
+}));
+vi.mock("../../lib/markdown/highlight", () => ({ highlight: async () => null, cachedHighlight: () => undefined, canHighlight: () => false, highlightLight: async () => null }));
+
+const { App } = await import("../../App");
+const { useWorkspace } = await import("../workspace/store");
+const { useEditor } = await import("../editor/store");
+
+/** Opens the spec, the "outros" tab and the link `name`; returns its panel. */
+async function openLink(name: string) {
+  useWorkspace.setState({ selectedSpecId: 7 });
+  render(<App />);
+  fireEvent.click(await screen.findByRole("tab", { name: "Outros arquivos (3)" }, { timeout: 5000 }));
+  const bar = await screen.findByRole("group", { name: "Arquivos fora do conjunto do preset" });
+  fireEvent.click(within(bar).getByRole("button", { name: new RegExp(name.replace(".", "\\.")) }));
+  return screen.findByRole("region", { name: `Link ${name}` });
+}
+
+const readsOf = (name: string) => readFile.mock.calls.filter(([, n]) => n === name).length;
+
+beforeEach(() => {
+  leads = { [EXTERNAL]: { destination: FIRST, token: "tok-1" }, [BROKEN]: null };
+  grants = {};
+  readFile.mockClear();
+  allowExternal.mockClear();
+  openForEdit.mockClear();
+  useEditor.setState({ mode: "read" });
+});
+afterEach(cleanup);
+
+describe("links out of the worktree", () => {
+  it("shows origin and destination before reading; only the explicit choice opens it (SCU-01)", async () => {
+    const panel = await openLink(EXTERNAL);
+    expect(within(panel).getByText(ORIGIN)).toBeTruthy();
+    expect(within(panel).getByText(FIRST)).toBeTruthy();
+    expect(within(panel).getByText("Acesso: Fechado")).toBeTruthy();
+    expect(within(panel).getByRole("note").textContent).toContain("Nada deste arquivo foi lido");
+    expect(readsOf(EXTERNAL)).toBe(0);
+    expect(screen.queryByText("Notas externas")).toBeNull();
+
+    fireEvent.click(within(panel).getByRole("button", { name: "Abrir para leitura" }));
+    await waitFor(() => expect(allowExternal).toHaveBeenCalledWith(10, EXTERNAL, "read", "tok-1"));
+    expect(await screen.findByText("Notas externas")).toBeTruthy();
+    expect(within(panel).getByText("Acesso: Aberto para leitura")).toBeTruthy();
+    // Reading does not allow editing: Editar stays locked with the reason.
+    expect(within(panel).getByRole("button", { name: "Permitir edição" })).toBeTruthy();
+    await waitFor(() => expect(useEditor.getState().buffer?.locked?.code).toBe("edit_external"));
+  });
+
+  it("editing needs its own choice for the destination shown (SCU-02)", async () => {
+    const panel = await openLink(EXTERNAL);
+    fireEvent.click(within(panel).getByRole("button", { name: "Abrir para leitura" }));
+    fireEvent.click(await within(panel).findByRole("button", { name: "Permitir edição" }));
+    await waitFor(() => expect(allowExternal).toHaveBeenCalledWith(10, EXTERNAL, "edit", "tok-1"));
+    await waitFor(() => expect(useEditor.getState().mode).toBe("edit"));
+    expect(useEditor.getState().buffer).toMatchObject({ name: EXTERNAL, locked: null });
+    // The editor keeps the link in view: the user sees the file written is out of the worktree.
+    const strip = await screen.findByRole("region", { name: `Link ${EXTERNAL}` });
+    expect(within(strip).getByText("Acesso: Edição permitida")).toBeTruthy();
+    expect(within(strip).getByText(FIRST)).toBeTruthy();
+  });
+
+  it("a link pointed elsewhere after the panel was shown is refused, and the new destination shown (SCU-02, SCU-05)", async () => {
+    const panel = await openLink(EXTERNAL);
+    fireEvent.click(within(panel).getByRole("button", { name: "Abrir para leitura" }));
+    await screen.findByText("Notas externas");
+    // Repointed on disk; the panel still shows the first destination.
+    leads[EXTERNAL] = { destination: SECOND, token: "tok-2" };
+    fireEvent.click(within(panel).getByRole("button", { name: "Permitir edição" }));
+    const alert = await within(panel).findByRole("alert");
+    expect(alert.textContent).toContain("A escolha não foi aplicada:");
+    expect(alert.textContent).toContain("a escolha feita não vale para o novo destino");
+    expect(await within(panel).findByText(SECOND)).toBeTruthy();
+    expect(within(panel).getByRole("note").textContent).toContain("O link passou a apontar para outro arquivo");
+    expect(within(panel).getByText("Acesso: Fechado")).toBeTruthy();
+    expect(useEditor.getState().mode).toBe("read");
+    expect(screen.queryByText("Notas externas")).toBeNull();
+  });
+
+  it("closing the access takes the content off the screen", async () => {
+    const panel = await openLink(EXTERNAL);
+    fireEvent.click(within(panel).getByRole("button", { name: "Abrir para leitura" }));
+    await screen.findByText("Notas externas");
+    fireEvent.click(within(panel).getByRole("button", { name: "Fechar acesso" }));
+    await waitFor(() => expect(screen.queryByText("Notas externas")).toBeNull());
+    expect(within(panel).getByText("Acesso: Fechado")).toBeTruthy();
+  });
+
+  it("a broken link has its own message, no action, and is never read (SCU-04)", async () => {
+    const panel = await openLink(BROKEN);
+    expect(within(panel).getByRole("heading", { name: "Link quebrado" })).toBeTruthy();
+    expect(within(panel).getByRole("note").textContent).toContain("não lê, não grava e não cria nada no destino");
+    expect(within(panel).getByText("../../../../acme_shared/sumiu.md")).toBeTruthy();
+    expect(within(panel).queryAllByRole("button")).toHaveLength(0);
+    expect(readsOf(BROKEN)).toBe(0);
+    expect(allowExternal).not.toHaveBeenCalled();
+  });
+});

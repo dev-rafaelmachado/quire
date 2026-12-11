@@ -1,6 +1,6 @@
 import { devParam } from "../../lib/devParams";
 import { create } from "zustand";
-import { asCmdError, type CmdError, commands, type EditableFile, type FileContent, type OpenOrigin, type SpecDetail } from "../../lib/ipc";
+import { type Access, asCmdError, type CmdError, commands, type EditableFile, type ExternalLink, type FileContent, type OpenOrigin, type SpecDetail } from "../../lib/ipc";
 import { stripHeaderMapped } from "../../lib/markdown/header";
 import { ancestry, buildDoc, type Doc, outline, type OutlineEntry, toHast } from "../../lib/markdown/pipeline";
 import { displayed } from "./labels";
@@ -28,6 +28,17 @@ interface SpecViewState {
   /** Bumped to ask the view to scroll to `active`. */
   scrollRequest: number;
   error: CmdError | null;
+  /** The shown file is a link C4a left out (out of the worktree or broken): what it leads to
+   *  and what the session allows for it (SCU-01). `null` for files of the spec. */
+  link: ExternalLink | null;
+  /** Why the last choice about `link` was not applied. */
+  linkError: CmdError | null;
+  linkBusy: boolean;
+  /** Opens the shown link for reading, or allows editing it, for the destination on screen
+   *  (SCU-01, SCU-02). True when the backend accepted the choice. */
+  chooseLink: (access: Access) => Promise<boolean>;
+  /** Closes what was allowed for the shown link: its content leaves the screen. */
+  revokeLink: () => Promise<void>;
   /** Instance chosen per spec; lasts for the session (DUP-04). */
   chosen: Readonly<Record<number, number>>;
   /** File to show when the next spec opens (`quire open <file>`). */
@@ -80,6 +91,12 @@ export function isMissing(detail: SpecDetail | null, tab: string | null): boolea
   return detail !== null && tab !== null && detail.missingFiles.includes(tab);
 }
 
+/** An entry C4a left out of the open spec: a link out of the worktree or a broken link. Shown
+ *  only through its link panel; its bytes are read only after a choice (SCU-01). */
+export function isExcluded(detail: SpecDetail | null, name: string | null): boolean {
+  return detail !== null && name !== null && detail.excluded.some((e) => e.name === name);
+}
+
 /** The file created by the app and not yet listed by the index: a refresh in between keeps it. */
 let justCreated: string | null = null;
 
@@ -112,6 +129,35 @@ async function loadCounts(detail: SpecDetail): Promise<TabCounts> {
   return counts;
 }
 
+/** Asks where the excluded `file` leads and reads it when the session allows it (SCU-01). `keep`
+ *  leaves the choice error and the reading position as they are (a re-read). */
+async function loadLink(instanceId: number, file: string, keep: boolean): Promise<void> {
+  const s = useSpecView;
+  try {
+    const link = await commands.externalLink(instanceId, file);
+    if (s.getState().file !== file) return;
+    s.setState(keep ? { link } : { link, linkError: null });
+    if (link.state === "external" && link.access !== null && link.access !== undefined) await readLink(instanceId, file, s.getState().detail, keep);
+    else s.setState({ content: null, doc: null, outline: [] });
+  } catch (e) {
+    if (s.getState().file === file) s.setState({ link: null, content: null, doc: null, outline: [], error: asCmdError(e) });
+  }
+}
+
+/** Reads the destination of the excluded `file`; the backend checks the choice (SCU-05). */
+async function readLink(instanceId: number, file: string, detail: SpecDetail | null, keep: boolean): Promise<void> {
+  const s = useSpecView;
+  try {
+    const content = await commands.readFile(instanceId, file);
+    if (s.getState().file !== file) return;
+    const doc = content.kind === "markdown" && content.text !== null ? docOf(content.text, detail?.headerFiles.includes(file) ?? false) : null;
+    s.setState({ content, doc, outline: doc ? outline(doc) : [], ...(keep ? {} : { collapsed: EMPTY }) });
+  } catch (e) {
+    if (s.getState().file !== file) return;
+    s.setState({ content: null, doc: null, outline: [], linkError: asCmdError(e) });
+  }
+}
+
 export const useSpecView = create<SpecViewState>((set, get) => ({
   specId: null,
   detail: null,
@@ -125,6 +171,9 @@ export const useSpecView = create<SpecViewState>((set, get) => ({
   active: null,
   scrollRequest: 0,
   error: null,
+  link: null,
+  linkError: null,
+  linkBusy: false,
   chosen: {},
   requestedTab: null,
   pendingLine: null,
@@ -142,7 +191,7 @@ export const useSpecView = create<SpecViewState>((set, get) => ({
   open: async (specId, origin = "direct") => {
     const from = pendingOrigin ?? origin;
     if (specId !== null) pendingOrigin = null;
-    set({ specId, origin: from, detail: null, tab: null, file: null, content: null, doc: null, outline: [], counts: {}, error: null });
+    set({ specId, origin: from, detail: null, tab: null, file: null, content: null, doc: null, outline: [], counts: {}, error: null, link: null, linkError: null });
     if (specId === null) return;
     try {
       const detail = await commands.getSpec(specId, get().chosen[specId] ?? null).catch(() =>
@@ -155,7 +204,7 @@ export const useSpecView = create<SpecViewState>((set, get) => ({
       const wanted = pendingTab ?? get().requestedTab;
       pendingTab = null;
       set({ requestedTab: null });
-      if (wanted !== null && (detail.tabs.includes(wanted) || detail.others.includes(wanted))) await get().showFile(wanted);
+      if (wanted !== null && (detail.tabs.includes(wanted) || detail.others.includes(wanted) || isExcluded(detail, wanted))) await get().showFile(wanted);
       else if (wanted !== null && detail.missingFiles.includes(wanted)) await get().selectTab(wanted);
       else await get().selectTab(detail.tabs[0] ?? OTHERS);
     } catch (e) {
@@ -178,6 +227,11 @@ export const useSpecView = create<SpecViewState>((set, get) => ({
         return;
       }
       if (!file) return;
+      // A link out of the worktree: ask again where it leads; its content follows the choice.
+      if (isExcluded(next, file)) {
+        await loadLink(instance.id, file, true);
+        return;
+      }
       if (justCreated === file) {
         if (!next.files.some((f) => f.name === file)) return;
         justCreated = null;
@@ -218,7 +272,7 @@ export const useSpecView = create<SpecViewState>((set, get) => ({
     if (!detail) return;
     if (detail.tabs.includes(file) || detail.missingFiles.includes(file)) {
       await get().selectTab(file);
-    } else if (detail.others.includes(file)) {
+    } else if (detail.others.includes(file) || isExcluded(detail, file)) {
       set({ tab: OTHERS });
       await get().show(file);
     }
@@ -227,7 +281,7 @@ export const useSpecView = create<SpecViewState>((set, get) => ({
     const { detail } = get();
     if (!detail) return;
     set({ tab });
-    const file = tab === OTHERS ? detail.others[0] : detail.missingFiles.includes(tab) ? undefined : tab;
+    const file = tab === OTHERS ? (detail.others[0] ?? detail.excluded[0]?.name) : detail.missingFiles.includes(tab) ? undefined : tab;
     if (file) await get().show(file);
     else set({ file: null, content: null, doc: null, outline: [] });
   },
@@ -235,7 +289,11 @@ export const useSpecView = create<SpecViewState>((set, get) => ({
     const { detail } = get();
     const instance = detail ? displayed(detail) : undefined;
     if (!detail || !instance) return;
-    set({ file, content: null, doc: null, outline: [], collapsed: EMPTY, active: null, error: null });
+    set({ file, content: null, doc: null, outline: [], collapsed: EMPTY, active: null, error: null, link: null, linkError: null, linkBusy: false });
+    if (isExcluded(detail, file)) {
+      await loadLink(instance.id, file, false);
+      return;
+    }
     try {
       const content = await commands.readFile(instance.id, file);
       if (get().file !== file) return;
@@ -246,6 +304,38 @@ export const useSpecView = create<SpecViewState>((set, get) => ({
       set({ content, doc, outline: doc ? outline(doc) : [] });
     } catch (e) {
       set({ error: asCmdError(e) });
+    }
+  },
+  chooseLink: async (access) => {
+    const { detail, file, link } = get();
+    const instance = detail ? displayed(detail) : undefined;
+    if (!instance || file === null || link?.token == null) return false;
+    set({ linkBusy: true, linkError: null });
+    try {
+      const next = await commands.allowExternal(instance.id, file, access, link.token);
+      if (get().file !== file) return false;
+      set({ link: next, linkBusy: false });
+      await readLink(instance.id, file, detail, false);
+      return true;
+    } catch (e) {
+      if (get().file !== file) return false;
+      set({ linkError: asCmdError(e), linkBusy: false });
+      // The link may lead elsewhere now: show the destination it has (SCU-02).
+      await loadLink(instance.id, file, true);
+      return false;
+    }
+  },
+  revokeLink: async () => {
+    const { detail, file } = get();
+    const instance = detail ? displayed(detail) : undefined;
+    if (!instance || file === null || !get().link) return;
+    set({ linkBusy: true, linkError: null });
+    try {
+      const next = await commands.revokeExternal(instance.id, file);
+      if (get().file !== file) return;
+      set({ link: next, linkBusy: false, content: null, doc: null, outline: [] });
+    } catch (e) {
+      if (get().file === file) set({ linkError: asCmdError(e), linkBusy: false });
     }
   },
   created: (file) => {

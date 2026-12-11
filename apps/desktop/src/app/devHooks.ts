@@ -14,7 +14,7 @@ import { useProblems } from "../features/problems/store";
 import { useReferences } from "../features/references/store";
 import { type DiffView, useChanged } from "../features/seen/changes";
 import { useSeen } from "../features/seen/store";
-import { useSpecView } from "../features/spec-view/store";
+import { OTHERS, useSpecView } from "../features/spec-view/store";
 import { holdSpecStatus, useSpecStatus } from "../features/spec-status/store";
 import { useWorkspace } from "../features/workspace/store";
 import { useLogs } from "../features/logs-view/store";
@@ -22,7 +22,8 @@ import { defaultExpanded, phaseKey } from "../features/tasks-view/model";
 import { useTasks } from "../features/tasks-view/store";
 import { guard, useUnsaved } from "../features/unsaved/store";
 import { devParam } from "../lib/devParams";
-import { commands, type CopyChanged, type SpecStatus, type TasksView } from "../lib/ipc";
+import { commands, type CopyChanged, type ExternalLink, type SpecStatus, type TasksView } from "../lib/ipc";
+import { buildDoc, outline, toHast } from "../lib/markdown/pipeline";
 import { setWindowTitle } from "../lib/window";
 import { setZoom } from "./zoom";
 
@@ -500,6 +501,91 @@ function paletteHook(): void {
   }
 }
 
+const EXTERNAL_DEMOS = ["external", "external-read", "external-edit", "external-changed", "external-refused", "external-broken", "export-omitted"] as const;
+type ExternalDemo = (typeof EXTERNAL_DEMOS)[number];
+const EXTERNAL_TEXT = "# Notas compartilhadas\n\nArquivo fictício fora da worktree, aberto pelo link notas-externas.md.\n\n- Estornos parciais seguem a regra BILL-40.\n";
+
+/** The link panel of a `?demo=external-*`, in memory (C4b). */
+function demoLink(demo: ExternalDemo, folder: string): ExternalLink {
+  const broken = demo === "external-broken";
+  const name = broken ? "link-quebrado.md" : "notas-externas.md";
+  const moved = demo === "external-changed" || demo === "external-refused";
+  return {
+    name,
+    origin: `.specs/features/${folder}/${name}`,
+    written: broken ? "../../../../../shared/acme_shared/nao-existe.md" : `../../../../../shared/acme_shared/${moved ? "outras-notas.md" : "notas-compartilhadas.md"}`,
+    state: broken ? "broken" : "external",
+    destination: broken ? null : `/home/dev/acme/shared/acme_shared/${moved ? "outras-notas.md" : "notas-compartilhadas.md"}`,
+    token: broken ? null : "demo",
+    access: demo === "external-read" ? "read" : demo === "external-edit" ? "edit" : null,
+    changed: moved,
+    editable: !broken,
+  };
+}
+
+/** `?demo=external|external-read|external-edit|external-changed|external-refused|external-broken`:
+ *  the panel of a link out of the worktree in each state, and `?demo=export-omitted` the export
+ *  notice with the images left out (C4b, SCU-01..SCU-04). In memory only: nothing out of the
+ *  worktree is read, and the backend grants nothing (a click on the panel asks it for real and
+ *  is refused, as SCU-05 wants). With the fixtures, `?open=bill-40-refunds&tab=notas-externas.md`
+ *  shows the real flow instead. */
+function externalHook(): void {
+  const demo = devParam("demo");
+  const which = EXTERNAL_DEMOS.find((d) => d === demo);
+  if (!which) return;
+  const unsubscribe = useSpecView.subscribe((s) => {
+    if (!s.detail || s.file === null) return;
+    const detail = s.detail;
+    const id = displayed(detail)?.id;
+    if (id === undefined) return;
+    unsubscribe();
+    setTimeout(() => {
+      if (which === "export-omitted") {
+        useExport.getState().show(detail);
+        useExport.setState({
+          phase: "done",
+          saved: "bill-40-refunds.html",
+          omitted: [
+            { file: "anexos.md", image: "diagrama-externo.png", reason: "outside" },
+            { file: "anexos.md", image: "imagem-quebrada.png", reason: "broken" },
+          ],
+        });
+        return;
+      }
+      const link = demoLink(which, detail.spec.folder);
+      const excluded = detail.excluded.some((e) => e.name === link.name)
+        ? detail.excluded
+        : [...detail.excluded, { name: link.name, reason: link.state === "broken" ? ("broken" as const) : ("outside" as const) }];
+      const open = link.access !== null;
+      const doc = open ? buildDoc(toHast(EXTERNAL_TEXT)) : null;
+      useSpecView.setState({
+        detail: { ...detail, excluded },
+        tab: OTHERS,
+        file: link.name,
+        link,
+        linkError: which === "external-refused" ? { code: "external_changed", message: "" } : null,
+        error: null,
+        content: open ? { name: link.name, kind: "markdown", size: EXTERNAL_TEXT.length, text: EXTERNAL_TEXT, large: false, fingerprint: "demo" } : null,
+        doc,
+        outline: doc ? outline(doc) : [],
+      });
+      // After the editor's own load of the file (refused by the backend: nothing was granted).
+      if (which === "external-read") {
+        setTimeout(() => {
+          const buffer = useEditor.getState().buffer;
+          if (buffer) useEditor.setState({ buffer: { ...buffer, locked: { code: "edit_external", message: "" } }, mode: "read" });
+        }, 300);
+      }
+      if (which === "external-edit") {
+        setTimeout(() => {
+          const format = { eol: "lf" as const, mixed: false, bom: false, finalNewline: true };
+          useEditor.getState().seed(id, { name: link.name, text: EXTERNAL_TEXT, format, fingerprint: "demo", locked: null, readOnly: false });
+        }, 300);
+      }
+    }, 600);
+  });
+}
+
 let started = false;
 
 /** `?demo=conflict` and `?demo=notice`: an edit in memory and a pretend change on disk. Runs once
@@ -525,6 +611,7 @@ export function startDevHooks(): void {
   specStatusHook();
   tasksHook();
   paletteHook();
+  externalHook();
   const demo = devParam("demo");
   if (demo !== "conflict" && demo !== "notice") return;
   const unsubscribe = useEditor.subscribe((s) => {
