@@ -22,7 +22,7 @@ Siga o `AGENTS.md`. Implemente **uma tarefa por vez, na ordem dos lotes**. Antes
 **Condições obrigatórias da execução:**
 
 1. A T2 (A1b) só começa depois de o autor aprovar a convenção da T1 (STA-05).
-2. A T11 (A2a), a T15 (A3c) e a T16 (A4) só fecham com o orçamento do TEC-10 aprovado pelo autor (`design.md`).
+2. A T11 (A2a), a T15 (A3c) e a T16 (A4) só fecham com o orçamento do TEC-10 aprovado pelo autor (`design.md`). Aprovado em 2026-12-11: a mudança do A2a sobe para 75 ms no p95.
 3. Nenhuma tarefa escreve em pasta de spec fora das gravações explícitas que já existem (TEC-07).
 4. Fixtures sintéticas. As specs privadas usadas na T1 são lidas localmente, fora do repositório; só contagens e padrões generalizados entram aqui (TEC-08).
 5. `quire-core` e `quire-cli` não dependem de Tauri.
@@ -62,11 +62,11 @@ T11 → T12 → T13
 T14 → T15 → (changed entra em T11/T12)
 ```
 
-- [ ] T11: Motor de sinais (A2a) (3ca1863: 6dc8999, 284020c, ac692a4) (gate passou, aguardando aprovação do orçamento TEC-10 pelo autor)
+- [x] T11: Motor de sinais (A2a) (3ca1863: 6dc8999, 284020c, ac692a4) (orçamento TEC-10 e leituras aprovados pelo autor em 2026-12-11; sem superfície visual própria, a fila é a T12)
 - [x] T12: Tela "Precisa de mim" (A2b) (a778e95: f843e17, e6ad0da, f88d69f, dd0329f, e581c30, 0dd3ab0; o `changed` da T15 entra na triagem no próprio merge; filtro de tipo quebra linha a 960 px em df155eb) (aprovada com ressalvas pela Iris no lote 2; ressalvas em 9db0961: 455eb22 a 5475e2a) (aprovada pela Iris na rodada 2 do lote 2)
 - [x] T13: Retomar de onde parei (A2c) (e4e5d0b: e8a555e a ad0cdd5; demo em 402e9e4) (aprovada com ressalvas pela Iris na rodada 2 do lote 2; ressalvas em 2cf9c57: 3dc2f69 a 3ec400d, e 8140b8b) (aprovada com ressalvas leves na rodada 3, `revisao-v0-4-lote2-r3.md`; a quebra do caminho a 640 px é conferida na revisão da T31)
 - [x] T14: Marcar o que eu vi (A3b) (a984265: 9bd28ea, 4a8cacc, 204a1de; ressalva 1 da Iris, detalhe da falha, em 94a60a9; ressalva 2, dica do "Visto", em f417059) (aprovada com ressalvas pela Iris; SEEN-01, SEEN-02 e SEEN-05 conferidos no app real com a T15)
-- [x] T15: O que mudou desde o visto (A3c) (3fb1246: d03c324, 59709d3) (aprovada pela Iris no lote 2; orçamento TEC-10 ainda aguarda o autor)
+- [x] T15: O que mudou desde o visto (A3c) (3fb1246: d03c324, 59709d3) (aprovada pela Iris no lote 2; cabe no orçamento TEC-10 de 150 e 300 ms)
 - [x] T29: Ressalvas das rodadas 2 e 3 do lote 1 (Iris, `revisao-v0-4-lote1.md`): com painel ou gaveta abertos, o cabeçalho e a barra de status não escurecem sob o `--scrim` e os botões do cabeçalho parecem ativos sem responder; escurecer os dois junto com o fundo (ou mostrá-los desativados); o botão da barra lateral diz "Mostrar" com a gaveta aberta e precisa refletir o estado (Mostrar/Ocultar) e o `aria-expanded`; a 640 px CSS (960 com zoom de 150%) a trilha perde o nome da spec, que deve ter prioridade sobre o do projeto; o painel "Neste arquivo" tem uma parada de Tab por tópico e passa a foco rotativo (uma parada e setas, `useRovingFocus`); ao fechar um painel aberto por atalho com o foco no `body`, o foco volta a um lugar visível (de72c91: 7ce0d34, 3459b6b; rodada 3: fd4da35, 9569273; rodada 4: dica própria do app no cabeçalho e na faixa da spec em f417059; rodada 5: dica do app em todo controle clicável e sem dica por foco devolvido em b1b420a) (rodada 4 aprovada no cabeçalho e na faixa da spec; rodada 5 aprovada com ressalvas pela Iris na rodada 2 do lote 2; texto do erro da comparação em c3020d4; a conferência ao vivo, com mouse de verdade, fica no roteiro da T27)
 - [x] T30: "database is locked" na barra de varredura (rodada 2): investigar se há concorrência real no SQLite (fila do C1 contra o armazenamento do A3a, ou leitura e gravação do índice), com um teste que reproduza; corrigir na origem (`busy_timeout`, WAL ou retry) e mostrar o motivo em pt-BR, não o texto cru do SQLite (ccfd965: d9986bf, d7d5a3e) (aprovada pela Iris na rodada 3)
 
@@ -75,16 +75,18 @@ T14 → T15 → (changed entra em T11/T12)
 ```
 T16 → T17 → T18
 T19   T20   T21   T22   T23   T31
+T12 → T32
 ```
 
 - [ ] T16: Faixa de estado no topo da spec (A4)
 - [ ] T17: Tasks mais ágeis e sem painel vazio (B3). **Prioridade da pré-revisão do lote 1:** a 960 px o chip da nota reduz o título da tarefa a 3–5 caracteres; o título vem primeiro (chip abaixo dele ou com largura máxima)
-- [ ] T18: Teclado nas tasks e folha de atalhos (B4c)
+- [ ] T18: Teclado nas tasks e folha de atalhos (B4c). A folha inclui os atalhos do zoom (T31), da barra lateral (T20) e da fila (T32)
 - [ ] T19: Busca única na barra superior (B2)
 - [ ] T20: Teclado na sidebar (B4b)
 - [x] T21: Salvar repetido não sobrescreve edição externa (C3) (e1a1574: 682b56c e ac5e534; sem superfície visual; o teste nativo de Windows roda só no CI `windows-latest`)
 - [ ] T22: Interface para links externos (C4b)
 - [ ] T23: Restante da revisão de layout: B1.1, B1.2, B1.3, B1.5, B1.6. Mais as sugestões leves da pré-revisão do lote 1 (Iris): na aba "outros" (T5), o motivo de um arquivo fora da worktree também pelo teclado, não só no `title`, e uma mensagem para o estado vazio; no Estado local (T6), os botões "Esquecer" com cara de botão antes do hover. E da pré-revisão do lote 2 (Iris, T29): o projeto cede largura antes da spec na trilha em qualquer largura (a 960 px e 100% o nome da spec ainda corta com o projeto visível); o foco inicial de "Neste arquivo" vai ao tópico destacado, não ao último. E da revisão da T14 (Iris): a aba "outros" vira "+1" depois de carregar porque o `useEdges` do `Tabs.tsx` só observa o contêiner e mede antes das fontes; medir de novo em `document.fonts.ready` e observar as abas, não só a faixa
+- [ ] T32: Pular e marcar como visto direto na fila (A2b, decisão do autor de 2026-12-11)
 - [ ] T31: Zoom do app (parte do B7; decisão do autor de 2026-12-10) (36ddac3: df86643 a 5ad2ab2; capturas em `v0-4-review/T31`, aguardando a Iris)
 
 ### Fase 4: Lote 4, Could
@@ -99,7 +101,7 @@ T19   T20   T21   T22   T23   T31
 T27 → T28
 ```
 
-- [ ] T27: Cenário integrado de triagem no CI, roteiro E2E, documentação e gate final. O roteiro inclui a janela de 960 px com zoom de 150% (cerca de 640 px CSS: painel e gaveta) e de 130% (cerca de 738 px CSS: painel e gaveta; o zoom anda em passos de 10%, então 125% não existe e 120% dá 800 px, exatamente no limite), para cobrir a gaveta do B7 (decisão do autor de 2026-12-10, em `design.md`), usando o zoom da T31, sem gancho. Inclui também uma conferência de 30 s com mouse de verdade, pedida pela Iris para fechar a T29: passar o mouse sobre o ✕ da vista do diff, uma aba, um `IconButton` e uma linha da fila; apertar Esc com um painel aberto; e conferir que a dica é a do app e não volta presa
+- [ ] T27: Cenário integrado de triagem no CI, roteiro E2E, documentação e gate final. O roteiro inclui a janela de 960 px com zoom de 150% (cerca de 640 px CSS: painel e gaveta) e de 130% (cerca de 738 px CSS: painel e gaveta; o zoom anda em passos de 10%, então 125% não existe e 120% dá 800 px, exatamente no limite), para cobrir a gaveta do B7 (decisão do autor de 2026-12-10, em `design.md`), usando o zoom da T31, sem gancho. Inclui também uma conferência de 30 s com mouse de verdade, pedida pela Iris para fechar a T29: passar o mouse sobre o ✕ da vista do diff, uma aba, um `IconButton` e uma linha da fila; apertar Esc com um painel aberto; e conferir que a dica é a do app e não volta presa. E a fila da T32: marcar como visto e pular pelo botão e pelo atalho, desfazer, o grupo "Pulados (N)", um gate falho sem "Marcar como visto", e a volta de um item pulado quando surge algo novo nele
 - [ ] T28: Validação dos três pacotes da candidata (C6, autor)
 
 ## Detalhamento das tarefas
@@ -271,7 +273,7 @@ T27 → T28
 **What**: zoom da página pelo app, para que a gaveta e os limites do B7 existam no binário (decisão do autor de 2026-12-10).
 **Onde**: `getCurrentWebview().setZoom()`, com a permissão `core:webview:allow-set-webview-zoom` na capability (não vem em `core:webview:default`); preferência no mesmo lugar das preferências de layout (`navigation.json`); controle em Preferências; aviso na barra de status.
 **Depende de**: T9
-**Requirement**: B7 (LAY), UX-03, UX-12
+**Requirement**: ZOM-01, ZOM-02, ZOM-03, ZOM-04, ZOM-05, ZOM-06 (parte do B7, com a DoD de interface)
 **Escopo**:
 - `Ctrl+=` ou `Ctrl++` aumenta, `Ctrl+-` diminui, `Ctrl+0` volta a 100%;
 - faixa de 80% a 200%, em passos de 10%;
@@ -285,6 +287,17 @@ T27 → T28
 - a 130% o B7 segue os limites aprovados (125% não é um passo do zoom; ver a nota da T31 no `design.md`);
 - nada de layout quebrado de 80% a 200% nas larguras da matriz UX-12;
 - o zoom não interfere na exportação HTML e PDF.
+**Gate**: fase · revisão visual da Iris
+
+### T32: Pular e marcar como visto direto na fila (A2b)
+
+**What**: ações por linha na fila "Precisa de mim": "Marcar como visto", com a marca e o desfazer da T14, e "Pular por agora", com o grupo recolhido "Pulados (N)" (decisão do autor de 2026-12-11).
+**Onde**: `apps/desktop/src/features/queue`, `features/seen`; critério do "pular" em `design.md`, A2b.
+**Depende de**: T12 (e a marca da T14)
+**Requirement**: QAC-01, QAC-02, QAC-03, QAC-04, QAC-05, QAC-06
+**Pronto quando**:
+- os critérios citados em `Requirement` têm teste ou evidência na tabela de rastreabilidade;
+- os atalhos entram na folha da T18 e no roteiro da T27.
 **Gate**: fase · revisão visual da Iris
 
 As tarefas dos lotes 3 a 5 ganham detalhamento quando o lote começar, depois de a spec receber o texto completo dos critérios.
