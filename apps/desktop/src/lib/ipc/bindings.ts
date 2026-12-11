@@ -1111,8 +1111,10 @@ export type LintWarning_Deserialize = {
 	key: string,
 	/**
 	 *  `unknown_rule` or `unknown_level`; for the `state` tables, `unknown_state_key` or
-	 *  `invalid_phrase` (STA-15); `legacy_preset_name` for the old name of `sdd` (T33), which is
-	 *  read, not ignored.
+	 *  `invalid_phrase` (STA-15). For the old name of `sdd` (T33), which is read, not ignored:
+	 *  `legacy_preset_name` in a `preset` or `extends`, `legacy_preset_table` for a
+	 *  `[presets.<old name>]` table (scope `presets`, key `sdd`), `legacy_preset_table_ignored`
+	 *  when `[presets.sdd]` also exists. These carry no value: the old name is never repeated.
 	 */
 	code: string,
 	/**  The value, when it is text. */
@@ -1126,8 +1128,10 @@ export type LintWarning_Serialize = {
 	key: string,
 	/**
 	 *  `unknown_rule` or `unknown_level`; for the `state` tables, `unknown_state_key` or
-	 *  `invalid_phrase` (STA-15); `legacy_preset_name` for the old name of `sdd` (T33), which is
-	 *  read, not ignored.
+	 *  `invalid_phrase` (STA-15). For the old name of `sdd` (T33), which is read, not ignored:
+	 *  `legacy_preset_name` in a `preset` or `extends`, `legacy_preset_table` for a
+	 *  `[presets.<old name>]` table (scope `presets`, key `sdd`), `legacy_preset_table_ignored`
+	 *  when `[presets.sdd]` also exists. These carry no value: the old name is never repeated.
 	 */
 	code: string,
 	/**  The value, when it is text. */

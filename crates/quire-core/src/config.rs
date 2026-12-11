@@ -143,19 +143,31 @@ pub struct Config {
 }
 
 /// A place where `config.toml` names the `sdd` preset by its old name (T33). It is read as
-/// `sdd`; the config lint says so once, where it matters.
+/// `sdd`; the config lint says so once, where it matters. Nothing here holds the old name, so no
+/// message built from it can show it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LegacyPresetName {
-    /// TOML path of the entry's table: `projects.<name>`, `presets.<name>` or `presets`.
+    /// TOML path of the entry's table, `projects.<name>` or `presets.<name>`; `presets` for a
+    /// `[presets.<old name>]` table.
     pub scope: String,
-    /// `preset`, `extends`, or the old name itself for a `[presets.<old name>]` table.
+    /// `preset` or `extends`; `sdd` for a table (the name to give it).
     pub key: String,
-    /// The old name as written.
-    pub value: String,
+    pub kind: LegacyKind,
     /// The project whose `preset` it is, if any.
     pub project: Option<String>,
     /// The preset whose definition it is in, if any (`sdd` for its own table).
     pub preset: Option<String>,
+}
+
+/// What names `sdd` by its old name (T33).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LegacyKind {
+    /// A project's `preset` or a preset's `extends`.
+    Reference,
+    /// The `[presets.<old name>]` table, with its `lint` and `state` tables, read as `sdd`.
+    Table,
+    /// The same table when `[presets.sdd]` also exists: that one wins and this one is ignored.
+    IgnoredTable,
 }
 
 /// The `lint` tables of `config.toml`, kept as written: unknown rules and levels are warnings
@@ -310,7 +322,7 @@ impl PresetResolver<'_> {
                     self.legacy.push(LegacyPresetName {
                         scope: format!("presets.{name}"),
                         key: "extends".into(),
-                        value: b.get_ref().clone(),
+                        kind: LegacyKind::Reference,
                         project: None,
                         preset: Some(name.to_owned()),
                     });
@@ -433,8 +445,12 @@ impl Config {
             if preset::is_legacy_name(written) {
                 legacy_preset_names.push(LegacyPresetName {
                     scope: "presets".into(),
-                    key: written.clone(),
-                    value: written.clone(),
+                    key: preset::SDD.into(),
+                    kind: if sdd_written {
+                        LegacyKind::IgnoredTable
+                    } else {
+                        LegacyKind::Table
+                    },
                     project: None,
                     preset: Some(preset::SDD.into()),
                 });
@@ -487,15 +503,15 @@ impl Config {
                     format!("unknown preset \"{}\" for project \"{name}\"", p.get_ref()),
                 ));
             }
-            if let Some(p) = rp
+            if rp
                 .preset
                 .as_ref()
-                .filter(|p| preset::is_legacy_name(p.get_ref()))
+                .is_some_and(|p| preset::is_legacy_name(p.get_ref()))
             {
                 legacy_preset_names.push(LegacyPresetName {
                     scope: format!("projects.{name}"),
                     key: "preset".into(),
-                    value: p.get_ref().clone(),
+                    kind: LegacyKind::Reference,
                     project: Some(name.clone()),
                     preset: None,
                 });
@@ -999,14 +1015,16 @@ extends = "exban"
             .iter()
             .map(|l| (l.scope.as_str(), l.key.as_str()))
             .collect();
+        // Each place is named without the old name: the table by the name to give it.
         assert_eq!(
             legacy,
             [
-                ("presets", "exban"),
+                ("presets", "sdd"),
                 ("presets.team", "extends"),
                 ("projects.p", "preset")
             ]
         );
+        assert_eq!(c.legacy_preset_names[0].kind, LegacyKind::Table);
         assert!(Config::parse("").unwrap().legacy_preset_names.is_empty());
         let unknown = Config::parse("[presets.team]\nextends = \"exbanx\"\n").unwrap_err();
         assert!(unknown.to_string().contains("exbanx"), "{unknown}");
@@ -1018,8 +1036,9 @@ extends = "exban"
         let c = Config::parse(LEGACY).unwrap();
         let legacy = |w: &[crate::lint::LintWarning]| -> Vec<String> {
             w.iter()
-                .filter(|w| w.code == "legacy_preset_name")
-                .map(|w| format!("{}.{}={}", w.scope, w.key, w.value.as_deref().unwrap_or("")))
+                .filter(|w| w.code.starts_with("legacy_preset"))
+                .inspect(|w| assert_eq!(w.value, None))
+                .map(|w| format!("{}.{}={}", w.scope, w.key, w.code))
                 .collect()
         };
         let (levels, warnings) = Levels::resolve(&c, "p", "sdd", "spec-01");
@@ -1029,13 +1048,29 @@ extends = "exban"
         );
         assert_eq!(
             legacy(&warnings),
-            ["presets.exban=exban", "projects.p.preset=exban"]
+            [
+                "presets.sdd=legacy_preset_table",
+                "projects.p.preset=legacy_preset_name"
+            ]
         );
         let (_, warnings) = Levels::resolve(&c, "q", "team", "spec-01");
-        assert_eq!(legacy(&warnings), ["presets.team.extends=exban"]);
+        assert_eq!(
+            legacy(&warnings),
+            ["presets.team.extends=legacy_preset_name"]
+        );
         let (_, warnings) = Levels::resolve(&c, "q", "generic", "spec-01");
         assert!(legacy(&warnings).is_empty());
-        assert_eq!(legacy(&Levels::warnings(&c)).len(), 3);
+        let all = Levels::warnings(&c);
+        assert_eq!(legacy(&all).len(), 3);
+        // No field of any warning repeats the old name, so no screen can show it (T33).
+        let old = LEGACY_NAME;
+        assert!(
+            all.iter().all(|w| ![&w.scope, &w.key, &w.code]
+                .into_iter()
+                .chain(w.value.as_ref())
+                .any(|f| f.contains(old))),
+            "{all:?}"
+        );
     }
 
     #[test]
@@ -1049,6 +1084,8 @@ extends = "exban"
         assert!(sdd.is_primary("spec.md") && !sdd.is_primary("tasks.md"));
         assert!(c.lint.presets.is_empty());
         assert_eq!(c.preset_names().collect::<Vec<_>>(), ["generic", "sdd"]);
+        let kinds: Vec<LegacyKind> = c.legacy_preset_names.iter().map(|l| l.kind).collect();
+        assert_eq!(kinds, [LegacyKind::IgnoredTable]);
     }
 
     /// The old name of `sdd`, spelled once for the tests below.

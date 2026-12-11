@@ -234,10 +234,16 @@ fn the_preset_and_the_levels_come_from_the_config() {
     let o = lab.lint(&lab.lab(), &["--config", config.to_str().unwrap(), DEFECTS]);
     let err = stderr(&o);
     assert!(err.contains("preset sdd (config.toml)"), "{err}");
+    // The hints name the entries to update, never the old name itself.
     assert!(
-        err.contains("config: projects.acme_lab.preset: \"exban\" is an old name; use \"sdd\""),
+        err.contains("quire: config: projects.acme_lab.preset: old preset name; use \"sdd\""),
         "{err}"
     );
+    assert!(
+        err.contains("quire: config: a preset table uses the old name; rename it to [presets.sdd]"),
+        "{err}"
+    );
+    assert!(!err.contains("exban"), "{err}");
     assert_eq!(o.status.code(), Some(0), "{err}");
     assert!(!stdout(&o).contains("duplicate-id"));
     let o = lab.lint(&lab.lab(), &["--preset", "exban", DEFECTS]);
@@ -292,6 +298,7 @@ fn a_derived_preset_inherits_the_same_sdd_table_under_either_name() {
         );
         let err = stderr(&o);
         assert!(err.contains("preset mid (--preset)"), "{err}");
+        assert!(!err.contains("exban"), "{err}");
         let parsed: serde_json::Value = serde_json::from_str(&stdout(&o)).unwrap();
         let problems = parsed["problems"].as_array().unwrap();
         // `tasks = "none"` is inherited: no rule that reads the tasks grammar fires.

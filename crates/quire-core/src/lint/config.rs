@@ -17,8 +17,10 @@ pub struct LintWarning {
     pub scope: String,
     pub key: String,
     /// `unknown_rule` or `unknown_level`; for the `state` tables, `unknown_state_key` or
-    /// `invalid_phrase` (STA-15); `legacy_preset_name` for the old name of `sdd` (T33), which is
-    /// read, not ignored.
+    /// `invalid_phrase` (STA-15). For the old name of `sdd` (T33), which is read, not ignored:
+    /// `legacy_preset_name` in a `preset` or `extends`, `legacy_preset_table` for a
+    /// `[presets.<old name>]` table (scope `presets`, key `sdd`), `legacy_preset_table_ignored`
+    /// when `[presets.sdd]` also exists. These carry no value: the old name is never repeated.
     pub code: String,
     /// The value, when it is text.
     pub value: Option<String>,
@@ -170,12 +172,19 @@ impl Levels {
     }
 }
 
-/// The old name of the `sdd` preset, said where it is written (T33).
+/// The old name of the `sdd` preset, said where it is written (T33), without repeating it: the
+/// scope and key name the entry to update, and the code says what to do.
 fn legacy_warning(l: &crate::config::LegacyPresetName) -> LintWarning {
+    use crate::config::LegacyKind;
     LintWarning {
         scope: l.scope.clone(),
         key: l.key.clone(),
-        code: "legacy_preset_name".into(),
-        value: Some(l.value.clone()),
+        code: match l.kind {
+            LegacyKind::Reference => "legacy_preset_name",
+            LegacyKind::Table => "legacy_preset_table",
+            LegacyKind::IgnoredTable => "legacy_preset_table_ignored",
+        }
+        .into(),
+        value: None,
     }
 }
