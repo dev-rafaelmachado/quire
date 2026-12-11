@@ -1,5 +1,6 @@
 import { useLayoutEffect, useRef, useState } from "react";
 import { Chip, type Tone } from "./Chip";
+import { tooltipProps } from "./Tooltip";
 
 const GAP = 4;
 const MORE = 30; // room kept for the "+N" chip
@@ -63,7 +64,7 @@ export function ChipList({ items, tone = "acc", mono = true, label, maxChars }: 
   if (items.length === 0) return null;
   const hidden = short.length - Math.min(fit, short.length) + long;
   return (
-    <span ref={box} title={label} className="relative flex max-w-[40%] min-w-0 flex-none gap-1 overflow-hidden">
+    <span ref={box} {...tooltipProps(label)} className="relative flex max-w-[40%] min-w-0 flex-none gap-1 overflow-hidden">
       <span className="sr-only">{label}</span>
       <span ref={ruler} aria-hidden="true" className="invisible absolute top-0 left-0 flex gap-1 whitespace-nowrap">
         {short.map((r) => (

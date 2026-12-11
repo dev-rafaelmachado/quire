@@ -17,6 +17,7 @@ vi.mock("../../lib/ipc", () => ({
 const { TasksPanel } = await import("./TasksPanel");
 const { setToggledHandler, useTasks } = await import("./store");
 const { useEditor } = await import("../editor/store");
+const { tipOf } = await import("../../ui/tooltip.testing");
 
 const task = (id: string, done: boolean, line: number) => ({ id, title: `Tarefa ${id}`, done, commits: [], note: null, notes: [], category: null, requirements: [], line });
 function view(over: Partial<TasksView> = {}): TasksView {
@@ -69,6 +70,11 @@ describe("tasks.md checkbox (CHK-01..05)", () => {
     renderPanel();
     for (const box of screen.getAllByRole("checkbox")) expect((box as HTMLInputElement).disabled).toBe(true);
     expect(screen.getByText("o tasks.md tem alterações não salvas no editor")).toBeTruthy();
+    // The reason is also the app tooltip, on a wrapper the pointer reaches: a disabled control
+    // gets no pointer events.
+    const box = screen.getAllByRole("checkbox")[0] as HTMLInputElement;
+    expect(box.className).toContain("disabled:pointer-events-none");
+    expect(tipOf(box.parentElement as HTMLElement)).toBe("o tasks.md tem alterações não salvas no editor");
   });
 
   it("disabled on a file system without verified atomic writes (SAV-11)", () => {

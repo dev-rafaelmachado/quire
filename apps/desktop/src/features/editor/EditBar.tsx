@@ -1,7 +1,7 @@
 import { Lock, Save, TriangleAlert } from "lucide-react";
 import { t } from "../../lib/i18n";
 import { errorText } from "../../lib/i18n/errors";
-import { Button, Chip, SaveFailure, Segmented } from "../../ui";
+import { Button, Chip, SaveFailure, Segmented, tooltipProps } from "../../ui";
 import { useConflict } from "../conflict/store";
 import { confirmLeave } from "../unsaved/store";
 import { displayed, worktreeName } from "../spec-view/labels";
@@ -65,9 +65,17 @@ export function EditBar() {
         ) : null}
         <div className="flex-1" />
         {editing ? (
-          <Button onClick={() => void save()} disabled={!dirty || saving} title={t("editor.saveShortcut")} icon={<Save aria-hidden="true" className="size-3.5" />}>
-            {saving ? t("editor.saving") : t("editor.save")}
-          </Button>
+          // The tooltip sits on a wrapper: a disabled button gets no pointer events.
+          <span className="inline-flex" {...tooltipProps(t("editor.saveShortcut"))}>
+            <Button
+              onClick={() => void save()}
+              disabled={!dirty || saving}
+              className="disabled:pointer-events-none"
+              icon={<Save aria-hidden="true" className="size-3.5" />}
+            >
+              {saving ? t("editor.saving") : t("editor.save")}
+            </Button>
+          </span>
         ) : null}
       </div>
       {editing && versions !== null ? (

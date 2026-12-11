@@ -3,7 +3,7 @@ import { t } from "../../lib/i18n";
 import { errorText } from "../../lib/i18n/errors";
 import { useEditor } from "../editor/store";
 import type { PhaseView, Task, TasksView } from "../../lib/ipc";
-import { Chip, ChipList, cx, ErrorText, IconButton, ProgressBar, Segmented, type BarTone, type Tone } from "../../ui";
+import { Chip, ChipList, cx, ErrorText, IconButton, ProgressBar, Segmented, tooltipProps, type BarTone, type Tone } from "../../ui";
 import { fieldText, gateRunOf, markOf, nextTaskId, phaseKey, type TaskMark } from "./model";
 import { InlineMd, stripMd } from "../../lib/markdown/InlineMd";
 import { type TaskFilter, useTasks } from "./store";
@@ -36,14 +36,14 @@ export function CommitChip({ hash, open = false }: { hash: string; open?: boolea
       {hash}
     </Chip>
   );
-  if (!open) return <span title={t("tasks.commit", { hash })}>{chip}</span>;
+  if (!open) return <span {...tooltipProps(t("tasks.commit", { hash }))}>{chip}</span>;
   const onClick = () => {
     const d = useSpecView.getState().detail;
     const id = d ? displayed(d)?.id : undefined;
     if (id !== undefined) void useHistory.getState().openCommit(id, hash);
   };
   return (
-    <button type="button" className="inline-flex min-h-6 items-center rounded-[var(--radius-sm)]" title={t("tasks.commit", { hash })} aria-label={t("history.commitLabel", { hash })} onClick={onClick}>
+    <button type="button" className="inline-flex min-h-6 items-center rounded-[var(--radius-sm)]" {...tooltipProps(t("tasks.commit", { hash }))} aria-label={t("history.commitLabel", { hash })} onClick={onClick}>
       {chip}
     </button>
   );
@@ -89,15 +89,17 @@ function TaskRow({ task, mark, selected, gate }: { task: Task; mark: TaskMark; s
     >
       {checkbox ? (
         // A real checkbox when the project opted in (CHK-01); it writes only the box (CHK-02).
-        <input
-          type="checkbox"
-          checked={task.done}
-          disabled={block !== null || toggling !== null}
-          title={block ?? undefined}
-          aria-label={t("tasks.toggle", { id: task.id, title: task.title })}
-          onChange={() => void toggle(task)}
-          className="ml-2.5 size-4 flex-none accent-[var(--acc)] @[560px]:ml-3"
-        />
+        // Why it is off is the tooltip of a wrapper: a disabled control gets no pointer events.
+        <span className="ml-2.5 flex flex-none @[560px]:ml-3" {...tooltipProps(block ?? undefined)}>
+          <input
+            type="checkbox"
+            checked={task.done}
+            disabled={block !== null || toggling !== null}
+            aria-label={t("tasks.toggle", { id: task.id, title: task.title })}
+            onChange={() => void toggle(task)}
+            className="size-4 accent-[var(--acc)] disabled:pointer-events-none"
+          />
+        </span>
       ) : null}
       <button
         type="button"
@@ -108,7 +110,7 @@ function TaskRow({ task, mark, selected, gate }: { task: Task; mark: TaskMark; s
         {checkbox ? null : <MarkIcon mark={mark} />}
         <span className="w-10 flex-none font-code text-xs text-muted">{task.id}</span>
         {/* The title has priority: the chips beside it shrink first (RL-01); marks render (RL-04). */}
-        <span className="min-w-0 flex-1 basis-24 truncate" title={stripMd(task.title)}>
+        <span className="min-w-0 flex-1 basis-24 truncate" {...tooltipProps(stripMd(task.title))}>
           <InlineMd plain text={task.title} />
         </span>
         {task.note ? (
@@ -167,7 +169,7 @@ function PhaseCard({ phase, index, next, filter }: { phase: PhaseView; index: nu
             ) : (
               <ChevronRight aria-hidden="true" className="mt-[3px] size-3.5 flex-none text-faint @[480px]:mt-0" />
             )}
-            <span className="line-clamp-2 min-w-0 flex-1 text-sm font-semibold [overflow-wrap:anywhere] @[480px]:line-clamp-1" aria-hidden="true" title={stripMd(title)}>
+            <span className="line-clamp-2 min-w-0 flex-1 text-sm font-semibold [overflow-wrap:anywhere] @[480px]:line-clamp-1" aria-hidden="true" {...tooltipProps(stripMd(title))}>
               <InlineMd plain text={title} />
             </span>
           </span>

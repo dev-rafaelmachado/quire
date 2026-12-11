@@ -5,7 +5,7 @@ import type { ReactNode } from "react";
 import { Ban, Check, CircleDot, HelpCircle, Hourglass, Info, UserRound } from "lucide-react";
 import { t } from "../../lib/i18n";
 import type { NoteCategory, StatusTone } from "../../lib/ipc";
-import { Chip, type Tone } from "../../ui";
+import { Chip, type Tone, tooltipProps } from "../../ui";
 
 const icon = (Icon: typeof Ban) => <Icon aria-hidden="true" className="size-3 flex-none" />;
 
@@ -36,7 +36,7 @@ export function NoteBadge({ note, category }: { note: string; category: NoteCate
   return (
     <Chip tone={look.tone} icon={look.icon} className="max-w-full min-w-0 overflow-hidden">
       <span className="sr-only">{t("tasks.noteOf", { category: label })} </span>
-      <span className="min-w-0 truncate" title={`${label}: ${note}`}>
+      <span className="min-w-0 truncate" {...tooltipProps(`${label}: ${note}`)}>
         {note}
       </span>
     </Chip>
