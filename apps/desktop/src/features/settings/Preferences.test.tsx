@@ -7,6 +7,7 @@ const setConfig = vi.fn();
 const forgetSeen = vi.fn();
 const forgetNavigation = vi.fn();
 const userStateInfo = vi.fn();
+const updateNavigation = vi.fn();
 vi.mock("../../lib/ipc", () => ({
   asCmdError: (e: unknown) => (typeof e === "object" && e !== null && "code" in e ? e : { code: "x", message: String(e) }),
   commands: {
@@ -14,6 +15,7 @@ vi.mock("../../lib/ipc", () => ({
     userStateInfo: () => userStateInfo(),
     forgetSeen: () => forgetSeen(),
     forgetNavigation: () => forgetNavigation(),
+    updateNavigation: (p: unknown) => updateNavigation(p),
   },
 }));
 
@@ -23,6 +25,7 @@ const { useTheme } = await import("../../app/theme");
 const { setLocale } = await import("../../lib/i18n");
 const { ptBR } = await import("../../lib/i18n/pt-BR");
 const { en } = await import("../../lib/i18n/en");
+const { resetZoom, useZoom, zoomSettled } = await import("../../app/zoom");
 
 /** pt-BR strings that differ from English and are long enough to be recognized in a page. */
 function portugueseOnly(): string[] {
@@ -234,6 +237,36 @@ describe("preferences", () => {
     fireEvent.click(screen.getByRole("button", { name: "Esquecer o estado" }));
     expect((await screen.findByText(/sem permissão para gravar o estado local/)).closest("[role=alert]")).toBeTruthy();
     expect(setConfig).not.toHaveBeenCalled();
+  });
+
+  it("the zoom sits in Aparência, applies at once without Salvar, and forgetting the state brings it back to 100% (ZOM-03, ZOM-04)", async () => {
+    resetZoom();
+    updateNavigation.mockReset();
+    forgetNavigation.mockResolvedValue({ ...info });
+    try {
+      render(<Preferences config={config} />);
+      await screen.findByText(/Arquivos vistos: 14/);
+      const group = screen.getByRole("group", { name: "Zoom" });
+      expect(group.getAttribute("aria-describedby")).toBe("prefs-zoom-hint");
+      expect(document.getElementById("prefs-zoom-hint")?.textContent).toMatch(/Ctrl\+=.*Ctrl\+-.*Ctrl\+0/);
+      fireEvent.click(within(group).getByRole("button", { name: "Aumentar o zoom" }));
+      fireEvent.click(within(group).getByRole("button", { name: "Aumentar o zoom" }));
+      expect(group.textContent).toContain("120%");
+      await zoomSettled();
+      expect(updateNavigation).toHaveBeenLastCalledWith({ zoom: 120 });
+      expect(setConfig).not.toHaveBeenCalled();
+      updateNavigation.mockClear();
+
+      fireEvent.click(screen.getByRole("button", { name: "Esquecer o estado" }));
+      expect(await screen.findByText("O estado da navegação foi esquecido.")).toBeTruthy();
+      expect(useZoom.getState().percent).toBe(100);
+      expect(group.textContent).toContain("100%");
+      // The backend already wrote 100%: no second write.
+      await zoomSettled();
+      expect(updateNavigation).not.toHaveBeenCalled();
+    } finally {
+      resetZoom();
+    }
   });
 
   it("says so when the local state cannot be read", async () => {

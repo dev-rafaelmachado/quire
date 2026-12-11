@@ -71,6 +71,7 @@ const saved: Navigation = {
   collapsed: ["/home/dev/beta/.git"],
   palette: [],
   layout: { sidebarCollapsed: false, rightCollapsed: false },
+  zoom: 100,
 };
 let navigation: Navigation = saved;
 /** The backend applies a patch over what it keeps (the recents are never in one). */
@@ -121,6 +122,7 @@ const { L1, L2, resetColumns, settled, shortcutColumn, useColumns } = await impo
 const { TopBar } = await import("./TopBar");
 const { hideTooltip, TIP_DELAY, TooltipLayer } = await import("../ui");
 const { hover, tipOf } = await import("../ui/tooltip.testing");
+const zoomModule = await import("./zoom");
 
 beforeEach(() => {
   resetColumns();
@@ -356,6 +358,40 @@ describe("adaptive layout (B7)", () => {
     expect([sideBox().hidden, rightBox().hidden]).toEqual([true, true]);
     resize(1100);
     expect([sideBox().hidden, rightBox().hidden]).toEqual([false, false]);
+  });
+
+  it("with the app zoomed, the limits still read `innerWidth` as it is, never divided by the zoom again (ZOM-06)", () => {
+    const { resetZoom, setZoom, useZoom } = zoomModule;
+    const dpr = window.devicePixelRatio;
+    try {
+      // A 1200 px wide window at 150%: the webview already reports 800 CSS px.
+      act(() => void setZoom(150, { save: false, notice: false }));
+      expect(useZoom.getState().percent).toBe(150);
+      Object.defineProperty(window, "devicePixelRatio", { configurable: true, value: 1.5 });
+      window.innerWidth = 800;
+      renderShell();
+      expect([sideBox().hidden, rightBox().hidden]).toEqual([false, true]);
+      resize(799);
+      expect([sideBox().hidden, rightBox().hidden]).toEqual([true, true]);
+      resize(1100);
+      expect([sideBox().hidden, rightBox().hidden]).toEqual([false, false]);
+      // Changing the zoom alone moves no limit: only the next `resize` (with a new width) does.
+      act(() => void setZoom(200, { save: false, notice: false }));
+      expect([sideBox().hidden, rightBox().hidden]).toEqual([false, false]);
+      resize(1099);
+      expect([sideBox().hidden, rightBox().hidden]).toEqual([false, true]);
+    } finally {
+      Object.defineProperty(window, "devicePixelRatio", { configurable: true, value: dpr });
+      resetZoom();
+    }
+    // The column code reads `innerWidth` and nothing of the zoom: no import of it, no pixel ratio.
+    for (const file of ["app/columns.ts", "app/Shell.tsx"]) {
+      const code = readFileSync(`${process.cwd()}/src/${file}`, "utf8")
+        .replace(/\/\*[\s\S]*?\*\//g, "")
+        .replace(/\/\/.*$/gm, "");
+      expect(code).not.toMatch(/devicePixelRatio|visualViewport|getZoom|useZoom|from "\.\/zoom"|\bzoom\b/i);
+    }
+    expect(readFileSync(`${process.cwd()}/src/app/Shell.tsx`, "utf8")).toMatch(/\(\) => window\.innerWidth\)/);
   });
 
   it("at 960x600 in 150% (640 px) the panel opens by keyboard, reaches its last control, closes with Esc and gives the focus back (LAY-02)", () => {

@@ -96,7 +96,7 @@ const info: UserStateInfo = {
   warning: null,
 };
 
-const emptyNavigation: Navigation = { recents: [], filters: {}, collapsed: [], palette: [], layout: { sidebarCollapsed: false, rightCollapsed: false } };
+const emptyNavigation: Navigation = { recents: [], filters: {}, collapsed: [], palette: [], layout: { sidebarCollapsed: false, rightCollapsed: false }, zoom: 100 };
 
 beforeEach(() => {
   vi.spyOn(Date, "now").mockReturnValue(NOW);
