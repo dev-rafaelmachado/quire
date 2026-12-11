@@ -173,12 +173,12 @@ describe("kept in navigation.json (ZOM-03)", () => {
     expect(updateNavigation.mock.calls.length).toBeLessThanOrEqual(2);
   });
 
-  it("the saved zoom comes back on start, applied with no notice and no write", async () => {
+  it("the saved zoom comes back on start, applied and shown with no write", async () => {
     saved = { zoom: 150 };
     await act(() => loadZoom());
     expect(percent()).toBe(150);
     expect(webviewZoom).toHaveBeenCalledWith(1.5);
-    expect(useZoom.getState().notice).toBeNull();
+    expect(useZoom.getState().notice).toBe(150);
     await flush();
     expect(updateNavigation).not.toHaveBeenCalled();
   });
@@ -290,6 +290,25 @@ describe("status bar notice (ZOM-05)", () => {
     expect(live?.textContent).toBe("Zoom 120%");
     act(() => vi.advanceTimersByTime(200));
     expect(live?.textContent).toBe("");
+    expect(container.textContent).not.toContain("Zoom");
+  });
+
+  it("a saved zoom shows on start with no key pressed; 100% shows nothing", async () => {
+    vi.useFakeTimers();
+    saved = { zoom: 130 };
+    const first = render(<WorkspaceStatus />);
+    await act(() => loadZoom());
+    expect(first.container.querySelector("[data-zoom-notice]")?.textContent).toBe("Zoom 130%");
+    act(() => vi.advanceTimersByTime(NOTICE_MS));
+    expect(first.container.querySelector("[data-zoom-notice]")?.textContent).toBe("");
+    first.unmount();
+
+    resetZoom();
+    saved = { zoom: 100 };
+    const { container } = render(<WorkspaceStatus />);
+    await act(() => loadZoom());
+    expect(percent()).toBe(100);
+    expect(container.querySelector("[data-zoom-notice]")?.textContent).toBe("");
     expect(container.textContent).not.toContain("Zoom");
   });
 

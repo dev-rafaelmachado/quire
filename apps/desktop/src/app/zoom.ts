@@ -131,8 +131,10 @@ export function stepZoom(step: ZoomStep): boolean {
   return next !== null && setZoom(next);
 }
 
-/** Reads the saved zoom once and applies it, with no notice; a zoom set before the read wins.
- *  Called before the first render, so the window takes its zoom as soon as the UI shows. */
+/** Reads the saved zoom once and applies it; a zoom set before the read wins. Called before the
+ *  first render, so the window takes its zoom as soon as the UI shows. A zoom other than 100% is
+ *  also shown in the status bar, as after a shortcut (ZOM-05): the user sees why the app opened
+ *  bigger or smaller. */
 export function loadZoom(): Promise<void> {
   loading ??= (async () => {
     try {
@@ -141,7 +143,9 @@ export function loadZoom(): Promise<void> {
       if (touched) return;
       touched = true;
       useZoom.setState({ percent });
-      if (percent !== ZOOM_DEFAULT) await applyToWebview(percent);
+      if (percent === ZOOM_DEFAULT) return;
+      notify(percent);
+      await applyToWebview(percent);
     } catch {
       // No saved state (or none readable): 100%.
     }
