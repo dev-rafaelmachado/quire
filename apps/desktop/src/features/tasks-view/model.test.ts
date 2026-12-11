@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { PhaseView, TaskDetail } from "../../lib/ipc";
-import { defaultExpanded, dependsOn, fieldList, fieldText, markOf } from "./model";
+import { defaultExpanded, dependsOn, fieldList, fieldText, markOf, phaseKeyOf } from "./model";
 
 const task = (id: string, done: boolean) => ({ id, title: id, done, commits: [], note: null, notes: [], category: null, requirements: [], line: 1 });
 const phase = (number: number, tasks: ReturnType<typeof task>[], state: PhaseView["state"]): PhaseView => ({
@@ -31,6 +31,16 @@ describe("tasks model", () => {
   it("expands phases in progress by default", () => {
     expect([...defaultExpanded(phases)]).toEqual(["f2"]);
     expect([...defaultExpanded([phases[0] as PhaseView, phases[2] as PhaseView])]).toEqual(["f3"]);
+  });
+
+  it("starts a complete phase collapsed, every phase complete included (TSK-05)", () => {
+    expect(defaultExpanded(phases).has("f1")).toBe(false);
+    expect([...defaultExpanded([phases[0] as PhaseView])]).toEqual([]);
+  });
+
+  it("finds the phase of a task", () => {
+    expect(phaseKeyOf(phases, "T4")).toBe("f2");
+    expect(phaseKeyOf(phases, "T9")).toBeNull();
   });
 
   it("reads detail fields", () => {

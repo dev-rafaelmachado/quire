@@ -11,7 +11,15 @@ export function phaseKey(p: PhaseView, index: number): string {
   return p.number === null ? `i${index}` : `f${p.number}`;
 }
 
-/** Phases expanded by default: those in progress, or the first not complete (wireframe 2). */
+/** Key of the phase that holds a task, or null when no phase has it. */
+export function phaseKeyOf(phases: readonly PhaseView[], taskId: string): string | null {
+  const i = phases.findIndex((p) => p.tasks.some((t) => t.id === taskId));
+  const p = phases[i];
+  return p ? phaseKey(p, i) : null;
+}
+
+/** Phases expanded by default: those in progress, or the first not complete (wireframe 2).
+ *  A complete phase starts collapsed (TSK-05). */
 export function defaultExpanded(phases: readonly PhaseView[]): Set<string> {
   const open = phases.flatMap((p, i) => (p.state === "inProgress" ? [phaseKey(p, i)] : []));
   if (open.length === 0) {
