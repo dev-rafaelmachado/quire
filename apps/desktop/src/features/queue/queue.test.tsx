@@ -94,6 +94,19 @@ describe("Precisa de mim (A2b)", () => {
     expect(long.startsWith("aguardando teste manual")).toBe(true);
   });
 
+  it("names the file that changed since seen, not a count alone", () => {
+    const changed = (spec: string) => {
+      const g = queue().groups.find((x) => x.spec === spec) as View["groups"][number];
+      return rowsOf(g).find((r) => r.type === "reason" && r.kind === "changed");
+    };
+    const one = changed("ACME-310-backup-rotation");
+    expect(one && kindLabel("changed")).toBe("Mudou desde o visto");
+    expect(one && reasonText(one)).toBe("spec.md");
+    // Several files are one row: the first one named, the rest counted.
+    const many = changed("ACME-215-avatar-upload");
+    expect(many && reasonText(many)).toBe("design.md e mais 2");
+  });
+
   it("opens the reason in its own copy, as from the queue, and Alt+← comes back as it was (QUE-02)", async () => {
     const uninstall = installNavigationKeys(window);
     const { unmount } = render(<QueueView />);

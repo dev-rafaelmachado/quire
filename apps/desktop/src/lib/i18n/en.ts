@@ -728,7 +728,7 @@ export const en: Catalog = {
       blockers: "“{text}”",
       tasks: { one: "Task {ids}", other: "Tasks {ids}" },
       tasksNote: "{tasks}: {note}",
-      changed: { one: "{n} file changed", other: "{n} files changed" },
+      changedMore: "{file} and {n} more",
       versions: { one: "{n} version across {copies}", other: "{n} versions across {copies}" },
       copies: { one: "{n} copy", other: "{n} copies" },
     },

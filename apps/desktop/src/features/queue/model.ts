@@ -141,8 +141,12 @@ export function reasonText(row: GroupRow): string {
       const note = row.kind === "awaiting-review" ? taskNote(row.reasons) : null;
       return note ? t("queue.detail.tasksNote", { tasks, note }) : tasks;
     }
-    case "changed":
-      return t("queue.detail.changed", { n });
+    case "changed": {
+      // The file itself, never a count alone: "design.md", "design.md e mais 2".
+      const files = [...new Set(row.reasons.map((r) => (r.signal.origin.kind === "changed" ? r.signal.origin.file : "")).filter(Boolean))];
+      const [file = o.file] = files;
+      return files.length > 1 ? t("queue.detail.changedMore", { file, n: files.length - 1 }) : file;
+    }
     case "compare":
       return "";
   }

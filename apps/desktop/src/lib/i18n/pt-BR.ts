@@ -726,7 +726,7 @@ export const ptBR = {
       blockers: "“{text}”",
       tasks: { one: "Tarefa {ids}", other: "Tarefas {ids}" },
       tasksNote: "{tasks}: {note}",
-      changed: { one: "{n} arquivo mudou", other: "{n} arquivos mudaram" },
+      changedMore: "{file} e mais {n}",
       versions: { one: "{n} versão entre {copies}", other: "{n} versões entre {copies}" },
       copies: { one: "{n} cópia", other: "{n} cópias" },
     },

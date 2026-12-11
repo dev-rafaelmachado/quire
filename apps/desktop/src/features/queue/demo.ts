@@ -78,6 +78,7 @@ function demoGroups(now: number): QueueGroupView[] {
     group(review, "ACME-310 Rotação de backups", "ACME-310", [
       reason("awaiting-review", review, { kind: "task", id: "T4", line: 37, requirements: ["BKP-02"] }, 2, now, "aguardando revisão de código"),
       reason("awaiting-review", review, { kind: "task", id: "T6", line: 51, requirements: ["BKP-04"] }, 2, now, "aguardando teste manual"),
+      reason("changed", review, { kind: "changed", file: "spec.md" }, 30, now),
     ]),
     group(mainCopy, "ACME-322 Métricas da fila", "ACME-322", [], {
       weight: WEIGHT.diverged,
@@ -87,6 +88,9 @@ function demoGroups(now: number): QueueGroupView[] {
     }),
     group(done, "ACME-215 Envio de avatar", "ACME-215", [
       reason("done-without-gate", done, { kind: "task", id: "T9", line: 64, requirements: [] }, 72, now),
+      reason("changed", done, { kind: "changed", file: "design.md" }, 48, now),
+      reason("changed", done, { kind: "changed", file: "tasks.md" }, 50, now),
+      reason("changed", done, { kind: "changed", file: "requirements/acme-avatar-limits.md" }, 52, now),
     ]),
   ];
 }
