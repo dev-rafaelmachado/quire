@@ -140,7 +140,9 @@ describe("compare copies", () => {
     expect(await screen.findByText(/notes\.md só existe em feat\/acme-170-rate-limit/)).toBeTruthy();
     // Only disk reads: no history call, so no git.
     expect(called.filter((c) => c.startsWith("history"))).toEqual([]);
-    expect(new Set(called)).toEqual(new Set(["getSpec", "readFile"]));
+    // `recordVisit` is the resume bookkeeping (T13): it fires 600 ms after an open, so a slow
+    // run sees it and a fast one does not. It writes navigation.json and never touches git.
+    expect(new Set(called.filter((c) => c !== "recordVisit"))).toEqual(new Set(["getSpec", "readFile"]));
   });
 
   it("warns that unsaved changes are not in the comparison", async () => {
