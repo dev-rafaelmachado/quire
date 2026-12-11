@@ -99,6 +99,28 @@ pub fn last_gate<'a>(runs: &'a [GateRun], level: Option<&str>) -> Option<&'a Gat
         .map(|(_, r)| r)
 }
 
+/// The last gate of every level by R2, as positions into `runs` (file order), in the order each
+/// level first appears. Levels are compared trimmed and without case; runs without a level are a
+/// level of their own (`None`).
+pub fn last_per_level(runs: &[GateRun]) -> Vec<(Option<String>, usize)> {
+    let level_of = |r: &GateRun| {
+        r.level
+            .as_deref()
+            .map(|l| l.trim().to_lowercase())
+            .filter(|l| !l.is_empty())
+    };
+    let mut best: Vec<(Option<String>, (i128, usize))> = Vec::new();
+    for (key, run) in order_keys(runs).into_iter().zip(runs) {
+        let level = level_of(run);
+        match best.iter_mut().find(|(l, _)| *l == level) {
+            Some((_, k)) if key > *k => *k = key,
+            Some(_) => {}
+            None => best.push((level, key)),
+        }
+    }
+    best.into_iter().map(|(l, (_, i))| (l, i)).collect()
+}
+
 /// RFC 3339 / ISO 8601 date-time as nanoseconds since the epoch, or `None` when not a valid date.
 /// `YYYY-MM-DD[(T| )HH:MM[:SS[.f]]][Z|±HH:MM|±HHMM]`; without offset it is read as UTC.
 pub fn parse_ts(s: &str) -> Option<i128> {
@@ -287,6 +309,30 @@ mod tests {
             Some("c")
         );
         assert!(last_gate(&file, Some("e2e")).is_none());
+    }
+
+    #[test]
+    fn last_gate_of_every_level() {
+        let file = vec![
+            run("2026-01-02T00:00:00Z", "fase", "a"),
+            run("2026-01-01T00:00:00Z", " FASE ", "b"), // older: a stays the last fase
+            run("", "", "c"),
+            run("2026-01-03T00:00:00Z", "final", "d"),
+            run("", "", "e"), // undated, after d: the last run without level
+        ];
+        let got: Vec<(Option<String>, &str)> = last_per_level(&file)
+            .into_iter()
+            .map(|(l, i)| (l, file[i].cmd.as_deref().unwrap()))
+            .collect();
+        assert_eq!(
+            got,
+            [
+                (Some("fase".to_owned()), "a"),
+                (None, "e"),
+                (Some("final".to_owned()), "d")
+            ]
+        );
+        assert!(last_per_level(&[]).is_empty());
     }
 
     #[test]
