@@ -2325,6 +2325,13 @@ mod tests {
             marks - first.len() as u64,
             "{info}"
         );
+
+        // "Esquecer o que vi" does not make the next scan a first scan again.
+        invoke(&webview, "forget_seen", json!({})).unwrap();
+        scan_and_wait(&app, &webview);
+        let info = invoke(&webview, "user_state_info", json!({})).unwrap();
+        assert_eq!(info["marks"], 0, "{info}");
+        assert!(states().iter().all(|(_, s)| s == "unseen"));
     }
 
     fn invoke(

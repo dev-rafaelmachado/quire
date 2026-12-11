@@ -14,7 +14,6 @@
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use quire_core::error::IndexError;
@@ -51,9 +50,6 @@ pub struct UserState {
     changes: Mutex<ChangeTracker>,
     /// Last failure of a write, shown in the status bar until a write succeeds.
     warning: Mutex<Option<StatusError>>,
-    /// `seen.sqlite` was created empty by this open (absent or started over): the next scan
-    /// that gets through pins what it found (USR-02).
-    first_scan: AtomicBool,
 }
 
 /// The status bar part of the local state (USR-08).
@@ -119,7 +115,6 @@ impl UserState {
             reading: Mutex::new(Reading::new()),
             changes: Mutex::new(ChangeTracker::new()),
             warning: Mutex::new(None),
-            first_scan: AtomicBool::new(false),
         };
         if let Err(e) = userstate::ensure_dir(dir) {
             eprintln!("quire: {e}");
@@ -131,15 +126,11 @@ impl UserState {
             eprintln!("quire: {r}");
         }
         *lock(&state.navigation) = Some((store, nav));
-        let existed = dir.join(seen::FILE).exists();
         match SeenStore::open(dir, limits) {
             Ok((store, recreated)) => {
                 if let Some(r) = recreated {
                     eprintln!("quire: {r}");
                 }
-                state
-                    .first_scan
-                    .store(!existed || recreated.is_some(), Ordering::SeqCst);
                 *lock(&state.seen) = Some(store);
             }
             Err(e) => {
@@ -299,14 +290,18 @@ impl UserState {
         self.with_seen(|store, reading| reading.undo(store, token))
     }
 
-    /// The store was created empty and no scan has pinned anything yet (USR-02).
+    /// The store was created empty (new or started over) and no scan has pinned anything yet,
+    /// in this session or an earlier one (USR-02). `false` when the store cannot be read.
     pub(crate) fn first_scan_pending(&self) -> bool {
-        self.first_scan.load(Ordering::SeqCst)
+        lock(&self.seen)
+            .as_ref()
+            .is_some_and(|s| s.first_scan_done().is_ok_and(|done| !done))
     }
 
     /// The first scan (USR-02): fixes each readable file of `files` at its version on disk, by
-    /// fingerprint only, since none was shown. Runs once per store created empty: a scan that
-    /// found no file or a failed write leaves it for the next scan. Marks added.
+    /// fingerprint only, since none was shown, and records that it ran, in one transaction.
+    /// Runs once per store created empty: a scan that found no file or a failed write leaves
+    /// it for the next scan, even after a restart. Marks added.
     pub(crate) fn pin_first_scan(
         &self,
         files: &[(SeenKey, Disk)],
@@ -320,15 +315,12 @@ impl UserState {
                 Disk::Gone | Disk::Failed => None,
             })
             .collect();
-        if pins.is_empty() || !self.first_scan.swap(false, Ordering::SeqCst) {
+        if pins.is_empty() {
             return Ok(0);
         }
         let pins: Vec<(&str, &str)> = pins.iter().map(|(i, h)| (i.as_str(), h.as_str())).collect();
-        let added = self.with_seen(|store, _| store.mark_first_seen(&pins, now));
-        if added.is_err() {
-            self.first_scan.store(true, Ordering::SeqCst);
-        }
-        added
+        self.with_seen(|store, _| store.first_scan(&pins, now))
+            .map(Option::unwrap_or_default)
     }
 
     fn forget_navigation(&self) -> Result<(), UserStateError> {
@@ -995,8 +987,11 @@ mod tests {
         let text = b"# Spec sintetica\n".to_vec();
         let us = UserState::open(&dir);
         assert!(us.first_scan_pending());
-        // A scan that found nothing keeps it for the next one.
+        // A scan that found nothing (no folder set yet) keeps it for the next one, even after
+        // a restart.
         assert_eq!(us.pin_first_scan(&[], 1).unwrap(), 0);
+        drop(us);
+        let us = UserState::open(&dir);
         assert!(us.first_scan_pending());
         let files = [
             (key("spec.md"), Disk::Bytes(text.clone())),
@@ -1019,9 +1014,15 @@ mod tests {
         us.unmark(&[key("spec.md")]).unwrap();
         assert_eq!(us.pin_first_scan(&later, 3).unwrap(), 0);
         assert_eq!((get(&key("spec.md")), get(&key("new.md"))), (None, None));
+        // "Esquecer o que vi" forgets marks, not the first scan: nothing is pinned again.
+        us.forget_seen().unwrap();
+        assert!(!us.first_scan_pending());
+        assert_eq!(us.pin_first_scan(&later, 4).unwrap(), 0);
         drop(us);
-        // An existing store, even an empty one, is not a first run.
-        assert!(!UserState::open(&dir).first_scan_pending());
+        let us = UserState::open(&dir);
+        assert!(!us.first_scan_pending());
+        assert_eq!(us.info(true).marks, 0);
+        drop(us);
         // A damaged store starts over empty (USR-05), as a fresh one.
         std::fs::write(dir.join(seen::FILE), "isto não é um banco").unwrap();
         assert!(UserState::open(&dir).first_scan_pending());
