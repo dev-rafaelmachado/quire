@@ -132,6 +132,7 @@ const { hideTooltip, TIP_DELAY, TooltipLayer } = await import("../ui");
 const { hover, tipOf } = await import("../ui/tooltip.testing");
 const zoomModule = await import("./zoom");
 const { useSpecStatus } = await import("../features/spec-status/store");
+const { CONTROLS_PANEL } = await import("../features/spec-view/SpecView");
 const getSpec = handlers["getSpec"]!;
 
 const originalHeight = window.innerHeight;
@@ -632,6 +633,47 @@ describe("adaptive layout (B7)", () => {
     press("Escape");
     expect(document.activeElement).toBe(disclosure);
     expect(screen.queryByRole("group", { name: "Estado da spec" })).toBeNull();
+  });
+
+  it("at 960x700 in 200% the open Estado e ações panel takes at most half of the column and scrolls on its own; its menus open in the window (T23)", async () => {
+    resize(480, 350);
+    const panel = await openWithMeta();
+    const disclosure = screen.getByRole("button", { name: "Estado e ações" });
+    fireEvent.click(disclosure);
+    const controls = document.getElementById(disclosure.getAttribute("aria-controls")!)!;
+    // Before T23 the panel had no cap: with the metadata line open it left the document 21 px.
+    expect(controls.className).toBe(CONTROLS_PANEL);
+    expect(CONTROLS_PANEL.split(" ")).toEqual(expect.arrayContaining(["max-h-[50%]", "overflow-y-auto", "flex-none"]));
+    expect(controls.hasAttribute("data-controls-scroll")).toBe(true);
+    // The document stays in the column under it, the only part that grows.
+    expect(controls.parentElement!.contains(panel)).toBe(true);
+    // "···" sits low in the window: its menu opens over the button, fixed in the window, so the
+    // panel's own scroll never cuts it; it is never taller than the window.
+    const more = within(controls).getByRole("button", { name: "Mais ações" });
+    vi.spyOn(more, "getBoundingClientRect").mockReturnValue({ width: 28, height: 28, x: 440, y: 300, top: 300, left: 440, right: 468, bottom: 328, toJSON: () => null } as DOMRect);
+    vi.spyOn(HTMLElement.prototype, "offsetHeight", "get").mockImplementation(function (this: HTMLElement) {
+      return this.getAttribute("role") === "menu" ? 180 : 0;
+    });
+    try {
+      fireEvent.click(more);
+      const menu = await screen.findByRole("menu", { name: "Ações da spec" });
+      await waitFor(() => expect(menu.style.position).toBe("fixed"));
+      expect(menu.style.top).toBe(`${300 - 4 - 180}px`);
+      expect(menu.style.right).toBe(`${480 - 468}px`);
+      expect(menu.style.maxHeight).toBe(`${350 - 116 - 4}px`);
+      expect(menu.style.overflowY).toBe("auto");
+    } finally {
+      vi.restoreAllMocks();
+    }
+    press("Escape");
+    // In a taller window the panel is the plain strip again, and the menu keeps its own place.
+    fireEvent.click(disclosure);
+    resize(640, 467);
+    expect(screen.queryByRole("button", { name: "Estado e ações" })).toBeNull();
+    const strip = screen.getByRole("group", { name: "Estado da spec" });
+    expect(strip.closest("[data-controls-scroll]")).toBeNull();
+    fireEvent.click(within(strip).getByRole("button", { name: "Mais ações" }));
+    expect((await screen.findByRole("menu", { name: "Ações da spec" })).style.position).toBe("");
   });
 
   it("in a short window Ler / Editar / Dividir sit next to the tabs, and the focus follows them across the limit (T16 review)", async () => {

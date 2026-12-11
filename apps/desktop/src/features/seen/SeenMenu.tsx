@@ -5,6 +5,7 @@ import type { SpecDetail } from "../../lib/ipc";
 import { tooltipProps } from "../../ui";
 import { useRovingFocus } from "../../ui/roving";
 import { displayed } from "../spec-view/labels";
+import { useMenuPlacement } from "../spec-status/placement";
 import { useSeen } from "./store";
 
 type Item = "unseen" | "allSeen";
@@ -21,6 +22,9 @@ export function SeenMenu({ detail }: { detail: SpecDetail }) {
   const [start, setStart] = useState<"first" | "last">("first");
   const box = useRef<HTMLDivElement>(null);
   const button = useRef<HTMLButtonElement>(null);
+  const list = useRef<HTMLDivElement>(null);
+  // In the scrolling "Estado e ações" panel the menu opens over the window, not cut by it (T23).
+  const placement = useMenuPlacement(open, button, list);
   const menuId = useId();
   const roving = useRovingFocus({ items: ITEMS, selected: null, orientation: "vertical", followFocus: false });
   const close = (refocus: boolean) => {
@@ -77,9 +81,11 @@ export function SeenMenu({ detail }: { detail: SpecDetail }) {
       </button>
       {open ? (
         <div
+          ref={list}
           id={menuId}
           role="menu"
           aria-label={t("seen.menuItems")}
+          style={placement}
           onKeyDown={(e) => {
             if (e.key === "Escape") {
               e.preventDefault();
