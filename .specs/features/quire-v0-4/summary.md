@@ -22,7 +22,7 @@ Abrir o Quire e ver, entre projetos e cópias, qual spec precisa do autor e por 
 
 - **Fase / tarefa:** Fase 3 (lote 3). T21, T20 e T31 fechadas; T31, T16, T17, T19, T22 e T32 integradas; ressalvas da T31 corrigidas em duas worktrees em paralelo
 - **Concluídas:** T1 a T15 (lotes 1 e 2), T21, T29, T30
-- **Em andamento:** T17, T19, T22 e T32 (aguardando a Iris), T18 (capturas entregues, aguardando a Iris)
+- **Em andamento:** T19, T22 e T32 (aguardando a Iris), T18 (capturas entregues, aguardando a Iris)
 - **Próximo passo:** integrar a T18 (folha de atalhos com zoom, barra lateral, fila e paleta); por último, T23
 - **Bloqueios:** nenhum
 - **Arquivos sem commit:** nenhum
@@ -103,3 +103,4 @@ Publicada em 2026-12-10 com ressalva (decisão do autor, opção "publicar com a
 - 2026-12-11 · dev · T18: as setas ← e → da folha de atalhos saíam de uma fonte do sistema, menores e mais baixas, porque as fontes embutidas (subconjunto latino) só têm ↑ e ↓. Corrigido em 9105f78 (6f2300f): as quatro setas da folha viram ícones do mesmo tamanho, com o caractere escondido no texto para o leitor de tela; as teclas mantêm a largura. As 20 capturas da folha em `v0-4-review/T18` foram refeitas. As dicas de Voltar/Avançar (`Alt+←`, `Alt+→`) seguem com a seta da fonte reserva, só cosmético.
 - 2026-12-11 · dev · T16 aprovada pela Iris na rodada 2 (`revisao-v0-4-T16-r2.md`, 54 capturas) e marcada [x]: as quatro ressalvas da rodada 1 vistas ao vivo. Respostas dela: não medir o título com JS agora; 33% do documento a 200% com "Estado e ações" aberto é aceitável; os pontos não vistos ao vivo também. Foram para a T23: o "···" que cai sozinho para a 2ª linha em algumas larguras e zooms (contar o "···" no piso de largura) e o demo `?demo=statuserror`, que falta na branch.
 - 2026-12-11 · dev · Lote 4 (T24 copiar contexto, T25 lint ao editar, T26 criação atômica; LED, CTX e ATM) adiado para a v0.5 por decisão do Alfred, pela pressa do autor em fechar a v0.4; o autor pode reverter. As tarefas ficam no `tasks.md` como registro. Ordem até a candidata: T23, ressalvas da Iris conforme chegarem, T27 e T28 (PR para a `main` e pacotes, sem merge, tag ou release antes do GO do autor).
+- 2026-12-11 · dev · T17 aprovada pela Iris sem bloqueio (ao vivo a 960×700, 1280×800 e 1600×900, claro e escuro) e marcada [x]. Para a T23: falta um ponto no aviso de gates ilegíveis, e a demo `gateserror` mostrou os dados reais no rig dela. Para o roteiro ao vivo da T27: a dica do "Ir para a próxima" desabilitado e a tela de erro dos gates.
