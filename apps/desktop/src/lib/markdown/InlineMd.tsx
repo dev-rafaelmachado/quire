@@ -1,5 +1,6 @@
 import { Fragment, type ReactNode } from "react";
 import { commands } from "../ipc";
+import { tooltipProps } from "../../ui/Tooltip";
 
 /** One inline piece of a single-line Markdown text (RL-04). */
 export type InlineToken =
@@ -80,7 +81,7 @@ function render(tokens: readonly InlineToken[], plain: boolean): ReactNode {
           <a
             key={i}
             href={tok.href}
-            title={tok.href}
+            {...tooltipProps(tok.href)}
             className="text-acc underline decoration-dotted underline-offset-2 [overflow-wrap:anywhere]"
             onClick={(e) => {
               e.preventDefault();

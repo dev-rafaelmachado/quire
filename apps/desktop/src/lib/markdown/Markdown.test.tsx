@@ -16,6 +16,7 @@ vi.mock("./highlight", () => ({ highlight: async () => null, cachedHighlight: ()
 
 const { Markdown } = await import("./Markdown");
 const { buildDoc, toHast } = await import("./pipeline");
+const { tipOf } = await import("../../ui/tooltip.testing");
 
 const MD = `# Título
 
@@ -105,6 +106,9 @@ describe("Markdown", () => {
   it("opens http links in the browser and never navigates the webview", () => {
     render(<Harness />);
     const external = screen.getByRole("link", { name: "o tracker" });
+    // Where it leads is the app tooltip, not the native one that outlived the click (T29).
+    expect(tipOf(external)).toBe("https://tracker.example/browse/ACME-1 (abre no navegador)");
+    expect(tipOf(screen.getByRole("link", { name: "o design" }))).toBe("./design.md");
     const ev = new MouseEvent("click", { bubbles: true, cancelable: true });
     external.dispatchEvent(ev);
     expect(ev.defaultPrevented).toBe(true);
