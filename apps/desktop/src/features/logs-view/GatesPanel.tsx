@@ -23,9 +23,11 @@ export function SkippedNotice({ file, skipped, lines }: { file: string; skipped:
 function FailureDetail({ run }: { run: GateRun }) {
   const code = run.exit ?? "?";
   return (
-    <div className="mx-6 my-2 rounded-[var(--radius-lg)] border border-line bg-code px-3.5 py-3 font-code text-xs leading-relaxed">
+    // A path or a token with no space breaks anywhere: one long line used to widen the whole table
+    // past the column at 960 px (RL-14).
+    <div className="mx-6 my-2 min-w-0 rounded-[var(--radius-lg)] border border-line bg-code px-3.5 py-3 font-code text-xs leading-relaxed [overflow-wrap:anywhere]">
       {run.tail.length > 0 ? (
-        <pre className="m-0 whitespace-pre-wrap text-text">
+        <pre className="m-0 whitespace-pre-wrap text-text [overflow-wrap:anywhere]">
           {run.tail.map((line, i) => (
             <span key={i} className={/fail|error|panick/i.test(line) ? "text-err" : undefined}>
               {line}
@@ -42,6 +44,11 @@ function FailureDetail({ run }: { run: GateRun }) {
     </div>
   );
 }
+
+/** Room for the expand arrow at the start of the "when" cell: the cell's 4 px padding plus this
+ *  slot put the date at 24 px, the panel's left margin. The arrow's button takes the slot and the
+ *  date, at least 24 px high; the rest of a failed row toggles it too (TSK-03). */
+const ARROW_SLOT = "inline-flex h-6 w-5 flex-none items-center";
 
 /** Gate history, newest first, with level/status filters and counts (LOG-01, LOG-02). */
 export function GatesPanel({ gates }: { gates: GatesView }) {
@@ -107,7 +114,12 @@ export function GatesPanel({ gates }: { gates: GatesView }) {
           <table className="w-full border-collapse text-[13px]">
             <thead>
               <tr className="text-left text-[11px] font-semibold tracking-[.06em] text-faint uppercase">
-                <th className="h-9 border-b border-line pl-6 font-semibold">{t("logs.when")}</th>
+                <th className="h-9 border-b border-line pl-1 font-semibold">
+                  <span className="flex items-center">
+                    <span aria-hidden="true" className={ARROW_SLOT} />
+                    {t("logs.when")}
+                  </span>
+                </th>
                 <th className="border-b border-line font-semibold">{t("logs.level")}</th>
                 <th className="border-b border-line font-semibold">{t("logs.status")}</th>
                 <th className="border-b border-line font-semibold">{t("logs.head")}</th>
@@ -129,20 +141,28 @@ export function GatesPanel({ gates }: { gates: GatesView }) {
                       onClick={fail ? (e) => onRowClick(e, () => toggleRun(index)) : undefined}
                       className={cx("h-10 border-b border-line", fail && "cursor-pointer hover:bg-raise")}
                     >
-                      <td className="pl-6 whitespace-nowrap">
+                      {/* Every row has the same arrow slot inside its own cell, so the dates
+                          line up with each other and with the header at any width and zoom; the
+                          arrow no longer hangs out of the cell (RL-14). */}
+                      <td data-when className="pl-1 whitespace-nowrap">
                         {fail ? (
                           <button
                             type="button"
                             aria-expanded={expanded}
                             aria-label={expanded ? t("logs.collapseRun", { when }) : t("logs.expandRun", { when })}
                             onClick={() => toggleRun(index)}
-                            className="-ml-5 inline-flex min-h-6 min-w-6 items-center gap-1"
+                            className="flex min-h-6 items-center rounded-[var(--radius-sm)] pr-1"
                           >
-                            {expanded ? <ChevronDown aria-hidden="true" className="size-3.5 text-faint" /> : <ChevronRight aria-hidden="true" className="size-3.5 text-faint" />}
+                            <span data-arrow className={cx(ARROW_SLOT, "justify-center")}>
+                              {expanded ? <ChevronDown aria-hidden="true" className="size-3.5 text-faint" /> : <ChevronRight aria-hidden="true" className="size-3.5 text-faint" />}
+                            </span>
                             <span aria-hidden="true">{when}</span>
                           </button>
                         ) : (
-                          when
+                          <span className="flex min-h-6 items-center">
+                            <span aria-hidden="true" className={ARROW_SLOT} />
+                            {when}
+                          </span>
                         )}
                       </td>
                       <td>{run.level ? <Chip>{run.level}</Chip> : null}</td>

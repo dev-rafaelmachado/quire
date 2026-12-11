@@ -56,6 +56,8 @@ describe("tasks surface (TSK-06)", () => {
     render(<TasksSkeleton />);
     expect(screen.getByRole("status").textContent).toBe("Carregando tarefas…");
     expect(document.querySelector("[data-tasks-loading]")!.getAttribute("aria-busy")).toBe("true");
+    // The skeleton has the shape of the list it stands for, at the same width (RL-12).
+    expect(document.querySelector("[data-tasks-loading] .mx-auto")?.className).toContain("max-w-[784px]");
   });
 
   it("says what failed in --warn, with words, and retries", async () => {

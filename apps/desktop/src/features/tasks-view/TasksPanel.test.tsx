@@ -10,6 +10,7 @@ import { defaultExpanded } from "./model";
 import type { GateRun, NoteCategory, SpecStatus } from "../../lib/ipc";
 import { useSpecStatus } from "../spec-status/store";
 import { scrollWithin } from "../spec-view/scrollWithin";
+import { en } from "../../lib/i18n/en";
 
 vi.mock("../spec-view/scrollWithin", async (actual) => ({ ...(await actual<typeof import("../spec-view/scrollWithin")>()), scrollWithin: vi.fn() }));
 
@@ -332,6 +333,14 @@ describe("gate of a task row (TSK-02)", () => {
     expect(within(alert).getByRole("button", { name: "Tentar de novo" })).toBeTruthy();
     expect(row("T4")).toBeTruthy();
   });
+
+  it("ends the reason with a full stop before the hint, in both languages (T23)", () => {
+    useTasks.setState({ gatesError: { code: "io", message: "permission denied" } });
+    render(<TasksPanel view={view} />);
+    expect(screen.getByRole("alert").textContent).toContain("Gates ilegíveis: erro ao ler o arquivo. As tarefas continuam aqui, sem o resultado do gate.");
+    expect(en.tasks.gatesUnreadable).toBe("Gates unreadable: {reason}.");
+    expect(`${en.tasks.gatesUnreadable.replace("{reason}", en.errors.io)} ${en.tasks.gatesUnreadableHint}`).toMatch(/\. The tasks are still here/);
+  });
 });
 
 describe("title first next to a note (RL-01)", () => {
@@ -350,6 +359,19 @@ describe("title first next to a note (RL-01)", () => {
     expect(title?.className).toContain("w-full");
     // The note is no longer a sibling that the row's flex shrinks against the title.
     expect(note?.parentElement).toBe(stack);
+  });
+});
+
+describe("wide windows (RL-12)", () => {
+  it("keeps the cards at the guide's reading width, centered like the other tabs", () => {
+    render(<TasksPanel view={view} />);
+    const column = document.querySelector("[data-tasks-list] > [data-tasks-column]") as HTMLElement;
+    // 736 px of cards (the width of rendered Markdown) plus the 24 px margins, centered.
+    expect(column.className).toContain("max-w-[784px]");
+    expect(column.className).toContain("px-6");
+    expect(column.className).toContain("mx-auto");
+    expect(column.className).toContain("w-full");
+    expect(column.className).not.toContain("max-w-[860px]");
   });
 });
 

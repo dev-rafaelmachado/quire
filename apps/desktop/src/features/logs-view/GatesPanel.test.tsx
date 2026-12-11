@@ -158,6 +158,43 @@ describe("failed run rows (TSK-03)", () => {
   });
 });
 
+describe("failed run arrow alignment (RL-14)", () => {
+  it("sits in the same slot of the 'when' cell in every row, never outside it", () => {
+    useLogs.setState({ open: new Set() });
+    render(<GatesPanel gates={gates} />);
+    const cells = [...document.querySelectorAll<HTMLElement>("td[data-when]")];
+    expect(cells).toHaveLength(4);
+    const header = screen.getAllByRole("columnheader")[0]!;
+    // Same padding and the same slot before the date in the header and in every row, failed or not,
+    // so the dates line up at any zoom: no negative margin pulling the arrow out of the cell.
+    for (const el of [header, ...cells]) {
+      expect(el.className).toContain("pl-1");
+      const slot = el.querySelector("button > span:first-child, span > span:first-child");
+      expect(slot?.className).toContain("w-5");
+      expect(slot?.className).toContain("h-6");
+      expect(slot?.className).toContain("flex-none");
+    }
+    expect(document.querySelector("[class*='-ml-']")).toBeNull();
+    // The failed row's button holds the arrow and the date: at least 24 px high, wider than that.
+    const toggle = within(document.querySelector("tr[data-run='1']") as HTMLElement).getByRole("button", { name: /Mostrar saída/ });
+    expect(toggle.className).toContain("min-h-6");
+    expect(toggle.querySelector("[data-arrow] svg")).toBeTruthy();
+    expect(toggle.textContent).toBe(cells[1]!.textContent);
+  });
+
+  it("breaks a long log line inside the column instead of widening the table (960 px)", () => {
+    const long = { ...gates, runs: [run({ outcome: "failed", status: "fail", exit: 1, tail: ["/home/dev/" + "a".repeat(300) + "/src/main.rs"] })] };
+    useLogs.setState({ gates: long, open: new Set([0]) });
+    render(<GatesPanel gates={long} />);
+    const pre = document.querySelector("pre")!;
+    expect(pre.className).toContain("whitespace-pre-wrap");
+    expect(pre.className).toContain("[overflow-wrap:anywhere]");
+    expect(pre.parentElement?.className).toContain("[overflow-wrap:anywhere]");
+    // The command cell truncates rather than pushing the table wider.
+    expect(document.querySelector("tr[data-run='0'] td:last-child")?.className).toMatch(/max-w-0.*truncate/);
+  });
+});
+
 describe("lessons", () => {
   it("lists signal, scope, text and source (LOG-03, LOG-04)", () => {
     const lessons = [{ ts: null, feature: "f", signal: "gate_fail", source: "src/a.rs:12", text: "TTL acima do prazo.", scope: "integration/cache" }];

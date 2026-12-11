@@ -17,6 +17,7 @@ import { scrollWithin } from "../spec-view/scrollWithin";
 import { ariaKeys, keysText } from "../shortcuts/catalog";
 import { useRovingFocus } from "../../ui/roving";
 import { focusAfterRemoval, type ListEntry } from "../workspace/keyboard";
+import { TASKS_COLUMN } from "./states";
 import { goNext, isNextKey, openDetail, type RowKeys, taskEntries, taskItem, toggleFromKey, useTasksLive } from "./keyboard";
 
 const STATE = {
@@ -350,7 +351,7 @@ function GatesNotice() {
     <div role="alert" className="flex flex-none flex-wrap items-center gap-2 border-b border-line px-6 py-2 text-[12.5px] text-warn">
       <FileQuestion aria-hidden="true" className="size-4 flex-none" />
       <span className="min-w-0">
-        {t("logs.unreadable", { reason: errorText(error) })} <span className="text-muted">{t("tasks.gatesUnreadableHint")}</span>
+        {t("tasks.gatesUnreadable", { reason: errorText(error) })} <span className="text-muted">{t("tasks.gatesUnreadableHint")}</span>
       </span>
       <Button onClick={() => void reload()} icon={<RotateCw aria-hidden="true" className="size-3.5" />} className="h-7 px-2 text-[12px]">
         {t("tasks.retry")}
@@ -405,7 +406,7 @@ export function TasksPanel({ view }: { view: TasksView }) {
         }}
         className="min-h-0 flex-1 overflow-y-auto"
       >
-        <div className="mx-auto flex w-full max-w-[860px] flex-col gap-3 px-6 pt-5 pb-24">
+        <div data-tasks-column className={cx(TASKS_COLUMN, "pt-5 pb-24")}>
           {view.phases.length === 0 ? <TasksEmpty /> : null}
           {visible.map((p) => {
             const index = view.phases.indexOf(p);

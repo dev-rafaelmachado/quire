@@ -74,7 +74,25 @@ export function hiddenTabs(el: HTMLElement): string[] {
     .map((tab) => tab.dataset["tab"] ?? "");
 }
 
-/** Which ends of the strip hide tabs, to fade them, and which tabs they hide (RL-07). */
+/** Runs `fn` once the web fonts are in, when they were not yet: the first measure of the strip
+ *  happens with the fallback font, whose wider tabs pushed "outros" into the "+1" menu for good
+ *  (T23). Returns a cleanup that drops the call. */
+export function afterFonts(fn: () => void): () => void {
+  const fonts = typeof document === "undefined" ? undefined : (document as Document & { fonts?: FontFaceSet }).fonts;
+  if (!fonts) return () => undefined;
+  let live = true;
+  const run = () => live && fn();
+  void fonts.ready.then(run, () => undefined);
+  fonts.addEventListener?.("loadingdone", run);
+  return () => {
+    live = false;
+    fonts.removeEventListener?.("loadingdone", run);
+  };
+}
+
+/** Which ends of the strip hide tabs, to fade them, and which tabs they hide (RL-07). The strip is
+ *  measured again whenever it or any tab changes size, and when the fonts finish loading: a tab
+ *  that narrows does not resize the strip, so watching the strip alone kept a stale "+n". */
 function useEdges(strip: RefObject<HTMLDivElement | null>, deps: readonly unknown[]): Edges {
   const [edges, setEdges] = useState<Edges>({ left: false, right: false, hidden: [] });
   useEffect(() => {
@@ -90,9 +108,12 @@ function useEdges(strip: RefObject<HTMLDivElement | null>, deps: readonly unknow
     el.addEventListener("scroll", update, { passive: true });
     const ro = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(update);
     ro?.observe(el);
+    for (const tab of el.querySelectorAll<HTMLElement>("[data-tab]")) ro?.observe(tab);
+    const dropFonts = afterFonts(update);
     return () => {
       el.removeEventListener("scroll", update);
       ro?.disconnect();
+      dropFonts();
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, deps);
@@ -240,7 +261,12 @@ export function Tabs({ detail, counts, tab, unsaved = null, changed, endControl,
     reveal();
     const ro = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(reveal);
     ro?.observe(el);
-    return () => ro?.disconnect();
+    // Tabs before it may change width when the fonts come in, moving it out of view.
+    const dropFonts = afterFonts(reveal);
+    return () => {
+      ro?.disconnect();
+      dropFonts();
+    };
   }, [tab, detail]);
   // After the reveal above, so the hidden tabs are read where the strip ended up.
   const edges = useEdges(strip, [detail, tab, counts]);
