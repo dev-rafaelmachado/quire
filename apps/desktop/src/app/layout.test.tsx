@@ -485,7 +485,7 @@ describe("adaptive layout (B7)", () => {
    *  stylesheet, so the padding (2 × 20 px) and the gaps (12 px between items, 10 px between
    *  actions) are folded into those widths. The fold of the actions is decided in script; the
    *  wrap is CSS, which `lines()` repeats from the classes on the items (T16 review, round 2; T23).
-   *  `data` swaps in another copy, with the widths measured for it in the app. */
+   *  `data` swaps in another copy, with the widths (and the floors) measured for it in the app. */
   function modelStrip(data: StripData = NO_GATES) {
     const ITEMS = data.items;
     const TITLE = 181.7;
@@ -520,9 +520,10 @@ describe("adaptive layout (B7)", () => {
     handlers["getSpecStatus"] = () => data.status;
     handlers["lintSpec"] = data.lint;
     /** The items as the browser breaks the line: each enters it with its flex basis, or with its
-     *  floor when its basis is 0: "Próxima Txx" for the next task (its min-content), `min-w-N` for
-     *  the gate and the problems. The actions enter with their whole width ("···" alone once
-     *  folded). The lines the strip takes: 1 when all of that fits in it. */
+     *  floor when its basis is 0, its min-content: "Próxima Txx" for the next task; the icon and
+     *  three letters for the gate, the icons and the numbers for the problem counts (measured in
+     *  the app). The actions enter with their whole width ("···" alone once folded). The lines
+     *  the strip takes: 1 when all of that fits in it. */
     const lines = (): number => {
       const strip = document.querySelector("[data-status-strip]")!;
       let used = 0;
@@ -531,7 +532,7 @@ describe("adaptive layout (B7)", () => {
         const classes = el.className.split(" ");
         if (item && !classes.includes("basis-0")) used += widthOf(el)!;
         else if (item === "next") used += ITEMS["next"]! + 12;
-        else if (item) used += Number(/^min-w-(\d+)$/.exec(classes.find((c) => c.startsWith("min-w-")) ?? "")![1]) * 4 + 12;
+        else if (item) used += data.floors[item]! + 12;
         else for (const action of el.querySelector("[data-strip-actions]")?.children ?? []) used += widthOf(action) ?? 0;
       }
       return used <= column() - 40 + 0.5 ? 1 : 2;
@@ -542,10 +543,11 @@ describe("adaptive layout (B7)", () => {
     return { column, lines, whole };
   }
 
-  type StripData = { items: Record<string, number>; status: unknown; lint: () => unknown };
+  type StripData = { items: Record<string, number>; floors: Record<string, number>; status: unknown; lint: () => unknown };
   /** `demo=statusnogates`: "5/9 tarefas", "Próxima T6", "nenhum gate registrado", "1 erro 2 avisos". */
   const NO_GATES: StripData = {
-    items: { progress: 116.6, next: 97.8, gate: 163.2, problems: 128.3 },
+    items: { progress: 116.6, next: 97.8, gate: 163.2, problems: 129.5 },
+    floors: { gate: 60, problems: 70.2 },
     status: { tasks: { kind: "read", done: 5, total: 9, next: { id: "T6", title: "Medir o limite por cliente no acme_gateway", line: 40 } }, gate: { kind: "missing" } },
     lint: () => ({ problems: [], warnings: [], errorCount: 1, warningCount: 2 }),
   };
@@ -553,7 +555,8 @@ describe("adaptive layout (B7)", () => {
   /** acme-142 of the fixtures, where the T23 reports came from: "progresso indisponível neste
    *  projeto", "Último gate aprovado f6a7b8c9…", "5 avisos". */
   const ACME_142: StripData = {
-    items: { progress: 234.1, gate: 223, problems: 72.6 },
+    items: { progress: 234.1, gate: 223, problems: 73.2 },
+    floors: { gate: 60, problems: 37.1 },
     status: { tasks: { kind: "notApplicable" }, gate: { kind: "read", runs: 2, last: { ...LAST_GATE, outcome: "passed", head: "f6a7b8c9d0e1", status: "pass" } } },
     lint: () => ({ problems: [], warnings: [], errorCount: 0, warningCount: 5 }),
   };
@@ -561,6 +564,7 @@ describe("adaptive layout (B7)", () => {
    *  "lint indisponível". */
   const LINT_DOWN: StripData = {
     items: { progress: 116.6, next: 97.8, gate: 197.8, problems: 115.8 },
+    floors: { gate: 60, problems: 60 },
     status: { tasks: NO_GATES.status && (NO_GATES.status as { tasks: unknown }).tasks, gate: { kind: "read", runs: 3, last: { ...LAST_GATE, outcome: "failed", head: "0f3c2a9e5b7d41c8a6e2f90b1d3c5e7a9b0c2d4e", status: "fail" } } },
     lint: () => {
       throw { code: "index_busy", message: "index busy: database is locked" };
@@ -580,14 +584,14 @@ describe("adaptive layout (B7)", () => {
       await openWithMeta();
       expect(column()).toBe(688);
       const strip = screen.getByRole("group", { name: "Estado da spec" });
-      await within(strip).findByText("1 erro");
+      await within(strip).findByRole("button", { name: /^1 erro e 2 avisos/ });
       expect(screen.getByRole("group", { name: "Metadados da spec" })).toBeTruthy();
-      // The items without the title and the actions need 746 px; the strip has 648 inside.
+      // The items without the title and the actions need 747 px; the strip has 648 inside.
       await waitFor(() => expect(within(strip).queryByRole("button", { name: /Visto/ })).toBeNull());
       expect(within(strip).queryByRole("button", { name: /metadados/ })).toBeNull();
       expect(within(strip).getByRole("button", { name: "Mais ações" })).toBeTruthy();
-      // Without the title the items and "···" need 582 px: one line, and the title gets the
-      // remaining 66 px (measured in the app: 66 px). The whole title is in the item's name.
+      // Without the title the items and "···" need 583 px: one line, and the title gets the
+      // remaining 65 px. The whole title is in the item's name.
       expect(within(strip).getByRole("img", { name: /^Próxima tarefa: T6, Medir o limite por cliente no acme_gateway\./ })).toBeTruthy();
     });
 
@@ -598,8 +602,8 @@ describe("adaptive layout (B7)", () => {
       await openWithMeta();
       await waitFor(() => expect(column()).toBe(960));
       const strip = screen.getByRole("group", { name: "Estado da spec" });
-      await within(strip).findByText("1 erro");
-      // 746 px without the title fit in 920; with the whole title (928 px) they would not: the
+      await within(strip).findByRole("button", { name: /^1 erro e 2 avisos/ });
+      // 747 px without the title fit in 920; with the whole title (929 px) they would not: the
       // title is cut, the actions stay inline.
       expect(within(strip).getByRole("button", { name: "Visto: marcar esta spec ou o projeto" })).toBeTruthy();
       expect(within(strip).getByRole("button", { name: "Ocultar os metadados da spec" }).getAttribute("aria-expanded")).toBe("true");
@@ -615,16 +619,16 @@ describe("adaptive layout (B7)", () => {
     // "···", but the items with their whole text and "···" did not fit. Now the gate and the
     // problems give way (an ellipsis) before anything wraps; measured in the app, one line each.
     it.each([
-      { zoom: "100% at 1120x700", width: 1120, height: 700, data: ACME_142, room: 560, text: "5 avisos" },
-      { zoom: "110% at 960x700", width: 873, height: 636, data: ACME_142, room: 561, text: "5 avisos" },
-      { zoom: "110% at 1240x700", width: 1127, height: 636, data: ACME_142, room: 567, text: "5 avisos" },
-      { zoom: "150% at 960x700, lint unavailable", width: 640, height: 467, data: LINT_DOWN, room: 600, text: "lint indisponível" },
-    ])("at $zoom the strip keeps one line with ··· at its end: the gate and the problems give way first (T23)", async ({ width, height, data, room, text }) => {
+      { zoom: "100% at 1120x700", width: 1120, height: 700, data: ACME_142, room: 560, problems: /^0 erros e 5 avisos/ },
+      { zoom: "110% at 960x700", width: 873, height: 636, data: ACME_142, room: 561, problems: /^0 erros e 5 avisos/ },
+      { zoom: "110% at 1240x700", width: 1127, height: 636, data: ACME_142, room: 567, problems: /^0 erros e 5 avisos/ },
+      { zoom: "150% at 960x700, lint unavailable", width: 640, height: 467, data: LINT_DOWN, room: 600, problems: /^Lint indisponível/ },
+    ])("at $zoom the strip keeps one line with ··· at its end: the gate and the problems give way first (T23)", async ({ width, height, data, room, problems }) => {
       resize(width, height);
       const { column, lines, whole } = modelStrip(data);
       await openWithMeta();
       const strip = screen.getByRole("group", { name: "Estado da spec" });
-      await within(strip).findByText(text);
+      await within(strip).findByRole("button", { name: problems });
       // The right column docks once its content is there; jsdom has no ResizeObserver: the
       // resize event stands for the one the app gets from the strip.
       resize(width, height);
@@ -637,13 +641,14 @@ describe("adaptive layout (B7)", () => {
     });
 
     it("below about 400 px of strip the items wrap, never cut at the edge (T23)", async () => {
-      resize(440, 700);
+      resize(420, 700);
       const { column, lines } = modelStrip(ACME_142);
       await openWithMeta();
       const strip = screen.getByRole("group", { name: "Estado da spec" });
-      await within(strip).findByText("5 avisos");
-      // "progresso indisponível neste projeto" (246 px), two floors of 76 px and "···": 426 px.
-      expect(column() - 40).toBe(400);
+      await within(strip).findByRole("button", { name: /^0 erros e 5 avisos/ });
+      // "progresso indisponível neste projeto" (246 px), the gate's floor (72 px), the problems'
+      // ("5" and its icon, 49 px) and "···": 395 px, more than the 380 px of the strip.
+      expect(column() - 40).toBe(380);
       expect(lines()).toBe(2);
     });
   });

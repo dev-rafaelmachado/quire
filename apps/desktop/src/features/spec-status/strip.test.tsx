@@ -13,7 +13,7 @@ vi.mock("../../lib/ipc", () => ({
   },
 }));
 
-const { StatusStrip, ITEM, NEXT_ITEM, FIT_ITEM, NEXT_TITLE, NEXT_TITLE_TEXT, shortHead } = await import("./StatusStrip");
+const { StatusStrip, ITEM, NEXT_ITEM, FIT_ITEM, FIT_TEXT, FIT_WORD, NEXT_TITLE, NEXT_TITLE_TEXT, shortHead } = await import("./StatusStrip");
 const { SpecHeader } = await import("./SpecHeader");
 const { useSpecStatus } = await import("./store");
 const { useProblems } = await import("../problems/store");
@@ -104,8 +104,8 @@ describe("status strip", () => {
     expect(strip().textContent).toContain("Próxima T8Medir o limite por cliente");
     expect(strip().textContent).toContain("Último gate");
     expect(strip().textContent).toContain("falho");
-    expect(strip().textContent).toContain("1 erro");
-    expect(strip().textContent).toContain("2 avisos");
+    // The counts are split at their numbers, the spaces being margins (T23): "1 erro", "2 avisos".
+    expect(strip().querySelector("[data-status-item=problems]")!.textContent).toBe("1erro2avisos");
 
     fireEvent.click(screen.getByRole("button", { name: "Próxima tarefa: T8, Medir o limite por cliente. Abrir no tasks.md" }));
     await waitFor(() => expect(useTasks.getState().selected).toBe("T8"));
@@ -183,19 +183,33 @@ describe("status strip", () => {
     expect(next!.className).toContain("basis-0");
     expect(progress!.className).toContain("flex-none");
     expect(within(next!).getByText("Próxima T8").className).toContain("flex-none");
-    // The gate and the problems break the line on a small fixed floor too (`basis-0` and
-    // `min-w-16`: the icon and two or three letters), so with "···" the strip keeps one line
-    // down to about 400 px; short of room their text ends in an ellipsis (T23).
+    // The gate and the problems break the line on a small floor too (`basis-0` and their
+    // min-content), so with "···" the strip keeps one line down to about 400 px (T23)...
     for (const item of [gate, problems]) {
-      expect(item!.className.split(" ")).toEqual(expect.arrayContaining(["basis-0", "min-w-16"]));
-      expect(item!.className).not.toContain("flex-none");
+      expect(item!.className.split(" ")).toEqual(expect.arrayContaining(["basis-0", "grow-[1000]", "max-w-[max-content]"]));
+      expect(item!.className).not.toMatch(/flex-none|min-w-/);
     }
+    // ...where their texts count for little: the gate's text sits in a box of minmax(0,
+    // max-content) held at `min-w-8` (three letters and the ellipsis), cut with an ellipsis.
+    expect(FIT_TEXT.split(" ")).toEqual(expect.arrayContaining(["grid", "min-w-8", "grid-cols-[minmax(0,max-content)]", "overflow-hidden"]));
     const gateText = within(gate!).getByText("Último gate", { exact: false });
-    expect(gateText.className.split(" ")).toEqual(expect.arrayContaining(["min-w-0", "truncate"]));
-    for (const count of [within(problems!).getByText("1 erro"), within(problems!).getByText("2 avisos")]) {
-      expect(count.className).toContain("truncate");
-      expect(count.parentElement!.className).toContain("min-w-0");
-      expect(count.parentElement!.className).not.toContain("flex-none");
+    expect(gateText.className).toContain("truncate");
+    expect(gateText.parentElement!.className).toBe(FIT_TEXT);
+    // The counts keep their numbers whole; the words after them may go entirely (`min-w-0`).
+    expect(FIT_WORD.split(" ")).toEqual(expect.arrayContaining(["grid", "min-w-0", "grid-cols-[minmax(0,max-content)]", "overflow-hidden"]));
+    for (const [n, word] of [["1", "erro"], ["2", "avisos"]] as const) {
+      expect(within(problems!).getByText(n).className).toContain("flex-none");
+      const text = within(problems!).getByText(word);
+      expect(text.className).toContain("truncate");
+      expect(text.parentElement!.className.split(" ")).toEqual(expect.arrayContaining([...FIT_WORD.split(" "), "ml-1"]));
+    }
+    // The skeletons have the same boxes, so the strip wraps alike before and after they load.
+    cleanup();
+    show(null, null);
+    for (const item of ["gate", "problems"]) {
+      const skeleton = strip().querySelector<HTMLElement>(`[data-status-item=${item}]`)!;
+      expect(skeleton.className).toBe(FIT_ITEM);
+      expect(skeleton.querySelector(`[class="${FIT_TEXT}"]`)).toBeTruthy();
     }
     // Wrapped or not, every item keeps the 24 px box (BAR-03).
     for (const item of items()) expect(item.className).toContain("h-6");
