@@ -6,6 +6,7 @@ import type { EditorHandle } from "../features/editor/codemirror";
 import { useEditor } from "../features/editor/store";
 import { useConflict } from "../features/conflict/store";
 import { useExport } from "../features/export/store";
+import { setContentSource, useContent } from "../features/palette/content";
 import { useCompare } from "../features/history/compare";
 import { useHistory } from "../features/history/store";
 import { displayed } from "../features/spec-view/labels";
@@ -18,7 +19,7 @@ import { holdSpecStatus, useSpecStatus } from "../features/spec-status/store";
 import { useWorkspace } from "../features/workspace/store";
 import { guard, useUnsaved } from "../features/unsaved/store";
 import { devParam } from "../lib/devParams";
-import type { CopyChanged, SpecStatus } from "../lib/ipc";
+import { commands, type CopyChanged, type SpecStatus } from "../lib/ipc";
 import { setWindowTitle } from "../lib/window";
 import { setZoom } from "./zoom";
 
@@ -379,6 +380,39 @@ function specStatusHook(): void {
   });
 }
 
+/** `?demo=palette-indexing|palette-error|palette-loading|palette-gone`, with `?palette=<text>`
+ *  (B2, FND-04, FND-05): the palette while the index is updating (the scan held at "indexing";
+ *  the answers are the real ones), its content search failing (index busy), still waiting, or
+ *  a result that was gone when opened. In memory only; nothing reaches the backend but `search`. */
+function paletteHook(): void {
+  const demo = devParam("demo");
+  if (demo === "palette-indexing") {
+    const apply = (s: ReturnType<typeof useWorkspace.getState>) => {
+      if (s.scan?.phase === "indexing") return;
+      const found = s.scan?.found ?? 12;
+      useWorkspace.setState({ scan: { phase: "indexing", found, processed: Math.ceil(found / 2), total: found, errors: [], message: null, code: null } });
+    };
+    apply(useWorkspace.getState());
+    useWorkspace.subscribe(apply);
+  } else if (demo === "palette-error") {
+    setContentSource({ search: () => Promise.reject({ code: "index_busy", message: "index busy: database is locked" }) });
+  } else if (demo === "palette-loading") {
+    setContentSource({ search: () => new Promise(() => undefined) });
+  } else if (demo === "palette-gone") {
+    let shown = false;
+    setContentSource({
+      search: async (text) => {
+        const results = await commands.search({ text, projectId: null, file: null, specId: null });
+        if (!shown) {
+          shown = true;
+          setTimeout(() => useContent.getState().setNotice({ kind: "gone" }), 0);
+        }
+        return results;
+      },
+    });
+  }
+}
+
 let started = false;
 
 /** `?demo=conflict` and `?demo=notice`: an edit in memory and a pretend change on disk. Runs once
@@ -401,6 +435,7 @@ export function startDevHooks(): void {
   queueHook();
   resumeHook();
   specStatusHook();
+  paletteHook();
   const demo = devParam("demo");
   if (demo !== "conflict" && demo !== "notice") return;
   const unsubscribe = useEditor.subscribe((s) => {

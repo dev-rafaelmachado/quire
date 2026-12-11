@@ -82,6 +82,8 @@ export function paletteItems(): PaletteItem[] {
   }
   items.push(command("home", t("palette.home"), goHome, HOME_SHORTCUT.keys));
   items.push(command("search", t("palette.searchContent"), () => undefined, "/"));
+  // The top bar has one search (B2): the full-screen one is reached from here and Ctrl+Shift+F.
+  items.push(command("fullsearch", t("palette.fullSearch"), () => guard(() => useSearch.getState().setOpen(true)), "Ctrl+Shift+F"));
   items.push(command("theme", t("palette.theme"), () => useTheme.getState().toggle()));
   items.push(
     command("prefs", t("palette.preferences"), () =>
