@@ -59,3 +59,5 @@ the app, add `<out>/lab` to `scan_paths`.
 | Prose tokens shaped like ids that are not requirements (v0.3, TD-39) | `TD-12`, `PRG-02`, `BILL-31` in `spec-10-clean/spec.md`; `TD-07`, `DEF-99` in `spec-11-defects/spec.md` |
 | Task hashes and gate heads of real commits (v0.3) | `spec-10-clean/tasks.md` and `gates.jsonl`, written by the script after the `(T1)` and `(T2)` commits |
 | Tasks with out-of-order ids, phase without diagram, task without hash | `acme-142-service-tokens/tasks.md` (Fase 3) |
+| "Precisa de mim" queue on a fresh start (v0.4) | gate failed in `bill-31-invoice-export` (`gates.jsonl` line 3), done without gate in `bill-31-invoice-export` and `acme-142-service-tokens`, structure error in `spec-11-defects`, diverged copies of `acme-170-rate-limit`; none of these can be marked seen |
+| Queue row that can be marked seen, and an unreadable gates file (v0.4) | made during the run, not by the script: open a file, then append to it (`docs/e2e.md`, step 110); `chmod 000` on `bill-31-invoice-export/gates.jsonl` (step 119) |
