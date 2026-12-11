@@ -252,14 +252,12 @@ fn every_reason_of_the_scenario_opens_its_own_copy_and_follows_the_changes() {
     );
 }
 
-/// Acting twice on a reason that did not change opens the same copy twice. Today the first
-/// `triage_resolve` drops the copy from the engine's cache (`Triage::resolve`) and nothing
-/// refreshes it on `found`/`moved`, so the second finds no report for the copy and answers
-/// `gone` (opening nothing) until something recomputes the queue.
+/// Acting twice on a reason opens the same copy twice, with no recompute in between: the
+/// action keeps the copy's report (the one of its own read), so the key is still there. After
+/// `moved` the queue is refreshed with the new place, and acting on it opens the same copy.
 #[test]
-#[ignore = "known bug: a second action on a copy before the next recompute answers gone"]
 fn acting_twice_on_the_same_reason_opens_the_same_copy_twice() {
-    let (_app, webview, _tmp, _s) = app();
+    let (_app, webview, _tmp, s) = app();
     let q = queue(&webview);
     // A gate reason opens gates.jsonl, which is never marked as seen, so nothing recomputes.
     let (_, copy, gate) = find(&q, NOTES, GATES, NOTES, "gate-failed");
@@ -268,4 +266,20 @@ fn acting_twice_on_the_same_reason_opens_the_same_copy_twice() {
     let second = resolve(&webview, &copy, &gate);
     assert_eq!(second["resolution"]["kind"], "found", "{second}");
     assert_eq!(second["instanceId"], first["instanceId"]);
+
+    // The blocker moves two lines down before the index sees it (the watcher polls hourly).
+    let summary = s.dir(NOTES, BLOCKED).join("summary.md");
+    let text = std::fs::read_to_string(&summary).unwrap();
+    std::fs::write(&summary, format!("<!-- a -->\n<!-- b -->\n{text}")).unwrap();
+    let (_, copy, blocked) = find(&q, NOTES, BLOCKED, NOTES, "blocked");
+    let moved = resolve(&webview, &copy, &blocked);
+    assert_eq!(moved["resolution"]["kind"], "moved", "{moved}");
+    let (_, copy, blocked) = find(&queue(&webview), NOTES, BLOCKED, NOTES, "blocked");
+    let again = resolve(&webview, &copy, &blocked);
+    assert_eq!(again["resolution"]["kind"], "found", "{again}");
+    assert_eq!(again["instanceId"], moved["instanceId"]);
+    assert_eq!(
+        moved["instanceId"].as_u64(),
+        Some(instance(&webview, NOTES, BLOCKED))
+    );
 }
