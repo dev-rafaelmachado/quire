@@ -30,7 +30,7 @@ Com várias specs em vários repositórios e worktrees, o autor abre o Quire e n
 
 ## Fora de escopo da v0.4
 
-Tudo o que a seção 8 das stories lista: A6 (resumo de diferenças por requisito, v0.5), CLI com JSON e MCP somente leitura (v0.5), revisão com comentários ancorados, preset Spec Kit, presets declarativos, vínculo entre specs de repositórios distintos, relatório de rastreabilidade para CI, kanban, Jira por API, tray e atalho global, vitrine open source e a "devolução ao agente". Nenhuma story escreve em pasta de spec além das gravações explícitas que já existem (editor e "Criar arquivo"), tratadas em C3 e C5.
+Tudo o que a seção 8 das stories lista: A6 (resumo de diferenças por requisito, v0.5), CLI com JSON e MCP somente leitura (v0.5), revisão com comentários ancorados, preset Spec Kit, presets declarativos, vínculo entre specs de repositórios distintos, relatório de rastreabilidade para CI, kanban, Jira por API, tray e atalho global, vitrine open source e a "devolução ao agente". O lote 4 (B5, A5 e C5) também foi adiado para a v0.5 em 2026-12-11. Nenhuma story escreve em pasta de spec além das gravações explícitas que já existem (editor e "Criar arquivo"), tratadas em C3 e C5.
 
 ## Premissas
 
@@ -298,6 +298,8 @@ Itens: B1.1 (RL-10) selects e checkboxes com os tokens do guia, foco visível e 
 ### Lote 4
 
 Os critérios de B5 (LED-01 a LED-06), A5 (CTX-01 a CTX-09) e C5 (ATM-01 a ATM-04) seguem a numeração das stories, na mesma ordem, e ganham o texto completo nesta spec quando o lote começar.
+
+> Adiado para a v0.5 em 2026-12-11 (decisão do Alfred, pela pressa do autor em fechar a v0.4; o autor pode reverter). B5, A5 e C5 não entram na v0.4.0.
 
 ### Definition of Done
 

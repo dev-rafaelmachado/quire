@@ -89,11 +89,13 @@ T12 → T32
 - [ ] T32: Pular e marcar como visto direto na fila (A2b, decisão do autor de 2026-12-11) (8acf987: b930dcb a 9268730; atalhos V e P; capturas em `v0-4-review/T32`, aguardando a Iris)
 - [x] T31: Zoom do app (parte do B7; decisão do autor de 2026-12-10) (36ddac3: df86643 a 5ad2ab2; ressalvas em 82fd6dd e 0ad48b9; capturas em `v0-4-review/T31/rodada2`) (aprovada pela Iris na rodada 2, `revisao-v0-4-T31-r2.md`, ao vivo a 960×700 e 960×600 nos dois temas; as observações dela foram para a T23)
 
-### Fase 4: Lote 4, Could
+### Fase 4: Lote 4, Could (adiado para a v0.5)
 
-- [ ] T24: Copiar contexto para o agente (A5)
-- [ ] T25: Lint visível enquanto edito (B5)
-- [ ] T26: Criação atômica em todo "criar exclusivo" (C5)
+> Adiado para a v0.5 em 2026-12-11 (decisão do Alfred, pela pressa do autor em fechar a v0.4; o autor pode reverter). As tarefas ficam aqui como registro e não bloqueiam a T27 nem a T28.
+
+- [ ] T24: Copiar contexto para o agente (A5) (adiada para a v0.5)
+- [ ] T25: Lint visível enquanto edito (B5) (adiada para a v0.5)
+- [ ] T26: Criação atômica em todo "criar exclusivo" (C5) (adiada para a v0.5)
 
 ### Fase 5: Fechamento
 
@@ -334,3 +336,6 @@ Cada critério aponta para o teste que o prova ou para a evidência em `evidenci
 | KTS-01 a KTS-04 | T18 | `apps/desktop/src/features/tasks-view/keyboard.test.tsx` (KTS-01 e KTS-02, com hash do arquivo), `apps/desktop/src/features/shortcuts/ShortcutSheet.test.tsx` (KTS-03 e KTS-04, com CodeMirror real), `apps/desktop/src/features/shortcuts/catalog.test.ts` (QAC-06: sem colisão e cada entrada igual ao tratador real); folha ao vivo, AltGr real e leitor de tela no roteiro da T27 |
 | QAC-01 a QAC-06 | T32 | `crates/quire-core/src/triage` (`only_changed_is_cleared_by_seeing`), `apps/desktop/src-tauri/src/main.rs` (`the_queue_marks_a_changed_row_seen_with_the_seen_undo`), `apps/desktop/src/features/queue/queue-actions.test.tsx`; capturas em `v0-4-review/T32` |
 | ZOM-01 a ZOM-06 | T31 | `apps/desktop/src/app/zoom.test.tsx`, `apps/desktop/src/app/layout.test.tsx` (ZOM-06), `crates/quire-core/src/userstate/navigation.rs` (`zom_02_…`, `zom_03_…`), `apps/desktop/src-tauri/src/main.rs`, `apps/desktop/src/features/settings/Preferences.test.tsx`; ao vivo no WebKitGTK em `v0-4-review/T31` |
+| LED-01 a LED-06 | T25 | adiado para a v0.5 (2026-12-11) |
+| CTX-01 a CTX-09 | T24 | adiado para a v0.5 (2026-12-11) |
+| ATM-01 a ATM-04 | T26 | adiado para a v0.5 (2026-12-11) |
