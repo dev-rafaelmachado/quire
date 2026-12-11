@@ -50,6 +50,10 @@ What needs you, what changed since you saw it, the keyboard and the zoom.
 - **Local state:** a `user-state/` folder next to the index cache keeps the recents, filters,
   collapsed groups and columns, the zoom and what you saw, with sizes, limits and "Esquecer" in
   Preferences → "Estado local". It stays on the machine; nothing goes to the network.
+- **Custom cache location:** a `QUIRE_INDEX` whose real location (links followed) is inside a git
+  repository or worktree is refused at startup, so the local copies of the specs you read cannot
+  be committed by accident. On Windows a custom cache must also be inside your user profile,
+  which gives it the same permissions as the default location.
 - **Watcher at start:** the status bar no longer shows "Watcher desligado" when the first scan
   ends after the watcher started, and says why when the watcher cannot read the index.
 - **Preset name:** the structured built-in preset is now called `sdd`. A `config.toml` that
