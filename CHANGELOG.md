@@ -63,6 +63,11 @@ What needs you, what changed since you saw it, the keyboard and the zoom.
   - On Windows the folder and its files, including ones already there and SQLite's journal,
     get an access list for your user alone instead of the permissions of the folder above; if
     that cannot be set, the state is not written and the status bar says so.
+  - On Windows a location other accounts control is refused, with nothing written and a
+    warning in the status bar: the folder of the cache (or an existing `user-state` folder) owned
+    by another account or letting one create, delete or rename what is in it or change its
+    permissions, or a file of the state owned by another account. An existing `seen.sqlite`
+    that cannot be made private is left untouched (not opened, upgraded or started over).
 - **Custom cache location:** a `QUIRE_INDEX` whose real location (links followed) is inside a git
   repository or worktree is refused at startup, so the local copies of the specs you read cannot
   be committed by accident. On Windows a custom cache must also be inside your user profile,
