@@ -746,8 +746,37 @@ pub async fn mark_project_seen<R: Runtime>(
     out
 }
 
-/// Undoes the last "Marcar como não visto" or "Marcar tudo como visto" (`token` from its
-/// result). `false` when that action is no longer the last one.
+/// "Marcar como visto" from the queue (T32): the files `names` of this copy, the ones its
+/// "alterada" reason lists, are fixed at their version on disk with the same mark and the same
+/// undo as "Marcar tudo como visto". Only Markdown files the index knows in this copy are touched
+/// (other copies and other specs keep their marks, SEEN-07). `None` when "lembrar o que vi" is
+/// off.
+#[tauri::command]
+#[specta::specta]
+pub async fn mark_files_seen<R: Runtime>(
+    app: AppHandle<R>,
+    state: State<'_, AppState>,
+    instance_id: u32,
+    names: Vec<String>,
+) -> Result<Option<Bulk>, CmdError> {
+    if !remember_seen(&state) {
+        return Ok(None);
+    }
+    let info = instance(&state, instance_id)?;
+    let files: Vec<(SeenKey, Disk)> = info
+        .files
+        .iter()
+        .map(|(name, _, _)| name)
+        .filter(|name| reading::eligible(name) && names.iter().any(|n| n == *name))
+        .map(|name| (key_of(&info, name), disk_of(&info, name)))
+        .collect();
+    let out = report(&app, &state, state.user_state.mark_all(&files, now())).map(Some);
+    crate::triage_view::refresh(&app);
+    out
+}
+
+/// Undoes the last "Marcar como não visto", "Marcar tudo como visto" or queue "Marcar como
+/// visto" (`token` from its result). `false` when that action is no longer the last one.
 #[tauri::command]
 #[specta::specta]
 pub async fn undo_seen<R: Runtime>(
