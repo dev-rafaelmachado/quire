@@ -419,6 +419,19 @@ fn acting_on_a_reason_resolves_it_in_the_same_copy() {
         Resolution::Found { .. }
     ));
     assert_eq!(triage.stats().copies_recomputed, 1);
+    // Acting again on the same reason, nothing changed: the same copy, and the queue still has
+    // the reason (the UI looks it up there before acting); the next refresh reads nothing.
+    assert!(matches!(
+        triage.resolve(&src, &signal),
+        Resolution::Found { .. }
+    ));
+    assert!(
+        triage
+            .report(&signal.copy)
+            .is_some_and(|r| r.signals.contains(&signal))
+    );
+    assert_eq!(triage.refresh(&src), q);
+    assert_eq!(triage.stats().copies_recomputed, 0);
 
     // Edited after the queue was built: the task moved two lines down.
     write(&dir.join("tasks.md"), &format!("# Tarefas\n\n{tasks}"));

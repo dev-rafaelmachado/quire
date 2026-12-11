@@ -355,7 +355,8 @@ impl Triage {
     }
 
     /// Acting on a reason (TRG-07, R4): reads its copy again, by identity, and re-resolves the
-    /// origin there. The copy's cache entry is dropped, so the next refresh recomputes it; on
+    /// origin there. The copy's report is replaced by the one of that read, so acting again on
+    /// a reason that did not change finds it, and the next refresh shows what was read; on
     /// `Gone` or `Ambiguous` the caller warns and refreshes the queue. Never another copy.
     pub fn resolve(&mut self, sources: &[CopySource], signal: &Signal) -> Resolution {
         self.stats = TriageStats::default();
@@ -366,10 +367,19 @@ impl Triage {
         let siblings = siblings_of(sources)
             .remove(&source.identity)
             .unwrap_or_default();
-        let (input, read) = load(source, siblings);
+        let stamp = stamp_of(source, siblings, state_stat(&source.repo_root));
+        let (input, read, read_failed) = load_checked(source, stamp.siblings.clone());
         self.stats.copies_recomputed = 1;
         self.stats.files_read = read;
-        self.cache.remove(&signal.copy);
-        resolve(signal, &input)
+        let resolution = resolve(signal, &input);
+        self.cache.insert(
+            source.identity.clone(),
+            Entry {
+                stamp,
+                report: evaluate(&input),
+                read_failed,
+            },
+        );
+        resolution
     }
 }

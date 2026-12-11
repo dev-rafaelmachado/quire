@@ -420,7 +420,11 @@ fn the_declared_queue_follows_each_change_and_opens_in_the_same_copy() {
     let portal_gate = signal_of(&q2, PORTAL, BILLING, PORTAL, SignalKind::GateFailed);
     let ledger_gate = signal_of(&q2, LEDGER, BILLING, LEDGER, SignalKind::GateFailed);
     s.remove_read();
+    // Acting on it reads the copy again (the index has not caught up, its stamp is the same):
+    // gone, and the queue shows that read.
+    assert_eq!(triage.resolve(&src, &portal_gate), Resolution::Gone);
     let q3 = triage.refresh(&src);
+    assert_eq!(triage.stats().copies_recomputed, 0);
     let reconcile_pair = || {
         row(
             LEDGER,
@@ -442,7 +446,6 @@ fn the_declared_queue_follows_each_change_and_opens_in_the_same_copy() {
     assert!(
         unknown_of(&q3, PORTAL, BILLING).contains(&(SignalKind::GateFailed, UnknownCause::NoGates))
     );
-    assert_eq!(triage.resolve(&src, &portal_gate), Resolution::Gone);
     assert_eq!(
         triage.resolve(&src, &ledger_gate),
         Resolution::Found {
