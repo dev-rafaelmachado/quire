@@ -1,9 +1,10 @@
-import { Check, ChevronDown, ChevronRight, CircleCheck, CircleDot, Circle, Lock, X } from "lucide-react";
+import { ArrowDownToLine, Check, ChevronDown, ChevronRight, CircleCheck, CircleDashed, CircleDot, Circle, FileQuestion, ListChecks, Lock, RotateCw, X } from "lucide-react";
+import { type RefObject, useEffect, useId, useRef } from "react";
 import { t } from "../../lib/i18n";
 import { errorText } from "../../lib/i18n/errors";
 import { useEditor } from "../editor/store";
 import type { PhaseView, Task, TasksView } from "../../lib/ipc";
-import { Chip, ChipList, cx, ErrorText, IconButton, ProgressBar, Segmented, tooltipProps, type BarTone, type Tone } from "../../ui";
+import { Button, Chip, ChipList, cx, ErrorText, IconButton, ProgressBar, Segmented, tooltipProps, type BarTone, type Tone } from "../../ui";
 import { fieldText, gateRunOf, markOf, phaseKey, type TaskMark } from "./model";
 import { InlineMd, stripMd } from "../../lib/markdown/InlineMd";
 import { type TaskFilter, useTasks } from "./store";
@@ -12,6 +13,7 @@ import { displayed } from "../spec-view/labels";
 import { useSpecView } from "../spec-view/store";
 import { OutcomeIcon, outcomeText } from "../logs-view/outcome";
 import { NoteBadge } from "../spec-view/state";
+import { scrollWithin } from "../spec-view/scrollWithin";
 
 const STATE = {
   complete: { label: "tasks.phaseComplete", tone: "ok", bar: "ok" },
@@ -59,18 +61,29 @@ function useCheckboxBlock(view: TasksView | null): string | null {
   return null;
 }
 
-/** Gate of a task row in a narrow card: a mark of the last run (passed or failed) or, before any
- *  run, a dot for the level; the full chip comes back when there is room (RL-02). */
-function GateMark({ task, gate }: { task: Task; gate: string | null }) {
+/** Gate of a task row: the outcome of its last run as a distinct shape (passed, failed, unknown,
+ *  or not run yet), never colour alone. Under 520 px of card it is the icon only, with the
+ *  accessible name and the tooltip saying level and outcome in words (UX-04, TSK-02); with room,
+ *  the level shows beside it. The width is the card's (container query), not the window's: the
+ *  app zooms (T31). */
+export function GateCell({ task, gate }: { task: Task; gate: string | null }) {
   const gates = useTasks((s) => s.gates);
   const ran = gateRunOf(task.commits, gates);
-  if (!gate && !ran) return null;
+  if (!gate && !ran) return <span aria-hidden="true" className="hidden w-16 flex-none @[520px]:block" />;
   const level = gate ?? ran?.run.level ?? "";
-  if (ran) {
-    const label = t("tasks.gateRun", { level, status: outcomeText(ran.run.outcome) });
-    return <OutcomeIcon outcome={ran.run.outcome} label={label} className="size-3.5 @[520px]:hidden" />;
-  }
-  return <span role="img" aria-label={`${t("tasks.gate")} ${level}`} className="size-1.5 flex-none rounded-full bg-faint @[520px]:hidden" />;
+  const outcome = ran?.run.outcome;
+  const label = t("tasks.gateRun", { level, status: outcome ? outcomeText(outcome) : t("tasks.gateNotRun") });
+  const icon = outcome ? <OutcomeIcon outcome={outcome} className="size-3.5" /> : <CircleDashed aria-hidden="true" className="size-3.5 flex-none text-faint" />;
+  return (
+    <span role="img" aria-label={label} data-gate={outcome ?? "none"} className="flex flex-none justify-end @[520px]:w-16" {...tooltipProps(label)}>
+      <span className="flex size-5 items-center justify-center @[520px]:hidden">{icon}</span>
+      <span className="hidden @[520px]:inline-flex">
+        <Chip tone={outcome === "failed" ? "err" : "neutral"} icon={icon}>
+          {level}
+        </Chip>
+      </span>
+    </span>
+  );
 }
 
 function TaskRow({ task, mark, selected, gate }: { task: Task; mark: TaskMark; selected: boolean; gate: string | null }) {
@@ -104,21 +117,25 @@ function TaskRow({ task, mark, selected, gate }: { task: Task; mark: TaskMark; s
       <button
         type="button"
         aria-current={selected ? "true" : undefined}
+        data-task-id={task.id}
         onClick={() => select(task.id)}
         className="flex min-h-10 w-full min-w-0 items-center gap-2 px-2.5 py-1.5 text-left @[560px]:gap-3 @[560px]:px-3"
       >
         {checkbox ? null : <MarkIcon mark={mark} />}
         <span className="w-10 flex-none font-code text-xs text-muted">{task.id}</span>
-        {/* The title has priority: the chips beside it shrink first (RL-01); marks render (RL-04). */}
-        <span className="min-w-0 flex-1 basis-24 truncate" {...tooltipProps(stripMd(task.title))}>
-          <InlineMd plain text={task.title} />
-        </span>
-        {task.note ? (
-          // Gives way before the title does: shrinks down to the icon in narrow windows.
-          <span className="flex min-w-7 max-w-56 shrink">
-            <NoteBadge note={task.note} category={task.category} />
+        {/* The title comes first (RL-01): a note goes under it while the card is narrow, and only
+            beside it, capped, when there is room for both (a 960 px window left the title with 3 to
+            5 characters next to the note). Marks render (RL-04). */}
+        <span data-title-stack className="flex min-w-0 flex-1 basis-24 flex-col items-start gap-0.5 @[720px]:flex-row @[720px]:items-center @[720px]:gap-3">
+          <span data-title className="w-full min-w-0 truncate @[720px]:w-auto @[720px]:flex-1" {...tooltipProps(stripMd(task.title))}>
+            <InlineMd plain text={task.title} />
           </span>
-        ) : null}
+          {task.note ? (
+            <span data-note className="flex max-w-full min-w-0 @[720px]:max-w-[40%] @[720px]:flex-none">
+              <NoteBadge note={task.note} category={task.category} />
+            </span>
+          ) : null}
+        </span>
         {task.requirements.length > 0 ? (
           // Gives way before the title: shows the chips that fit and "+N" (DEB-04).
           <ChipList items={task.requirements} maxChars={16} label={t("tasks.requirementsList", { list: task.requirements.join(", ") })} />
@@ -133,9 +150,7 @@ function TaskRow({ task, mark, selected, gate }: { task: Task; mark: TaskMark; s
             </span>
           )}
         </span>
-        {/* The gate level is also in the task panel; narrow cards drop it before anything overflows. */}
-        <span className="hidden w-12 flex-none text-right @[520px]:block">{gate ? <Chip>{gate}</Chip> : null}</span>
-        <GateMark task={task} gate={gate} />
+        <GateCell task={task} gate={gate} />
       </button>
     </div>
   );
@@ -240,10 +255,89 @@ function CheckboxState({ view }: { view: TasksView }) {
   );
 }
 
+/** "Ir para a próxima (Txx)": selects R1, opens its phase and scrolls the list to it (TSK-04).
+ *  With no next task it stays in the tab order, marked `aria-disabled` and saying why, instead
+ *  of vanishing or going silent. */
+export function NextButton({ view }: { view: TasksView }) {
+  const reveal = useTasks((s) => s.revealTask);
+  const why = useId();
+  // R1 comes from the core, the same rule as the status strip (A4).
+  const next = view.next;
+  if (next) {
+    return (
+      <Button onClick={() => reveal(next)} icon={<ArrowDownToLine aria-hidden="true" className="size-3.5" />}>
+        {t("tasks.goNext", { id: next })}
+      </Button>
+    );
+  }
+  const reason = view.total === 0 ? t("tasks.noNextEmpty") : t("tasks.noNextDone");
+  return (
+    <>
+      <Button aria-disabled="true" aria-describedby={why} {...tooltipProps(reason)} icon={<ArrowDownToLine aria-hidden="true" className="size-3.5" />} className="aria-disabled:cursor-not-allowed aria-disabled:opacity-60 aria-disabled:hover:bg-panel">
+        {t("tasks.goNextNone")}
+      </Button>
+      <span id={why} className="sr-only">
+        {reason}
+      </span>
+    </>
+  );
+}
+
+/** Brings the row of a revealed task into view and focuses it, scrolling only the list (never
+ *  `scrollIntoView`, RL-08). Waits for the row: the phase may open, or the tasks arrive, after
+ *  the request. */
+function useReveal(scroller: RefObject<HTMLDivElement | null>): void {
+  const reveal = useTasks((s) => s.reveal);
+  const view = useTasks((s) => s.view);
+  const expanded = useTasks((s) => s.expanded);
+  const filter = useTasks((s) => s.filter);
+  useEffect(() => {
+    const el = scroller.current;
+    if (!reveal || !el) return;
+    const row = [...el.querySelectorAll<HTMLElement>("[data-task-id]")].find((r) => r.dataset.taskId === reveal.id);
+    if (!row) return;
+    row.focus({ preventScroll: true });
+    scrollWithin(el, row, "center");
+    useTasks.getState().revealed(reveal.seq);
+  }, [reveal, view, expanded, filter, scroller]);
+}
+
+/** `tasks.md` with no task line: why the list is empty and what makes tasks appear (UX-09). */
+export function TasksEmpty() {
+  return (
+    <div className="flex flex-col items-start gap-1.5 py-4">
+      <ListChecks aria-hidden="true" className="size-5 text-faint" />
+      <p className="m-0 text-[13px] font-semibold">{t("tasks.noTasks")}</p>
+      <p className="m-0 text-[12.5px] text-muted">{t("tasks.noTasksHint")}</p>
+    </div>
+  );
+}
+
+/** `gates.jsonl` exists but could not be read: the tasks stay, without their gate marks. Not a
+ *  failure of the gate, so `--warn`, never `--err` (UX-09). */
+function GatesNotice() {
+  const error = useTasks((s) => s.gatesError);
+  const reload = useTasks((s) => s.reload);
+  if (!error) return null;
+  return (
+    <div role="alert" className="flex flex-none flex-wrap items-center gap-2 border-b border-line px-6 py-2 text-[12.5px] text-warn">
+      <FileQuestion aria-hidden="true" className="size-4 flex-none" />
+      <span className="min-w-0">
+        {t("logs.unreadable", { reason: errorText(error) })} <span className="text-muted">{t("tasks.gatesUnreadableHint")}</span>
+      </span>
+      <Button onClick={() => void reload()} icon={<RotateCw aria-hidden="true" className="size-3.5" />} className="h-7 px-2 text-[12px]">
+        {t("tasks.retry")}
+      </Button>
+    </div>
+  );
+}
+
 /** `tasks.md` by phase (TSK-01..03); checkboxes only when the project opted in (CHK-01). */
 export function TasksPanel({ view }: { view: TasksView }) {
   const filter = useTasks((s) => s.filter);
   const setFilter = useTasks((s) => s.setFilter);
+  const scroller = useRef<HTMLDivElement>(null);
+  useReveal(scroller);
   // R1 comes from the core, the same rule as the status strip (A4).
   const next = view.next;
   const phasesDone = view.phases.filter((p) => p.state === "complete").length;
@@ -259,6 +353,7 @@ export function TasksPanel({ view }: { view: TasksView }) {
         <Chip>{t("tasks.phasesDone", { done: phasesDone, total: view.phases.length })}</Chip>
         <CheckboxState view={view} />
         <div className="flex-1" />
+        <NextButton view={view} />
         <Segmented
           label={t("tasks.filterLabel")}
           value={filter}
@@ -269,9 +364,10 @@ export function TasksPanel({ view }: { view: TasksView }) {
           ]}
         />
       </div>
-      <div className="min-h-0 flex-1 overflow-y-auto">
+      <GatesNotice />
+      <div ref={scroller} data-tasks-list className="min-h-0 flex-1 overflow-y-auto">
         <div className="mx-auto flex w-full max-w-[860px] flex-col gap-3 px-6 pt-5 pb-24">
-          {view.phases.length === 0 ? <p className="m-0 text-muted">{t("tasks.noTasks")}</p> : null}
+          {view.phases.length === 0 ? <TasksEmpty /> : null}
           {visible.map((p) => {
             const index = view.phases.indexOf(p);
             return <PhaseCard key={phaseKey(p, index)} phase={p} index={index} next={next} filter={filter} />;

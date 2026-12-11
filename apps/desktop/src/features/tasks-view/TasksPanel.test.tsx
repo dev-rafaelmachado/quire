@@ -1,13 +1,26 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { TasksView } from "../../lib/ipc";
 import { TaskDetailPanel } from "./TaskDetailPanel";
 import { TasksPanel } from "./TasksPanel";
 import { tipOf } from "../../ui/tooltip.testing";
 import { useTasks } from "./store";
 import { defaultExpanded } from "./model";
-import type { NoteCategory } from "../../lib/ipc";
+import type { GateRun, NoteCategory } from "../../lib/ipc";
+import { useSpecStatus } from "../spec-status/store";
+import { scrollWithin } from "../spec-view/scrollWithin";
+
+vi.mock("../spec-view/scrollWithin", async (actual) => ({ ...(await actual<typeof import("../spec-view/scrollWithin")>()), scrollWithin: vi.fn() }));
+
+/** The row button of a task (the toolbar's "Ir para a próxima (T4)" names a task too). */
+function row(id: string): HTMLElement {
+  const el = document.querySelector<HTMLElement>(`[data-task-id="${id}"]`);
+  if (!el) throw new Error(`no row for ${id}`);
+  return el;
+}
+
+const gateRun = (over: Partial<GateRun>): GateRun => ({ ts: "2026-11-20T10:00:00Z", repo: null, level: "fase", cmd: null, cwd: null, head: null, exit: 0, status: "pass", duration_s: null, tail: [], outcome: "passed", ...over });
 
 const task = (id: string, done: boolean, hash: string | null = null, requirements: string[] = [], note: string | null = null, category: NoteCategory | null = note ? "review" : null) => ({
   id,
@@ -51,7 +64,9 @@ const view: TasksView = {
 };
 
 beforeEach(() => {
-  useTasks.setState({ view, gates: [], selected: view.next, expanded: defaultExpanded(view.phases), filter: "all" });
+  useTasks.setState({ instanceId: 7, view, gates: [], gatesError: null, loading: false, error: null, reveal: null, selected: view.next, expanded: defaultExpanded(view.phases), filter: "all" });
+  useSpecStatus.setState({ instanceId: null, status: null, error: null });
+  vi.mocked(scrollWithin).mockClear();
 });
 afterEach(cleanup);
 
@@ -77,12 +92,12 @@ describe("tasks view", () => {
   it("shows commits as chips and the note as a badge, apart from the title", () => {
     render(<TasksPanel view={view} />);
     fireEvent.click(screen.getByRole("button", { name: "Expandir Fase 1: Fundações" }));
-    const row = screen.getByRole("button", { name: /T2/ });
-    expect(within(row).getByText("Tarefa T2")).toBeTruthy();
-    expect(within(row).getByText("79ae831")).toBeTruthy();
-    expect(within(row).getByText("36609d2")).toBeTruthy();
-    expect(within(row).getByText("gate passou, aguardando revisão visual")).toBeTruthy();
-    expect(within(row).getByText("Nota (espera pessoa):")).toBeTruthy();
+    const t2 = row("T2");
+    expect(within(t2).getByText("Tarefa T2")).toBeTruthy();
+    expect(within(t2).getByText("79ae831")).toBeTruthy();
+    expect(within(t2).getByText("36609d2")).toBeTruthy();
+    expect(within(t2).getByText("gate passou, aguardando revisão visual")).toBeTruthy();
+    expect(within(t2).getByText("Nota (espera pessoa):")).toBeTruthy();
   });
 
   it("selects a task and shows its detail; everything is read-only (TSK-04, TSK-05)", () => {
@@ -117,10 +132,10 @@ describe("tasks view", () => {
         <TaskDetailPanel />
       </>,
     );
-    const row = screen.getByRole("button", { name: /T4/ });
-    expect(row.textContent).toContain("Pagar após a compra em STATE.md");
-    expect(row.textContent).not.toContain("**");
-    expect(tipOf(row.querySelector(".truncate") as HTMLElement)).toBe("Pagar após a compra em STATE.md");
+    const t4 = row("T4");
+    expect(t4.textContent).toContain("Pagar após a compra em STATE.md");
+    expect(t4.textContent).not.toContain("**");
+    expect(tipOf(t4.querySelector("[data-title]") as HTMLElement)).toBe("Pagar após a compra em STATE.md");
     const detail = screen.getByRole("region", { name: "Detalhe da tarefa" });
     expect(within(detail).getByText("após a compra").tagName).toBe("STRONG");
     expect(within(detail).getByText("STATE.md").tagName).toBe("CODE");
@@ -130,9 +145,9 @@ describe("tasks view", () => {
     const long = "Pagamento confirmado antes do envio da nota";
     const v: TasksView = { ...view, phases: [{ ...view.phases[1]!, tasks: [task("T4", false, null, ["TOK-03", long])] }] };
     render(<TasksPanel view={v} />);
-    const row = screen.getByRole("button", { name: /T4/ });
-    expect(within(row).queryByText(long)).toBeNull();
-    expect(within(row).getByText(`Requisitos: TOK-03, ${long}`)).toBeTruthy();
+    const t4 = row("T4");
+    expect(within(t4).queryByText(long)).toBeNull();
+    expect(within(t4).getByText(`Requisitos: TOK-03, ${long}`)).toBeTruthy();
   });
 
   it("keeps each chip with its arrow in the dependency chain (RL-11)", () => {
@@ -163,5 +178,140 @@ describe("tasks view", () => {
     fireEvent.click(screen.getByRole("radio", { name: "Pendentes" }));
     expect(screen.queryByText("Tarefa T3")).toBeNull();
     expect(screen.getByText("Tarefa T4")).toBeTruthy();
+  });
+});
+
+/** A status of copy 7 whose tasks are all done, with the given last gate (R2 from the core). */
+const allDone: TasksView = {
+  ...view,
+  done: 3,
+  total: 3,
+  next: null,
+  phases: [view.phases[0]!, { number: 2, title: "Emissão", repo: null, diagram: [], tasks: [task("T3", true)], line: 5, done: 1, total: 1, state: "complete" }],
+};
+
+describe("gate of a task row (TSK-02)", () => {
+  it("is a shape with an accessible name and a tooltip, the word in both, never colour alone", () => {
+    // T3 ran a failed gate; T4 has a gate level and never ran.
+    useTasks.setState({ gates: [gateRun({ head: "e5f6a7b9c1", status: "fail", exit: 1, outcome: "failed" })] });
+    render(<TasksPanel view={view} />);
+    const failed = within(row("T3")).getByRole("img", { name: "Gate fase: falho" });
+    expect(failed.getAttribute("data-gate")).toBe("failed");
+    expect(tipOf(failed)).toBe("Gate fase: falho");
+    expect(failed.querySelector("svg.lucide-x")).toBeTruthy();
+    const notRun = within(row("T4")).getByRole("img", { name: "Gate fase: ainda não rodou" });
+    expect(tipOf(notRun)).toBe("Gate fase: ainda não rodou");
+    expect(notRun.querySelector("svg.lucide-circle-dashed")).toBeTruthy();
+    // A task with no gate and no run has no mark.
+    expect(within(row("T5")).queryByRole("img", { name: /^Gate/ })).toBeNull();
+  });
+
+  it("follows the width of the card, not the window: icon only under 520 px, the level beside it with room", () => {
+    useTasks.setState({ gates: [gateRun({ head: "e5f6a7b9c1", outcome: "passed" })] });
+    render(<TasksPanel view={view} />);
+    const cell = within(row("T3")).getByRole("img", { name: "Gate fase: aprovado" });
+    const [icon, wide] = [...cell.children] as HTMLElement[];
+    expect(icon?.className).toContain("@[520px]:hidden");
+    expect(wide?.className).toMatch(/(^| )hidden( |$)/);
+    expect(wide?.className).toContain("@[520px]:inline-flex");
+    expect(wide?.textContent).toBe("fase");
+    // The container is the card (`@container`), so the app zoom (T31) moves it as it should.
+    expect(row("T3").closest(".\\@container")).toBeTruthy();
+  });
+
+  it("unreadable gates leave the tasks on screen, with the reason and a retry, in --warn (TSK-06)", () => {
+    useTasks.setState({ gatesError: { code: "io", message: "permission denied" } });
+    render(<TasksPanel view={view} />);
+    const alert = screen.getByRole("alert");
+    expect(alert.textContent).toContain("Gates ilegíveis: erro ao ler o arquivo");
+    expect(alert.textContent).toContain("As tarefas continuam aqui");
+    expect(alert.className).toContain("text-warn");
+    expect(alert.className).not.toContain("text-err");
+    expect(within(alert).getByRole("button", { name: "Tentar de novo" })).toBeTruthy();
+    expect(row("T4")).toBeTruthy();
+  });
+});
+
+describe("title first next to a note (RL-01)", () => {
+  it("puts the note under the title in a narrow card, never beside it squeezing the title", () => {
+    const v: TasksView = { ...view, phases: [{ ...view.phases[1]!, tasks: [task("T4", false, null, [], "aguardando a revisão visual do relatório completo")] }] };
+    render(<TasksPanel view={v} />);
+    const stack = row("T4").querySelector("[data-title-stack]") as HTMLElement;
+    const [title, note] = [...stack.children] as HTMLElement[];
+    expect(title?.hasAttribute("data-title")).toBe(true);
+    expect(title?.textContent).toBe("Tarefa T4");
+    expect(note?.hasAttribute("data-note")).toBe(true);
+    // Stacked by default; side by side only from a 720 px card, with the note capped.
+    expect(stack.className).toMatch(/(^| )flex-col( |$)/);
+    expect(stack.className).toContain("@[720px]:flex-row");
+    expect(note?.className).toContain("@[720px]:max-w-[40%]");
+    expect(title?.className).toContain("w-full");
+    // The note is no longer a sibling that the row's flex shrinks against the title.
+    expect(note?.parentElement).toBe(stack);
+  });
+});
+
+describe("Ir para a próxima (TSK-04)", () => {
+  it("selects R1, opens its phase and scrolls the list to it, with scrollWithin", () => {
+    useTasks.setState({ selected: "T1", expanded: new Set(["f1"]) });
+    const intoView = vi.fn();
+    Element.prototype.scrollIntoView = intoView;
+    render(
+      <>
+        <TasksPanel view={view} />
+        <TaskDetailPanel />
+      </>,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Ir para a próxima (T4)" }));
+    expect(useTasks.getState().selected).toBe("T4");
+    expect(useTasks.getState().expanded.has("f2")).toBe(true);
+    const list = document.querySelector("[data-tasks-list]");
+    expect(scrollWithin).toHaveBeenCalledWith(list, row("T4"), "center");
+    expect(document.activeElement).toBe(row("T4"));
+    expect(intoView).not.toHaveBeenCalled();
+    expect(useTasks.getState().reveal).toBeNull();
+  });
+
+  it("shows a done task hidden by the Pendentes filter (the status strip reveals any task)", () => {
+    useTasks.setState({ filter: "pending" });
+    render(<TasksPanel view={view} />);
+    act(() => useTasks.getState().revealTask("T2"));
+    expect(useTasks.getState().filter).toBe("all");
+    expect(useTasks.getState().expanded.has("f1")).toBe(true);
+    expect(scrollWithin).toHaveBeenCalledWith(document.querySelector("[data-tasks-list]"), row("T2"), "center");
+  });
+
+  it("with no next task, stays focusable, aria-disabled, and says why", () => {
+    useTasks.setState({ view: allDone, selected: null });
+    render(<TasksPanel view={allDone} />);
+    const button = screen.getByRole("button", { name: "Ir para a próxima" });
+    expect(button.getAttribute("aria-disabled")).toBe("true");
+    expect((button as HTMLButtonElement).disabled).toBe(false);
+    button.focus();
+    expect(document.activeElement).toBe(button);
+    const why = document.getElementById(button.getAttribute("aria-describedby") ?? "");
+    expect(why?.textContent).toBe("Todas as tarefas estão concluídas: não há próxima.");
+    expect(tipOf(button)).toBe("Todas as tarefas estão concluídas: não há próxima.");
+    fireEvent.click(button);
+    expect(useTasks.getState().selected).toBeNull();
+    expect(scrollWithin).not.toHaveBeenCalled();
+  });
+});
+
+describe("phases (TSK-05)", () => {
+  it("a complete phase starts collapsed; the phase in progress starts open", () => {
+    render(<TasksPanel view={view} />);
+    expect(screen.getByRole("button", { name: "Expandir Fase 1: Fundações" }).getAttribute("aria-expanded")).toBe("false");
+    expect(screen.getByRole("button", { name: "Recolher Fase 2: Emissão" }).getAttribute("aria-expanded")).toBe("true");
+    expect(document.querySelector('[data-task-id="T1"]')).toBeNull();
+    expect(row("T4")).toBeTruthy();
+  });
+
+  it("every phase complete: all start collapsed", () => {
+    useTasks.setState({ view: allDone, expanded: defaultExpanded(allDone.phases) });
+    render(<TasksPanel view={allDone} />);
+    expect(screen.getByRole("button", { name: "Expandir Fase 1: Fundações" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Expandir Fase 2: Emissão" })).toBeTruthy();
+    expect(document.querySelectorAll("[data-task-id]")).toHaveLength(0);
   });
 });
