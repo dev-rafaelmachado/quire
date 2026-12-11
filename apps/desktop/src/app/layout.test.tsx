@@ -1173,7 +1173,7 @@ describe("adaptive layout (B7), review polish (T29)", () => {
     expect(toggleOf(column).closest("[inert], [hidden]")).toBeNull();
   });
 
-  it("at 640 px the breadcrumb gives the spec name priority: the project collapses first", () => {
+  it("the breadcrumb gives the spec name priority at every width: the project collapses first", () => {
     render(
       <header className="@container">
         <TopBar crumbs={{ project: "acme-gateway-monorepo", spec: "acme-142-service-tokens" }} />
@@ -1183,7 +1183,8 @@ describe("adaptive layout (B7), review polish (T29)", () => {
     const trail = screen.getByRole("navigation", { name: "Localização" });
     const project = trail.querySelector<HTMLElement>('[data-crumb="project"]') as HTMLElement;
     const spec = trail.querySelector<HTMLElement>('[data-crumb="spec"]') as HTMLElement;
-    const separator = [...trail.children].find((el) => el.textContent?.trim() === "/") as HTMLElement;
+    const separator = [...trail.querySelectorAll<HTMLElement>("span")].find((el) => el.textContent?.trim() === "/") as HTMLElement;
+    const lead = trail.querySelector<HTMLElement>("[data-crumb-lead]") as HTMLElement;
     const classes = (el: HTMLElement) => el.className.split(" ");
     // Below L2 (the header is the container, as wide as the window) the project leaves the screen,
     // still read by screen readers, and the separator goes with it; the spec stays.
@@ -1191,9 +1192,18 @@ describe("adaptive layout (B7), review polish (T29)", () => {
     expect(classes(project)).toContain("@max-[800px]:sr-only");
     expect(classes(separator)).toContain("@max-[800px]:hidden");
     expect(spec.className).not.toMatch(/sr-only|hidden/);
-    // Wider, the project gives its width up before the spec shrinks at all.
-    const shrink = (el: HTMLElement) => Number(/(?:^|\s)shrink-\[(\d+)\]/.exec(el.className)?.[1] ?? 1);
-    expect(shrink(project)).toBeGreaterThanOrEqual(100 * shrink(spec));
+    // At every width (960 px and 100% too, T23) the project gives its width up before the spec
+    // loses any: the spec never shrinks and is only capped at the trail's width, while the
+    // project and its separator share one box that shrinks to nothing and clips. A shrink
+    // factor is not enough: 999 against 1 still took a fraction of a pixel from the spec, and
+    // that shows its ellipsis.
+    expect([...trail.children]).toEqual([lead, spec]);
+    expect(lead.contains(project) && lead.contains(separator)).toBe(true);
+    expect(classes(lead)).toEqual(expect.arrayContaining(["min-w-0", "overflow-hidden"]));
+    expect(classes(spec)).toEqual(expect.arrayContaining(["flex-none", "max-w-full", "truncate"]));
+    expect(classes(project)).toEqual(expect.arrayContaining(["min-w-0", "truncate"]));
+    expect(classes(separator)).toContain("flex-none");
+    expect(trail.className).not.toMatch(/(^|\s)gap-/);
     // Nothing is lost: the full trail stays in the spec's tooltip and in the accessible text.
     expect(tipOf(spec)).toBe("acme-gateway-monorepo / acme-142-service-tokens");
     expect(trail.textContent).toContain("acme-gateway-monorepo");
