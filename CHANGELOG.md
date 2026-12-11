@@ -55,6 +55,8 @@ What needs you, what changed since you saw it, the keyboard and the zoom.
   compared. The evidence chain, the lines under "Referenciado em", the lint and the history
   comparison with the disk read these files the same way. Named pipes, sockets and devices
   are never read and never make a read wait, and the history lists new files as the scan does.
+  A save checks the file it is about to replace by the same reading, so a link swapped during
+  the save is refused, not compared.
 - **Local state:** a `user-state/` folder next to the index cache keeps the recents, filters,
   collapsed groups and columns, the zoom and what you saw, with sizes, limits and "Esquecer" in
   Preferences → "Estado local". It stays on the machine; nothing goes to the network.
