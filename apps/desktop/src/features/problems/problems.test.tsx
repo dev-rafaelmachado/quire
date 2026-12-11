@@ -56,6 +56,8 @@ const config: ConfigView = {
   scanPathStatus: [],
   editable: true,
   rememberSeen: true,
+  onOpen: "home",
+  recents: 8,
 };
 let report: LintReport = {
   problems: [

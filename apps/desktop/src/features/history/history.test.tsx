@@ -56,6 +56,8 @@ const config: ConfigView = {
   scanPathStatus: [],
   editable: true,
   rememberSeen: true,
+  onOpen: "home",
+  recents: 8,
 };
 const SPEC_NOW = "# SPEC-10 — Catálogo\n\nTexto de hoje.\n";
 const commit = (n: number): Commit => ({

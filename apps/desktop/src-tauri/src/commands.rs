@@ -79,6 +79,40 @@ pub struct ConfigView {
     pub editable: bool,
     /// Keep what was seen between sessions (USR-06).
     pub remember_seen: bool,
+    /// What opens with the app (RES-02).
+    pub on_open: OnOpenView,
+    /// Recent specs shown on the home screen (RES-01).
+    pub recents: u32,
+}
+
+/// "Ao abrir" (RES-02): the home screen, the last spec, or nothing.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "kebab-case")]
+pub enum OnOpenView {
+    Home,
+    LastSpec,
+    Empty,
+}
+
+impl From<quire_core::config::OnOpen> for OnOpenView {
+    fn from(o: quire_core::config::OnOpen) -> Self {
+        use quire_core::config::OnOpen;
+        match o {
+            OnOpen::Home => Self::Home,
+            OnOpen::LastSpec => Self::LastSpec,
+            OnOpen::Empty => Self::Empty,
+        }
+    }
+}
+
+impl From<OnOpenView> for quire_core::config::OnOpen {
+    fn from(o: OnOpenView) -> Self {
+        match o {
+            OnOpenView::Home => Self::Home,
+            OnOpenView::LastSpec => Self::LastSpec,
+            OnOpenView::Empty => Self::Empty,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Type)]
@@ -99,6 +133,10 @@ pub struct SettingsInput {
     pub projects: Vec<ProjectConfigView>,
     /// Absent keeps what `config.toml` has.
     pub remember_seen: Option<bool>,
+    /// Absent keeps what `config.toml` has.
+    pub on_open: Option<OnOpenView>,
+    /// 1 to 20; absent keeps what `config.toml` has.
+    pub recents: Option<u32>,
 }
 
 fn config_view(state: &AppState) -> ConfigView {
@@ -141,6 +179,8 @@ fn config_view(state: &AppState) -> ConfigView {
             .collect(),
         editable: state.config_path.is_some() && state.config_error.is_none(),
         remember_seen: config.remember_seen,
+        on_open: config.on_open.into(),
+        recents: config.recents,
     }
 }
 
@@ -175,6 +215,15 @@ pub async fn set_config<R: Runtime>(
         return Err(err(
             "poll_interval_range",
             "the polling interval must be between 0.5 and 60 seconds",
+        ));
+    }
+    if settings
+        .recents
+        .is_some_and(|n| !quire_core::config::RECENTS_RANGE.contains(&n))
+    {
+        return Err(err(
+            "recents_range",
+            "the number of recent specs must be between 1 and 20",
         ));
     }
     let theme = match settings.theme.as_deref() {
@@ -219,6 +268,8 @@ pub async fn set_config<R: Runtime>(
             })
             .collect(),
         remember_seen: settings.remember_seen.unwrap_or(current.remember_seen),
+        on_open: settings.on_open.map_or(current.on_open, Into::into),
+        recents: settings.recents.unwrap_or(current.recents),
     };
     let config = save_settings(&path, &next).map_err(|e| err(e.code(), &e))?;
     *state

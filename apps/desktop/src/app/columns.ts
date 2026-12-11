@@ -64,13 +64,12 @@ function toLayout(c: Collapsed): Navigation["layout"] {
   return { sidebarCollapsed: c.side, rightCollapsed: c.right };
 }
 
-/** Writes the choice, keeping the rest of the navigation as it is. Writes run one after the
+/** Writes the choice; the patch leaves the rest of the navigation as it is. Writes run one after the
  *  other; a failure is shown in the status bar by the backend (USR-08). */
 function save(c: Collapsed): void {
   writes = writes.then(async () => {
     try {
-      const nav = await commands.getNavigation();
-      await commands.setNavigation({ ...nav, layout: toLayout(c) });
+      await commands.updateNavigation({ layout: toLayout(c) });
     } catch {
       // Reported in the status bar by the `user-state://status` event; the choice stays in memory.
     }

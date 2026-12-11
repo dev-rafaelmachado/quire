@@ -54,6 +54,8 @@ const config: ConfigView = {
   ],
   editable: true,
   rememberSeen: true,
+  onOpen: "home",
+  recents: 8,
 };
 
 const info: UserStateInfo = {

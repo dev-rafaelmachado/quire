@@ -253,34 +253,42 @@ fn rel(path: &Path, root: &Path) -> String {
         .into_owned()
 }
 
+/// A copy of the index as the views show it.
+pub(crate) fn copy_ref(
+    project: &ProjectSummary,
+    spec: &quire_core::index::SpecSummary,
+    instance: &quire_core::index::InstanceSummary,
+) -> CopyRef {
+    let path = instance.path.to_string_lossy().into_owned();
+    CopyRef {
+        identity: CopyIdentity {
+            project: project.key.to_string_lossy().into_owned(),
+            spec: spec.folder.clone(),
+            copy: path.clone(),
+        },
+        instance_id: u(instance.id),
+        spec_id: u(spec.id),
+        path,
+        repo_root: instance.repo_root.to_string_lossy().into_owned(),
+        rel_path: rel(&instance.path, &instance.repo_root),
+        branch: instance.branch.clone(),
+        kind: instance.kind,
+    }
+}
+
 /// Every copy of the index by its path (the copy part of the identity).
 fn locate(list: &[ProjectSummary]) -> HashMap<String, Located<'_>> {
     let mut out = HashMap::new();
     for p in list {
-        let key = p.key.to_string_lossy().into_owned();
         for s in &p.specs {
             let title = s
                 .default_instance()
                 .and_then(|i| i.title.clone())
                 .or_else(|| s.instances.iter().find_map(|i| i.title.clone()));
             for i in &s.instances {
-                let path = i.path.to_string_lossy().into_owned();
-                let copy = CopyRef {
-                    identity: CopyIdentity {
-                        project: key.clone(),
-                        spec: s.folder.clone(),
-                        copy: path.clone(),
-                    },
-                    instance_id: u(i.id),
-                    spec_id: u(s.id),
-                    path: path.clone(),
-                    repo_root: i.repo_root.to_string_lossy().into_owned(),
-                    rel_path: rel(&i.path, &i.repo_root),
-                    branch: i.branch.clone(),
-                    kind: i.kind,
-                };
+                let copy = copy_ref(p, s, i);
                 out.insert(
-                    path,
+                    copy.path.clone(),
                     Located {
                         project: p,
                         spec_id: s.id,

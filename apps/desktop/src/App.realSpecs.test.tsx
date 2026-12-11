@@ -139,6 +139,8 @@ const config: ConfigView = {
   scanPathStatus: [],
   editable: true,
   rememberSeen: true,
+  onOpen: "home",
+  recents: 8,
 };
 const projects: ProjectSummary[] = [
   { id: 1, key: "k", name: "quire", alias: null, preset: "generic", suggestedPreset: null, gitWarning: null, specs: specs.map(summary) },

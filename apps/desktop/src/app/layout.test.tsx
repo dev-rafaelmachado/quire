@@ -6,7 +6,7 @@ import { readdirSync, readFileSync } from "node:fs";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { useEffect, useState } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { ConfigView, Navigation, ProjectSummary, SpecDetail } from "../lib/ipc";
+import type { ConfigView, Navigation, NavigationPatch, ProjectSummary, SpecDetail } from "../lib/ipc";
 
 const SPEC = "# ACME-7 — Layout\n\n**Idioma:** pt-BR\n\n**Repositório:** `acme`\n**Data:** 2026-11-16\n**Status:** aprovada\n\n## Problema\n\nTexto.\n\n## Solução\n\nMais texto.\n";
 
@@ -62,23 +62,32 @@ const config: ConfigView = {
   scanPathStatus: [],
   editable: true,
   rememberSeen: true,
+  onOpen: "home",
+  recents: 8,
 };
 const saved: Navigation = {
-  recents: ["acme/acme-7"],
-  lastSpec: "acme/acme-7",
-  filters: { status: "open" },
-  collapsed: ["beta"],
+  recents: [{ project: "/home/dev/acme/.git", spec: "acme-7", copy: "/home/dev/acme/.specs/features/acme-7", file: null, at: 1 }],
+  filters: { "sidebar.status": "open" },
+  collapsed: ["/home/dev/beta/.git"],
+  palette: [],
   layout: { sidebarCollapsed: false, rightCollapsed: false },
 };
 let navigation: Navigation = saved;
-const setNavigation = vi.fn((next: unknown) => {
-  navigation = next as Navigation;
+/** The backend applies a patch over what it keeps (the recents are never in one). */
+const updateNavigation = vi.fn((patch: NavigationPatch) => {
+  navigation = {
+    ...navigation,
+    ...(patch.filters ? { filters: patch.filters } : {}),
+    ...(patch.collapsed ? { collapsed: patch.collapsed } : {}),
+    ...(patch.palette ? { palette: patch.palette } : {}),
+    ...(patch.layout ? { layout: { sidebarCollapsed: patch.layout.sidebarCollapsed ?? false, rightCollapsed: patch.layout.rightCollapsed ?? false } } : {}),
+  };
 });
 /** Every command the UI called, in order. */
 const calls: string[] = [];
 const handlers: Record<string, (...a: unknown[]) => unknown> = {
   getNavigation: () => navigation,
-  setNavigation: (next) => setNavigation(next),
+  updateNavigation: (patch) => updateNavigation(patch as NavigationPatch),
   getConfig: () => config,
   getWatchStatus: () => ({ repos: 1, native: 1, polled: 0, pollIntervalMs: 3000, fallbacks: [], error: null }),
   listProjects: () => projects,
@@ -116,7 +125,7 @@ const { tipOf } = await import("../ui/tooltip.testing");
 beforeEach(() => {
   resetColumns();
   navigation = saved;
-  setNavigation.mockClear();
+  updateNavigation.mockClear();
   calls.length = 0;
   window.innerWidth = 1440;
 });
@@ -496,14 +505,15 @@ describe("adaptive layout (B7)", () => {
     resize(799);
     resize(1440);
     await settled();
-    expect(setNavigation).not.toHaveBeenCalled();
+    expect(updateNavigation).not.toHaveBeenCalled();
 
     // An explicit click on collapse is written, keeping the rest of navigation.json.
     fireEvent.click(screen.getByRole("button", { name: "Recolher barra lateral" }));
     expect(sideBox().hidden).toBe(true);
     await settled();
-    expect(setNavigation).toHaveBeenCalledTimes(1);
-    expect(setNavigation).toHaveBeenLastCalledWith({ ...saved, layout: { sidebarCollapsed: true, rightCollapsed: false } });
+    expect(updateNavigation).toHaveBeenCalledTimes(1);
+    expect(updateNavigation).toHaveBeenLastCalledWith({ layout: { sidebarCollapsed: true, rightCollapsed: false } });
+    expect(navigation).toEqual({ ...saved, layout: { sidebarCollapsed: true, rightCollapsed: false } });
 
     // Narrow again: the drawer opens and closes without touching the choice.
     resize(700);
@@ -513,13 +523,13 @@ describe("adaptive layout (B7)", () => {
     resize(1440);
     expect(sideBox().hidden).toBe(true);
     await settled();
-    expect(setNavigation).toHaveBeenCalledTimes(1);
+    expect(updateNavigation).toHaveBeenCalledTimes(1);
 
     // The shortcut is an explicit choice too: showing it again is written.
     press("b", { ctrl: true });
     expect(sideBox().hidden).toBe(false);
     await settled();
-    expect(setNavigation).toHaveBeenCalledTimes(2);
+    expect(updateNavigation).toHaveBeenCalledTimes(2);
     expect(navigation.layout).toEqual({ sidebarCollapsed: false, rightCollapsed: false });
   });
 
@@ -530,7 +540,7 @@ describe("adaptive layout (B7)", () => {
     expect(sideBox().hidden).toBe(false);
     expect(screen.getByRole("button", { name: "Mostrar painel de contexto" })).toBeTruthy();
     expect(useColumns.getState().collapsed).toEqual({ side: false, right: true });
-    expect(setNavigation).not.toHaveBeenCalled();
+    expect(updateNavigation).not.toHaveBeenCalled();
   });
 
   it("the collapse buttons have an aria-label and show their shortcut (LAY-07)", () => {
@@ -552,7 +562,7 @@ describe("adaptive layout (B7)", () => {
     renderShell();
     press("b", { ctrl: true, alt: true });
     expect(sideBox().hidden).toBe(false);
-    expect(setNavigation).not.toHaveBeenCalled();
+    expect(updateNavigation).not.toHaveBeenCalled();
   });
 
   it("with no right column there is no right toggle and its shortcut does nothing", () => {
@@ -605,7 +615,7 @@ describe("adaptive layout (B7), docking an open panel", () => {
     expect(rightBox().hidden).toBe(false);
     expect(document.activeElement).toBe(section);
     expect(useColumns.getState().open).toBeNull();
-    expect(setNavigation).not.toHaveBeenCalled();
+    expect(updateNavigation).not.toHaveBeenCalled();
   });
 });
 
