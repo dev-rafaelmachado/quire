@@ -176,6 +176,7 @@ fn round<R: Runtime>(app: &AppHandle<R>, batch: ScanBatch) {
     };
     let dirs: Vec<PathBuf> = batch.dirs.into_iter().collect();
     crate::lint_view::after_scan(app, &dirs);
+    crate::triage_view::after_scan(app, scanned.as_ref().err().cloned());
     if !dirs.is_empty() {
         let spec_dirs = dirs.iter().map(|d| d.display().to_string()).collect();
         let _ = SpecChanged { spec_dirs }.emit(app);

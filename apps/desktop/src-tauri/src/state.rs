@@ -21,6 +21,8 @@ pub struct AppState {
     pub cli: crate::cli_delivery::CliState,
     /// Lint counts per copy (LNT-04, LNT-05).
     pub lint: crate::lint_view::LintCache,
+    /// Triage of the workspace and the last queue (A2a, A2b).
+    pub triage: crate::triage_view::TriageState,
     /// History calls that can be cancelled (HIS-06).
     pub history: crate::history_view::HistoryCalls,
     /// Navigation and "seen" kept between sessions, next to the index (A3a).
@@ -88,6 +90,7 @@ impl AppState {
             live: crate::live::Live::default(),
             cli: crate::cli_delivery::CliState::default(),
             lint: crate::lint_view::LintCache::default(),
+            triage: crate::triage_view::TriageState::default(),
             history: crate::history_view::HistoryCalls::default(),
             user_state,
         })

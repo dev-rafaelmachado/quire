@@ -1,5 +1,4 @@
 import { useEffect } from "react";
-import { EmptyView } from "./app/EmptyView";
 import { Shell } from "./app/Shell";
 import { useColumns } from "./app/columns";
 import { TopBar } from "./app/TopBar";
@@ -29,6 +28,7 @@ import { useProblemUpdates } from "./features/problems/store";
 import { ExportDialog } from "./features/export/ExportDialog";
 import { pinDocument } from "./features/spec-view/scrollWithin";
 import { useChangedUpdates } from "./features/seen/changes";
+import { QueueView } from "./features/queue/QueueView";
 
 export function App() {
   // Subscribing here re-renders the whole tree when the language changes (no restart).
@@ -116,7 +116,7 @@ export function App() {
       main={
         <>
           <Notice />
-          {searchOpen ? <SearchPanel /> : showPrefs ? <Preferences config={config} /> : selected ? <SpecView /> : <EmptyView />}
+          {searchOpen ? <SearchPanel /> : showPrefs ? <Preferences config={config} /> : selected ? <SpecView /> : <QueueView />}
         </>
       }
       right={selected && right.kind && !showPrefs && !searchOpen ? <SpecRight /> : undefined}

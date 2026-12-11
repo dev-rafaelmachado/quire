@@ -13,6 +13,7 @@ mod live;
 mod references;
 mod search;
 mod state;
+mod triage_view;
 mod user_state;
 
 /// Runtime the commands are compiled for: the real webview in the app, the mock one in tests.
@@ -77,6 +78,8 @@ fn specta_builder() -> tauri_specta::Builder<Rt> {
             user_state::mark_spec_unseen::<Rt>,
             user_state::mark_project_seen::<Rt>,
             user_state::undo_seen::<Rt>,
+            triage_view::triage_queue,
+            triage_view::triage_resolve::<Rt>,
         ])
         .events(tauri_specta::collect_events![
             events::ScanProgress,
@@ -85,7 +88,8 @@ fn specta_builder() -> tauri_specta::Builder<Rt> {
             events::WatchStatus,
             events::CliNavigate,
             lint_view::LintChanged,
-            user_state::UserStateStatus
+            user_state::UserStateStatus,
+            triage_view::TriageChanged
         ])
 }
 
@@ -629,6 +633,152 @@ mod tests {
         .unwrap();
         assert_eq!(detail["spec"]["versionsBadge"], json!(copies));
         assert!(t0.elapsed() < Duration::from_secs(2), "{:?}", t0.elapsed());
+    }
+
+    #[test]
+    fn triage_queue_filters_by_intersection_and_resolves_in_the_same_copy() {
+        // QUE-01..03, QUE-06, R4 over IPC, with the v0.3 lab as a second scan path.
+        let config = "scan_paths = [\"ws/projects\", \"ws/lab\"]\n[projects.acme_gateway]\npreset = \"exban\"\n[projects.acme_billing]\npreset = \"exban\"\n[projects.acme_lab]\npreset = \"exban\"\n";
+        let (app, webview, _tmp) = app_on_fixtures_with("triage", config);
+        scan_and_wait(&app, &webview);
+        let all = json!({ "filter": { "projects": [], "kinds": [] } });
+        let queue = invoke(&webview, "triage_queue", all.clone()).unwrap();
+        let list = invoke(&webview, "list_projects", json!({})).unwrap();
+        let defects = instance_at(&list, "lab/acme_lab/.specs/features/spec-11-defects");
+        let groups = queue["groups"].as_array().unwrap();
+        assert_eq!(queue["total"].as_u64(), Some(groups.len() as u64));
+        assert!(queue["specs"].as_u64().unwrap() > 0);
+        // An unknown result never makes a row: every copy listed has at least one reason.
+        for g in groups {
+            for c in g["copies"].as_array().unwrap() {
+                assert!(!c["reasons"].as_array().unwrap().is_empty(), "{g}");
+            }
+        }
+        let group = groups
+            .iter()
+            .find(|g| g["spec"] == "spec-11-defects")
+            .expect("spec-11 has lint errors")
+            .clone();
+        let copy = group["copies"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|c| c["copy"]["instanceId"] == defects)
+            .unwrap()
+            .clone();
+        assert!(
+            copy["copy"]["relPath"]
+                .as_str()
+                .unwrap()
+                .ends_with("spec-11-defects")
+        );
+        let lint = copy["reasons"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|r| r["signal"]["kind"] == "lint-error")
+            .unwrap()
+            .clone();
+
+        // Project and kind combine by intersection (QUE-03); the answer echoes its filter (QUE-05).
+        let project = group["project"].clone();
+        let filter = json!({ "projects": [project], "kinds": ["lint-error"] });
+        let narrow = invoke(&webview, "triage_queue", json!({ "filter": filter })).unwrap();
+        assert_eq!(narrow["filter"], filter);
+        assert_eq!(narrow["total"], queue["total"]);
+        let narrow_groups = narrow["groups"].as_array().unwrap();
+        assert!(narrow_groups.iter().any(|g| g["spec"] == "spec-11-defects"));
+        for g in narrow_groups {
+            assert_eq!(g["project"], project);
+            assert!(g["divergence"].is_null());
+            for c in g["copies"].as_array().unwrap() {
+                for r in c["reasons"].as_array().unwrap() {
+                    assert_eq!(r["signal"]["kind"], "lint-error");
+                }
+            }
+        }
+        let none = json!({ "filter": { "projects": ["acme_nowhere"], "kinds": [] } });
+        let empty = invoke(&webview, "triage_queue", none).unwrap();
+        assert!(empty["groups"].as_array().unwrap().is_empty());
+        assert!(empty["waiting"].as_array().unwrap().is_empty());
+
+        // Acting on the reason re-resolves it in the same copy (QUE-02, R4).
+        let target = json!({
+            "project": copy["copy"]["identity"]["project"],
+            "spec": copy["copy"]["identity"]["spec"],
+            "copy": copy["copy"]["identity"]["copy"],
+            "key": lint["key"],
+        });
+        let resolved = invoke(&webview, "triage_resolve", json!({ "target": target })).unwrap();
+        assert_eq!(resolved["resolution"]["kind"], "found", "{resolved}");
+        assert_eq!(resolved["instanceId"].as_u64(), Some(defects));
+        assert_eq!(resolved["specId"], group["specId"]);
+        let mut stale = target.clone();
+        stale["key"] = json!("0000000000000000");
+        let gone = invoke(&webview, "triage_resolve", json!({ "target": stale })).unwrap();
+        assert_eq!(gone["resolution"]["kind"], "gone");
+        assert!(gone["instanceId"].is_null());
+
+        // A configuration change drops the queue until the next triage (QUE-04: loading).
+        triage_view::reset(app.handle());
+        assert!(
+            invoke(&webview, "triage_queue", all.clone())
+                .unwrap()
+                .is_null()
+        );
+        triage_view::after_scan(app.handle(), None);
+        assert!(!invoke(&webview, "triage_queue", all).unwrap().is_null());
+    }
+
+    #[test]
+    fn the_queue_lists_a_copy_changed_since_seen_until_it_is_seen_again() {
+        // A3c feeding A2b: "alterada" is a reason of the queue, and seeing the file clears it.
+        let (app, webview, _tmp) = app_on_fixtures("queue-changed");
+        scan_and_wait(&app, &webview);
+        let (id, dir) = acme_142(&webview);
+        let changed_in_queue = || {
+            let only = json!({ "filter": { "projects": [], "kinds": ["changed"] } });
+            let queue = invoke(&webview, "triage_queue", only).unwrap();
+            queue["groups"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .flat_map(|g| g["copies"].as_array().unwrap().clone())
+                .filter(|c| c["copy"]["instanceId"] == id)
+                .flat_map(|c| c["reasons"].as_array().unwrap().clone())
+                .collect::<Vec<Value>>()
+        };
+        let mark = |fp: &Value| {
+            invoke(
+                &webview,
+                "mark_seen",
+                json!({ "instanceId": id, "name": "spec.md", "fingerprint": fp, "origin": "direct" }),
+            )
+            .unwrap()
+        };
+        let read = || {
+            invoke(
+                &webview,
+                "read_file",
+                json!({ "instanceId": id, "name": "spec.md" }),
+            )
+            .unwrap()
+        };
+        let v1 = read();
+        assert_eq!(mark(&v1["fingerprint"])["shown"]["kind"], "marked");
+        assert!(changed_in_queue().is_empty());
+
+        // The agent writes V2; the reconciliation that follows puts the copy in the queue.
+        let v2_text = format!("{}\nLinha nova, sintética.\n", v1["text"].as_str().unwrap());
+        std::fs::write(dir.join("spec.md"), &v2_text).unwrap();
+        scan_and_wait(&app, &webview);
+        let reasons = changed_in_queue();
+        assert_eq!(reasons.len(), 1, "{reasons:?}");
+        assert_eq!(reasons[0]["signal"]["kind"], "changed");
+
+        // Seeing V2 moves the mark and refreshes the queue at once, with no scan.
+        assert_eq!(mark(&read()["fingerprint"])["shown"]["kind"], "marked");
+        assert!(changed_in_queue().is_empty());
     }
 
     /// Instance id of the copy whose folder ends with `suffix` (path separators normalized).
@@ -1657,6 +1807,9 @@ mod tests {
         // The agent writes V2; what is on screen is still V1: nothing moves (SEEN-03).
         let v2_text = format!("{v1_text}\nLinha nova, sintética.\n");
         std::fs::write(dir.join("spec.md"), &v2_text).unwrap();
+        // The watcher's reconciliation records the new size and mtime, which the change tracker
+        // keys its hashes by (the queue already hashed V1 when it was marked).
+        scan_and_wait(&app, &webview);
         assert_eq!(mark(&v1["fingerprint"], "direct")["shown"]["kind"], "stale");
         assert_eq!(state_of("spec.md"), "changed");
 

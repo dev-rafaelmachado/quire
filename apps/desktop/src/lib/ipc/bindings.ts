@@ -179,6 +179,17 @@ export const commands = {
 	 *  result). `false` when that action is no longer the last one.
 	 */
 	undoSeen: (token: number, options?: InvokeOptions) => __TAURI_INVOKE<boolean>("undo_seen", { token }, options),
+	/**
+	 *  The queue narrowed to `filter`; `None` until the first triage after start or after a
+	 *  configuration change (QUE-04: loading).
+	 */
+	triageQueue: (filter: QueueFilter, options?: InvokeOptions) => __TAURI_INVOKE<QueueView_Serialize | null>("triage_queue", { filter }, options),
+	/**
+	 *  Acting on a reason (QUE-02, R4): reads its copy again and re-resolves the origin there.
+	 *  `found`/`moved` come with the copy to open; `gone`/`ambiguous` refresh the queue (and emit),
+	 *  and nothing is opened. Never another copy.
+	 */
+	triageResolve: (target: ReasonTarget, options?: InvokeOptions) => __TAURI_INVOKE<ReasonResolution_Serialize>("triage_resolve", { target }, options),
 };
 
 /** Events */
@@ -188,6 +199,7 @@ export const events = {
 	scanProgress: makeEvent<ScanProgress_Serialize, ScanProgress_Deserialize>("scan://progress"),
 	specChanged: makeEvent<SpecChanged, SpecChanged>("spec://changed"),
 	specsChanged: makeEvent<SpecsChanged, SpecsChanged>("specs://changed"),
+	triageChanged: makeEvent<TriageChanged, TriageChanged>("triage://changed"),
 	userStateStatus: makeEvent<UserStateStatus_Serialize, UserStateStatus_Deserialize>("user-state://status"),
 	watchStatus: makeEvent<WatchStatus_Serialize, WatchStatus_Deserialize>("watch://status"),
 };
@@ -422,10 +434,68 @@ export type CopyChanged_Serialize = {
 	seenAt: number | null,
 };
 
+/**
+ *  Identity of one copy (R3): the project key (git common dir), the spec folder and the copy's
+ *  folder. Same keys in different repositories are different projects (TRG-06).
+ */
+export type CopyIdentity = {
+	project: string,
+	spec: string,
+	copy: string,
+};
+
+/**  One copy as the queue shows it (QUE-01): where it is and what opens it. */
+export type CopyRef = CopyRef_Serialize | CopyRef_Deserialize;
+
+/**  One copy as the queue shows it (QUE-01): where it is and what opens it. */
+export type CopyRef_Deserialize = {
+	identity: CopyIdentity,
+	instanceId: number,
+	specId: number,
+	path: string,
+	repoRoot: string,
+	/**  `path` relative to its repository. */
+	relPath: string,
+	branch?: string | null,
+	kind: InstanceKind,
+};
+
+/**  One copy as the queue shows it (QUE-01): where it is and what opens it. */
+export type CopyRef_Serialize = {
+	identity: CopyIdentity,
+	instanceId: number,
+	specId: number,
+	path: string,
+	repoRoot: string,
+	/**  `path` relative to its repository. */
+	relPath: string,
+	branch: string | null,
+	kind: InstanceKind,
+};
+
 export type DetailField = {
 	name: string,
 	text: string,
 	items: string[],
+};
+
+/**  The divergence reason of a group: versions of the spec, each with its copies. */
+export type DivergenceView = DivergenceView_Serialize | DivergenceView_Deserialize;
+
+/**  The divergence reason of a group: versions of the spec, each with its copies. */
+export type DivergenceView_Deserialize = {
+	versions: CopyRef_Deserialize[][],
+	/**  Two versions: the pair "Comparar cópias" opens; three or more: the author picks. */
+	pair?: [CopyRef_Deserialize, CopyRef_Deserialize] | null,
+	at?: number | null,
+};
+
+/**  The divergence reason of a group: versions of the spec, each with its copies. */
+export type DivergenceView_Serialize = {
+	versions: CopyRef_Serialize[][],
+	/**  Two versions: the pair "Comparar cópias" opens; three or more: the author picks. */
+	pair: [CopyRef_Serialize, CopyRef_Serialize] | null,
+	at: number | null,
 };
 
 /**  A Markdown file opened for editing (EDT-01, EDT-08, CNF-01). */
@@ -756,6 +826,12 @@ export type InstanceSummary_Serialize = {
 	progress: [number, number] | null,
 };
 
+export type KindOption = {
+	kind: SignalKind,
+	/**  Rows of this kind, before filters. */
+	count: number,
+};
+
 /**  Which columns of the window the reader collapsed on purpose (LAY-05). */
 export type Layout = Layout_Serialize | Layout_Deserialize;
 
@@ -998,6 +1074,43 @@ export type NoteCategory =
  */
 export type OpenOrigin = "queue" | "direct";
 
+/**  What a reason opens, with the stable keys R4 re-resolves it by (TRG-07). */
+export type Origin = Origin_Serialize | Origin_Deserialize;
+
+/**  What a reason opens, with the stable keys R4 re-resolves it by (TRG-07). */
+export type Origin_Deserialize = 
+/**  A record of `gates.jsonl`: the physical line and the fields that identify it. */
+{ kind: "gate"; line: number; ts?: string | null; level?: string | null; cmd?: string | null; head?: string | null } | 
+/**  A file of the spec that could not be read, with the reason (TRG-08). */
+{ kind: "file"; file: string; reason: string } | 
+/**  A lint problem: file, rule (the code) and its parameters (the anchor). */
+{ kind: "lint"; file: string; line: number; rule: Rule; params: { [key in string]: string } } | 
+/**  The `Bloqueios` item of `summary.md`. */
+{ kind: "blockers"; line: number; text: string } | 
+/**  A task of `tasks.md`; `requirements` lead to its evidence chain. */
+{ kind: "task"; id: string; line: number; requirements: string[] } | 
+/**  "Comparar cópias": the other copies of the spec with different content. */
+{ kind: "compare"; with: CopyIdentity[] } | 
+/**  A file changed since last seen (A3c), opened with its diff. */
+{ kind: "changed"; file: string };
+
+/**  What a reason opens, with the stable keys R4 re-resolves it by (TRG-07). */
+export type Origin_Serialize = 
+/**  A record of `gates.jsonl`: the physical line and the fields that identify it. */
+{ kind: "gate"; line: number; ts: string | null; level: string | null; cmd: string | null; head: string | null } | 
+/**  A file of the spec that could not be read, with the reason (TRG-08). */
+{ kind: "file"; file: string; reason: string } | 
+/**  A lint problem: file, rule (the code) and its parameters (the anchor). */
+{ kind: "lint"; file: string; line: number; rule: Rule; params: { [key in string]: string } } | 
+/**  The `Bloqueios` item of `summary.md`. */
+{ kind: "blockers"; line: number; text: string } | 
+/**  A task of `tasks.md`; `requirements` lead to its evidence chain. */
+{ kind: "task"; id: string; line: number; requirements: string[] } | 
+/**  "Comparar cópias": the other copies of the spec with different content. */
+{ kind: "compare"; with: CopyIdentity[] } | 
+/**  A file changed since last seen (A3c), opened with its diff. */
+{ kind: "changed"; file: string };
+
 /**  What the interface needs of a pair, without its texts. */
 export type PairInfo = {
 	baseHash: string,
@@ -1079,6 +1192,13 @@ export type ProjectConfigView_Serialize = {
 	tasksCheckbox: boolean | null,
 };
 
+export type ProjectOption = {
+	key: string,
+	label: string,
+	/**  Groups of the project, before filters. */
+	count: number,
+};
+
 export type ProjectRef = ProjectRef_Serialize | ProjectRef_Deserialize;
 
 export type ProjectRef_Deserialize = {
@@ -1123,6 +1243,154 @@ export type ProjectSummary_Serialize = {
 	gitWarning: string | null,
 	/**  Sorted by folder. */
 	specs: SpecSummary_Serialize[],
+};
+
+export type QueueCopy = QueueCopy_Serialize | QueueCopy_Deserialize;
+
+export type QueueCopy_Deserialize = {
+	copy: CopyRef_Deserialize,
+	reasons: QueueReason_Deserialize[],
+};
+
+export type QueueCopy_Serialize = {
+	copy: CopyRef_Serialize,
+	reasons: QueueReason_Serialize[],
+};
+
+/**
+ *  Filters of the queue; empty lists mean "all". Project and kind combine by intersection
+ *  (QUE-03).
+ */
+export type QueueFilter = {
+	projects: string[],
+	kinds: SignalKind[],
+};
+
+export type QueueGroupView = QueueGroupView_Serialize | QueueGroupView_Deserialize;
+
+export type QueueGroupView_Deserialize = {
+	/**  Project key (R3). */
+	project: string,
+	projectLabel: string,
+	projectId: number,
+	/**  Spec folder. */
+	spec: string,
+	specId: number,
+	issueKey?: string | null,
+	title?: string | null,
+	weight: number,
+	at?: number | null,
+	copies: QueueCopy_Deserialize[],
+	divergence?: DivergenceView_Deserialize | null,
+};
+
+export type QueueGroupView_Serialize = {
+	/**  Project key (R3). */
+	project: string,
+	projectLabel: string,
+	projectId: number,
+	/**  Spec folder. */
+	spec: string,
+	specId: number,
+	issueKey: string | null,
+	title: string | null,
+	weight: number,
+	at: number | null,
+	copies: QueueCopy_Serialize[],
+	divergence: DivergenceView_Serialize | null,
+};
+
+/**  One reason, with a stable key to act on it (R4). */
+export type QueueReason = QueueReason_Serialize | QueueReason_Deserialize;
+
+/**  One reason, with a stable key to act on it (R4). */
+export type QueueReason_Deserialize = {
+	key: string,
+	signal: Signal_Deserialize,
+};
+
+/**  One reason, with a stable key to act on it (R4). */
+export type QueueReason_Serialize = {
+	key: string,
+	signal: Signal_Serialize,
+};
+
+/**  Everything the "Precisa de mim" screen shows (QUE-01, QUE-04, QUE-06). */
+export type QueueView = QueueView_Serialize | QueueView_Deserialize;
+
+/**  Everything the "Precisa de mim" screen shows (QUE-01, QUE-04, QUE-06). */
+export type QueueView_Deserialize = {
+	/**  Bumped on each computation; a response of an older one is stale (QUE-05). */
+	generation: number,
+	computedAt: number | null,
+	/**  Specs and projects verified, for the empty state ("nada precisa de você"). */
+	specs: number,
+	projectsTotal: number,
+	projects: ProjectOption[],
+	kinds: KindOption[],
+	/**  The configured roots, checked now (QUE-04: inaccessible). */
+	roots: ScanPathStatus_Deserialize[],
+	/**  Folders the last scan could not read (QUE-04: partial). */
+	pathErrors: ScanPathError[],
+	/**  The last reconciliation failed: the queue is of the previous index. */
+	scanError?: CmdError | null,
+	/**  Groups before filters. */
+	total: number,
+	/**  The filter this answer was computed for (QUE-05). */
+	filter: QueueFilter,
+	groups: QueueGroupView_Deserialize[],
+	waiting: WaitingView_Deserialize[],
+	unrecognized: UnrecognizedView_Deserialize[],
+};
+
+/**  Everything the "Precisa de mim" screen shows (QUE-01, QUE-04, QUE-06). */
+export type QueueView_Serialize = {
+	/**  Bumped on each computation; a response of an older one is stale (QUE-05). */
+	generation: number,
+	computedAt: number | null,
+	/**  Specs and projects verified, for the empty state ("nada precisa de você"). */
+	specs: number,
+	projectsTotal: number,
+	projects: ProjectOption[],
+	kinds: KindOption[],
+	/**  The configured roots, checked now (QUE-04: inaccessible). */
+	roots: ScanPathStatus_Serialize[],
+	/**  Folders the last scan could not read (QUE-04: partial). */
+	pathErrors: ScanPathError[],
+	/**  The last reconciliation failed: the queue is of the previous index. */
+	scanError: CmdError | null,
+	/**  Groups before filters. */
+	total: number,
+	/**  The filter this answer was computed for (QUE-05). */
+	filter: QueueFilter,
+	groups: QueueGroupView_Serialize[],
+	waiting: WaitingView_Serialize[],
+	unrecognized: UnrecognizedView_Serialize[],
+};
+
+/**  Where the reason is now (R4), and the copy to open when found. */
+export type ReasonResolution = ReasonResolution_Serialize | ReasonResolution_Deserialize;
+
+/**  Where the reason is now (R4), and the copy to open when found. */
+export type ReasonResolution_Deserialize = {
+	resolution: Resolution_Deserialize,
+	specId?: number | null,
+	instanceId?: number | null,
+};
+
+/**  Where the reason is now (R4), and the copy to open when found. */
+export type ReasonResolution_Serialize = {
+	resolution: Resolution_Serialize,
+	specId: number | null,
+	instanceId: number | null,
+};
+
+/**  The reason to act on: its copy (R3) and its key. */
+export type ReasonTarget = {
+	project: string,
+	spec: string,
+	copy: string,
+	key: string,
 };
 
 export type RefTarget = RefTarget_Serialize | RefTarget_Deserialize;
@@ -1195,6 +1463,35 @@ export type ReferencedByInput = {
 	kind: UsedKind,
 	key: string,
 };
+
+/**  Where a reason's origin is now. */
+export type Resolution = Resolution_Serialize | Resolution_Deserialize;
+
+/**  Where a reason's origin is now. */
+export type Resolution_Deserialize = 
+/**  Still where it was. */
+{ kind: "found"; origin: Origin_Deserialize } | 
+/**  Found once, elsewhere in the same copy: open the new position. */
+{ kind: "moved"; from: Origin_Deserialize; to: Origin_Deserialize } | 
+/**  No longer there (or the copy is gone): warn and refresh the queue. */
+{ kind: "gone" } | 
+/**  Several matches: warn and refresh the queue, open none. */
+{ kind: "ambiguous"; candidates: Origin_Deserialize[] } | 
+/**  The input read is of another copy; nothing is opened. */
+{ kind: "otherCopy" };
+
+/**  Where a reason's origin is now. */
+export type Resolution_Serialize = 
+/**  Still where it was. */
+{ kind: "found"; origin: Origin_Serialize } | 
+/**  Found once, elsewhere in the same copy: open the new position. */
+{ kind: "moved"; from: Origin_Serialize; to: Origin_Serialize } | 
+/**  No longer there (or the copy is gone): warn and refresh the queue. */
+{ kind: "gone" } | 
+/**  Several matches: warn and refresh the queue, open none. */
+{ kind: "ambiguous"; candidates: Origin_Serialize[] } | 
+/**  The input read is of another copy; nothing is opened. */
+{ kind: "otherCopy" };
 
 /**  A reference of a file with its destination (REF-04, REF-08). */
 export type ResolvedRef = ResolvedRef_Serialize | ResolvedRef_Deserialize;
@@ -1533,6 +1830,39 @@ export type Shown =
 /**  Not a Markdown file of the spec: never marked (SEEN-06). */
 { kind: "notEligible" };
 
+/**  One reason a copy needs the author. */
+export type Signal = Signal_Serialize | Signal_Deserialize;
+
+/**
+ *  The eight signals, in weight order (the lower, the more urgent). Also read back from the UI,
+ *  as the type filter of the queue (QUE-03).
+ */
+export type SignalKind = "gate-failed" | "unreadable" | "lint-error" | "blocked" | "awaiting-review" | "diverged" | "done-without-gate" | 
+/**  Changed since last seen: fed by A3c ([`ChangedInput`]). */
+"changed";
+
+/**  One reason a copy needs the author. */
+export type Signal_Deserialize = {
+	kind: SignalKind,
+	copy: CopyIdentity,
+	origin: Origin_Deserialize,
+	/**  Short text as written (blocker text, note, gate level); the UI adds the words. */
+	detail?: string | null,
+	/**  When the reason happened, in ms since the epoch: the gate date, else the file's mtime. */
+	at?: number | null,
+};
+
+/**  One reason a copy needs the author. */
+export type Signal_Serialize = {
+	kind: SignalKind,
+	copy: CopyIdentity,
+	origin: Origin_Serialize,
+	/**  Short text as written (blocker text, note, gate level); the UI adds the words. */
+	detail: string | null,
+	/**  When the reason happened, in ms since the epoch: the gate date, else the file's mtime. */
+	at: number | null,
+};
+
 /**  Files of these spec folders changed on disk (WAT-01); the index is already updated. */
 export type SpecChanged = {
 	specDirs: string[],
@@ -1807,6 +2137,64 @@ export type TextFormat = {
 	finalNewline: boolean,
 };
 
+/**  The queue changed; the UI asks again. */
+export type TriageChanged = {
+	generation: number,
+};
+
+/**  Why a result could not be computed (TRG-02). Never a queue item. */
+export type UnknownCause = 
+/**  No `gates.jsonl` in the copy. */
+"no-gates" | 
+/**  `gates.jsonl` exists but could not be read (the `unreadable` reason says why). */
+"gates-unreadable" | 
+/**  No `tasks.md` in the copy. */
+"no-tasks" | "tasks-unreadable" | 
+/**  The preset has no task grammar (`generic`). */
+"no-task-grammar" | 
+/**  No `summary.md`. */
+"no-summary" | "summary-unreadable" | 
+/**  `summary.md` has no `Bloqueios` item. */
+"no-blockers-field" | 
+/**  The project is not in a git repository (or git is missing). */
+"no-git" | 
+/**  The matching gate runs have no readable outcome (C2 `unknown`). */
+"gate-outcome-unknown" | 
+/**  Change detection (A3c) did not feed this copy. */
+"not-tracked";
+
+/**
+ *  A copy whose state could not be recognised: neither its tasks nor its summary were read
+ *  (QUE-06). Only a summary, never a queue row.
+ */
+export type UnrecognizedView = UnrecognizedView_Serialize | UnrecognizedView_Deserialize;
+
+/**
+ *  A copy whose state could not be recognised: neither its tasks nor its summary were read
+ *  (QUE-06). Only a summary, never a queue row.
+ */
+export type UnrecognizedView_Deserialize = {
+	project: string,
+	projectLabel: string,
+	spec: string,
+	title?: string | null,
+	copy: CopyRef_Deserialize,
+	causes: UnknownCause[],
+};
+
+/**
+ *  A copy whose state could not be recognised: neither its tasks nor its summary were read
+ *  (QUE-06). Only a summary, never a queue row.
+ */
+export type UnrecognizedView_Serialize = {
+	project: string,
+	projectLabel: string,
+	spec: string,
+	title: string | null,
+	copy: CopyRef_Serialize,
+	causes: UnknownCause[],
+};
+
 /**  What "Referenciado em" is asked for (REF-05). */
 export type UsedKind = 
 /**  A requirement id of the instance's spec. */
@@ -1875,6 +2263,33 @@ export type UserStateStatus_Serialize = {
 	 *  names the file (and the spec file of a mark), never its text.
 	 */
 	warning: StatusError | null,
+};
+
+/**  A `ci` note: waiting for something else (A2a). */
+export type WaitingView = WaitingView_Serialize | WaitingView_Deserialize;
+
+/**  A `ci` note: waiting for something else (A2a). */
+export type WaitingView_Deserialize = {
+	project: string,
+	projectLabel: string,
+	spec: string,
+	title?: string | null,
+	copy: CopyRef_Deserialize,
+	task: string,
+	line: number,
+	note?: string | null,
+};
+
+/**  A `ci` note: waiting for something else (A2a). */
+export type WaitingView_Serialize = {
+	project: string,
+	projectLabel: string,
+	spec: string,
+	title: string | null,
+	copy: CopyRef_Serialize,
+	task: string,
+	line: number,
+	note: string | null,
 };
 
 /**  What the file watcher is doing (status bar; WAT-03). */

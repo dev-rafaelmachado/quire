@@ -12,10 +12,13 @@
 //! hashes only files whose size or mtime moved), and the two texts of "Ver o que mudou"
 //! (`seen_diff`), which never moves a mark nor consumes a base (CHG-02).
 
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
-use quire_core::index::InstanceInfo;
+use quire_core::error::IndexError;
+use quire_core::index::{Index, InstanceInfo};
+use quire_core::triage::ChangedInput;
 use quire_core::userstate::reading::{self, Pair};
 use quire_core::userstate::{
     self, Bulk, ChangeStats, ChangeTracker, CopyChanges, DiffSource, Disk, Failure, Limits,
@@ -532,7 +535,11 @@ pub async fn mark_seen<R: Runtime>(
     let (shown, pair) = match result {
         // Nothing was written: the status bar keeps whatever it shows.
         Ok((shown, pair)) if !matches!(shown, Shown::Marked { .. }) => (shown, pair),
-        other => report(&app, &state, other)?,
+        other => {
+            let out = report(&app, &state, other)?;
+            crate::triage_view::refresh(&app);
+            out
+        }
     };
     Ok(SeenOutcome {
         shown: Some(shown),
@@ -566,6 +573,53 @@ pub async fn seen_states(
         .collect())
 }
 
+/// Every indexed copy, as the change tracker reads it.
+pub(crate) fn instance_infos(index: &Index) -> Result<Vec<InstanceInfo>, IndexError> {
+    let ids: Vec<i64> = index
+        .list()?
+        .iter()
+        .flat_map(|p| &p.specs)
+        .flat_map(|s| &s.instances)
+        .map(|i| i.id)
+        .collect();
+    let mut out = Vec::with_capacity(ids.len());
+    for id in ids {
+        if let Some(info) = index.instance_info(id)? {
+            out.push(info);
+        }
+    }
+    Ok(out)
+}
+
+/// What changed since seen in each copy of `infos`, by copy folder, for the triage's "alterada"
+/// reason (A3c feeding A2a). A copy with nothing changed gets an empty input, so the triage knows
+/// it is not "alterada". `None` (the signal stays unknown) when "lembrar o que vi" is off or the
+/// local state cannot be read.
+pub(crate) fn changed_inputs(
+    state: &AppState,
+    infos: &[InstanceInfo],
+) -> Option<HashMap<PathBuf, ChangedInput>> {
+    if !remember_seen(state) {
+        return None;
+    }
+    let (copies, _stats) = state.user_state.changes(infos).ok()?;
+    let by_id: HashMap<i64, ChangedInput> = copies
+        .iter()
+        .map(|c| (c.instance_id, ChangedInput { files: c.names() }))
+        .collect();
+    Some(
+        infos
+            .iter()
+            .map(|i| {
+                (
+                    i.path.clone(),
+                    by_id.get(&i.id).cloned().unwrap_or_default(),
+                )
+            })
+            .collect(),
+    )
+}
+
 /// The copies with a Markdown file changed since it was seen (CHG-01): what the sidebar, the tabs
 /// and the queue mark "alterada". Files are hashed only when their size or modification time moved
 /// since the last call (CHG-07). Empty when "lembrar o que vi" is off.
@@ -575,24 +629,7 @@ pub async fn changed_summary(state: State<'_, AppState>) -> Result<Vec<CopyChang
     if !remember_seen(&state) {
         return Ok(vec![]);
     }
-    let infos: Vec<InstanceInfo> = {
-        let index = lock(&state.index);
-        let ids: Vec<i64> = index
-            .list()
-            .map_err(|e| err("index", e))?
-            .iter()
-            .flat_map(|p| &p.specs)
-            .flat_map(|s| &s.instances)
-            .map(|i| i.id)
-            .collect();
-        let mut out = Vec::with_capacity(ids.len());
-        for id in ids {
-            if let Some(info) = index.instance_info(id).map_err(|e| err("index", e))? {
-                out.push(info);
-            }
-        }
-        out
-    };
+    let infos = instance_infos(&lock(&state.index)).map_err(|e| err("index", e))?;
     let (copies, _stats) = state
         .user_state
         .changes(&infos)
@@ -653,7 +690,9 @@ pub async fn mark_spec_unseen<R: Runtime>(
         .filter(|(name, _, _)| reading::eligible(name))
         .map(|(name, _, _)| key_of(&info, name))
         .collect();
-    report(&app, &state, state.user_state.unmark(&keys)).map(Some)
+    let out = report(&app, &state, state.user_state.unmark(&keys)).map(Some);
+    crate::triage_view::refresh(&app);
+    out
 }
 
 /// "Marcar tudo como visto": every Markdown file of every spec of the project in this copy is
@@ -674,7 +713,9 @@ pub async fn mark_project_seen<R: Runtime>(
         .iter()
         .flat_map(eligible_files)
         .collect();
-    report(&app, &state, state.user_state.mark_all(&files, now())).map(Some)
+    let out = report(&app, &state, state.user_state.mark_all(&files, now())).map(Some);
+    crate::triage_view::refresh(&app);
+    out
 }
 
 /// Undoes the last "Marcar como não visto" or "Marcar tudo como visto" (`token` from its
@@ -686,7 +727,9 @@ pub async fn undo_seen<R: Runtime>(
     state: State<'_, AppState>,
     token: u32,
 ) -> Result<bool, CmdError> {
-    report(&app, &state, state.user_state.undo(token))
+    let out = report(&app, &state, state.user_state.undo(token));
+    crate::triage_view::refresh(&app);
+    out
 }
 
 /// Where the local state lives, what it holds and its limits (USR-06).
@@ -704,6 +747,7 @@ pub async fn forget_seen<R: Runtime>(
     state: State<'_, AppState>,
 ) -> Result<UserStateInfo, CmdError> {
     report(&app, &state, state.user_state.forget_seen())?;
+    crate::triage_view::refresh(&app);
     Ok(state.user_state.info(remember_seen(&state)))
 }
 
