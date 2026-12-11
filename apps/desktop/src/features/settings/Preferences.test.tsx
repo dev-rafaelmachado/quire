@@ -113,6 +113,8 @@ describe("preferences", () => {
       language: null,
       projects: [{ name: "acme_gateway", preset: null, alias: "gateway", issueUrlBase: null, tasksCheckbox: false }],
       rememberSeen: true,
+      onOpen: "home",
+      recents: 8,
     });
     expect(useTheme.getState().theme).toBe("light");
   });
@@ -174,7 +176,7 @@ describe("preferences", () => {
     expect(within(section).getByText(/nunca vai para a rede/)).toBeTruthy();
     expect(within(section).getByText("navigation.json")).toBeTruthy();
     expect(within(section).getByText("seen.sqlite")).toBeTruthy();
-    expect(within(section).getByText(/Recentes, última spec aberta/)).toBeTruthy();
+    expect(within(section).getByText(/Recentes, filtros, projetos recolhidos/)).toBeTruthy();
     expect(within(section).getByText("Arquivos vistos: 14 · com texto guardado: 9 (2,5 MB)")).toBeTruthy();
     expect(within(section).getByText(/Só Markdown de até 2 MB por arquivo e 64 MB de texto no total/)).toBeTruthy();
   });
