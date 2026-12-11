@@ -23,6 +23,22 @@ use crate::events::{ScanPathError, SpecChanged, StatusError, WatchStatus};
 use crate::state::AppState;
 
 const DEBOUNCE: Duration = Duration::from_millis(150);
+/// Waits before the automatic scans that follow a round that found the index busy (T30): the
+/// last one repeats until a round gets through, so "tentando de novo" always holds.
+#[cfg(not(test))]
+const BUSY_RETRY: [Duration; 4] = [
+    Duration::from_secs(2),
+    Duration::from_secs(5),
+    Duration::from_secs(15),
+    Duration::from_secs(60),
+];
+#[cfg(test)]
+const BUSY_RETRY: [Duration; 4] = [
+    Duration::from_millis(40),
+    Duration::from_millis(40),
+    Duration::from_millis(40),
+    Duration::from_millis(40),
+];
 /// Lines kept in the queue's diagnostic log.
 const TIMINGS: usize = 64;
 
@@ -36,9 +52,18 @@ pub struct Live {
     pub status: Mutex<WatchStatus>,
     /// WAT-04: time from the watcher's report to `spec://changed`, newest last.
     timings: Mutex<VecDeque<String>>,
+    /// Automatic retries after a busy index: rounds busy in a row, and a generation that a
+    /// later round bumps so a pending retry knows it is no longer needed (T30).
+    busy: Mutex<BusyRetry>,
     /// Tests: makes the next round fail (WAT-03).
     #[cfg(test)]
     fault: Mutex<Option<Fault>>,
+}
+
+#[derive(Default)]
+struct BusyRetry {
+    streak: usize,
+    generation: u64,
 }
 
 /// How the next round fails in tests.
@@ -169,6 +194,7 @@ fn round<R: Runtime>(app: &AppHandle<R>, batch: ScanBatch) {
     let restarted = refresh_watcher(app);
     crate::cli_delivery::after_scan(app);
     let mut status = restarted.unwrap_or_else(|| lock(&state.live.status).clone());
+    retry_if_busy(app, matches!(&scanned, Err(e) if e.code == "index_busy"));
     status.error = match scanned {
         Err(e) => Some(StatusError {
             code: e.code,
@@ -184,6 +210,39 @@ fn round<R: Runtime>(app: &AppHandle<R>, batch: ScanBatch) {
             }),
     };
     publish(app, status);
+}
+
+/// After a round that found the index busy, schedules one more scan after a growing wait
+/// (2, 5, 15 s, then every 60 s); any other round cancels a pending one (T30). Without it a
+/// quiet workspace would show "busy" until the next file change or a click on rescan.
+fn retry_if_busy<R: Runtime>(app: &AppHandle<R>, busy: bool) {
+    let state = app.state::<AppState>();
+    let mut retry = lock(&state.live.busy);
+    retry.generation += 1;
+    if !busy {
+        retry.streak = 0;
+        return;
+    }
+    let wait = BUSY_RETRY[retry.streak.min(BUSY_RETRY.len() - 1)];
+    retry.streak += 1;
+    let generation = retry.generation;
+    drop(retry);
+    let app = app.clone();
+    let _ = std::thread::Builder::new()
+        .name("quire-busy-retry".into())
+        .spawn(move || {
+            std::thread::sleep(wait);
+            let state = app.state::<AppState>();
+            if lock(&state.live.busy).generation == generation {
+                let _ = request(&app, vec![], None);
+            }
+        });
+}
+
+/// Rounds that found the index busy in a row (tests).
+#[cfg(test)]
+pub fn busy_streak<R: Runtime>(app: &AppHandle<R>) -> usize {
+    lock(&app.state::<AppState>().live.busy).streak
 }
 
 /// Stores the status and sends `watch://status` when it changed.

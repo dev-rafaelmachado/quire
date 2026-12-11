@@ -128,6 +128,13 @@ function statusHook(): void {
     // A later healthy round would clear it: put it back on every update.
     const watch = s.watch ?? { repos: 1, native: 1, polled: 0, pollIntervalMs: 0, fallbacks: [], error: null };
     if (watch.error === null) useWorkspace.setState({ watch: { ...watch, error: pretend.watch } });
+    // The sidebar footer names the same failure from the last scan's progress.
+    if (demo === "indexbusy" && s.scan?.code !== "index_busy") {
+      const found = s.scan?.found ?? 0;
+      useWorkspace.setState({
+        scan: { phase: "failed", found, processed: 0, total: 0, errors: [], message: pretend.watch.message, code: "index_busy" },
+      });
+    }
   };
   apply(useWorkspace.getState());
   useWorkspace.subscribe(apply);

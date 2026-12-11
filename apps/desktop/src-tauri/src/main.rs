@@ -1837,6 +1837,29 @@ mod tests {
     }
 
     #[test]
+    fn a_busy_index_is_scanned_again_without_a_change_or_a_click() {
+        // T30, Iris's round: with a quiet workspace the busy message stayed for 45 s, because
+        // only a file change or rescan ran the next round. Now the busy round schedules one.
+        let (app, webview, _tmp) = app_on_fixtures("busy-retry");
+        scan_and_wait(&app, &webview);
+        let state = app.state::<state::AppState>();
+        state.live.fail_next_round(live::Fault::Busy);
+        scan_and_wait(&app, &webview);
+        let status = invoke(&webview, "get_watch_status", json!({})).unwrap();
+        assert_eq!(status["error"]["code"], "index_busy", "{status}");
+        assert_eq!(live::busy_streak(app.handle()), 1);
+        wait_for("the automatic retry", Duration::from_secs(5), || {
+            let status = invoke(&webview, "get_watch_status", json!({})).unwrap();
+            status["error"] == Value::Null
+        });
+        assert_eq!(
+            live::busy_streak(app.handle()),
+            0,
+            "a round that got through resets it"
+        );
+    }
+
+    #[test]
     fn watcher_keeps_the_index_and_ui_in_line_with_the_disk() {
         use tauri::Listener;
         let (app, webview, tmp) = app_on_fixtures("watch");

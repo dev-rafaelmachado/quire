@@ -45,7 +45,7 @@ describe("workspace store", () => {
     expect(calls).toEqual(["getConfig", "listProjects", "startScan"]);
     expect(useWorkspace.getState().projects).toHaveLength(1);
 
-    handlers["scan"]?.({ payload: { phase: "indexing", found: 2, processed: 1, total: 2, errors: [], message: null } });
+    handlers["scan"]?.({ payload: { phase: "indexing", found: 2, processed: 1, total: 2, errors: [], message: null, code: null } });
     expect(useWorkspace.getState().scan?.phase).toBe("indexing");
     handlers["changed"]?.({ payload: null });
     handlers["changed"]?.({ payload: null }); // throttled into one reload

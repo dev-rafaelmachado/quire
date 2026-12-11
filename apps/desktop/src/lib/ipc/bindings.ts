@@ -1203,6 +1203,11 @@ export type ScanProgress_Deserialize = {
 	errors: ScanPathError[],
 	/**  Set when `phase` is `failed`. */
 	message?: string | null,
+	/**
+	 *  Set when `phase` is `failed`: `scan_failed`, or `index_busy` when another connection
+	 *  held the index past the busy timeout (T30), so the UI can name it in its language.
+	 */
+	code?: string | null,
 };
 
 /**  Progress of a scan (DSC-04): spec folders found, folders indexed, and per-path errors (DSC-05). */
@@ -1214,6 +1219,11 @@ export type ScanProgress_Serialize = {
 	errors: ScanPathError[],
 	/**  Set when `phase` is `failed`. */
 	message: string | null,
+	/**
+	 *  Set when `phase` is `failed`: `scan_failed`, or `index_busy` when another connection
+	 *  held the index past the busy timeout (T30), so the UI can name it in its language.
+	 */
+	code: string | null,
 };
 
 export type SearchGroup = SearchGroup_Serialize | SearchGroup_Deserialize;

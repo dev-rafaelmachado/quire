@@ -35,14 +35,23 @@ describe("status bar (WAT-03)", () => {
       watch: { ...healthy, error: { code: "index_busy", message: "index busy: database is locked" } },
     });
     const { unmount } = render(<WorkspaceStatus />);
+    const full = "Índice ocupado por outra operação; nova tentativa automática em instantes";
     const reason = screen.getByRole("status");
-    expect(reason.textContent).toBe("Índice ocupado por outra operação; a próxima varredura tenta de novo");
+    expect(reason.getAttribute("title")).toBe(full);
     expect(reason.parentElement?.getAttribute("title")).not.toContain("database is locked");
+    // Iris, round T30: at 640 px CSS the whole sentence was cut. Narrow widths show a short
+    // form, hidden from assistive technology; the live region keeps the whole reason.
+    const [whole, short] = [...reason.children] as HTMLElement[];
+    expect(whole?.textContent).toBe(full);
+    expect(whole?.className).toContain("@max-[800px]:sr-only");
+    expect(short?.textContent).toBe("Índice ocupado; tentando de novo");
+    expect(short?.getAttribute("aria-hidden")).toBe("true");
+    expect(short?.className).toContain("@max-[800px]:inline");
     unmount();
 
     setLocale("en");
     render(<WorkspaceStatus />);
-    expect(screen.getByRole("status").textContent).toBe("Index busy with another operation; the next scan will try again");
+    expect(screen.getByRole("status").getAttribute("title")).toBe("Index busy with another operation; retrying automatically shortly");
   });
 
   it("names a watcher that did not start and a scan that stopped, in the UI language", () => {

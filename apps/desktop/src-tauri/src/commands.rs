@@ -278,6 +278,7 @@ pub(crate) fn run_scan<R: Runtime>(app: &AppHandle<R>) -> Result<(), CmdError> {
         total: 0,
         errors: vec![],
         message: None,
+        code: None,
     };
     let _ = progress.emit(app);
     let result = Index::open(&state.index_path).and_then(|mut index| {
@@ -316,9 +317,11 @@ pub(crate) fn run_scan<R: Runtime>(app: &AppHandle<R>) -> Result<(), CmdError> {
             Ok(())
         }
         Err(e) => {
+            let failure = scan_error(&e);
             progress.phase = ScanPhase::Failed;
             progress.message = Some(e.to_string());
-            Err(scan_error(&e))
+            progress.code = Some(failure.code.clone());
+            Err(failure)
         }
     };
     let _ = progress.emit(app);

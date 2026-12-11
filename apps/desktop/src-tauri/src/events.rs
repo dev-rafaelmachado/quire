@@ -35,6 +35,9 @@ pub struct ScanProgress {
     pub errors: Vec<ScanPathError>,
     /// Set when `phase` is `failed`.
     pub message: Option<String>,
+    /// Set when `phase` is `failed`: `scan_failed`, or `index_busy` when another connection
+    /// held the index past the busy timeout (T30), so the UI can name it in its language.
+    pub code: Option<String>,
 }
 
 /// The list in the index changed; the sidebar should call `list_projects` again.

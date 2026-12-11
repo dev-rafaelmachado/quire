@@ -36,6 +36,7 @@ export function WorkspaceStatus() {
   const updating = scan?.phase === "scanning" || scan?.phase === "indexing";
   const watching = watch !== null && watch.repos > 0;
   const error = watch?.error ? errorText(watch.error) : null;
+  const short = watch?.error?.code === "index_busy" ? t("statusbar.indexBusyShort") : null;
   // A failed write of the local state: the last good version stays (USR-08). The detail names
   // the file and, for a mark, the spec file; never its text.
   const stored = storage ? errorText(storage) : null;
@@ -53,8 +54,19 @@ export function WorkspaceStatus() {
           {error !== null ? (
             <>
               {" · "}
-              <span role="status" className="text-warn">
-                {error}
+              {/* Narrow windows show a short form; the whole reason stays in the tooltip and
+                  is what the live region reads (T30, 640 px CSS). */}
+              <span role="status" className="text-warn" title={error}>
+                {short !== null ? (
+                  <>
+                    <span className="@max-[800px]:sr-only">{error}</span>
+                    <span aria-hidden="true" className="hidden @max-[800px]:inline">
+                      {short}
+                    </span>
+                  </>
+                ) : (
+                  error
+                )}
               </span>
             </>
           ) : null}

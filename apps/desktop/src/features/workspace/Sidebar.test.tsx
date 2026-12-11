@@ -56,12 +56,23 @@ beforeEach(() => {
     collapsed: {},
     selectedSpecId: null,
     config: { path: null, error: null, scanPaths: ["/ws"], pollIntervalMs: 3000, projects: [], presets: [], theme: null, language: null, scanPathStatus: [], editable: true, rememberSeen: true },
-    scan: { phase: "done", found: 2, processed: 2, total: 2, errors: [{ path: "/missing", code: "path_not_found", message: "path does not exist: /missing" }], message: null },
+    scan: { phase: "done", found: 2, processed: 2, total: 2, errors: [{ path: "/missing", code: "path_not_found", message: "path does not exist: /missing" }], message: null, code: null },
   });
 });
 afterEach(cleanup);
 
 describe("Sidebar", () => {
+  it("names a busy index in the footer with the status bar's typed reason, short (T30)", () => {
+    useWorkspace.setState({
+      scan: { phase: "failed", found: 0, processed: 0, total: 0, errors: [], message: "index busy: database is locked", code: "index_busy" },
+    });
+    render(<Sidebar />);
+    const label = screen.getByText("Índice ocupado; tentando de novo");
+    expect(label.getAttribute("title")).toBe("Índice ocupado por outra operação; nova tentativa automática em instantes");
+    expect(screen.queryByText(/erro no cache/)).toBeNull();
+    expect(screen.queryByText(/database is locked/)).toBeNull();
+  });
+
   it("lists projects and specs with state, progress and the versions badge", () => {
     render(<Sidebar />);
     const group = screen.getByRole("group", { name: "acme_gateway" });

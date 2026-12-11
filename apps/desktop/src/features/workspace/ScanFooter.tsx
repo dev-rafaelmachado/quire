@@ -17,6 +17,7 @@ export function ScanFooter() {
 
   let tone: DotTone = "faint";
   let label = t("scan.idle");
+  let title: string | undefined;
   const running = scan?.phase === "scanning" || scan?.phase === "indexing";
   if (paths.length === 0 && config) {
     tone = "warn";
@@ -30,6 +31,11 @@ export function ScanFooter() {
   } else if (scan?.phase === "done") {
     tone = scan.errors.length > 0 ? "warn" : "ok";
     label = t("scan.done");
+  } else if (scan?.phase === "failed" && scan.code === "index_busy") {
+    // The same typed reason as the status bar, short for the sidebar's width (T30).
+    tone = "warn";
+    label = t("scan.indexBusy");
+    title = t("statusbar.indexBusy");
   } else if (scan?.phase === "failed") {
     tone = "warn";
     label = t("scan.failed", { message: errorText({ code: "index" }) });
@@ -39,7 +45,7 @@ export function ScanFooter() {
     <div className="mt-auto flex flex-col gap-1 border-t border-line px-4 py-2.5" aria-live="polite">
       <div className="flex items-center gap-2">
         <StatusDot tone={tone} pulse={running} />
-        <span className="min-w-0 flex-1 truncate text-xs text-muted" title={label}>
+        <span className="min-w-0 flex-1 truncate text-xs text-muted" title={title ?? label}>
           {label}
         </span>
         <IconButton
