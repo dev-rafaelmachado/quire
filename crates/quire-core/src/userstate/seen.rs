@@ -5,9 +5,10 @@
 //! `journal_mode=DELETE` (no WAL copy outlives a transaction). Only Markdown up to
 //! `Limits::max_file_bytes` keeps its text, and all texts together stay under
 //! `Limits::budget_bytes`: the oldest bases go first and their marks stay (USR-03).
+//! `meta` records that the first scan pinned what it found, so it runs once per store (USR-02).
 
 use std::fs::{self, OpenOptions};
-use std::io;
+use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 
 use rusqlite::{Connection, OpenFlags, OptionalExtension, Transaction, params};
@@ -24,8 +25,14 @@ const MARKER: &str = "seen.forget";
 /// Files SQLite may keep next to the database.
 const COMPANIONS: [&str; 3] = ["-journal", "-wal", "-shm"];
 /// Version of the schema (`PRAGMA user_version`); another value starts over (USR-05), except
-/// version 1, which only lacks the `missing` column and is brought up to date in place.
-const VERSION: i64 = 2;
+/// versions 1 and 2, which lack the `missing` column (1) and the `meta` table, and are brought
+/// up to date in place.
+const VERSION: i64 = 3;
+/// Key of `meta` set once the first scan pinned what it found (USR-02).
+const FIRST_SCAN_DONE: &str = "first_scan_done";
+/// What a forget writes in its marker: the first scan was not done yet, so the store it creates
+/// keeps waiting for it. Anything else (done, or a marker cut short) counts as done.
+const MARKER_PENDING: &str = "pending";
 
 const SCHEMA: &str = "
 CREATE TABLE seen (
@@ -35,6 +42,10 @@ CREATE TABLE seen (
     base     TEXT,
     base_len INTEGER NOT NULL DEFAULT 0,
     missing  TEXT
+);
+CREATE TABLE meta (
+    key   TEXT PRIMARY KEY,
+    value TEXT NOT NULL
 );
 ";
 
@@ -193,6 +204,11 @@ impl SeenStore {
         self.dir.join(MARKER)
     }
 
+    /// The forget under way started before the first scan ran.
+    fn marker_pending(&self) -> bool {
+        fs::read(self.marker()).is_ok_and(|m| m == MARKER_PENDING.as_bytes())
+    }
+
     fn companion(&self, suffix: &str) -> PathBuf {
         self.dir.join(format!("{FILE}{suffix}"))
     }
@@ -325,37 +341,52 @@ impl SeenStore {
         })
     }
 
-    /// The first scan (USR-02): fixes the fingerprint of each file not marked yet, with no
-    /// text (it was never shown). Returns how many marks were added.
+    /// Fixes the fingerprint of each file not marked yet, with no text (it was never shown).
+    /// Returns how many marks were added.
     pub fn mark_first_seen(
         &mut self,
         files: &[(&str, &str)],
         seen_at: i64,
     ) -> Result<usize, UserStateError> {
         let fail = |e: rusqlite::Error| UserStateError::from_sql(FILE, &e);
-        let conn = self.conn.as_mut().ok_or(UserStateError {
+        let tx = self.write_conn()?.transaction().map_err(fail)?;
+        let added = insert_unshown(&tx, files, seen_at).map_err(fail)?;
+        tx.commit().map_err(fail)?;
+        Ok(added)
+    }
+
+    /// Whether the first scan already pinned what it found (USR-02). A store created empty (new
+    /// or started over) has not; one from before the flag existed has.
+    pub fn first_scan_done(&self) -> Result<bool, UserStateError> {
+        is_done(self.conn().map_err(UserStateError::reading)?)
+            .map_err(|e| UserStateError::from_sql(FILE, &e).reading())
+    }
+
+    /// The first scan (USR-02): `mark_first_seen` and the record that it ran, in one
+    /// transaction. `None`, writing nothing, when it already ran.
+    pub fn first_scan(
+        &mut self,
+        files: &[(&str, &str)],
+        seen_at: i64,
+    ) -> Result<Option<usize>, UserStateError> {
+        let fail = |e: rusqlite::Error| UserStateError::from_sql(FILE, &e);
+        let tx = self.write_conn()?.transaction().map_err(fail)?;
+        if is_done(&tx).map_err(fail)? {
+            return Ok(None);
+        }
+        let added = insert_unshown(&tx, files, seen_at).map_err(fail)?;
+        set_done(&tx).map_err(fail)?;
+        tx.commit().map_err(fail)?;
+        Ok(Some(added))
+    }
+
+    fn write_conn(&mut self) -> Result<&mut Connection, UserStateError> {
+        self.conn.as_mut().ok_or(UserStateError {
             file: FILE,
             failure: Failure::Other,
             identity: None,
             op: Op::Write,
-        })?;
-        let tx = conn.transaction().map_err(fail)?;
-        let mut added = 0;
-        {
-            let mut insert = tx
-                .prepare(
-                    "INSERT OR IGNORE INTO seen (identity, hash, seen_at, base, base_len, missing)
-                     VALUES (?1, ?2, ?3, NULL, 0, 'unshown')",
-                )
-                .map_err(fail)?;
-            for (identity, hash) in files {
-                added += insert
-                    .execute(params![identity, hash, seen_at])
-                    .map_err(fail)?;
-            }
-        }
-        tx.commit().map_err(fail)?;
-        Ok(added)
+        })
     }
 
     /// Removes the mark of `identity` ("Marcar como não visto"). Whether there was one.
@@ -472,14 +503,23 @@ impl SeenStore {
         &mut self,
         hook: &mut dyn FnMut(&str) -> io::Result<()>,
     ) -> Result<(), UserStateError> {
+        // A forget keeps whether the first scan ran (USR-02): it forgets marks, not the install.
         let marker = self.marker();
-        let file = match create_private(&marker) {
+        let done = match &self.conn {
+            Some(c) => is_done(c).unwrap_or(true),
+            // Closed by a forget cut short: its marker says.
+            None => !self.marker_pending(),
+        };
+        let mut file = match create_private(&marker) {
             Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {
-                OpenOptions::new().write(true).open(&marker)
+                OpenOptions::new().write(true).truncate(true).open(&marker)
             }
             other => other,
         }
         .map_err(io_err)?;
+        if !done {
+            file.write_all(MARKER_PENDING.as_bytes()).map_err(io_err)?;
+        }
         file.sync_all().map_err(io_err)?;
         drop(file);
         sync_dir(&self.dir).map_err(io_err)?;
@@ -490,11 +530,16 @@ impl SeenStore {
         &mut self,
         hook: &mut dyn FnMut(&str) -> io::Result<()>,
     ) -> Result<(), UserStateError> {
+        let pending = self.marker_pending();
         self.conn = None; // closes the database
         hook("closed").map_err(io_err)?;
         self.remove_files(hook).map_err(io_err)?;
         sync_dir(&self.dir).map_err(io_err)?;
-        self.conn = Some(self.create()?);
+        let conn = self.create()?;
+        if !pending {
+            set_done(&conn).map_err(|e| UserStateError::from_sql(FILE, &e))?;
+        }
+        self.conn = Some(conn);
         remove_if_present(&self.marker()).map_err(io_err)?;
         sync_dir(&self.dir).map_err(io_err)
     }
@@ -537,7 +582,7 @@ fn connect_existing(path: &Path) -> Option<Connection> {
     let version: i64 = conn
         .pragma_query_value(None, "user_version", |r| r.get(0))
         .ok()?;
-    if version != VERSION && version != 1 {
+    if !(1..=VERSION).contains(&version) {
         return None;
     }
     let check: String = conn
@@ -546,17 +591,62 @@ fn connect_existing(path: &Path) -> Option<Connection> {
     if check != "ok" {
         return None;
     }
-    if version == 1 {
-        // v0.4 A3a: the marks stay; the bases dropped so far get the reason `Unknown`.
+    if version < VERSION {
+        // v0.4 A3a: the marks stay; the bases dropped so far get the reason `Unknown` (from 1).
+        // A store from before the first scan was recorded had its first scan: an upgrade
+        // never counts every file as seen (USR-02).
+        let missing = if version == 1 {
+            "ALTER TABLE seen ADD COLUMN missing TEXT;"
+        } else {
+            ""
+        };
         conn.execute_batch(&format!(
-            "BEGIN; ALTER TABLE seen ADD COLUMN missing TEXT;
+            "BEGIN; {missing}
+             CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+             INSERT INTO meta (key, value) VALUES ('{FIRST_SCAN_DONE}', '1');
              PRAGMA user_version = {VERSION}; COMMIT;"
         ))
         .ok()?;
     }
     conn.prepare("SELECT identity, hash, seen_at, base, base_len, missing FROM seen LIMIT 0")
         .ok()?;
+    conn.prepare("SELECT key, value FROM meta LIMIT 0").ok()?;
     Some(conn)
+}
+
+/// Marks each file not marked yet at its fingerprint, with no text ("never shown").
+fn insert_unshown(
+    conn: &Connection,
+    files: &[(&str, &str)],
+    seen_at: i64,
+) -> rusqlite::Result<usize> {
+    let mut insert = conn.prepare(
+        "INSERT OR IGNORE INTO seen (identity, hash, seen_at, base, base_len, missing)
+         VALUES (?1, ?2, ?3, NULL, 0, 'unshown')",
+    )?;
+    let mut added = 0;
+    for (identity, hash) in files {
+        added += insert.execute(params![identity, hash, seen_at])?;
+    }
+    Ok(added)
+}
+
+fn is_done(conn: &Connection) -> rusqlite::Result<bool> {
+    conn.query_row(
+        "SELECT 1 FROM meta WHERE key = ?1",
+        [FIRST_SCAN_DONE],
+        |_| Ok(()),
+    )
+    .optional()
+    .map(|r| r.is_some())
+}
+
+fn set_done(conn: &Connection) -> rusqlite::Result<()> {
+    conn.execute(
+        "INSERT OR REPLACE INTO meta (key, value) VALUES (?1, '1')",
+        [FIRST_SCAN_DONE],
+    )
+    .map(|_| ())
 }
 
 /// Drops the bases with the oldest `seen_at` until the texts fit `budget`; their marks stay.
@@ -781,6 +871,87 @@ mod tests {
         let (s, recreated) = open(&dir);
         assert_eq!(recreated, None);
         assert_eq!(s.usage().unwrap().marks, 2);
+        // It had its first scan: the upgrade marks nothing (USR-02).
+        assert!(s.first_scan_done().unwrap());
+    }
+
+    #[test]
+    fn usr_02_a_version_2_store_is_upgraded_as_already_scanned() {
+        for marks in [
+            "",
+            "INSERT INTO seen VALUES ('a.md', 'ha', 1, NULL, 0, 'unshown');",
+        ] {
+            let (_tmp, dir) = fresh();
+            {
+                let conn = Connection::open(dir.join(FILE)).unwrap();
+                conn.execute_batch(&format!(
+                    "CREATE TABLE seen (identity TEXT PRIMARY KEY, hash TEXT NOT NULL,
+                         seen_at INTEGER NOT NULL, base TEXT, base_len INTEGER NOT NULL DEFAULT 0,
+                         missing TEXT);
+                     {marks} PRAGMA user_version = 2;"
+                ))
+                .unwrap();
+            }
+            let (mut s, recreated) = open(&dir);
+            assert_eq!(recreated, None, "{marks}");
+            assert!(s.first_scan_done().unwrap(), "{marks}");
+            assert_eq!(s.first_scan(&[("b.md", "hb")], 2).unwrap(), None);
+            assert_eq!(s.get("b.md").unwrap(), None);
+            drop(s);
+            let (s, recreated) = open(&dir);
+            assert_eq!(recreated, None);
+            assert!(s.first_scan_done().unwrap());
+        }
+    }
+
+    #[test]
+    fn usr_02_the_first_scan_runs_once_per_new_store_and_survives_a_restart() {
+        let (_tmp, dir) = fresh();
+        let (s, _) = open(&dir);
+        assert!(!s.first_scan_done().unwrap());
+        // The app closes before any scan found a file: still waiting at the next start.
+        drop(s);
+        let (mut s, _) = open(&dir);
+        assert!(!s.first_scan_done().unwrap());
+        assert_eq!(s.first_scan(&[("a.md", "ha")], 1).unwrap(), Some(1));
+        assert_eq!(s.get("a.md").unwrap().unwrap().base, None);
+        assert_eq!(s.first_scan(&[("b.md", "hb")], 2).unwrap(), None);
+        assert_eq!(s.get("b.md").unwrap(), None);
+        drop(s);
+        let (s, _) = open(&dir);
+        assert!(s.first_scan_done().unwrap());
+    }
+
+    #[test]
+    fn usr_02_a_forget_keeps_whether_the_first_scan_ran() {
+        for done in [false, true] {
+            let (_tmp, dir) = fresh();
+            let (mut s, _) = open(&dir);
+            if done {
+                s.first_scan(&[("a.md", "ha")], 1).unwrap();
+            }
+            s.forget().unwrap();
+            assert_eq!(s.first_scan_done().unwrap(), done);
+            assert_eq!(s.usage().unwrap().marks, 0);
+            // Cut short at each step and finished on the next open.
+            for stop in ["closed", "journal", "database"] {
+                let mut hook = |step: &str| {
+                    if step == stop {
+                        return Err(io::Error::other("power cut"));
+                    }
+                    Ok(())
+                };
+                assert!(s.forget_with(&mut hook).is_err(), "{stop}");
+                // Tried again before a restart.
+                if stop == "journal" {
+                    assert!(s.forget_with(&mut hook).is_err(), "{stop}");
+                }
+                drop(s);
+                let (again, _) = open(&dir);
+                assert_eq!(again.first_scan_done().unwrap(), done, "{done} {stop}");
+                s = again;
+            }
+        }
     }
 
     #[test]
@@ -807,6 +978,8 @@ mod tests {
         let (s, recreated) = open(&dir);
         assert_eq!(recreated, Some(Recreated { file: FILE }));
         assert_eq!(s.usage().unwrap().marks, 0);
+        // Started over: the next scan is a first scan again (USR-02).
+        assert!(!s.first_scan_done().unwrap());
         assert_eq!(
             recreated.unwrap().to_string(),
             "local state recreated (seen.sqlite)"

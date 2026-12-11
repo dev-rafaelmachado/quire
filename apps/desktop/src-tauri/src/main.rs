@@ -2091,6 +2091,8 @@ mod tests {
         // A3b: SEEN-01, SEEN-03, SEEN-06, SEEN-07 at the command level.
         let (app, webview, _tmp) = app_on_fixtures("seen");
         scan_and_wait(&app, &webview);
+        // The first scan pinned everything (USR-02); start from a store with nothing seen.
+        invoke(&webview, "forget_seen", json!({})).unwrap();
         let (id, dir) = acme_142(&webview);
         let read = |name: &str| {
             invoke(
@@ -2250,6 +2252,86 @@ mod tests {
         assert_eq!(state_of("spec.md"), "unseen");
         let changed = invoke(&webview, "changed_summary", json!({})).unwrap();
         assert_eq!(changed, json!([]));
+    }
+
+    #[test]
+    fn usr_02_the_first_scan_pins_every_file_as_seen_without_text() {
+        let (app, webview, _tmp) = app_on_fixtures("first-scan");
+        scan_and_wait(&app, &webview);
+        let (id, dir) = acme_142(&webview);
+        let states = || {
+            let states = invoke(&webview, "seen_states", json!({ "instanceId": id })).unwrap();
+            states
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|f| {
+                    (
+                        f["name"].as_str().unwrap().to_owned(),
+                        f["state"]["kind"].as_str().unwrap().to_owned(),
+                    )
+                })
+                .collect::<Vec<_>>()
+        };
+        let state_of = |name: &str| {
+            states()
+                .into_iter()
+                .find(|(n, _)| n == name)
+                .map(|(_, s)| s)
+                .unwrap()
+        };
+
+        // Every Markdown file counts as seen, by fingerprint only: no text was copied.
+        let first = states();
+        assert!(first.len() > 1, "{first:?}");
+        assert!(first.iter().all(|(_, s)| s == "seen"), "{first:?}");
+        let info = invoke(&webview, "user_state_info", json!({})).unwrap();
+        let marks = info["marks"].as_u64().unwrap();
+        assert!(marks >= first.len() as u64, "{info}");
+        assert_eq!(
+            (info["bases"].clone(), info["baseBytes"].clone()),
+            (json!(0), json!(0))
+        );
+        // A change after it has no text to compare: the version pinned was never shown.
+        let spec = dir.join("spec.md");
+        let text = std::fs::read_to_string(&spec).unwrap();
+        std::fs::write(&spec, format!("{text}\nLinha nova, sintética.\n")).unwrap();
+        scan_and_wait(&app, &webview);
+        assert_eq!(state_of("spec.md"), "changed");
+        let diff = invoke(
+            &webview,
+            "seen_diff",
+            json!({ "instanceId": id, "name": "spec.md" }),
+        )
+        .unwrap();
+        assert_eq!(
+            (diff["kind"].clone(), diff["reason"].clone()),
+            (json!("unavailable"), json!("unshown")),
+            "{diff}"
+        );
+
+        // A file that appears after the first scan is new, and a later scan does not mark it,
+        // nor marks again a file marked as not seen.
+        std::fs::write(dir.join("notes.md"), "# Notas sintéticas\n").unwrap();
+        invoke(&webview, "mark_spec_unseen", json!({ "instanceId": id })).unwrap();
+        scan_and_wait(&app, &webview);
+        scan_and_wait(&app, &webview);
+        let later = states();
+        assert!(later.iter().any(|(n, _)| n == "notes.md"), "{later:?}");
+        assert!(later.iter().all(|(_, s)| s == "unseen"), "{later:?}");
+        let info = invoke(&webview, "user_state_info", json!({})).unwrap();
+        assert_eq!(
+            info["marks"].as_u64().unwrap(),
+            marks - first.len() as u64,
+            "{info}"
+        );
+
+        // "Esquecer o que vi" does not make the next scan a first scan again.
+        invoke(&webview, "forget_seen", json!({})).unwrap();
+        scan_and_wait(&app, &webview);
+        let info = invoke(&webview, "user_state_info", json!({})).unwrap();
+        assert_eq!(info["marks"], 0, "{info}");
+        assert!(states().iter().all(|(_, s)| s == "unseen"));
     }
 
     fn invoke(

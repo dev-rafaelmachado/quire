@@ -31,6 +31,9 @@ fn app() -> (App, Webview, tempfile::TempDir, Scenario) {
             .unwrap();
     let (app, webview) = app_with_state(state);
     scan_and_wait(&app, &webview);
+    // The first scan pinned every file as seen (USR-02); the scenario starts with nothing seen,
+    // so its own edits raise no "changed" reason.
+    invoke(&webview, "forget_seen", json!({})).unwrap();
     (app, webview, tmp, s)
 }
 

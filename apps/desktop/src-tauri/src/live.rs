@@ -188,6 +188,10 @@ fn round<R: Runtime>(app: &AppHandle<R>, batch: ScanBatch) {
         ))),
         _ => scanned,
     };
+    // USR-02: before the triage, so the first queue already counts what was found as seen.
+    if scanned.is_ok() {
+        crate::user_state::after_scan(app);
+    }
     let dirs: Vec<PathBuf> = batch.dirs.into_iter().collect();
     crate::lint_view::after_scan(app, &dirs);
     crate::triage_view::after_scan(app, scanned.as_ref().err().cloned());
