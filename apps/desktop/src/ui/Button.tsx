@@ -34,8 +34,9 @@ interface IconButtonProps extends Omit<ButtonHTMLAttributes<HTMLButtonElement>, 
   label: string;
   icon: ReactNode;
   ref?: Ref<HTMLButtonElement>;
-  /** The app's own tooltip (`Tooltip.tsx`) instead of the native `title`; for the header, where
-   *  a click opens something on top and the native tooltip outlived it (T29). */
+  /** Tooltip text when it should say more than `label` (a shortcut, say). Always the app's own
+   *  tooltip (`Tooltip.tsx`), never the native `title`: in WebKitGTK that one outlived the click
+   *  that opened something on top (T29). */
   tip?: string;
 }
 
@@ -45,13 +46,12 @@ export function IconButton({ label, icon, className, type = "button", tip, ...re
     <button
       type={type}
       aria-label={label}
-      title={tip === undefined ? label : undefined}
       className={cx(
         "inline-flex size-7 flex-none items-center justify-center rounded-[var(--radius-md)] text-muted hover:bg-raise hover:text-text",
         className,
       )}
       {...rest}
-      {...(tip === undefined ? {} : tooltipProps(tip, rest))}
+      {...tooltipProps(tip ?? label, rest)}
     >
       {icon}
     </button>
