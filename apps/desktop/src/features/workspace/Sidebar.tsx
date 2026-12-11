@@ -1,15 +1,18 @@
-import { AlertTriangle, ChevronDown, ChevronRight, Folder, GitBranch, Inbox, Layers, Search, Sparkles, X } from "lucide-react";
-import { useState } from "react";
+import { AlertTriangle, ChevronDown, ChevronRight, Folder, GitBranch, Inbox, Layers, Search, Settings, Sparkles, X } from "lucide-react";
+import { type FocusEvent as ReactFocusEvent, useId, useLayoutEffect, useRef, useState } from "react";
 import { t } from "../../lib/i18n";
 import type { ProjectSummary, SpecSummary } from "../../lib/ipc";
-import { cx, IconButton, ProgressBar, Segmented, tooltipProps, type BarTone, type SegmentOption } from "../../ui";
+import { Button, cx, IconButton, ProgressBar, Segmented, tooltipProps, type BarTone, type SegmentOption } from "../../ui";
+import { type ItemProps, useRovingFocus } from "../../ui/roving";
+import { focusAfterRemoval, listEntries, type ListEntry, projectItem, specItem } from "./keyboard";
 import { filterProjects, specState, specTitle, type SpecState, type StatusFilter } from "./model";
 import { ScanFooter } from "./ScanFooter";
 import { guard } from "../unsaved/store";
 import { useWorkspace } from "./store";
-import { ProblemBadge } from "../problems/ProblemsPanel";
+import { ProblemBadge, useProblemsLabel } from "../problems/ProblemsPanel";
 import { SpecChanged } from "../seen/Changed";
 import { remember } from "../navigation/store";
+import { scrollWithin } from "../spec-view/scrollWithin";
 import { goHome, HOME_SHORTCUT, useQueueShowing } from "../queue/home";
 
 const STATE_LABEL = {
@@ -26,37 +29,63 @@ const STATE_TEXT: Record<SpecState, string> = {
 };
 const STATE_BAR: Record<SpecState, BarTone> = { complete: "ok", inProgress: "acc", pending: "faint", noTasks: "faint" };
 
-function SpecRow({ spec, selected, highlighted, onSelect }: { spec: SpecSummary; selected: boolean; highlighted: boolean; onSelect: () => void }) {
+/** Props the list gives each of its items: the roving tab stop and the keys (KSB-01). */
+type ListItemProps = Omit<ItemProps, "onFocus"> & {
+  onFocus: (e: ReactFocusEvent<HTMLElement>) => void;
+  onBlur: (e: ReactFocusEvent<HTMLElement>) => void;
+};
+
+function SpecRow({ spec, selected, highlighted, onSelect, item }: { spec: SpecSummary; selected: boolean; highlighted: boolean; onSelect: () => void; item: ListItemProps }) {
+  const id = useId();
   const state = specState(spec);
   const progress = spec.instances[spec.defaultIndex]?.progress ?? null;
+  const key = spec.issueKey ?? spec.folder;
+  const title = specTitle(spec);
+  const stateText = t(STATE_LABEL[state]);
+  // The name says key, title and state (KSB-04); the rest of the row is its description.
+  const name = title !== key ? t("sidebar.specName", { key, title, state: stateText }) : t("sidebar.specNameBare", { key, state: stateText });
+  const instanceId = spec.instances[spec.defaultIndex]?.id;
+  const problems = useProblemsLabel(instanceId);
+  const details = [
+    problems,
+    progress ? t("progress.label", { n: progress[1], done: progress[0], total: progress[1] }) : null,
+    spec.versionsBadge ? t("sidebar.versions", { n: spec.versionsBadge }) : null,
+  ].filter((d): d is string => d !== null);
   return (
     <button
       type="button"
+      {...item}
+      data-sidebar-item
+      aria-label={name}
+      aria-describedby={`${id}-details ${id}-changed`}
       aria-current={selected ? "true" : undefined}
       onClick={onSelect}
       className={cx(
-        "flex w-full flex-col gap-[5px] border-l-2 py-2 pr-3 pl-[34px] text-left",
+        "flex w-full flex-col gap-[5px] border-l-2 py-2 pr-3 pl-[34px] text-left focus-visible:-outline-offset-2",
         highlighted ? "border-acc" : "border-transparent",
         selected ? "bg-raise" : highlighted ? "bg-acc-bg/40 hover:bg-panel" : "hover:bg-panel",
       )}
     >
+      <span id={`${id}-details`} className="sr-only">
+        {details.join(", ")}
+      </span>
       <span className="flex w-full items-center gap-2">
-        <span className={cx("font-code text-xs", selected ? "text-acc" : "text-muted")}>{spec.issueKey ?? spec.folder}</span>
+        <span className={cx("font-code text-xs", selected ? "text-acc" : "text-muted")}>{key}</span>
         {spec.issueKey ? (
-          <span className={cx("min-w-0 flex-1 truncate", selected ? "font-semibold" : "font-medium")}>{specTitle(spec)}</span>
+          <span className={cx("min-w-0 flex-1 truncate", selected ? "font-semibold" : "font-medium")}>{title}</span>
         ) : (
           <span className="flex-1" />
         )}
-        <ProblemBadge instanceId={spec.instances[spec.defaultIndex]?.id} />
+        <ProblemBadge instanceId={instanceId} />
         {spec.versionsBadge ? (
-          <span className="flex items-center gap-[3px] text-xs text-faint" aria-label={t("sidebar.versions", { n: spec.versionsBadge })}>
+          <span className="flex items-center gap-[3px] text-xs text-faint" aria-hidden="true">
             <Layers aria-hidden="true" className="size-3" />
-            <span aria-hidden="true">{spec.versionsBadge}</span>
+            <span>{spec.versionsBadge}</span>
           </span>
         ) : null}
       </span>
       <span className="flex items-center gap-2">
-        <span className={cx("w-[84px] whitespace-nowrap text-xs", STATE_TEXT[state])}>{t(STATE_LABEL[state])}</span>
+        <span className={cx("w-[84px] whitespace-nowrap text-xs", STATE_TEXT[state])}>{stateText}</span>
         {progress ? (
           <>
             <ProgressBar
@@ -71,27 +100,39 @@ function SpecRow({ spec, selected, highlighted, onSelect }: { spec: SpecSummary;
           </>
         ) : null}
       </span>
-      <SpecChanged instanceIds={spec.instances.map((i) => i.id)} />
+      <span id={`${id}-changed`} className="contents">
+        <SpecChanged instanceIds={spec.instances.map((i) => i.id)} />
+      </span>
     </button>
   );
 }
 
-function ProjectGroup({ project }: { project: ProjectSummary }) {
+/** Opens a spec from the sidebar: like the palette, where the reader was (the queue, another
+ *  spec) is a step back of the history (REF-07, QUE-02). */
+function openSpec(specId: number) {
+  guard(() => {
+    if (specId !== useWorkspace.getState().selectedSpecId) remember();
+    useWorkspace.getState().select(specId);
+  });
+}
+
+function ProjectGroup({ project, item }: { project: ProjectSummary; item: (id: string) => ListItemProps }) {
   const collapsed = useWorkspace((s) => Boolean(s.collapsed[project.key]));
   const toggle = useWorkspace((s) => s.toggleProject);
   const selectedSpecId = useWorkspace((s) => s.selectedSpecId);
   const highlight = useWorkspace((s) => s.highlight);
-  const select = useWorkspace((s) => s.select);
   const name = project.alias ?? project.name;
   const gitWarning = project.gitWarning ? t("sidebar.gitWarning", { message: project.gitWarning }) : undefined;
   return (
     <div role="group" aria-label={name}>
       <button
         type="button"
+        {...item(projectItem(project))}
+        data-sidebar-item
         aria-expanded={!collapsed}
         aria-label={collapsed ? t("sidebar.expand", { name }) : t("sidebar.collapse", { name })}
         onClick={() => toggle(project.key)}
-        className="flex h-8 w-full items-center gap-2 px-3 text-[13px] font-semibold hover:bg-panel"
+        className="flex h-8 w-full items-center gap-2 px-3 text-[13px] font-semibold hover:bg-panel focus-visible:-outline-offset-2"
       >
         {collapsed ? (
           <ChevronRight aria-hidden="true" className="size-3.5 text-faint" />
@@ -120,14 +161,8 @@ function ProjectGroup({ project }: { project: ProjectSummary }) {
               spec={spec}
               selected={spec.id === selectedSpecId}
               highlighted={highlight?.specIds.includes(spec.id) ?? false}
-              onSelect={() =>
-                guard(() => {
-                  // Like the palette: where the reader was (the queue, another spec) is a step
-                  // back of the history (REF-07, QUE-02).
-                  if (spec.id !== useWorkspace.getState().selectedSpecId) remember();
-                  select(spec.id);
-                })
-              }
+              onSelect={() => openSpec(spec.id)}
+              item={item(specItem(spec))}
             />
           ))}
     </div>
@@ -200,20 +235,175 @@ function QueueEntry() {
   );
 }
 
-export function Sidebar() {
+/** What the list remembers of the item that has the focus, to put it back when the watcher
+ *  removes that item (KSB-02). `node` is the element that had it. */
+interface Focused {
+  id: string;
+  node: HTMLElement;
+}
+
+const EMPTY_CONTROL = "empty";
+
+/** The projects and their specs as one keyboard list (B4b): a single tab stop, ↑/↓ through
+ *  headers and specs, ←/→ to collapse and expand, Enter to open, Home and End. Every key is read
+ *  on the items themselves, so nothing fires while typing in the filter or the editor. */
+function SpecList({ visible, onClearFilter }: { visible: ProjectSummary[]; onClearFilter: () => void }) {
   const projects = useWorkspace((s) => s.projects);
   const loaded = useWorkspace((s) => s.loaded);
+  const collapsed = useWorkspace((s) => s.collapsed);
+  const selectedSpecId = useWorkspace((s) => s.selectedSpecId);
+  const toggle = useWorkspace((s) => s.toggleProject);
+  const entries = listEntries(visible, collapsed);
+  const ids = entries.map((e) => e.id);
+  const selected = selectedSpecId !== null && ids.includes(specItem({ id: selectedSpecId })) ? specItem({ id: selectedSpecId }) : null;
+  const roving = useRovingFocus<string>({ items: ids, selected, orientation: "vertical", loop: false, followFocus: false });
+  const focused = useRef<Focused | null>(null);
+  const before = useRef<ListEntry[]>(entries);
+  const emptyControl = useRef<HTMLButtonElement>(null);
+  const scroller = useRef<HTMLDivElement>(null);
+
+  // The watcher removed the focused item (or the list came back under the empty-list control):
+  // the focus goes to its next visible sibling, or to the control of the empty list (KSB-02).
+  useLayoutEffect(() => {
+    const prev = before.current;
+    before.current = entries;
+    const f = focused.current;
+    if (!f || f.node.isConnected) return;
+    focused.current = null;
+    const active = document.activeElement;
+    // The focus already went somewhere else on purpose: it stays there.
+    if (active && active !== document.body && active.isConnected) return;
+    const next = f.id === EMPTY_CONTROL ? null : focusAfterRemoval(prev, f.id, new Set(ids));
+    const target = next ?? ids[0];
+    if (target !== undefined) roving.focus(target);
+    else emptyControl.current?.focus();
+  });
+
+  const track = (id: string) => ({
+    onFocus: (e: ReactFocusEvent<HTMLElement>) => {
+      focused.current = { id, node: e.currentTarget };
+    },
+    // Leaving for another element, or for nothing with a click outside, forgets the item; a
+    // removed item keeps it until the effect above has moved the focus on.
+    onBlur: (e: ReactFocusEvent<HTMLElement>) => {
+      const node = e.currentTarget;
+      queueMicrotask(() => {
+        if (focused.current?.node === node && node.isConnected && document.activeElement !== node) focused.current = null;
+      });
+    },
+  });
+
+  const specOf = new Map(visible.flatMap((p) => p.specs.map((s) => [specItem(s), s.id] as const)));
+  const projectOf = new Map(visible.map((p) => [projectItem(p), p] as const));
+  const firstSpec = (project: ProjectSummary) => (project.specs[0] ? specItem(project.specs[0]) : null);
+
+  /** ←, → and Enter; true when the key was used. ↑/↓, Home and End are the roving's. */
+  const onKey = (id: string, key: string): boolean => {
+    const project = projectOf.get(id);
+    if (project) {
+      const isCollapsed = Boolean(collapsed[project.key]);
+      if (key === "ArrowLeft") {
+        if (!isCollapsed) toggle(project.key);
+        return true;
+      }
+      if (key === "ArrowRight") {
+        const first = firstSpec(project);
+        if (isCollapsed) toggle(project.key);
+        else if (first) roving.focus(first);
+        return true;
+      }
+      return false;
+    }
+    const specId = specOf.get(id);
+    if (specId === undefined) return false;
+    if (key === "ArrowLeft") {
+      const parent = entries.find((e) => e.id === id)?.parent;
+      if (parent) roving.focus(parent);
+      return true;
+    }
+    if (key === "Enter") {
+      openSpec(specId);
+      return true;
+    }
+    return false;
+  };
+
+  const item = (id: string): ListItemProps => {
+    const base = roving.item(id);
+    const tracked = track(id);
+    return {
+      ...base,
+      onFocus: (e) => {
+        base.onFocus();
+        tracked.onFocus(e);
+        // The focused item is always in view, also when the focus came by code (KSB-04). Only
+        // the list scrolls, never the window (RL-08).
+        if (scroller.current) scrollWithin(scroller.current, e.currentTarget, "nearest");
+      },
+      onBlur: tracked.onBlur,
+      onKeyDown: (e) => {
+        if (!(e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) && onKey(id, e.key)) {
+          e.preventDefault();
+          return;
+        }
+        base.onKeyDown(e);
+      },
+    };
+  };
+
+  const emptyTrack = track(EMPTY_CONTROL);
+  return (
+    <div ref={scroller} data-sidebar-list className="min-h-0 flex-1 overflow-y-auto pt-1">
+      {visible.map((p) => (
+        <ProjectGroup key={p.id} project={p} item={item} />
+      ))}
+      {loaded && visible.length === 0 ? (
+        projects.length > 0 ? (
+          // Only a filter empties a list that has projects (KSB-03).
+          <div className="flex flex-col items-start gap-2 px-4 py-3">
+            <p className="m-0 text-xs text-muted">{t("sidebar.noMatch")}</p>
+            <Button ref={emptyControl} onClick={onClearFilter} {...emptyTrack}>
+              {t("sidebar.clearFilter")}
+            </Button>
+          </div>
+        ) : (
+          <div className="flex flex-col items-start gap-2 px-4 py-3">
+            <p className="m-0 text-xs text-muted">{t("sidebar.empty")}</p>
+            <Button ref={emptyControl} icon={<Settings aria-hidden="true" className="size-3.5" />} onClick={openPreferences} {...emptyTrack}>
+              {t("queue.openPreferences")}
+            </Button>
+          </div>
+        )
+      ) : null}
+    </div>
+  );
+}
+
+function openPreferences() {
+  guard(() => useWorkspace.getState().setPrefsOpen(true));
+}
+
+export function Sidebar() {
+  const projects = useWorkspace((s) => s.projects);
   const text = useWorkspace((s) => s.text);
   const status = useWorkspace((s) => s.status);
   const setText = useWorkspace((s) => s.setText);
   const setStatus = useWorkspace((s) => s.setStatus);
   const highlight = useWorkspace((s) => s.highlight);
+  const filterRef = useRef<HTMLInputElement>(null);
   const visible = filterProjects(projects, text, status);
   const options: ReadonlyArray<SegmentOption<StatusFilter>> = [
     { value: "all", label: t("sidebar.statusAll") },
     { value: "inProgress", label: t("sidebar.statusInProgress") },
     { value: "done", label: t("sidebar.statusDone") },
   ];
+  // "Limpar filtro" clears both filters; the focus goes back to the text filter, where the next
+  // one is typed (KSB-03).
+  const clearFilter = () => {
+    setText("");
+    setStatus("all");
+    filterRef.current?.focus();
+  };
   return (
     <>
       <QueueEntry />
@@ -223,6 +413,7 @@ export function Sidebar() {
       <label className="mx-3 flex h-[30px] items-center gap-2 rounded-[var(--radius-md)] border border-line-strong bg-bg px-2.5 text-faint focus-within:border-acc">
         <Search aria-hidden="true" className="size-3.5" />
         <input
+          ref={filterRef}
           type="text"
           value={text}
           onChange={(e) => setText(e.target.value)}
@@ -235,16 +426,7 @@ export function Sidebar() {
         <Segmented label={t("sidebar.statusFilterLabel")} options={options} value={status} onChange={setStatus} />
       </div>
       {highlight ? <HighlightBar count={highlight.specIds.length} query={highlight.query} /> : null}
-      <div className="min-h-0 flex-1 overflow-y-auto pt-1">
-        {visible.map((p) => (
-          <ProjectGroup key={p.id} project={p} />
-        ))}
-        {loaded && visible.length === 0 ? (
-          <p className="m-0 px-4 py-3 text-xs text-muted">
-            {projects.length === 0 ? t("sidebar.empty") : t("sidebar.noMatch")}
-          </p>
-        ) : null}
-      </div>
+      <SpecList visible={visible} onClearFilter={clearFilter} />
       <ScanFooter />
     </>
   );

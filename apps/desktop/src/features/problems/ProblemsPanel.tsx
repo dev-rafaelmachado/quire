@@ -27,10 +27,17 @@ function SeverityIcon({ severity }: { severity: Severity }) {
 }
 
 /** Errors and warnings of a copy as a compact badge; nothing when clean (LNT-04). */
-export function ProblemBadge({ instanceId, onClick }: { instanceId: number | undefined; onClick?: () => void }) {
+/** What the badge of a copy says ("1 erro e 0 avisos de estrutura"), or null with no problem. */
+export function useProblemsLabel(instanceId: number | undefined): string | null {
   const count = useProblems((s) => (instanceId !== undefined ? s.counts[instanceId] : undefined));
   if (!count || count.errors + count.warnings === 0) return null;
-  const label = t("problems.badge", { errors: t("problems.errors", { n: count.errors }), warnings: t("problems.warnings", { n: count.warnings }) });
+  return t("problems.badge", { errors: t("problems.errors", { n: count.errors }), warnings: t("problems.warnings", { n: count.warnings }) });
+}
+
+export function ProblemBadge({ instanceId, onClick }: { instanceId: number | undefined; onClick?: () => void }) {
+  const count = useProblems((s) => (instanceId !== undefined ? s.counts[instanceId] : undefined));
+  const label = useProblemsLabel(instanceId);
+  if (!count || label === null) return null;
   const body = (
     <>
       {count.errors > 0 ? (
@@ -53,7 +60,7 @@ export function ProblemBadge({ instanceId, onClick }: { instanceId: number | und
       {body}
     </button>
   ) : (
-    <span className={cls} aria-label={label} title={label} role="img">
+    <span className={cls} aria-label={label} role="img" {...tooltipProps(label)}>
       {body}
     </span>
   );

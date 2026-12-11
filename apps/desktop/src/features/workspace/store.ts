@@ -52,6 +52,9 @@ let initRun: Promise<void> | null = null;
 let pendingOpen: string | null =
   devParam("open");
 let reloadTimer: ReturnType<typeof setTimeout> | null = null;
+/** `?sidebarFilter=<text>` starts with that text filter, over the one kept (screenshots of the
+ *  filtered and empty sidebar, KSB-03). */
+export const URL_SIDEBAR_FILTER = devParam("sidebarFilter");
 
 /** The settings to save so that only the preset of `projectName` changes. */
 export function settingsWithPreset(config: ConfigView, projectName: string, preset: string): SettingsInput {
@@ -78,7 +81,7 @@ export const useWorkspace = create<WorkspaceState>((set, get) => ({
   scan: null,
   watch: null,
   storage: null,
-  text: "",
+  text: URL_SIDEBAR_FILTER ?? "",
   status: "all",
   collapsed: {},
   selectedSpecId: null,

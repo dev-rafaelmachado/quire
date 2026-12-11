@@ -79,7 +79,8 @@ describe("Sidebar", () => {
     render(<Sidebar />);
     const group = screen.getByRole("group", { name: "acme_gateway" });
     expect(within(group).getByText("Tokens de serviço")).toBeTruthy();
-    expect(within(group).getByLabelText("2 versões")).toBeTruthy();
+    expect(within(group).getByRole("button", { name: "ACME-142 Tokens de serviço, Em andamento" }).getAttribute("aria-describedby")).toBeTruthy();
+    expect(within(group).getByText("Progresso: 7 de 8 tarefas, 2 versões")).toBeTruthy();
     expect(within(group).getByText("Em andamento")).toBeTruthy();
     expect(within(group).getByRole("progressbar", { name: "Progresso: 7 de 8 tarefas" })).toBeTruthy();
     expect(within(group).getByText("Concluído")).toBeTruthy();
