@@ -28,6 +28,7 @@ vi.mock("../../lib/ipc", () => ({
 }));
 
 const { ResumeCard, OpenEmpty } = await import("./ResumeCard");
+const { TIP_DELAY, TooltipLayer, hideTooltip } = await import("../../ui");
 const { cancelRestore, resetResume, restoreOnOpen, restoreState, useResume } = await import("./store");
 const { keepNavigation, recordVisits, resetKeep, FILTER } = await import("./persist");
 const { applyCliOpen } = await import("../workspace/cli");
@@ -231,6 +232,37 @@ describe("Retomar de onde parei (A2c)", () => {
     await waitFor(() => expect(useWorkspace.getState().selectedSpecId).toBe(11));
     expect(useSpecView.getState().chosen).toEqual({ 11: 112 });
     expect(useSpecView.getState().requestedTab).toBe("tasks.md");
+  });
+
+  it("the gone copy shows as …/folder, breaking only after / and -, with the whole path in the tooltip (RES-04)", async () => {
+    const gone: ResumeItem = { ...goneRetry, spec: "ACME-101-invoice-retry", copy: "/home/dev/acme/acme_billing-wt/invoice-retry-old/.specs/features/ACME-101-invoice-retry" };
+    getResume.mockResolvedValue(view([gone, login]));
+    render(
+      <>
+        <ResumeCard />
+        <TooltipLayer />
+      </>,
+    );
+    const group = await screen.findByRole("group", { name: "ACME-101-invoice-retry não está mais disponível" });
+    const path = group.querySelector("[data-gone-path]") as HTMLElement;
+    const shown = path.querySelector("[aria-hidden]") as HTMLElement;
+    expect(shown.textContent).toBe("…/ACME-101-invoice-retry");
+    // Break opportunities after each / and -, none inside a word; anywhere only as a last resort.
+    expect(shown.innerHTML).toBe("…/<wbr>ACME-<wbr>101-<wbr>invoice-<wbr>retry");
+    expect(path.className).not.toContain("break-all");
+    expect(path.className).toContain("[overflow-wrap:anywhere]");
+    // A screen reader hears the whole path; the pointer gets it in the app tooltip.
+    expect(within(path).getByText(gone.copy).className).toContain("sr-only");
+    expect(path.getAttribute("title")).toBeNull();
+    vi.useFakeTimers();
+    try {
+      fireEvent.pointerEnter(path);
+      act(() => vi.advanceTimersByTime(TIP_DELAY + 10));
+      expect(document.querySelector("[data-tooltip]")?.textContent).toBe(gone.copy);
+    } finally {
+      hideTooltip();
+      vi.useRealTimers();
+    }
   });
 
   it("a gone recent further down opens its offer on a click, and can be removed (RES-04)", async () => {

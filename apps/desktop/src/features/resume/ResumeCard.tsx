@@ -1,11 +1,11 @@
 import { ChevronDown, ChevronRight, CircleX, History, TriangleAlert, X } from "lucide-react";
-import { useEffect, useState } from "react";
+import { Fragment, useEffect, useState } from "react";
 import { t } from "../../lib/i18n";
 import { events, type ResumeCopy, type ResumeItem } from "../../lib/ipc";
 import { Button, Chip, ErrorText, tooltipProps } from "../../ui";
 import { type ItemProps, useRovingFocus } from "../../ui/roving";
 import { copyLabel } from "../queue/model";
-import { ago, shortInstancePath, tabLabel } from "../spec-view/labels";
+import { ago, tabLabel } from "../spec-view/labels";
 import { useResume } from "./store";
 
 const RELOAD_DELAY = 300;
@@ -32,6 +32,27 @@ function itemLabel(item: ResumeItem, now: number): string {
   return t("resume.itemLabel", { spec: nameOf(item), where: whereOf(item, item.target.found), ago: when });
 }
 
+/** The copy that is gone, shortened to its folder (the title names the spec already), with line
+ *  breaks offered only after `/` and `-`: "…/ACME-101-invoice-retry" never breaks mid-word unless
+ *  a single piece is wider than the column. The whole path is in the tooltip and read aloud. */
+function GonePath({ path }: { path: string }) {
+  const folder = path.split(/[\\/]/).filter(Boolean).at(-1) ?? path;
+  const pieces = `…/${folder}`.split(/(?<=[/-])/);
+  return (
+    <span data-gone-path className="font-code text-xs [overflow-wrap:anywhere]" {...tooltipProps(path)}>
+      <span aria-hidden="true">
+        {pieces.map((p, i) => (
+          <Fragment key={i}>
+            {p}
+            {i < pieces.length - 1 ? <wbr /> : null}
+          </Fragment>
+        ))}
+      </span>
+      <span className="sr-only">{path}</span>
+    </span>
+  );
+}
+
 /** "Não está mais disponível" (RES-04): the copy is gone, nothing was opened; the other copies
  *  of the same spec in the same project are offered, never followed on their own. */
 function Gone({ item, alternatives }: { item: ResumeItem; alternatives: ResumeCopy[] }) {
@@ -40,7 +61,7 @@ function Gone({ item, alternatives }: { item: ResumeItem; alternatives: ResumeCo
   return (
     <div role="group" aria-label={t("resume.goneGroup", { spec: item.spec })} className="mt-1 mb-1 ml-3 flex flex-col gap-2 border-l border-line pl-3 text-[12.5px]">
       <p className="m-0 text-muted">
-        {t("resume.goneHint")} <span className="font-code text-xs break-all">{shortInstancePath(item.copy)}</span>
+        {t("resume.goneHint")} <GonePath path={item.copy} />
       </p>
       {alternatives.length > 0 ? (
         <>
