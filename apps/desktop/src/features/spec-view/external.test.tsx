@@ -290,6 +290,70 @@ describe("links out of the worktree", () => {
     expect(within(panel).getByText("Acesso: Fechado")).toBeTruthy();
   });
 
+  describe("focus after a choice, for the keyboard", () => {
+    /** Activates `name` as the keyboard does: the button has the focus when it is pressed. */
+    const press = (where: HTMLElement, name: string) => {
+      const button = within(where).getByRole("button", { name });
+      button.focus();
+      fireEvent.click(button);
+    };
+    const focusedName = () => (document.activeElement as HTMLElement | null)?.textContent ?? null;
+
+    it("the panel does not take the focus when it is shown", async () => {
+      const panel = await openLink(EXTERNAL);
+      await waitFor(() => expect(useEditor.getState().buffer?.locked?.code).toBe("outside_worktree"));
+      expect(panel.contains(document.activeElement)).toBe(false);
+    });
+
+    it("after \"Abrir para leitura\" it is on \"Permitir edição\", not on the start of the document", async () => {
+      const panel = await openLink(EXTERNAL);
+      press(panel, "Abrir para leitura");
+      await waitFor(() => expect(focusedName()).toBe("Permitir edição"));
+      expect(panel.contains(document.activeElement)).toBe(true);
+    });
+
+    it("after \"Permitir edição\" the editor opened takes it, as \"Editar\" does", async () => {
+      const panel = await openLink(EXTERNAL);
+      press(panel, "Abrir para leitura");
+      await waitFor(() => expect(focusedName()).toBe("Permitir edição"));
+      press(panel, "Permitir edição");
+      await waitFor(() => expect(useEditor.getState().mode).toBe("edit"));
+      await waitFor(() => expect(document.activeElement?.closest(".cm-editor")).not.toBeNull());
+    });
+
+    it("after \"Permitir edição\" with no editor to open it is on \"Fechar acesso\"", async () => {
+      const panel = await openLink(EXTERNAL);
+      press(panel, "Abrir para leitura");
+      await waitFor(() => expect(focusedName()).toBe("Permitir edição"));
+      // Another file took the editor meanwhile: the access changes, the mode does not.
+      act(() => useEditor.setState({ buffer: null }));
+      press(panel, "Permitir edição");
+      await waitFor(() => expect(within(panel).getByText("Acesso: Edição permitida")).toBeTruthy());
+      await waitFor(() => expect(focusedName()).toBe("Fechar acesso"));
+      expect(useEditor.getState().mode).toBe("read");
+    });
+
+    it("after \"Fechar acesso\" it is back on \"Abrir para leitura\", from reading and from editing", async () => {
+      const panel = await openLink(EXTERNAL);
+      press(panel, "Abrir para leitura");
+      await waitFor(() => expect(focusedName()).toBe("Permitir edição"));
+      press(panel, "Fechar acesso");
+      await waitFor(() => expect(focusedName()).toBe("Abrir para leitura"));
+      expect(panel.contains(document.activeElement)).toBe(true);
+
+      // From the strip above the editor: the full panel comes back, and the focus goes there.
+      press(panel, "Abrir para leitura");
+      await waitFor(() => expect(focusedName()).toBe("Permitir edição"));
+      press(panel, "Permitir edição");
+      await waitFor(() => expect(useEditor.getState().mode).toBe("edit"));
+      const strip = await screen.findByRole("region", { name: `Link ${EXTERNAL}` });
+      press(strip, "Fechar acesso");
+      await waitFor(() => expect(useEditor.getState().mode).toBe("read"));
+      await waitFor(() => expect(focusedName()).toBe("Abrir para leitura"));
+      expect(screen.getByRole("region", { name: `Link ${EXTERNAL}` }).contains(document.activeElement)).toBe(true);
+    });
+  });
+
   it("a broken link has its own message, no action, and is never read (SCU-04)", async () => {
     const panel = await openLink(BROKEN);
     expect(within(panel).getByRole("heading", { name: "Link quebrado" })).toBeTruthy();

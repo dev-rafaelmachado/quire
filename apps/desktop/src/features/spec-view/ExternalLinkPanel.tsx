@@ -71,6 +71,26 @@ function PathText({ path }: { path: string }) {
   );
 }
 
+/** The row of choices of the panel shown. One panel at a time: the full one, or the strip above
+ *  the editor; a choice can swap one for the other, so the row is kept here, not in a ref of
+ *  the instance that was clicked. */
+let actionsRow: HTMLDivElement | null = null;
+const keepActions = (el: HTMLDivElement | null) => {
+  actionsRow = el;
+};
+
+/** After a choice the button used goes away (or was disabled while waiting): focus goes to the
+ *  first choice of the new state, not to the start of the document. Once the choice is applied
+ *  and React has drawn it; and only when the focus was lost or is still in the row, so a user
+ *  who moved on meanwhile keeps their place. */
+function focusActions() {
+  setTimeout(() => {
+    const active = document.activeElement;
+    if (!actionsRow || (active && active !== document.body && !actionsRow.contains(active))) return;
+    actionsRow.querySelector<HTMLButtonElement>("button:not(:disabled)")?.focus();
+  }, 0);
+}
+
 /** The link shown in the center column, with its choices. `compact` is the strip above the
  *  editor: same facts, no "open" actions. */
 export function ExternalLinkPanel({ compact = false }: { compact?: boolean }) {
@@ -87,16 +107,25 @@ export function ExternalLinkPanel({ compact = false }: { compact?: boolean }) {
 
   // Each choice reloads the editor (the store asks the backend again), so its lock and reason
   // follow the access: the lock goes away only for the destination allowed.
-  const openRead = () => void useSpecView.getState().chooseLink("read");
+  const openRead = async () => {
+    await useSpecView.getState().chooseLink("read");
+    focusActions();
+  };
+  // Editing opens the editor, which takes the focus (as "Editar" does); otherwise the panel keeps it.
   const allowEdit = async () => {
-    if (!(await useSpecView.getState().chooseLink("edit"))) return;
+    const allowed = await useSpecView.getState().chooseLink("edit");
     const editor = useEditor.getState();
-    if (editor.buffer?.name === link.name && editor.buffer.locked === null) editor.setMode("edit");
+    if (allowed && editor.buffer?.name === link.name && editor.buffer.locked === null) {
+      editor.setMode("edit");
+      return;
+    }
+    focusActions();
   };
   const revoke = () =>
     guard(async () => {
       await useSpecView.getState().revokeLink();
       useEditor.getState().setMode("read");
+      focusActions();
     });
 
   return (
@@ -143,9 +172,9 @@ export function ExternalLinkPanel({ compact = false }: { compact?: boolean }) {
       </p>
       {/* A repointed link has no access: the choice starts over for the new destination. */}
       {external ? (
-        <div className="flex flex-wrap gap-2">
+        <div ref={keepActions} className="flex flex-wrap gap-2">
           {access === "closed" ? (
-            <Button icon={<Eye aria-hidden="true" className="size-4" />} disabled={busy} onClick={openRead}>
+            <Button icon={<Eye aria-hidden="true" className="size-4" />} disabled={busy} onClick={() => void openRead()}>
               {t("specView.external.openRead")}
             </Button>
           ) : null}
