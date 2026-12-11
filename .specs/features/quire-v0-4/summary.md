@@ -22,7 +22,7 @@ Abrir o Quire e ver, entre projetos e cópias, qual spec precisa do autor e por 
 
 - **Fase / tarefa:** Fase 3 (lote 3). T21, T20 e T31 fechadas; T31, T16, T17, T19, T22 e T32 integradas; ressalvas da T31 corrigidas em duas worktrees em paralelo
 - **Concluídas:** T1 a T15 (lotes 1 e 2), T21, T29, T30
-- **Em andamento:** T23 integrada (d712d22), aguardando a revisão da Iris; depois T27 e a candidata (T28)
+- **Em andamento:** T27 (cenário integrado, rede e Conventional Commits no CI, roteiro E2E e docs, em paralelo); depois a candidata (T28)
 - **Próximo passo:** integrar a T18 (folha de atalhos com zoom, barra lateral, fila e paleta); por último, T23
 - **Bloqueios:** nenhum
 - **Arquivos sem commit:** nenhum
@@ -109,3 +109,4 @@ Publicada em 2026-12-10 com ressalva (decisão do autor, opção "publicar com a
 - 2026-12-11 · dev · T32 aprovada com ressalvas pela Iris, sem bloqueio (ao vivo a 960 px e 150%), e marcada [x]. Para a T23: o horário da linha fica cortado quando os ícones aparecem. Para a T27: o V numa linha que pode ser marcada (a fixture real só tem linhas bloqueadas e as demos são sintéticas), com o aviso "Marcada como vista", o Desfazer e o foco depois da ação.
 - 2026-12-11 · dev · T18 aprovada pela Iris (ao vivo a 100% e 150%) e marcada [x]. Decisões dela: "Tasks" fica só como título da seção, e as linhas de ação dizem "tarefa" (feito); a seta de Alt+←/→ nas dicas, da fonte reserva e colada ao "+" na folha, fica para a v0.5. Para a T27: o Espaço marcando com a edição de checkbox ligada e a dica de Alt+←/→. Com isso, todo o lote 3 menos a T23 está aprovado.
 - 2026-12-11 · dev · T23 integrada em sete partes paralelas (t23a a t23g e watcher), gate completo verde (Rust 393, vitest 742). O "Watcher desligado" na abertura era uma corrida no front: a leitura do estado pedida ao fim da varredura chegava depois do evento `watch://status` e o sobrescrevia; agora só o evento manda, e o `refresh_watcher` informa `index_busy` ou `watch_start` em vez de desistir calado. Índice das capturas em `v0-4-review/T23/README.md`.
+- 2026-12-11 · Iris · T23 aprovada por capturas e código (`revisao-v0-4-T23.md`). Lote 3 fechado. Capturas que mostram a detecção de preset na barra lateral e nas Preferências ficam só nesta máquina.
