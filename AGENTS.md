@@ -39,13 +39,13 @@ quire/
 - **Modularidade:** `quire-core` não depende de Tauri. O frontend fala com o core só por comandos e eventos tipados do Tauri.
 - **Arquivos são a fonte da verdade.** O app nunca guarda estado de spec fora do disco além do cache de índice, que pode ser apagado e reconstruído.
 - **Escrita no disco só por ação explícita do usuário.** `gates.jsonl` e `lessons.jsonl` são somente leitura. O checkbox do `tasks.md` é opt-in por projeto (desligado por padrão).
-- **Presets, não hardcode.** Nada específico de uma empresa no núcleo; a convenção da Exban vive no preset `exban`.
+- **Presets, não hardcode.** Nada específico de uma empresa no núcleo; a convenção estruturada vive no preset `sdd`.
 - **UI:** strings centralizadas em catálogo (pt-BR primeiro, en depois). Tokens de cor vêm de `docs/design/tokens.css`; tema escuro é o padrão e o claro usa os mesmos tokens.
 - **Acessibilidade:** elementos interativos são `button`/`a`/`input` reais, com `aria-label` em botões só de ícone; contraste mínimo 4.5:1.
 
 ## Dados e privacidade
 
-- **Nunca** commite specs, logs ou caminhos reais de projetos da Exban ou de qualquer empresa. Testes e demos usam `fixtures/` (conteúdo sintético inspirado no formato, sem dados reais).
+- **Nunca** commite specs, logs ou caminhos reais de projetos de qualquer empresa. Testes e demos usam `fixtures/` (conteúdo sintético inspirado no formato, sem dados reais).
 - Sem telemetria. Sem rede, exceto abrir links externos a pedido do usuário.
 
 ## Ambiente

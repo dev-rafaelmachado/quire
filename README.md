@@ -47,7 +47,7 @@ Everything comes from disk: Quire keeps no state of its own except a disposable 
 
 ## References
 
-With the `exban` preset, Quire knows four kinds of reference: requirement IDs (`AUTH-01`, defined by the `<!-- AUTH-01 -->` mark of a criterion), issue keys (`ACME-142`), decisions (`AD-001`, defined in the repository's `.specs/STATE.md`) and `file:line` (`src/catalog.rs:12`). The `generic` preset knows only `file:line` and links.
+With the `sdd` preset, Quire knows four kinds of reference: requirement IDs (`AUTH-01`, defined by the `<!-- AUTH-01 -->` mark of a criterion), issue keys (`ACME-142`), decisions (`AD-001`, defined in the repository's `.specs/STATE.md`) and `file:line` (`src/catalog.rs:12`). The `generic` preset knows only `file:line` and links.
 
 - **Scope.** An ID resolves only inside the same copy of the spec, so `TOK-01` of two specs never mix; a decision resolves in the `STATE.md` of the copy's repository; a `file:line` resolves under the repository root and never outside it.
 - **Click to go.** A resolved reference opens its target: the criterion, the line of a spec file, or, for code, a menu to open it in the default application or copy `path:line`. A broken one (undefined ID, missing file, line past the end) is marked and says why; it does not navigate.
@@ -76,7 +76,7 @@ The problems panel (the counters next to the spec's header and in the list) show
 A rule that needs a structure the spec does not have stays quiet: no `tasks.md`, no task rules; no `validation.md`, no evidence rule; the `generic` preset runs only `dead-link` and `broken-reference`. Severities (`error`, `warning`, `info`, `off`) are set in `config.toml`, the later scope winning:
 
 ```toml
-[presets.exban.lint]
+[presets.sdd.lint]
 criterion-without-evidence = "off"
 
 [projects."acme_gateway".lint]
@@ -221,7 +221,7 @@ on_open = "last-spec"            # "home" (default), "last-spec" or "empty"; `qu
 recents = 8                      # recent specs on the home screen, 1 to 20; default 8
 
 [projects."acme_gateway"]        # keyed by project name (the origin repository name)
-preset = "exban"                 # how the folder is read; default "generic"
+preset = "sdd"                   # how the folder is read; default "generic"
 alias = "gateway"
 issue_url_base = "https://tracker.example/browse/"
 tasks_checkbox = true            # check tasks from the app; default false
@@ -232,7 +232,7 @@ mode = "auto"                    # auto | native | poll
 "/mnt/c/projects" = "poll"       # force polling for a path
 ```
 
-- **Presets.** `generic` reads any `.md` and `.jsonl`. `exban` reads the convention described in [docs/spec-format.md](docs/spec-format.md) (primary files in tab order, bold header fields, `tasks.md` by phase, requirement ids). Quire suggests `exban` when a project looks like it. You can override a preset or define your own under `[presets.<name>]` (`extends`, `primary_files`, `primary_extensions`, `header_files`, `tasks = "phases" | "none"`, `id_pattern`, `issue_key_pattern`).
+- **Presets.** `generic` reads any `.md` and `.jsonl`. `sdd` reads the convention described in [docs/spec-format.md](docs/spec-format.md) (primary files in tab order, bold header fields, `tasks.md` by phase, requirement ids). Quire suggests `sdd` when a project looks like it. You can override a preset or define your own under `[presets.<name>]` (`extends`, `primary_files`, `primary_extensions`, `header_files`, `tasks = "phases" | "none"`, `id_pattern`, `issue_key_pattern`).
 - **Watching.** Quire watches only the `.specs` folders and the repository roots. It switches to polling on network and WSL mounts (9p, drvfs, cifs, nfs, fuse) and on `\\wsl$` / UNC paths, or where `[watch]` says so.
 - **Index cache.** `~/.local/share/quire/index.sqlite` (Linux). Deleting it is safe: the next start rebuilds it.
 - **Local state.** A `user-state/` folder next to the index cache (`~/.local/share/quire/user-state/` on Linux, `%APPDATA%\quire\user-state\` on Windows). It holds `navigation.json` (recent specs, the last one opened, filters, collapsed groups, the hidden columns, the zoom and the palette recents) and `seen.sqlite` (for each file you saw: its fingerprint, when, and the text of that version, so Quire can show what changed since). The first scan with files counts every spec file as seen, keeping only its fingerprint and no text, so a new install does not call everything new; files found later start unseen. Only Markdown files up to 2 MB keep their text, with 64 MB of text in total; past that the oldest versions are dropped and their diff shows as unavailable. On Linux the folder is `0700` and the files `0600`; on Windows they inherit your profile's permissions. The text never goes to a log or an error message, and nothing goes to the network. **Preferences → Local state** shows the folder, the sizes and the limits, and has "Forget what I saw", "Forget the state" and the "Remember what I saw" switch. Deleting the folder is also safe. Skipped queue rows and the choices for links out of the worktree are kept only in memory and end with the app. A damaged file starts over empty; a write that fails (disk full, no permission) keeps the last good version and shows a warning in the status bar.

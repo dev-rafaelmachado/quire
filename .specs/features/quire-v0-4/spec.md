@@ -39,7 +39,7 @@ Tudo o que a seção 8 das stories lista: A6 (resumo de diferenças por requisit
 - **P3:** o estado do usuário (navegação e "visto") mora num armazenamento privado, fora de qualquer repositório, no mesmo diretório do índice (inclusive quando o índice tem caminho configurado). Apagar esse armazenamento não perde spec nem configuração.
 - **P4 (E1, confirmada):** tarefa concluída sem commit registrado não gera sinal; fica "não verificável" no detalhe.
 - **P5 (E2, confirmada):** `gates.jsonl` e `lessons.jsonl` ficam fora do "visto" (nem hash, nem texto).
-- **P6:** dados reais da Exban só são lidos localmente na A1a. Só padrões generalizados (frases normalizadas, contagens, categorias) entram no repositório (TEC-08).
+- **P6:** dados reais de um corpus privado só são lidos localmente na A1a. Só padrões generalizados (frases normalizadas, contagens, categorias) entram no repositório (TEC-08).
 
 ## Decisões do autor
 
@@ -50,6 +50,7 @@ Tudo o que a seção 8 das stories lista: A6 (resumo de diferenças por requisit
 - **Convenção de estado (A1a) e orçamentos do TEC-10 aprovados** (2026-12-10); a mudança do A2a sobe para 75 ms no p95 (2026-12-11, `design.md`).
 - **Ações na fila** (2026-12-11): "Pular por agora" e "Marcar como visto" direto na fila entram na v0.4 (T32). Efeito: QAC.
 - **Lote 4 fica na v0.4** (2026-12-11): T24 a T26.
+- **Preset estruturado renomeado para `sdd` na v0.4** (2026-12-11): o nome antigo continua aceito no `config.toml` só como apelido interno, sem aparecer na interface nem na documentação (T33).
 
 ## Histórias de usuário
 
@@ -68,7 +69,7 @@ Cada critério abaixo resume o critério de mesmo número da story; o texto comp
 
 #### A1b: estado de tarefa e de spec no núcleo (Must)
 
-1. QUANDO há uma fixture por preset (`generic` e `exban`) ENTÃO o teste DEVE fixar saídas independentes para nota da tarefa, bloqueio da spec e status do cabeçalho. <!-- STA-11 -->
+1. QUANDO há uma fixture por preset (`generic` e `sdd`) ENTÃO o teste DEVE fixar saídas independentes para nota da tarefa, bloqueio da spec e status do cabeçalho. <!-- STA-11 -->
 2. QUANDO a nota é `(gate passou, aguardando revisão visual)` ENTÃO categoria `review` com o texto original; `(aguardando CI)` → `ci`; sem nota, nenhuma categoria. <!-- STA-12 -->
 3. QUANDO a nota está fora do vocabulário ENTÃO `other`, texto preservado, sem erro. <!-- STA-13 -->
 4. QUANDO `Bloqueios` é "nenhum" ENTÃO "sem bloqueio"; com frase, "bloqueio" + texto; campo ausente ou sem `summary.md`, `desconhecido`. <!-- STA-14 -->

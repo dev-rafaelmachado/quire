@@ -1,6 +1,6 @@
-# Formato da pasta de spec (preset `exban`)
+# Formato da pasta de spec (preset `sdd`)
 
-Notas para quem implementa os parsers. Todos os exemplos são sintéticos. O núcleo do Quire não depende deste formato: ele só descreve o que o preset `exban` reconhece.
+Notas para quem implementa os parsers. Todos os exemplos são sintéticos. O núcleo do Quire não depende deste formato: ele só descreve o que o preset `sdd` reconhece.
 
 ## Onde ficam
 
@@ -173,14 +173,14 @@ Precedência: parado > espera pessoa > concluído > em andamento ou pausado. Exe
 O vocabulário vem do preset e pode ser estendido no `config.toml`, por preset ou por projeto (o mais específico vence; uma regra inválida vira aviso do lint de config e não afeta as outras):
 
 ```toml
-[presets.exban.state.note]          # blocked, review, ci
+[presets.sdd.state.note]            # blocked, review, ci
 review = ["aguardando homologacao"]
 ci = ["aguardando … deploy"]
 
-[presets.exban.state.status]        # stopped, review, done, active
+[presets.sdd.state.status]          # stopped, review, done, active
 done = ["entregue"]
 
-[presets.exban.state.blockers]
+[presets.sdd.state.blockers]
 none = ["nenhum bloqueio"]
 
 [projects.meu-projeto.state.note]
@@ -201,7 +201,7 @@ Para quem escreve specs, inclusive as skills dos agentes. O Quire aceita outras;
 
 ### Cobertura do inventário
 
-Levantado em 2026-12-10 por `scripts/state-inventory.py`, que lê só as pastas indicadas e imprime só contagens, sem caminhos nem texto. Corpus A: as specs do próprio Quire. Corpus B: um conjunto privado de specs no formato `exban`, fora de qualquer repositório; daqui só saem as contagens abaixo.
+Levantado em 2026-12-10 por `scripts/state-inventory.py`, que lê só as pastas indicadas e imprime só contagens, sem caminhos nem texto. Corpus A: as specs do próprio Quire. Corpus B: um conjunto privado de specs no formato `sdd`, fora de qualquer repositório; daqui só saem as contagens abaixo.
 
 | | Corpus A | Corpus B |
 | --- | --- | --- |
