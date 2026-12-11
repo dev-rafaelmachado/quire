@@ -25,6 +25,17 @@ xxhash-rust = { version = "0.8.19", features = ["xxh3"] }
 notify = "8.2.2"
 toml_edit = "0.25"
 
+# USR-04: the owner-only access list of the local state on Windows (`userstate/acl.rs`).
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61.2", features = [
+  "Win32_Foundation",
+  "Win32_Security",
+  "Win32_Security_Authorization",
+  "Win32_Storage_FileSystem",
+  "Win32_System_SystemServices",
+  "Win32_System_Threading",
+] }
+
 [lints]
 workspace = true
 

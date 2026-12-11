@@ -94,7 +94,7 @@ pub fn open_checked(worktree: &Path, path: &Path) -> Result<(File, PathBuf), Sco
 
 ### A3a: armazenamento local (`userstate/`, novo)
 
-- **Onde:** `<diretório do índice>/user-state/`, com o índice em `QUIRE_INDEX` ou no padrão. Diretório `0700`, arquivos `0600` no Unix; no Windows herdam a ACL do perfil do usuário (`%APPDATA%`). Documentado no README.
+- **Onde:** `<diretório do índice>/user-state/`, com o índice em `QUIRE_INDEX` ou no padrão. Diretório `0700`, arquivos `0600` no Unix; no Windows a pasta e os arquivos recebem uma ACL protegida (sem herança da pasta de cima) com uma entrada só, para o usuário que roda o app, e a falha em aplicá-la impede a gravação (`userstate/acl.rs`). Documentado no README.
 - **Arquivos:**
   - `navigation.json`: recentes, última spec, filtros, recolhimentos e `layout` (`sidebarCollapsed`, `rightCollapsed`, da T9; arquivo antigo sem o campo lê as duas colunas visíveis). Pequeno; gravado com temporário + `fsync` + `rename`.
   - `seen.sqlite`: marca por arquivo (`identity`, `hash`, `seen_at`) e a base de diff (texto da última versão vista). SQLite com `secure_delete=ON` e `journal_mode=DELETE`.

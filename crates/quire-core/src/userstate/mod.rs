@@ -10,6 +10,8 @@ use std::fs::{self, File, OpenOptions};
 use std::io;
 use std::path::{Path, PathBuf};
 
+#[cfg(windows)]
+pub mod acl;
 pub mod changes;
 pub mod navigation;
 pub mod reading;
@@ -38,9 +40,10 @@ pub fn dir_for(index_path: &Path) -> PathBuf {
         .join(DIR_NAME)
 }
 
-/// Creates the folder, readable only by its owner on Unix (`0700`, USR-04). On Windows it
-/// inherits the ACL of the user's profile folder; the desktop shell refuses a custom index
-/// outside the profile, so a custom location gets the same ACL as the default one.
+/// Creates the folder, readable only by its owner (USR-04): `0700` on Unix; on Windows a
+/// protected access list for the current user alone, inherited by the files made in it later,
+/// and set again on every file already there (one copied in or left by an older version keeps
+/// no wider access). A list that cannot be set stops here: nothing is written (fail closed).
 pub fn ensure_dir(dir: &Path) -> Result<(), UserStateError> {
     let fail = |e: io::Error| UserStateError::from_io("user-state", &e);
     #[cfg(unix)]
@@ -53,12 +56,27 @@ pub fn ensure_dir(dir: &Path) -> Result<(), UserStateError> {
             .map_err(fail)?;
         fs::set_permissions(dir, fs::Permissions::from_mode(0o700)).map_err(fail)?;
     }
-    #[cfg(not(unix))]
+    #[cfg(windows)]
+    {
+        fs::create_dir_all(dir).map_err(fail)?;
+        acl::restrict_dir(dir).map_err(fail)?;
+        for entry in fs::read_dir(dir).map_err(fail)? {
+            let path = entry.map_err(fail)?.path();
+            if path.is_dir() {
+                acl::restrict_dir(&path)
+            } else {
+                acl::restrict_file(&path)
+            }
+            .map_err(fail)?;
+        }
+    }
+    #[cfg(not(any(unix, windows)))]
     fs::create_dir_all(dir).map_err(fail)?;
     Ok(())
 }
 
-/// Opens a new file readable only by its owner (`0600` on Unix), failing if it exists.
+/// Opens a new file readable only by its owner (`0600` on Unix, the owner-only list on
+/// Windows), failing if it exists. On Windows a list that cannot be set removes the file.
 pub(crate) fn create_private(path: &Path) -> io::Result<File> {
     let mut options = OpenOptions::new();
     options.write(true).create_new(true);
@@ -67,18 +85,27 @@ pub(crate) fn create_private(path: &Path) -> io::Result<File> {
         use std::os::unix::fs::OpenOptionsExt;
         options.mode(0o600);
     }
-    options.open(path)
+    let file = options.open(path)?;
+    #[cfg(windows)]
+    if let Err(e) = acl::restrict_file(path) {
+        drop(file);
+        let _ = fs::remove_file(path);
+        return Err(e);
+    }
+    Ok(file)
 }
 
-/// Narrows an existing file to its owner (`0600` on Unix): a file left by an older version or
-/// copied in keeps no wider permission.
+/// Narrows an existing file to its owner (`0600` on Unix, the owner-only list on Windows): a
+/// file left by an older version or copied in keeps no wider permission.
 pub(crate) fn make_private(path: &Path) -> io::Result<()> {
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
         fs::set_permissions(path, fs::Permissions::from_mode(0o600))?;
     }
-    #[cfg(not(unix))]
+    #[cfg(windows)]
+    acl::restrict_file(path)?;
+    #[cfg(not(any(unix, windows)))]
     let _ = path;
     Ok(())
 }
@@ -109,6 +136,8 @@ pub enum Failure {
     Denied,
     /// Any other error of the system or of SQLite.
     Other,
+    /// The access could not be limited to the user (Windows): nothing was written (USR-04).
+    NotPrivate,
 }
 
 /// What the app was doing with the state when it failed: a comparison only reads it, a mark
@@ -145,6 +174,7 @@ impl Failure {
         match (self, op) {
             (Self::Full, _) => "disk full",
             (Self::Denied, _) => "no permission",
+            (Self::NotPrivate, _) => "not private",
             (Self::Other, Op::Read) => "read failed",
             (Self::Other, Op::Write) => "write failed",
         }
@@ -155,12 +185,23 @@ impl UserStateError {
     pub fn code(&self) -> &'static str {
         match self.failure {
             Failure::Full => "user_state_full",
-            Failure::Denied => "user_state_denied",
+            Failure::Denied | Failure::NotPrivate => "user_state_denied",
             Failure::Other => "user_state_failed",
         }
     }
 
     pub(crate) fn from_io(file: &'static str, e: &io::Error) -> Self {
+        #[cfg(windows)]
+        if e.get_ref()
+            .is_some_and(|inner| inner.is::<acl::NotPrivate>())
+        {
+            return Self {
+                file,
+                failure: Failure::NotPrivate,
+                identity: None,
+                op: Op::Write,
+            };
+        }
         let failure = match e.kind() {
             io::ErrorKind::StorageFull | io::ErrorKind::QuotaExceeded => Failure::Full,
             io::ErrorKind::PermissionDenied | io::ErrorKind::ReadOnlyFilesystem => Failure::Denied,

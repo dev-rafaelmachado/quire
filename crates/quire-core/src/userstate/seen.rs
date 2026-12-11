@@ -1143,4 +1143,33 @@ mod tests {
         let _ = open(&dir);
         assert_eq!(mode(&dir.join(FILE)), 0o600);
     }
+
+    #[cfg(windows)]
+    #[test]
+    fn the_database_and_its_journal_are_private() {
+        // USR-04 on Windows: only the user running the app is in the access list of the
+        // database and of the journal SQLite makes next to it.
+        use crate::userstate::acl::access_of;
+        let only_me = |p: &Path| {
+            let access = access_of(p).unwrap();
+            assert!(
+                access.owner_only && access.entries == 1,
+                "{}: {access:?}",
+                p.display()
+            );
+            access
+        };
+        let (_tmp, dir) = fresh();
+        let (mut s, _) = open(&dir);
+        assert!(only_me(&dir.join(FILE)).protected);
+        let conn = s.conn.as_mut().unwrap();
+        let tx = conn.transaction().unwrap();
+        tx.execute(
+            "INSERT INTO seen (identity, hash, seen_at) VALUES ('a.md', 'h', 1)",
+            [],
+        )
+        .unwrap();
+        only_me(&dir.join(format!("{FILE}-journal")));
+        tx.commit().unwrap();
+    }
 }
