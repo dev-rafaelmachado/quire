@@ -2049,12 +2049,13 @@ mod tests {
             let slot = std::cell::RefCell::new(Some(holder));
             let log = std::cell::RefCell::new(Vec::new());
             let held = Held::new(0, &log, |_| {
-                if let Some(mut h) = slot.borrow_mut().take() {
-                    if agent_writes {
-                        h.set_len(0).unwrap();
-                        h.write_all(b"# agent\n").unwrap();
-                        h.sync_all().unwrap();
-                    }
+                // The handle is taken (and so released) whether or not the agent writes.
+                if let Some(mut h) = slot.borrow_mut().take()
+                    && agent_writes
+                {
+                    h.set_len(0).unwrap();
+                    h.write_all(b"# agent\n").unwrap();
+                    h.sync_all().unwrap();
                 }
             });
             let r = save_over_with(&held, d.path(), &f, b"# mine\n", base);
