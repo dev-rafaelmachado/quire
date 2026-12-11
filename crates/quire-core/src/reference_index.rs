@@ -478,8 +478,10 @@ fn file_rank(name: &str) -> u8 {
     }
 }
 
-fn line_text(path: &Path, line: usize) -> String {
-    let text = std::fs::read(path)
+/// Line `line` of `path`, read only when it leads inside the worktree `worktree` (C4a, SCP-02,
+/// SCP-05): a file pointed out of it after indexing gives an empty line.
+fn line_text(worktree: &Path, path: &Path, line: usize) -> String {
+    let text = crate::scope::read(worktree, path)
         .map(|b| String::from_utf8_lossy(&b).into_owned())
         .unwrap_or_default();
     let l = text
@@ -498,6 +500,7 @@ struct UseRow {
     project_id: i64,
     project: String,
     path: String,
+    repo_root: String,
     name: String,
     line: i64,
     role: i64,
@@ -517,7 +520,7 @@ fn uses(
         .collect::<Vec<_>>()
         .join(",");
     let q = format!(
-        "SELECT s.id, i.id, s.folder, s.issue_key, p.id, COALESCE(p.alias, p.name), i.path, f.name, r.line, r.role
+        "SELECT s.id, i.id, s.folder, s.issue_key, p.id, COALESCE(p.alias, p.name), i.path, i.repo_root, f.name, r.line, r.role
          FROM refs r JOIN file_docs f ON f.doc_id = r.doc_id JOIN instances i ON i.id = f.instance_id
          JOIN specs s ON s.id = i.spec_id JOIN projects p ON p.id = s.project_id
          WHERE r.kind IN ({kinds}) AND r.key = ?1 AND {scope} = ?2
@@ -534,9 +537,10 @@ fn uses(
                 project_id: r.get(4)?,
                 project: r.get(5)?,
                 path: r.get(6)?,
-                name: r.get(7)?,
-                line: r.get(8)?,
-                role: r.get(9)?,
+                repo_root: r.get(7)?,
+                name: r.get(8)?,
+                line: r.get(9)?,
+                role: r.get(10)?,
             })
         })
         .map_err(sql)?;
@@ -559,7 +563,11 @@ fn to_uses(rows: Vec<UseRow>, from_project: i64, skip: impl Fn(&UseRow) -> bool)
             issue_key: r.issue_key,
             other_project: r.project_id != from_project,
             project: r.project,
-            text: line_text(&Path::new(&r.path).join(&r.name), line),
+            text: line_text(
+                Path::new(&r.repo_root),
+                &Path::new(&r.path).join(&r.name),
+                line,
+            ),
             file: r.name,
             line: n32(line),
             definition: r.role == 0,
@@ -632,7 +640,7 @@ pub(crate) fn referenced_by(
                         file: ".specs/STATE.md".to_owned(),
                         line: n32(o.line),
                         definition: o.role == Role::Definition,
-                        text: line_text(&state, o.line),
+                        text: line_text(Path::new(&inst.repo_root), &state, o.line),
                     });
                 }
             }

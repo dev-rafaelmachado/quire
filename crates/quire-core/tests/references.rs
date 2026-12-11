@@ -416,3 +416,92 @@ fn referenced_by_stays_within_budget_on_300_specs() {
     );
     assert!(p95 <= 50.0, "p95 {p95} ms");
 }
+
+/// C4a (SCP-02, SCP-05): the line shown under "Referenciado em" is read from disk when asked.
+/// A spec file or `STATE.md` pointed out of the worktree after indexing gives an empty line,
+/// never the line of the outside file.
+#[cfg(unix)]
+#[test]
+fn referenced_by_never_shows_a_line_of_a_file_pointed_out_of_the_worktree() {
+    use std::os::unix::fs::symlink;
+    let tmp = tempfile::tempdir().unwrap();
+    let (repo, away) = (tmp.path().join("acme_lab"), tmp.path().join("away"));
+    let dir = repo.join(".specs").join("features").join("lab-1-links");
+    fs::create_dir_all(&dir).unwrap();
+    fs::create_dir_all(&away).unwrap();
+    git_init(&repo);
+    let state = repo.join(".specs").join("STATE.md");
+    fs::write(&state, "# Decisões\n\n## AD-001: dentro\n").unwrap();
+    let spec = dir.join("spec.md");
+    fs::write(
+        &spec,
+        "# LAB-1\n\n1. QUANDO a ENTÃO b, ver AD-001. <!-- TOK-01 -->\n",
+    )
+    .unwrap();
+    let mut index = Index::open_in_memory().unwrap();
+    reconcile(&mut index, std::slice::from_ref(&repo));
+    let id = instance(&index, &dir);
+    let texts = |index: &Index, kind: UsedKind, key: &str| -> Vec<(String, String)> {
+        index
+            .referenced_by(id, kind, key)
+            .unwrap()
+            .into_iter()
+            .map(|u| (u.file, u.text))
+            .collect()
+    };
+    let before = texts(&index, UsedKind::Requirement, "TOK-01");
+    assert!(
+        before
+            .iter()
+            .any(|(f, t)| f == "spec.md" && t.contains("QUANDO a")),
+        "{before:?}"
+    );
+    let before = texts(&index, UsedKind::Decision, "AD-001");
+    assert!(
+        before
+            .iter()
+            .any(|(f, t)| f == ".specs/STATE.md" && t.contains("dentro")),
+        "{before:?}"
+    );
+
+    // Same lines, now in files outside the worktree that the spec's files link to.
+    fs::write(
+        away.join("spec.md"),
+        "# OUTSIDE-MARKER\n\n1. OUTSIDE-MARKER AD-001. <!-- TOK-01 -->\n",
+    )
+    .unwrap();
+    fs::write(
+        away.join("STATE.md"),
+        "# OUTSIDE-MARKER\n\n## AD-001: OUTSIDE-MARKER\n",
+    )
+    .unwrap();
+    for (link, target) in [
+        (&spec, away.join("spec.md")),
+        (&state, away.join("STATE.md")),
+    ] {
+        fs::remove_file(link).unwrap();
+        symlink(target, link).unwrap();
+    }
+    for (kind, key) in [
+        (UsedKind::Requirement, "TOK-01"),
+        (UsedKind::Decision, "AD-001"),
+    ] {
+        let after = texts(&index, kind, key);
+        assert!(!after.is_empty());
+        assert!(
+            after.iter().all(|(_, t)| !t.contains("OUTSIDE-MARKER")),
+            "{after:?}"
+        );
+    }
+}
+
+fn git_init(repo: &Path) {
+    assert!(
+        std::process::Command::new("git")
+            .args(["init", "-q"])
+            .current_dir(repo)
+            .status()
+            .unwrap()
+            .success()
+    );
+}
