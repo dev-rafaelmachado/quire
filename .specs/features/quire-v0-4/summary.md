@@ -20,10 +20,10 @@ Abrir o Quire e ver, entre projetos e cópias, qual spec precisa do autor e por 
 
 ## Onde parou
 
-- **Fase / tarefa:** Fase 3 (lote 3). T21, T20 e T31 fechadas; T31, T16, T17, T19, T22 e T32 integradas; ressalvas da T31 corrigidas em duas worktrees em paralelo
+- **Fase / tarefa:** Fase 5 (fechamento). Lote 3 fechado; lote 4 adiado para a v0.5; T27 feita, menos a parte ao vivo do roteiro (mouse de verdade e leitor de tela)
 - **Concluídas:** T1 a T15 (lotes 1 e 2), T21, T29, T30
-- **Em andamento:** T27 (cenário integrado, rede e Conventional Commits no CI, roteiro E2E e docs, em paralelo); depois a candidata (T28)
-- **Próximo passo:** integrar a T18 (folha de atalhos com zoom, barra lateral, fila e paleta); por último, T23
+- **Em andamento:** T28: candidata 0.4.0 com pacotes construídos pelo `release.yml` no branch `candidate/v0.4.0` (artefatos do run, sem tag nem release) e PR #6 atualizada; nada de merge, tag ou release antes do GO do autor
+- **Próximo passo:** baixar os pacotes da candidata para `release-v0-4-validacao/`, preencher o roteiro e as notas, e a parte ao vivo da T27
 - **Bloqueios:** nenhum
 - **Arquivos sem commit:** nenhum
 - **Branch / worktree:** `feat/v0-4`, criada do `a4b00d6` da `feat/v0-3`
@@ -110,3 +110,7 @@ Publicada em 2026-12-10 com ressalva (decisão do autor, opção "publicar com a
 - 2026-12-11 · dev · T18 aprovada pela Iris (ao vivo a 100% e 150%) e marcada [x]. Decisões dela: "Tasks" fica só como título da seção, e as linhas de ação dizem "tarefa" (feito); a seta de Alt+←/→ nas dicas, da fonte reserva e colada ao "+" na folha, fica para a v0.5. Para a T27: o Espaço marcando com a edição de checkbox ligada e a dica de Alt+←/→. Com isso, todo o lote 3 menos a T23 está aprovado.
 - 2026-12-11 · dev · T23 integrada em sete partes paralelas (t23a a t23g e watcher), gate completo verde (Rust 393, vitest 742). O "Watcher desligado" na abertura era uma corrida no front: a leitura do estado pedida ao fim da varredura chegava depois do evento `watch://status` e o sobrescrevia; agora só o evento manda, e o `refresh_watcher` informa `index_busy` ou `watch_start` em vez de desistir calado. Índice das capturas em `v0-4-review/T23/README.md`.
 - 2026-12-11 · Iris · T23 aprovada por capturas e código (`revisao-v0-4-T23.md`). Lote 3 fechado. Capturas que mostram a detecção de preset na barra lateral e nas Preferências ficam só nesta máquina.
+- 2026-12-11 · dev · T27: cenário integrado de triagem (três repositórios e cache reconstruído) no CI. Ele achou dois bugs, corrigidos antes do merge: a segunda ação no mesmo motivo respondia "gone" (o `resolve` descartava a cópia do cache) e um arquivo legível de novo seguia "unreadable" (o índice e a triagem confiavam em tamanho e mtime; o esquema do índice foi para a v4 com `instances.unreadable`). Limite que fica: tirar só a permissão de leitura passa despercebido até a próxima mudança (teste ignorado e documentado). Zero rede e Conventional Commits no CI. O check de rede contava o socket do nscd, que o glibc usa para nomes de usuário, e deixou de contar.
+- 2026-12-11 · dev · USR-02 ligado no app: a primeira varredura com arquivos marca tudo como visto, só com a impressão digital e sem texto; o `seen.sqlite` foi para a v3 com `first_scan_done`, que sobrevive a reinício. Um store antigo conta como já varrido, e "Esquecer o que vi" não marca tudo de novo.
+- 2026-12-11 · dev · Versão 0.4.0. `release.yml` ganhou a candidata sem tag: um push num branch `candidate/*` gera os pacotes como artefatos do run. Gate final verde (desktop, release e .deb 0.4.0). Abrir uma spec 20 vezes com o binário de release deu "Watcher ativo" nas 20.
+- 2026-12-11 · autor · O nome do preset estruturado embutido fica como está na v0.4; a troca por um nome neutro, com o atual como apelido, vai para a v0.5 (T33).

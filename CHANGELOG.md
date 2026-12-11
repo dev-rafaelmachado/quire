@@ -19,7 +19,9 @@ What needs you, what changed since you saw it, the keyboard and the zoom.
   happens in them or when Quire opens again; nothing about them is saved.
 - **What changed since you saw it:** Quire keeps the version of each file you saw and marks
   the specs and files changed since then, with the line diff against that version, no commit
-  needed. The "Visto" menu marks a spec as not seen or a project as seen, with undo.
+  needed. The "Visto" menu marks a spec as not seen or a project as seen, with undo. The first
+  scan counts what it finds as seen (fingerprint only, no text), so a new install does not call
+  everything new; files that show up later start unseen.
 - **Pick up where you left off:** "Continuar" and the recent specs above the queue, with copy
   and tab. Preferences → "Ao abrir" chooses the home screen, the last spec or nothing, and how
   many recents to show; `quire open` still comes first and a copy that is gone is never opened
@@ -53,9 +55,9 @@ What needs you, what changed since you saw it, the keyboard and the zoom.
 - **Visual:** stronger control edges, 24 px targets, an error color always paired with an icon
   and a word, and the app's own tooltips.
 
-Known limits: nothing counts as seen until you open it, so a fresh start shows no "changed since
-seen" rows; skipped rows and link choices last only while the app runs; the Windows installer
-is still unsigned and WSL support is still not verified.
+Known limits: skipped rows and link choices last only while the app runs; a file that only
+loses its read permission (no other change) keeps its last reading until it changes again; the
+Windows installer is still unsigned and WSL support is still not verified.
 
 ## v0.3.0
 

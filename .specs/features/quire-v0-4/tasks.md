@@ -96,6 +96,7 @@ T12 → T32
 - [ ] T24: Copiar contexto para o agente (A5) (adiada para a v0.5)
 - [ ] T25: Lint visível enquanto edito (B5) (adiada para a v0.5)
 - [ ] T26: Criação atômica em todo "criar exclusivo" (C5) (adiada para a v0.5)
+- [ ] T33: Renomear o preset estruturado embutido para um nome neutro, aceitando o nome atual como apelido para não quebrar o `config.toml` de quem já usa (decisão do autor de 2026-12-11: fica como está na v0.4) (v0.5)
 
 ### Fase 5: Fechamento
 
@@ -103,7 +104,7 @@ T12 → T32
 T27 → T28
 ```
 
-- [ ] T27: Cenário integrado de triagem no CI, roteiro E2E, documentação e gate final. O roteiro inclui a janela de 960 px com zoom de 150% (cerca de 640 px CSS: painel e gaveta) e de 130% (cerca de 738 px CSS: painel e gaveta; o zoom anda em passos de 10%, então 125% não existe e 120% dá 800 px, exatamente no limite), para cobrir a gaveta do B7 (decisão do autor de 2026-12-10, em `design.md`), usando o zoom da T31, sem gancho. Inclui também uma conferência de 30 s com mouse de verdade, pedida pela Iris para fechar a T29: passar o mouse sobre o ✕ da vista do diff, uma aba, um `IconButton` e uma linha da fila; apertar Esc com um painel aberto; e conferir que a dica é a do app e não volta presa. E a fila da T32: marcar como visto e pular pelo botão e pelo atalho, desfazer, o grupo "Pulados (N)", um gate falho sem "Marcar como visto", e a volta de um item pulado quando surge algo novo nele
+- [ ] T27: Cenário integrado de triagem no CI, roteiro E2E, documentação e gate final. O roteiro inclui a janela de 960 px com zoom de 150% (cerca de 640 px CSS: painel e gaveta) e de 130% (cerca de 738 px CSS: painel e gaveta; o zoom anda em passos de 10%, então 125% não existe e 120% dá 800 px, exatamente no limite), para cobrir a gaveta do B7 (decisão do autor de 2026-12-10, em `design.md`), usando o zoom da T31, sem gancho. Inclui também uma conferência de 30 s com mouse de verdade, pedida pela Iris para fechar a T29: passar o mouse sobre o ✕ da vista do diff, uma aba, um `IconButton` e uma linha da fila; apertar Esc com um painel aberto; e conferir que a dica é a do app e não volta presa. E a fila da T32: marcar como visto e pular pelo botão e pelo atalho, desfazer, o grupo "Pulados (N)", um gate falho sem "Marcar como visto", e a volta de um item pulado quando surge algo novo nele (feito: cenário integrado no CI em `crates/quire-core/tests/triage_scenario.rs` e `apps/desktop/src-tauri/src/tests/triage_scenario.rs`, que achou e corrigiu dois bugs da triagem (a segunda ação no mesmo motivo respondia "gone"; arquivo legível de novo seguia "unreadable"); zero rede (`scripts/check-no-network.sh`) e Conventional Commits (`scripts/check-commits.sh`) no CI; USR-02 ligado no app; roteiro `docs/e2e.md` "## v0.4", README e CHANGELOG; gate final verde com build de release e .deb 0.4.0; abrir uma spec 20 vezes com o binário de release: "Watcher ativo" nas 20, nenhum "Watcher desligado" (`v0-4-review/T27/watcher-20x`). Falta: a parte ao vivo do roteiro com mouse de verdade e leitor de tela)
 - [ ] T28: Validação dos três pacotes da candidata (C6, autor)
 
 ## Detalhamento das tarefas
@@ -317,7 +318,7 @@ Cada critério aponta para o teste que o prova ou para a evidência em `evidenci
 | GAT-01 a GAT-05 | T3 | — |
 | WAT-01 a WAT-04 | T4 | — |
 | SCP-01 a SCP-06 | T5 | — |
-| USR-01 a USR-09 | T6 | — |
+| USR-01 a USR-09 | T6 | `crates/quire-core/src/userstate/seen.rs` (USR-02: `usr_02_the_first_scan_runs_once_per_new_store_and_survives_a_restart`, `usr_02_a_version_2_store_is_upgraded_as_already_scanned`, `usr_02_a_forget_keeps_whether_the_first_scan_ran`), `apps/desktop/src-tauri/src/user_state.rs` e `main.rs` (`usr_02_the_first_scan_pins_every_file_as_seen_without_text`); demais USR pelos testes de `userstate/` (T6) |
 | VIS-01 a VIS-05 | T7 | — |
 | ERR-01 a ERR-06 | T8 | — |
 | LAY-01 a LAY-07 | T9 | — |
