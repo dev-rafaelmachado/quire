@@ -90,6 +90,13 @@ impl SignalKind {
             Self::Changed => "changed",
         }
     }
+
+    /// Whether marking the files as seen (A3b) clears this reason. Only "changed since seen" is
+    /// computed from the seen marks; every other signal is cleared by a change in its own inputs
+    /// (a gate that passes, a file that reads, a blocker removed…), so seeing never hides it.
+    pub fn cleared_by_seen(self) -> bool {
+        matches!(self, Self::Changed)
+    }
 }
 
 /// What a reason opens, with the stable keys R4 re-resolves it by (TRG-07).

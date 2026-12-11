@@ -193,10 +193,18 @@ export const commands = {
 	 */
 	markProjectSeen: (instanceId: number, options?: InvokeOptions) => __TAURI_INVOKE<Bulk | null>("mark_project_seen", { instanceId }, options),
 	/**
-	 *  Undoes the last "Marcar como não visto" or "Marcar tudo como visto" (`token` from its
-	 *  result). `false` when that action is no longer the last one.
+	 *  Undoes the last "Marcar como não visto", "Marcar tudo como visto" or queue "Marcar como
+	 *  visto" (`token` from its result). `false` when that action is no longer the last one.
 	 */
 	undoSeen: (token: number, options?: InvokeOptions) => __TAURI_INVOKE<boolean>("undo_seen", { token }, options),
+	/**
+	 *  "Marcar como visto" from the queue (T32): the files `names` of this copy, the ones its
+	 *  "alterada" reason lists, are fixed at their version on disk with the same mark and the same
+	 *  undo as "Marcar tudo como visto". Only Markdown files the index knows in this copy are touched
+	 *  (other copies and other specs keep their marks, SEEN-07). `None` when "lembrar o que vi" is
+	 *  off.
+	 */
+	markFilesSeen: (instanceId: number, names: string[], options?: InvokeOptions) => __TAURI_INVOKE<Bulk | null>("mark_files_seen", { instanceId, names }, options),
 	/**
 	 *  The queue narrowed to `filter`; `None` until the first triage after start or after a
 	 *  configuration change (QUE-04: loading).
@@ -1444,12 +1452,22 @@ export type QueueReason = QueueReason_Serialize | QueueReason_Deserialize;
 export type QueueReason_Deserialize = {
 	key: string,
 	signal: Signal_Deserialize,
+	/**
+	 *  Whether "Marcar como visto" clears it (only "changed since seen"); every other reason
+	 *  can only be skipped from the queue (T32).
+	 */
+	clearedBySeen: boolean,
 };
 
 /**  One reason, with a stable key to act on it (R4). */
 export type QueueReason_Serialize = {
 	key: string,
 	signal: Signal_Serialize,
+	/**
+	 *  Whether "Marcar como visto" clears it (only "changed since seen"); every other reason
+	 *  can only be skipped from the queue (T32).
+	 */
+	clearedBySeen: boolean,
 };
 
 /**  Everything the "Precisa de mim" screen shows (QUE-01, QUE-04, QUE-06). */

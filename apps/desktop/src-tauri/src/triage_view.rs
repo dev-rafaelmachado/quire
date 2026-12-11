@@ -67,6 +67,9 @@ pub struct CopyRef {
 pub struct QueueReason {
     pub key: String,
     pub signal: Signal,
+    /// Whether "Marcar como visto" clears it (only "changed since seen"); every other reason
+    /// can only be skipped from the queue (T32).
+    pub cleared_by_seen: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Type)]
@@ -322,6 +325,7 @@ fn view_of(queue: &Queue, list: &[ProjectSummary], generation: u32) -> QueueView
                     .map(|s| QueueReason {
                         key: key_of(s),
                         signal: s.clone(),
+                        cleared_by_seen: s.kind.cleared_by_seen(),
                     })
                     .collect(),
             });

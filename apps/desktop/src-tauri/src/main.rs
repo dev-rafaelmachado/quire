@@ -83,6 +83,7 @@ fn specta_builder() -> tauri_specta::Builder<Rt> {
             user_state::mark_spec_unseen::<Rt>,
             user_state::mark_project_seen::<Rt>,
             user_state::undo_seen::<Rt>,
+            user_state::mark_files_seen::<Rt>,
             triage_view::triage_queue,
             triage_view::triage_resolve::<Rt>,
         ])
@@ -784,6 +785,73 @@ mod tests {
         // Seeing V2 moves the mark and refreshes the queue at once, with no scan.
         assert_eq!(mark(&read()["fingerprint"])["shown"]["kind"], "marked");
         assert!(changed_in_queue().is_empty());
+    }
+
+    #[test]
+    fn the_queue_marks_a_changed_row_seen_with_the_seen_undo() {
+        // T32 QAC-01/QAC-04: only "alterada" is clearable by seeing; the queue's "Marcar como
+        // visto" fixes the listed files with the T14 mark, and `undo_seen` brings the row back.
+        let (app, webview, _tmp) = app_on_fixtures("queue-mark-seen");
+        scan_and_wait(&app, &webview);
+        let (id, dir) = acme_142(&webview);
+        let all = json!({ "filter": { "projects": [], "kinds": [] } });
+        let reasons = || {
+            let queue = invoke(&webview, "triage_queue", all.clone()).unwrap();
+            queue["groups"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .flat_map(|g| g["copies"].as_array().unwrap().clone())
+                .flat_map(|c| c["reasons"].as_array().unwrap().clone())
+                .collect::<Vec<Value>>()
+        };
+        let changed_here = || {
+            let queue = invoke(&webview, "triage_queue", all.clone()).unwrap();
+            queue["groups"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .flat_map(|g| g["copies"].as_array().unwrap().clone())
+                .filter(|c| c["copy"]["instanceId"] == id)
+                .flat_map(|c| c["reasons"].as_array().unwrap().clone())
+                .filter(|r| r["signal"]["kind"] == "changed")
+                .count()
+        };
+        for r in reasons() {
+            let seeable = r["signal"]["kind"] == "changed";
+            assert_eq!(r["clearedBySeen"], seeable, "{r}");
+        }
+        let v1 = invoke(
+            &webview,
+            "read_file",
+            json!({ "instanceId": id, "name": "spec.md" }),
+        )
+        .unwrap();
+        invoke(
+            &webview,
+            "mark_seen",
+            json!({ "instanceId": id, "name": "spec.md", "fingerprint": v1["fingerprint"], "origin": "direct" }),
+        )
+        .unwrap();
+        let v2_text = format!("{}\nLinha nova, sintética.\n", v1["text"].as_str().unwrap());
+        std::fs::write(dir.join("spec.md"), &v2_text).unwrap();
+        scan_and_wait(&app, &webview);
+        assert_eq!(changed_here(), 1);
+
+        // A file outside the copy's index, or not Markdown, is ignored.
+        let bulk = invoke(
+            &webview,
+            "mark_files_seen",
+            json!({ "instanceId": id, "names": ["spec.md", "gates.jsonl", "../other.md"] }),
+        )
+        .unwrap();
+        assert_eq!(bulk["changed"], 1, "{bulk}");
+        assert_eq!(changed_here(), 0);
+        assert_eq!(
+            invoke(&webview, "undo_seen", json!({ "token": bulk["token"] })).unwrap(),
+            true
+        );
+        assert_eq!(changed_here(), 1);
     }
 
     /// Instance id of the copy whose folder ends with `suffix` (path separators normalized).
