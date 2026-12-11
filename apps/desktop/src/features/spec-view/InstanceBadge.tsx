@@ -123,11 +123,14 @@ export function InstanceBadge() {
     <>
       {/* One line whatever the branch length: long names are cut (the full name and the path are in
           the tooltip), the worktree name goes first and, on a narrow window with "N versões",
-          the branch too; below L2 the branch takes less room, which goes to the spec name (RL-06). */}
+          the branch too. Its room goes to the spec name (RL-06, T23): the header is the container
+          (its content box, the window minus 28 px), and the branch takes 34ch from 1200 px, 20ch
+          from 1100 px, 12ch below, so that at 960 px and 100% a name like
+          "acme-142-service-tokens" shows whole, and 10ch below L2. */}
       <GitBranch aria-hidden="true" className="size-3.5 flex-none text-muted" />
       <span
         className={cx(
-          "max-w-[20ch] truncate font-code text-xs whitespace-nowrap @max-[800px]:max-w-[10ch] @[1200px]:max-w-[34ch]",
+          "max-w-[20ch] truncate font-code text-xs whitespace-nowrap @max-[1100px]:max-w-[12ch] @max-[800px]:max-w-[10ch] @[1200px]:max-w-[34ch]",
           detail.spec.versionsBadge ? "hidden @[1040px]:inline" : "inline",
         )}
       >

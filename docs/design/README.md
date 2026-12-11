@@ -15,7 +15,7 @@ Os wireframes são HTML estático (nomes sintéticos), abertos direto no navegad
 
 ## Estrutura da janela
 
-- **Barra superior (48 px):** logo, breadcrumb projeto / spec, busca (Ctrl K), badge da instância, preferências. Quando falta largura, o projeto cede primeiro: some antes de a spec ser cortada, em qualquer largura e zoom.
+- **Barra superior (48 px):** logo, breadcrumb projeto / spec, busca (Ctrl K), badge da instância, preferências. Quando falta largura, o projeto cede primeiro: some antes de a spec ser cortada, em qualquer largura e zoom. Abaixo de 1100 px de barra (a janela menos 28 px), a branch do badge fica em até 12 caracteres e a busca em 14% da barra (mínimo de 140 px, sem o atalho), para que o nome da spec caiba inteiro em 960 px a 100%; a branch completa fica na dica do badge.
 - **Coluna esquerda (272 px):** projetos (git) com specs, filtro, status e progresso, rodapé com o estado do scan (sem contagens).
 - **Centro:** abas dos arquivos que existem na spec (com contagens), faixa de metadados e ações, conteúdo.
 - **Coluna direita (248–320 px, contextual):** outline na leitura, detalhe da task em tasks, lessons em gates, arquivos alterados no diff.

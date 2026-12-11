@@ -121,7 +121,7 @@ describe("the top bar's search field (FND-01)", () => {
     expect(document.activeElement).toBe(button);
   });
 
-  it("below L2 of the header's own width it is an icon, still named; the shortcut shows from 1040 px", () => {
+  it("below L2 of the header's own width it is an icon, still named; the shortcut shows from 1100 px (T23)", () => {
     render(<Harness withTopBar />);
     const button = screen.getByRole("button", { name: "Buscar spec ou texto" });
     const classes = (el: Element) => el.getAttribute("class")?.split(" ") ?? [];
@@ -131,7 +131,7 @@ describe("the top bar's search field (FND-01)", () => {
     expect(button.closest(".\\@container")).not.toBeNull();
     expect(classes(button)).toEqual(expect.arrayContaining(["@max-[800px]:w-7", "@max-[800px]:px-0", "@max-[800px]:border-transparent"]));
     expect(classes(button.querySelector("[data-find-text]") as Element)).toContain("@max-[800px]:hidden");
-    expect(classes(button.querySelector("[data-find-keys]") as Element)).toEqual(expect.arrayContaining(["hidden", "@[1040px]:inline", "@max-[800px]:hidden"]));
+    expect(classes(button.querySelector("[data-find-keys]") as Element)).toEqual(expect.arrayContaining(["hidden", "@[1100px]:inline", "@max-[800px]:hidden"]));
     // The name does not depend on the text shown.
     expect(button.getAttribute("aria-label")).toBe("Buscar spec ou texto");
     expect(button.querySelector("svg")?.getAttribute("aria-hidden")).toBe("true");
