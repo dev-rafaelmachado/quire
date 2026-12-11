@@ -288,3 +288,86 @@ describe("tab strip overflow (RL-07)", () => {
     expect(screen.queryByRole("button", { name: /Mais/ })).toBeNull();
   });
 });
+
+/** A strip whose tabs change width after the first measure, as when the web fonts come in after
+ *  the fallback font laid them out (T23). Each tab is `width.px` wide; the strip shows 760 px. */
+function fontStrip(width: { px: number }) {
+  const scroll = new WeakMap<Element, number>();
+  const tabsOf = (el: HTMLElement) => [...(el.closest("[role=tablist]")?.querySelectorAll("[data-tab]") ?? [])];
+  const props: Record<string, PropertyDescriptor> = {
+    clientWidth: { configurable: true, get(this: HTMLElement) { return this.getAttribute("role") === "tablist" ? 760 : 0; } },
+    scrollWidth: { configurable: true, get(this: HTMLElement) { return this.getAttribute("role") === "tablist" ? Math.max(760, 16 + width.px * tabsOf(this.firstElementChild as HTMLElement).length + 16) : 0; } },
+    offsetLeft: { configurable: true, get(this: HTMLElement) { return this.dataset["tab"] !== undefined ? 16 + width.px * tabsOf(this).indexOf(this) : 0; } },
+    offsetWidth: { configurable: true, get(this: HTMLElement) { return this.dataset["tab"] !== undefined ? width.px : 0; } },
+    scrollLeft: {
+      configurable: true,
+      get(this: HTMLElement) { return scroll.get(this) ?? 0; },
+      set(this: HTMLElement, v: number) { scroll.set(this, v); },
+    },
+  };
+  const saved = Object.fromEntries(Object.keys(props).map((k) => [k, Object.getOwnPropertyDescriptor(HTMLElement.prototype, k) ?? Object.getOwnPropertyDescriptor(Element.prototype, k)]));
+  Object.defineProperties(HTMLElement.prototype, props);
+  return () => {
+    for (const [k, d] of Object.entries(saved)) {
+      if (d) Object.defineProperty(HTMLElement.prototype, k, d);
+      else delete (HTMLElement.prototype as unknown as Record<string, unknown>)[k];
+    }
+  };
+}
+
+describe("tab strip measure after load (T23)", () => {
+  const width = { px: 120 };
+  let restore = () => undefined as void;
+  beforeEach(() => {
+    // 7 tabs of 120 px do not fit in 760 px; at 100 px (the real font) they do.
+    width.px = 120;
+    restore = fontStrip(width);
+  });
+  afterEach(() => {
+    restore();
+    vi.unstubAllGlobals();
+    delete (document as unknown as Record<string, unknown>)["fonts"];
+  });
+
+  it("measures again when the fonts are ready, so 'outros' leaves the '+n' menu", async () => {
+    let ready = () => undefined as void;
+    const fonts = { ready: new Promise<void>((r) => (ready = r)), addEventListener: vi.fn(), removeEventListener: vi.fn() };
+    Object.defineProperty(document, "fonts", { value: fonts, configurable: true });
+    render(<Harness />);
+    expect(screen.getByRole("button", { name: "Mais 1 aba" })).toBeTruthy();
+    width.px = 100;
+    await act(async () => {
+      ready();
+      await fonts.ready;
+    });
+    expect(screen.queryByRole("button", { name: /Mais/ })).toBeNull();
+    expect(screen.getByRole("tab", { name: "Outros arquivos (1)" }).dataset["cut"]).toBeUndefined();
+  });
+
+  it("watches the tabs themselves, not only the strip", () => {
+    const observed: Element[] = [];
+    const callbacks: (() => void)[] = [];
+    vi.stubGlobal(
+      "ResizeObserver",
+      class {
+        constructor(cb: () => void) {
+          callbacks.push(cb);
+        }
+        observe(el: Element) {
+          observed.push(el);
+        }
+        disconnect() {}
+      },
+    );
+    render(<Harness />);
+    const strip = screen.getByRole("tablist");
+    for (const el of strip.querySelectorAll("[data-tab]")) expect(observed).toContain(el);
+    expect(screen.getByRole("button", { name: "Mais 1 aba" })).toBeTruthy();
+    // A tab narrows; the strip keeps its size, so only the tab's own observer tells.
+    width.px = 100;
+    act(() => {
+      for (const cb of callbacks) cb();
+    });
+    expect(screen.queryByRole("button", { name: /Mais/ })).toBeNull();
+  });
+});
