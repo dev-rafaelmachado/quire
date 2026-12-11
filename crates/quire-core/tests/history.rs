@@ -155,6 +155,39 @@ fn a_commit_against_the_disk_is_compared_by_the_app() {
     assert_eq!(snapshot(&lab.join(".git")), before);
 }
 
+/// C4a (SCP-02, SCP-05): a tracked file replaced on disk by a link out of the worktree is never
+/// read for the comparison. The outside file has the committed text, so reading it would hide
+/// the change; it is listed as gone instead.
+#[cfg(unix)]
+#[test]
+fn a_commit_against_the_disk_never_reads_a_link_out_of_the_worktree() {
+    let f = Fixtures::new();
+    let lab = f.lab();
+    let h = History::new();
+    let c = Cancel::default();
+    let head = git(&lab, &["rev-parse", "HEAD"]);
+    let away = tempfile::tempdir().unwrap();
+    let file = lab
+        .join(".specs")
+        .join("features")
+        .join("spec-10-clean")
+        .join("summary.md");
+    let outside = away.path().join("summary.md");
+    fs::copy(&file, &outside).unwrap();
+    fs::remove_file(&file).unwrap();
+    std::os::unix::fs::symlink(&outside, &file).unwrap();
+    let got: Vec<(ChangeStatus, String)> = h
+        .changes(&lab, &head, None, FOLDER, &c)
+        .unwrap()
+        .into_iter()
+        .map(|x| (x.status, x.path))
+        .collect();
+    assert_eq!(
+        got,
+        [(ChangeStatus::Deleted, format!("{FOLDER}/summary.md"))]
+    );
+}
+
 /// Retries while the kernel says "Text file busy": a script written by this test can still be
 /// open in a child that another test thread is forking at that moment (ETXTBSY). Test-only: the
 /// app never writes executables.

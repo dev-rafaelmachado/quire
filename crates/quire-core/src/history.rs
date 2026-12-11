@@ -592,7 +592,9 @@ impl History {
         let fold = |s: &str| s.replace("\r\n", "\n");
         let mut out = Vec::new();
         for (path, before) in in_commit.iter().zip(old) {
-            match std::fs::read(repo.join(path)) {
+            // Through the scope reader (C4a, SCP-02, SCP-05): a file that leads out of the
+            // worktree is never read, and counts as gone like a file that cannot be read.
+            match crate::scope::read(repo, &repo.join(path)) {
                 Err(_) => out.push(Change {
                     status: ChangeStatus::Deleted,
                     path: path.clone(),
