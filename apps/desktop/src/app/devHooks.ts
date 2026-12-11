@@ -23,6 +23,7 @@ import { defaultExpanded, phaseKey } from "../features/tasks-view/model";
 import { useTasks } from "../features/tasks-view/store";
 import { guard, useUnsaved } from "../features/unsaved/store";
 import { devParam } from "../lib/devParams";
+import { t } from "../lib/i18n";
 import { commands, type CopyChanged, type ExternalLink, type SpecStatus, type TasksView } from "../lib/ipc";
 import { buildDoc, outline, toHast } from "../lib/markdown/pipeline";
 import { setWindowTitle } from "../lib/window";
@@ -676,6 +677,22 @@ function layoutReviewHook(): void {
   }
 }
 
+/** `?demo=external-open-read`: the real flow of C4b, not a staged state. Once the link of the
+ *  file shown is on screen with its access closed (with the fixtures,
+ *  `?open=bill-40-refunds&tab=notas-externas.md`), clicks "Abrir para leitura" on its panel: the
+ *  backend grants reading and the editor asks it again, as after the user's own click. */
+function externalFlowHook(): void {
+  if (devParam("demo") !== "external-open-read") return;
+  const unsubscribe = useSpecView.subscribe((s) => {
+    if (s.link?.state !== "external" || (s.link.access ?? null) !== null) return;
+    unsubscribe();
+    setTimeout(() => {
+      const label = t("specView.external.openRead");
+      [...document.querySelectorAll<HTMLButtonElement>("button")].find((b) => b.textContent?.trim() === label)?.click();
+    }, 600);
+  });
+}
+
 let started = false;
 
 /** `?demo=conflict` and `?demo=notice`: an edit in memory and a pretend change on disk. Runs once
@@ -708,6 +725,7 @@ export function startDevHooks(): void {
   tasksHook();
   paletteHook();
   externalHook();
+  externalFlowHook();
   shortcutsHook();
   layoutReviewHook();
   const demo = devParam("demo");

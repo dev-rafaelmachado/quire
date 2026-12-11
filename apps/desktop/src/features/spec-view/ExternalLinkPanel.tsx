@@ -3,13 +3,12 @@
 // read before "Abrir para leitura"; editing needs "Permitir edição" for the same destination.
 // The backend keeps and checks the choice (SCU-05): these buttons only ask for it.
 import { ArrowRight, CornerDownLeft, Eye, FileQuestion, Link2Off, Lock, LockOpen, Pencil, SquareArrowOutUpRight } from "lucide-react";
-import type { ReactNode } from "react";
+import { Fragment, type ReactNode } from "react";
 import { t } from "../../lib/i18n";
 import type { Access, ExternalLink } from "../../lib/ipc";
 import { Button, cx, ErrorText } from "../../ui";
 import { useEditor } from "../editor/store";
 import { guard } from "../unsaved/store";
-import { displayed } from "./labels";
 import { useSpecView } from "./store";
 
 type Shown = "closed" | Access;
@@ -56,6 +55,22 @@ function stateIcon(access: Shown): ReactNode {
   return <Lock aria-hidden="true" className="size-3.5 flex-none" />;
 }
 
+/** A path that wraps after its separators: a long destination breaks between folders, and in
+ *  the middle of a name only when that name alone is wider than the column. */
+function PathText({ path }: { path: string }) {
+  const pieces = path.split(/(?<=[\\/])/);
+  return (
+    <dd className="m-0 font-code [overflow-wrap:anywhere]">
+      {pieces.map((p, i) => (
+        <Fragment key={i}>
+          {p}
+          {i < pieces.length - 1 ? <wbr /> : null}
+        </Fragment>
+      ))}
+    </dd>
+  );
+}
+
 /** The link shown in the center column, with its choices. `compact` is the strip above the
  *  editor: same facts, no "open" actions. */
 export function ExternalLinkPanel({ compact = false }: { compact?: boolean }) {
@@ -66,25 +81,22 @@ export function ExternalLinkPanel({ compact = false }: { compact?: boolean }) {
   const head = title(link);
   const access = shownAccess(link);
   const external = link.state === "external";
+  // A choice refused because the link now leads elsewhere: the note already says so ("O link
+  // passou a apontar…"), so it is the one message, announced as the answer to the click.
+  const repointed = error !== null && link.changed && (error.code === "external_changed" || error.code === "broken_link");
 
+  // Each choice reloads the editor (the store asks the backend again), so its lock and reason
+  // follow the access: the lock goes away only for the destination allowed.
   const openRead = () => void useSpecView.getState().chooseLink("read");
   const allowEdit = async () => {
-    const spec = useSpecView.getState();
-    const instance = spec.detail ? displayed(spec.detail) : undefined;
-    if (!(await spec.chooseLink("edit")) || !instance) return;
-    // The editor asks the backend again: the lock goes away only for the destination allowed.
+    if (!(await useSpecView.getState().chooseLink("edit"))) return;
     const editor = useEditor.getState();
-    await editor.load(instance.id, link.name);
-    if (useEditor.getState().buffer?.locked === null) editor.setMode("edit");
+    if (editor.buffer?.name === link.name && editor.buffer.locked === null) editor.setMode("edit");
   };
   const revoke = () =>
     guard(async () => {
-      const spec = useSpecView.getState();
-      const instance = spec.detail ? displayed(spec.detail) : undefined;
-      await spec.revokeLink();
-      const editor = useEditor.getState();
-      editor.setMode("read");
-      if (instance) await editor.load(instance.id, link.name);
+      await useSpecView.getState().revokeLink();
+      useEditor.getState().setMode("read");
     });
 
   return (
@@ -109,24 +121,24 @@ export function ExternalLinkPanel({ compact = false }: { compact?: boolean }) {
       </div>
       <dl className="m-0 grid grid-cols-[max-content_1fr] gap-x-3 gap-y-0.5 text-[12.5px]">
         <dt className="text-muted">{t("specView.external.origin")}</dt>
-        <dd className="m-0 font-code break-all">{link.origin}</dd>
+        <PathText path={link.origin} />
         {link.destination ? (
           <>
-            <dt className="flex items-center gap-1 text-muted">
+            <dt className="flex items-center gap-1 self-start text-muted">
               <ArrowRight aria-hidden="true" className="size-3 flex-none" />
               {t("specView.external.destination")}
             </dt>
-            <dd className="m-0 font-code break-all">{link.destination}</dd>
+            <PathText path={link.destination} />
           </>
         ) : null}
         {!compact && (!link.destination || link.written !== link.destination) ? (
           <>
             <dt className="text-muted">{t("specView.external.written")}</dt>
-            <dd className="m-0 font-code break-all">{link.written ?? t("specView.external.unknown")}</dd>
+            <PathText path={link.written ?? t("specView.external.unknown")} />
           </>
         ) : null}
       </dl>
-      <p role="note" className={cx("m-0 text-[12.5px]", link.changed || link.state === "broken" ? "text-warn" : "text-muted")}>
+      <p role={repointed ? "alert" : "note"} className={cx("m-0 text-[12.5px]", link.changed || link.state === "broken" ? "text-warn" : "text-muted")}>
         {note(link)}
       </p>
       {/* A repointed link has no access: the choice starts over for the new destination. */}
@@ -149,7 +161,7 @@ export function ExternalLinkPanel({ compact = false }: { compact?: boolean }) {
           ) : null}
         </div>
       ) : null}
-      {error ? (
+      {error && !repointed ? (
         <p role="alert" className="m-0 text-[12.5px] text-warn">
           {t("specView.external.failed")} <ErrorText error={error} />
         </p>

@@ -103,8 +103,12 @@ const allowExternal = vi.fn(async (_id: number, name: string, access: Access, to
   grants[name] = { token, access };
   return linkOf(name);
 });
+// As the backend answers (`open_for_edit`): nothing allowed is a refusal, a choice for another
+// destination too; reading allowed opens locked with the reason; editing allowed opens unlocked.
 const openForEdit = vi.fn(async (_id: number, name: string): Promise<EditableFile> => {
   const link = linkOf(name);
+  if (link.changed) throw { code: "external_changed", message: name };
+  if (!link.access) throw { code: "outside_worktree", message: name };
   return {
     name,
     text: TEXT,
@@ -153,6 +157,10 @@ async function openLink(name: string) {
   return screen.findByRole("region", { name: `Link ${name}` });
 }
 
+/** The lock reason of the editor bar, as the user reads it. */
+const lockText = () => screen.queryByText(/^Edição indisponível:/)?.textContent ?? null;
+const READ_LOCK = "Edição indisponível: a edição deste arquivo fora da worktree ainda não foi permitida";
+
 const readsOf = (name: string) => readFile.mock.calls.filter(([, n]) => n === name).length;
 
 beforeEach(() => {
@@ -184,7 +192,11 @@ describe("links out of the worktree", () => {
   it("shows origin and destination before reading; only the explicit choice opens it (SCU-01)", async () => {
     const panel = await openLink(EXTERNAL);
     expect(within(panel).getByText(ORIGIN)).toBeTruthy();
-    expect(within(panel).getByText(FIRST)).toBeTruthy();
+    // A long path breaks between folders, not in the middle of a name.
+    const destination = within(panel).getByText(FIRST);
+    expect(destination.innerHTML).toBe("/<wbr>ws/<wbr>acme_shared/<wbr>notas.md");
+    expect(destination.className).toContain("[overflow-wrap:anywhere]");
+    expect(destination.className).not.toContain("break-all");
     expect(within(panel).getByText("Acesso: Fechado")).toBeTruthy();
     expect(within(panel).getByRole("note").textContent).toContain("Nada deste arquivo foi lido");
     expect(readsOf(EXTERNAL)).toBe(0);
@@ -219,14 +231,54 @@ describe("links out of the worktree", () => {
     // Repointed on disk; the panel still shows the first destination.
     leads[EXTERNAL] = { destination: SECOND, token: "tok-2" };
     fireEvent.click(within(panel).getByRole("button", { name: "Permitir edição" }));
+    // One message, not two: the note on the changed link answers the click.
     const alert = await within(panel).findByRole("alert");
-    expect(alert.textContent).toContain("A escolha não foi aplicada:");
-    expect(alert.textContent).toContain("a escolha feita não vale para o novo destino");
+    expect(alert.textContent).toContain("O link passou a apontar para outro arquivo");
+    expect(within(panel).getAllByRole("alert")).toHaveLength(1);
+    expect(within(panel).queryByRole("note")).toBeNull();
+    expect(within(panel).queryByText(/A escolha não foi aplicada/)).toBeNull();
     expect(await within(panel).findByText(SECOND)).toBeTruthy();
-    expect(within(panel).getByRole("note").textContent).toContain("O link passou a apontar para outro arquivo");
     expect(within(panel).getByText("Acesso: Fechado")).toBeTruthy();
     expect(useEditor.getState().mode).toBe("read");
     expect(screen.queryByText("Notas externas")).toBeNull();
+  });
+
+  it("the editor's lock reason follows the access: closed, read, edit, closed again (SCU-01, SCU-02, EDT-08)", async () => {
+    const panel = await openLink(EXTERNAL);
+    // Closed: the backend refuses even to open it; nothing is shown, so the bar is not either.
+    await waitFor(() => expect(useEditor.getState().buffer?.locked?.code).toBe("outside_worktree"));
+    expect(lockText()).toBeNull();
+
+    fireEvent.click(within(panel).getByRole("button", { name: "Abrir para leitura" }));
+    await waitFor(() => expect(lockText()).toBe(READ_LOCK));
+    expect(within(panel).getByText("Acesso: Aberto para leitura")).toBeTruthy();
+    expect(useEditor.getState().mode).toBe("read");
+
+    fireEvent.click(within(panel).getByRole("button", { name: "Permitir edição" }));
+    await waitFor(() => expect(useEditor.getState().mode).toBe("edit"));
+    expect(useEditor.getState().buffer?.locked).toBeNull();
+    expect(lockText()).toBeNull();
+
+    const strip = await screen.findByRole("region", { name: `Link ${EXTERNAL}` });
+    fireEvent.click(within(strip).getByRole("button", { name: "Fechar acesso" }));
+    await waitFor(() => expect(useEditor.getState().buffer?.locked?.code).toBe("outside_worktree"));
+    expect(useEditor.getState().mode).toBe("read");
+    expect(lockText()).toBeNull();
+    expect(screen.getByText("Acesso: Fechado")).toBeTruthy();
+
+    // And open again: the reason moves with the new choice, not the first load.
+    fireEvent.click(screen.getByRole("button", { name: "Abrir para leitura" }));
+    await waitFor(() => expect(lockText()).toBe(READ_LOCK));
+  });
+
+  it("a link pointed elsewhere while open for reading: a re-read moves the editor's reason too (SCU-02)", async () => {
+    const panel = await openLink(EXTERNAL);
+    fireEvent.click(within(panel).getByRole("button", { name: "Abrir para leitura" }));
+    await waitFor(() => expect(lockText()).toBe(READ_LOCK));
+    leads[EXTERNAL] = { destination: SECOND, token: "tok-2" };
+    await useSpecView.getState().refresh();
+    await waitFor(() => expect(useEditor.getState().buffer?.locked?.code).toBe("external_changed"));
+    expect(within(panel).getByText("Acesso: Fechado")).toBeTruthy();
   });
 
   it("closing the access takes the content off the screen", async () => {
