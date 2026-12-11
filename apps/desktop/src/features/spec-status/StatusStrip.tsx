@@ -22,6 +22,8 @@ const ICON = "size-3.5 flex-none";
 
 export type StripItem = "progress" | "next" | "gate" | "problems";
 
+/** A grey bar about as wide as the item it stands for, so the items wrap the same way before
+ *  and after they load (BAR-03). */
 function Skeleton({ item, width }: { item: StripItem; width: string }) {
   return (
     <div data-status-item={item} data-loading="" className={ITEM}>
@@ -97,7 +99,7 @@ function TasksItems({ tasks, canOpen }: { tasks: TasksStatus; canOpen: boolean }
         <>
           <Item item="progress" label={progress} tip={progress} onClick={go && (() => go())}>
             <ProgressBar done={done} total={total} tone={done === total ? "ok" : "acc"} label={progress} width={40} />
-            <span className="truncate font-code">{t("statusStrip.progress", { done, total, n: total })}</span>
+            <span className="truncate tabular-nums">{t("statusStrip.progress", { done, total, n: total })}</span>
           </Item>
           {next ? (
             <Item item="next" label={t("statusStrip.nextLabel", { id: next.id, title: next.title })} tip={`${next.id}: ${next.title}`} onClick={go && (() => go(next.id))}>
@@ -173,7 +175,7 @@ function ProblemsItem({ instanceId }: { instanceId: number }) {
       </Item>
     );
   }
-  if (!report) return <Skeleton item="problems" width="w-16" />;
+  if (!report) return <Skeleton item="problems" width="w-30" />;
   const { errorCount: errors, warningCount: warnings } = report;
   if (errors + warnings === 0) {
     return (
@@ -237,9 +239,9 @@ export function StatusStrip({ instanceId, tabs, children }: { instanceId: number
         </>
       ) : status === null ? (
         <>
-          <Skeleton item="progress" width="w-20" />
-          <Skeleton item="next" width="w-20" />
-          <Skeleton item="gate" width="w-28" />
+          <Skeleton item="progress" width="w-26" />
+          <Skeleton item="next" width="w-22" />
+          <Skeleton item="gate" width="w-48" />
         </>
       ) : (
         <>
