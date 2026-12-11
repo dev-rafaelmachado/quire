@@ -239,6 +239,18 @@ describe("preferences", () => {
     expect(setConfig).not.toHaveBeenCalled();
   });
 
+  it("the forget buttons look like buttons before any hover: outlined like Adicionar (T23)", async () => {
+    render(<Preferences config={config} />);
+    await screen.findByText(/Arquivos vistos: 14/);
+    const outlined = screen.getByRole("button", { name: "Adicionar" }).className.split(" ").filter((c) => /^(border|border-line|bg-panel|text-text)$/.test(c));
+    expect(outlined).toEqual(["border", "border-line", "bg-panel", "text-text"]);
+    for (const name of ["Esquecer o que vi", "Esquecer o estado"]) {
+      const classes = screen.getByRole("button", { name }).className.split(" ");
+      expect(classes, name).toEqual(expect.arrayContaining(outlined));
+      expect(classes, name).not.toContain("text-muted");
+    }
+  });
+
   it("the tracker URL hint is short enough to show whole in its column (RL-10)", () => {
     for (const locale of ["pt-BR", "en"] as const) {
       setLocale(locale);
