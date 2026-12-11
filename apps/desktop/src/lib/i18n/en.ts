@@ -167,6 +167,7 @@ export const en: Catalog = {
     detached: "detached HEAD",
   },
   statusStrip: {
+    disclosure: "Status and actions",
     label: "Spec status",
     loading: "Loading the spec status",
     progress: { one: "{done}/{total} task", other: "{done}/{total} tasks" },

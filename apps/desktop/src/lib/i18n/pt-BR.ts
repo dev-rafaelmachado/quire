@@ -165,6 +165,7 @@ export const ptBR = {
     detached: "HEAD destacada",
   },
   statusStrip: {
+    disclosure: "Estado e ações",
     label: "Estado da spec",
     loading: "Carregando o estado da spec",
     progress: { one: "{done}/{total} tarefa", other: "{done}/{total} tarefas" },
