@@ -378,7 +378,7 @@ export const en: Catalog = {
     trackerFor: "Tracker URL of {name}",
     tasksCheckbox: "Check tasks",
     tasksCheckboxFor: "Check tasks from the app in {name}",
-    trackerPlaceholder: "https://tracker.example/browse/",
+    trackerPlaceholder: "https://…",
     noProjects: "No projects found yet.",
     watching: "File watching",
     pollInterval: "Polling interval (seconds)",

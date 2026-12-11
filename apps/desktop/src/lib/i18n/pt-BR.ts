@@ -376,7 +376,7 @@ export const ptBR = {
     trackerFor: "URL do tracker de {name}",
     tasksCheckbox: "Marcar tarefas",
     tasksCheckboxFor: "Marcar tarefas pelo app em {name}",
-    trackerPlaceholder: "https://tracker.example/browse/",
+    trackerPlaceholder: "https://…",
     noProjects: "Nenhum projeto encontrado ainda.",
     watching: "Observação de arquivos",
     pollInterval: "Intervalo do polling (segundos)",

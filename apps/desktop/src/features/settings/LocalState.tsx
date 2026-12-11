@@ -103,7 +103,7 @@ export function LocalState({ rememberSeen, onRememberSeen, editable }: { remembe
         </>
       ) : null}
       <label className="flex items-start gap-3">
-        <input type="checkbox" checked={rememberSeen} onChange={(e) => onRememberSeen(e.target.checked)} disabled={!editable} className="mt-0.5 size-4 accent-[var(--acc)]" />
+        <input type="checkbox" checked={rememberSeen} onChange={(e) => onRememberSeen(e.target.checked)} disabled={!editable} className="mt-0.5 size-4" />
         <span>
           {t("prefs.rememberSeen")}
           <span className="block text-muted">{t("prefs.rememberSeenHint")}</span>

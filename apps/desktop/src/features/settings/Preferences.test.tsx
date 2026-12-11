@@ -239,6 +239,26 @@ describe("preferences", () => {
     expect(setConfig).not.toHaveBeenCalled();
   });
 
+  it("the tracker URL hint is short enough to show whole in its column (RL-10)", () => {
+    for (const locale of ["pt-BR", "en"] as const) {
+      setLocale(locale);
+      const { unmount } = render(<Preferences config={config} />);
+      const field = screen.getByLabelText(locale === "en" ? "Tracker URL of acme_gateway" : "URL do tracker de acme_gateway") as HTMLInputElement;
+      expect(field.placeholder).toBe("https://…");
+      unmount();
+    }
+  });
+
+  it("selects and checkboxes stay native, so their keyboard is the platform's (RL-10)", () => {
+    render(<Preferences config={config} />);
+    const preset = screen.getByLabelText("Preset de acme_gateway");
+    expect(preset.tagName).toBe("SELECT");
+    expect(preset.className).not.toMatch(/outline-none/);
+    const box = screen.getByLabelText("Marcar tarefas pelo app em acme_gateway") as HTMLInputElement;
+    expect([box.tagName, box.type]).toEqual(["INPUT", "checkbox"]);
+    expect(box.className).not.toMatch(/outline-none|accent-/);
+  });
+
   it("the zoom sits in Aparência, applies at once without Salvar, and forgetting the state brings it back to 100% (ZOM-03, ZOM-04)", async () => {
     resetZoom();
     updateNavigation.mockReset();
