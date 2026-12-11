@@ -5,6 +5,7 @@ import type { InstanceSummary, ProjectSummary, SpecSummary } from "../../lib/ipc
 import { tipOf } from "../../ui/tooltip.testing";
 import { QUEUE_LOCATION, useNavigation } from "../navigation/store";
 import { Sidebar } from "./Sidebar";
+import { WorkspaceStatus } from "./WorkspaceStatus";
 import { useWorkspace } from "./store";
 
 function instance(id: number, over: Partial<InstanceSummary> = {}): InstanceSummary {
@@ -122,7 +123,20 @@ describe("Sidebar", () => {
   it("shows scan path errors with the reason (DSC-05)", () => {
     render(<Sidebar />);
     expect(screen.getByText("/missing: a pasta não existe")).toBeTruthy();
-    expect(screen.getByText("1 projeto · 1 worktree extra · 2 specs")).toBeTruthy();
+  });
+
+  it("leaves the counts to the status bar: each count is said once in the window (RL-16)", () => {
+    const { container } = render(
+      <>
+        <Sidebar />
+        <WorkspaceStatus />
+      </>,
+    );
+    const counts = container.querySelector("[data-workspace-counts]") as HTMLElement;
+    expect(counts.textContent).toContain("2 specs · 1 projeto · 1 worktree extra");
+    for (const text of ["2 specs", "1 projeto", "1 worktree extra"]) {
+      expect(container.textContent?.split(text)).toHaveLength(2);
+    }
   });
 
   it("selects a spec and collapses a project", () => {

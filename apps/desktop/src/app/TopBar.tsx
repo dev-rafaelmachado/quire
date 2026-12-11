@@ -53,18 +53,24 @@ export function TopBar({ crumbs, actions, onPreferences, onFind, navigation }: T
       ) : null}
       {crumbs ? (
         // The breadcrumb takes the room left by the badge and the buttons, and the spec name has
-        // priority: the project name gives its width up first (its shrink factor dwarfs the
-        // spec's, so the spec only shrinks once the project is gone), and below L2 (640 px CSS at
-        // 960 px and 150% zoom) it collapses altogether, still read by screen readers and kept in
-        // the spec's tooltip (RL-06). Tooltips here are the app's own, like the rest of the header.
-        <nav aria-label={t("topbar.breadcrumb")} className="flex min-w-0 flex-1 items-center gap-2 whitespace-nowrap">
-          <span data-crumb="project" className="min-w-0 shrink-[999] truncate text-muted @max-[800px]:sr-only" {...tooltipProps(crumbs.project)}>
-            {crumbs.project}
+        // priority at every width (RL-06, T23): the spec never shrinks (`flex-none`) and is only
+        // capped at the trail's width (`max-w-full`), so it truncates only once the project is
+        // gone. The project and its separator share one box that gives its width up first and
+        // clips what does not fit; with a shrink factor instead (999 against 1) the spec still
+        // lost a fraction of a pixel next to a visible project, enough to show the ellipsis at
+        // 960 px and 100%. Below L2 (640 px CSS at 960 px and 150% zoom) the project collapses
+        // altogether, still read by screen readers and kept in the spec's tooltip. Tooltips here
+        // are the app's own, like the rest of the header.
+        <nav aria-label={t("topbar.breadcrumb")} className="flex min-w-0 flex-1 items-center whitespace-nowrap">
+          <span data-crumb-lead className="flex min-w-0 items-center overflow-hidden">
+            <span data-crumb="project" className="min-w-0 truncate text-muted @max-[800px]:sr-only" {...tooltipProps(crumbs.project)}>
+              {crumbs.project}
+            </span>
+            <span aria-hidden="true" className="flex-none px-2 text-faint @max-[800px]:hidden">
+              /
+            </span>
           </span>
-          <span aria-hidden="true" className="text-faint @max-[800px]:hidden">
-            /
-          </span>
-          <span data-crumb="spec" className="min-w-0 truncate font-medium" {...tooltipProps(`${crumbs.project} / ${crumbs.spec}`)}>
+          <span data-crumb="spec" className="max-w-full flex-none truncate font-medium" {...tooltipProps(`${crumbs.project} / ${crumbs.spec}`)}>
             {crumbs.spec}
           </span>
         </nav>

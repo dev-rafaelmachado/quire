@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
-import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { tipOf } from "../../ui/tooltip.testing";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ProjectSummary, SpecSummary } from "../../lib/ipc";
 
@@ -125,6 +126,62 @@ describe("command palette (CMD-01..05)", () => {
     fireEvent.keyDown(screen.getByRole("combobox"), { key: "Enter" });
     await waitFor(() => expect(useWorkspace.getState().selectedSpecId).toBeNull());
     expect(useSearch.getState().open).toBe(false);
+  });
+
+  it("gives the title the room: a long project is cut first, in the middle, and read whole (RL-17)", async () => {
+    const long = "lng-platform-observability-ingestion-monorepo";
+    useWorkspace.setState({ projects: [{ ...projects[0]!, alias: long }] });
+    search.mockResolvedValue({
+      truncated: false,
+      terms: ["integra"],
+      groups: [{ specId: 1, folder: "acme-142-service-tokens", issueKey: "ACME-142", title: null, projectId: 1, project: long, hits: [{ instanceId: 10, file: "spec.md", heading: "Problema", line: 9, snippet: "\u0002integra\u0003ções", branch: null }] }],
+    });
+    render(<Harness />);
+    act(() => usePalette.getState().setOpen(true));
+    fireEvent.change(screen.getByRole("combobox"), { target: { value: "acme142" } });
+    const option = screen.getAllByRole("option")[0] as HTMLElement;
+    const title = within(option).getByText("ACME-142 Tokens de serviço");
+    const place = option.querySelector<HTMLElement>("[data-place]") as HTMLElement;
+    // The title grows and truncates; the project never takes more than 20 characters.
+    expect(title.className.split(" ")).toEqual(expect.arrayContaining(["min-w-0", "flex-1", "truncate"]));
+    expect(place.className.split(" ")).toContain("flex-none");
+    const shown = place.querySelector("[aria-hidden=true]")?.textContent ?? "";
+    expect(shown).toBe("lng-platfo…-monorepo");
+    expect(Array.from(shown).length).toBeLessThanOrEqual(20);
+    // The whole name: in the app's tooltip and in the option's accessible text.
+    expect(tipOf(place)).toBe(long);
+    expect(place.querySelector(".sr-only")?.textContent).toBe(long);
+    expect(option.textContent).toContain(long);
+
+    // A short name stays whole, with no tooltip of its own.
+    useWorkspace.setState({ projects });
+    fireEvent.change(screen.getByRole("combobox"), { target: { value: "acme170" } });
+    expect(screen.getAllByRole("option")[0]?.querySelector("[data-place]")).toBeNull();
+    expect(screen.getAllByRole("option")[0]?.textContent).toContain("acme_gateway");
+
+    // The heading of a group of snippets cuts the project the same way; its group names it whole.
+    useWorkspace.setState({ projects: [{ ...projects[0]!, alias: long }] });
+    fireEvent.change(screen.getByRole("combobox"), { target: { value: "/integra" } });
+    const group = await screen.findByRole("group", { name: `ACME-142 · Tokens de serviço · ${long}` });
+    expect(group.querySelector("[data-place] [aria-hidden=true]")?.textContent).toBe("lng-platfo…-monorepo");
+  });
+
+  it("shows a spec's snippet group like its row: same icon, key in the same type", async () => {
+    search.mockResolvedValue({
+      truncated: false,
+      terms: ["tokens"],
+      groups: [{ specId: 1, folder: "acme-142-service-tokens", issueKey: "ACME-142", title: null, projectId: 1, project: "acme_gateway", hits: [{ instanceId: 10, file: "spec.md", heading: "Problema", line: 9, snippet: "\u0002tokens\u0003 de serviço", branch: null }] }],
+    });
+    render(<Harness />);
+    act(() => usePalette.getState().setOpen(true));
+    fireEvent.change(screen.getByRole("combobox"), { target: { value: "tokens" } });
+    const group = await screen.findByRole("group", { name: "ACME-142 · Tokens de serviço · acme_gateway" });
+    const heading = group.querySelector("[data-section-heading]") as HTMLElement;
+    const row = screen.getAllByRole("option").find((o) => o.textContent?.includes("ACME-142 Tokens de serviço")) as HTMLElement;
+    // Both lead with the document icon; the key is no longer a blue code chip in the heading.
+    expect(heading.querySelector("svg")?.getAttribute("class")).toBe(row.querySelector("svg")?.getAttribute("class"));
+    const key = within(heading).getByText("ACME-142");
+    expect(key.className).not.toMatch(/font-code|text-acc/);
   });
 
   it("navigating with unsaved changes asks first (CMD-05)", () => {

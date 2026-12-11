@@ -71,4 +71,44 @@ describe("Outline roving focus (T29)", () => {
     expect(onNavigate).toHaveBeenCalledWith("detalhes");
     expect(stops().map((b) => b.textContent)).toEqual(["Detalhes"]);
   });
+
+  it("once the focus leaves the list, entering again lands on the highlighted heading, not the last visited (T23)", () => {
+    render(<Harness onNavigate={() => undefined} />);
+    screen.getByRole("button", { name: "Solução" }).focus();
+    key("End");
+    expect(document.activeElement?.textContent).toBe("Riscos");
+    // Tab out (a closed panel gives the focus back to its opener the same way).
+    fireEvent.blur(document.activeElement as Element, { relatedTarget: screen.getByRole("button", { name: "depois" }) });
+    screen.getByRole("button", { name: "depois" }).focus();
+    expect(stops().map((b) => b.textContent)).toEqual(["Solução"]);
+  });
+
+  it("in the panel over the content, the ✕ and back keeps the place; closing it forgets it (T23)", () => {
+    function Panel({ open }: { open: boolean }) {
+      return (
+        <>
+          <button type="button">abrir</button>
+          <div role={open ? "dialog" : undefined} hidden={!open}>
+            <button type="button">Fechar painel</button>
+            <Outline entries={ENTRIES} active="solucao" onNavigate={() => undefined} />
+          </div>
+        </>
+      );
+    }
+    const { rerender } = render(<Panel open />);
+    screen.getByRole("button", { name: "Solução" }).focus();
+    key("End");
+    const close = screen.getByRole("button", { name: "Fechar painel" });
+    fireEvent.blur(document.activeElement as Element, { relatedTarget: close });
+    close.focus();
+    expect(stops().map((b) => b.textContent)).toEqual(["Riscos"]);
+    // Back from the ✕, then the panel closes and the focus goes back to its opener.
+    screen.getByRole("button", { name: "Riscos" }).focus();
+    rerender(<Panel open={false} />);
+    const opener = screen.getByRole("button", { name: "abrir" });
+    fireEvent.blur(screen.getByRole("button", { name: "Riscos", hidden: true }), { relatedTarget: opener });
+    opener.focus();
+    rerender(<Panel open />);
+    expect(stops().map((b) => b.textContent)).toEqual(["Solução"]);
+  });
 });

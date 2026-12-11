@@ -587,6 +587,65 @@ function externalHook(): void {
   });
 }
 
+/** Runs `fn` once the spec is on screen and the window has kept its size for 2 s (the screenshot
+ *  script resizes it after launch), like `?click=`. */
+function whenSettled(fn: () => void): void {
+  const unsubscribe = useSpecView.subscribe((s) => {
+    if (!s.detail || s.doc === null) return;
+    unsubscribe();
+    let timer = 0;
+    const arm = () => {
+      window.clearTimeout(timer);
+      timer = window.setTimeout(() => {
+        window.removeEventListener("resize", arm);
+        fn();
+      }, 2000);
+    };
+    window.addEventListener("resize", arm);
+    arm();
+  });
+}
+
+const LONG_PROJECT = "lng-platform-observability-ingestion-monorepo";
+
+/** `?demo=palette-longname` (with `?palette=<text>`): every project under a long alias, in memory,
+ *  for the palette's title-first rows (RL-17); nothing is saved. `?demo=watcher`: the status
+ *  bar's watcher details open (RL-16). `?demo=outlinefocus` (below L1, where "Neste arquivo" is a
+ *  panel): goes to the second heading; the screenshot script then opens the panel, moves the focus
+ *  to the last heading with End, closes the panel with Esc and opens it again, so the shot shows
+ *  the focus back on the highlighted heading (T23). */
+function layoutReviewHook(): void {
+  const demo = devParam("demo");
+  if (demo === "palette-longname") {
+    const apply = (s: ReturnType<typeof useWorkspace.getState>) => {
+      if (s.projects.some((p) => p.alias !== LONG_PROJECT)) useWorkspace.setState({ projects: s.projects.map((p) => ({ ...p, alias: LONG_PROJECT })) });
+    };
+    apply(useWorkspace.getState());
+    useWorkspace.subscribe(apply);
+  } else if (demo === "watcher") {
+    whenSettled(() => document.querySelector<HTMLElement>("[data-watcher]")?.click());
+  } else if (demo === "outlinefocus") {
+    whenSettled(() => {
+      const second = useSpecView.getState().outline[1];
+      if (second) useSpecView.getState().navigate(second.id);
+      // The screenshot script does the rest with real keys, so the focus ring is the keyboard's:
+      // Ctrl+Shift+B, End, Esc, Ctrl+Shift+B. The title names the focused element, for its check.
+      // The capture window is never the active one, so WebKit paints no focus ring: the hook draws
+      // the app's ring (index.css) on the focused element itself.
+      document.addEventListener("focusin", (e) => {
+        const el = e.target as HTMLElement;
+        setWindowTitle(`outlinefocus: ${el.textContent ?? ""}`);
+        el.style.outline = "2px solid var(--acc)";
+        el.style.outlineOffset = "1px";
+      });
+      document.addEventListener("focusout", (e) => {
+        (e.target as HTMLElement).style.outline = "";
+      });
+      setWindowTitle("outlinefocus: ready");
+    });
+  }
+}
+
 let started = false;
 
 /** `?demo=conflict` and `?demo=notice`: an edit in memory and a pretend change on disk. Runs once
@@ -620,6 +679,7 @@ export function startDevHooks(): void {
   paletteHook();
   externalHook();
   shortcutsHook();
+  layoutReviewHook();
   const demo = devParam("demo");
   if (demo !== "conflict" && demo !== "notice") return;
   const unsubscribe = useEditor.subscribe((s) => {

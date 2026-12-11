@@ -76,6 +76,8 @@ export interface Roving<V extends string> {
   /** Selects `value`, focusing it unless `focus: false`. A refused selection puts the focus back
    *  on `restore`, or on the selected item (KBD-03). Resolves whether it went through. */
   select: (value: V, opts?: { focus?: boolean; restore?: Element | null }) => Promise<boolean>;
+  /** Forgets where the focus last was, so the tab stop goes back to the selected item. */
+  forget: () => void;
 }
 
 /** Roving tab index for a tab list, radio group or menu (WAI-ARIA APG): a single `tabIndex=0`,
@@ -148,5 +150,7 @@ export function useRovingFocus<V extends string>(options: RovingOptions<V>): Rov
     };
   };
 
-  return { item, focus, target, select };
+  const forget = useCallback(() => setActive(null), []);
+
+  return { item, focus, target, select, forget };
 }
