@@ -12,6 +12,9 @@ interface ResumeState {
   error: CmdError | null;
   /** "Ao abrir: Vazio" (RES-02): the center column stays blank until the reader goes home. */
   blank: boolean;
+  /** At startup, until "Ao abrir" is known (or dropped): the center column stays empty rather
+   *  than flash the home screen before "Vazio" or the last spec replaces it (RES-02). */
+  starting: boolean;
   load: () => Promise<void>;
   /** Opens a copy of a recent: its own when available, or an alternative the reader chose. */
   open: (item: ResumeItem, copy: CopyRef) => void;
@@ -57,6 +60,7 @@ export const useResume = create<ResumeState>((set, get) => ({
   view: null,
   error: null,
   blank: false,
+  starting: true,
   load: async () => {
     const mine = ++seq;
     try {
@@ -92,9 +96,15 @@ export const useResume = create<ResumeState>((set, get) => ({
 type Restore = "pending" | "cancelled" | "done";
 let restore: Restore = "pending";
 
-/** A navigation from the command line arrived: it wins over "Ao abrir". */
+/** How long the center column waits for "Ao abrir" before it shows the home screen anyway. */
+export const RESTORE_WAIT = 3000;
+
+/** A navigation from the command line arrived, a demo answered, or the answer took too long:
+ *  it wins over "Ao abrir", and the center column shows what it asks for (the home screen when
+ *  nothing). */
 export function cancelRestore(): void {
   if (restore === "pending") restore = "cancelled";
+  if (useResume.getState().starting) useResume.setState({ starting: false });
 }
 
 /** Where the startup restore is (tests). */
@@ -108,7 +118,7 @@ export function resetResume(): void {
   restoring = null;
   seq = 0;
   source = ipcSource;
-  useResume.setState({ view: null, error: null, blank: false });
+  useResume.setState({ view: null, error: null, blank: false, starting: true });
 }
 
 let restoring: Promise<void> | null = null;
@@ -124,16 +134,19 @@ export function restoreOnOpen(): Promise<void> {
     } catch {
       view = null;
     }
+    // No answer: the home screen, rather than an empty center column for good.
     if (!view) {
       if (restore === "pending") restore = "done";
+      useResume.setState({ starting: false });
       return;
     }
     // The command line may have asked for something while the recents were read.
     if (restore !== "pending") return;
     restore = "done";
     useResume.setState({ view, error: null });
-    if (useWorkspace.getState().selectedSpecId !== null) return;
-    applyOnOpen(view.onOpen, view.items[0]);
+    if (useWorkspace.getState().selectedSpecId === null) applyOnOpen(view.onOpen, view.items[0]);
+    // Same tick as the state above: the home screen shows only when "Ao abrir" asks for it.
+    useResume.setState({ starting: false });
   })();
   return restoring;
 }

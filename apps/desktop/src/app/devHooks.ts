@@ -286,7 +286,9 @@ function resumeHook(): void {
   const demo = devParam("demo");
   if (demo !== "resume" && demo !== "resume-empty" && demo !== "resume-gone") return;
   void Promise.all([import("../features/resume/demo"), import("../features/resume/store"), import("../features/queue/demo"), import("../features/queue/store")]).then(
-    ([resume, { setResumeSource, useResume }, queue, { setQueueSource, useQueue }]) => {
+    ([resume, { cancelRestore, setResumeSource, useResume }, queue, { setQueueSource, useQueue }]) => {
+      // The demo answers at once: the home screen, whatever "Ao abrir" says on this machine.
+      cancelRestore();
       setResumeSource(resume.demoSource(demo));
       setQueueSource(queue.demoSource(demo === "resume-empty" ? "queueempty" : "queue"));
       void useResume.getState().load();

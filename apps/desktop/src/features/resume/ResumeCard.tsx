@@ -228,6 +228,12 @@ export function ResumeCard() {
   );
 }
 
+/** The center column at startup, until "Ao abrir" is known (RES-02): nothing, rather than the
+ *  home screen for an instant before "Vazio" or the last spec. */
+export function Starting() {
+  return <div data-starting aria-busy="true" className="min-h-0 flex-1" />;
+}
+
 /** "Ao abrir: Vazio" (RES-02): nothing in the center column until the reader asks for it. */
 export function OpenEmpty() {
   const goHome = useResume((s) => s.goHome);
