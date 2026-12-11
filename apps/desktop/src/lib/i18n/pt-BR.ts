@@ -165,6 +165,7 @@ export const ptBR = {
     detached: "HEAD destacada",
   },
   statusStrip: {
+    disclosure: "Estado e ações",
     label: "Estado da spec",
     loading: "Carregando o estado da spec",
     progress: { one: "{done}/{total} tarefa", other: "{done}/{total} tarefas" },
@@ -962,6 +963,8 @@ export const ptBR = {
     remove: "Remover dos recentes",
     showMore: "Ver mais {n}",
     showLess: "Ver menos",
+    showRecents: { one: "Ver mais {n} recente", other: "Ver mais {n} recentes" },
+    otherCopies: { one: "{n} outra cópia", other: "{n} outras cópias" },
     empty: "Ainda não há recentes",
     emptyHint: "As specs que você abrir aparecem aqui, para você voltar de onde parou.",
     loadFailed: "Não deu para ler os recentes:",

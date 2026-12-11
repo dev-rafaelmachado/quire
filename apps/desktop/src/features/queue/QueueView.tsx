@@ -1,5 +1,6 @@
 import { Ban, ChevronDown, ChevronRight, CircleCheck, CircleX, Clock, Eye, EyeOff, FilePen, FileX, FolderX, GitCompare, Info, RefreshCw, Settings, ShieldQuestion, SkipForward, TriangleAlert, Undo2, UserRound, X } from "lucide-react";
-import { type KeyboardEvent as ReactKeyboardEvent, type ReactNode, type RefObject, useEffect, useId, useLayoutEffect, useRef } from "react";
+import { type KeyboardEvent as ReactKeyboardEvent, type ReactNode, type RefObject, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
+import { useWindowHeight } from "../../app/viewport";
 import { t } from "../../lib/i18n";
 import { type CopyRef, events, type QueueGroupView, type QueueView as View, type SignalKind } from "../../lib/ipc";
 import { Button, Chip, ErrorText, IconButton, Segmented, type SegmentOption, type Tone, cx, tooltipProps } from "../../ui";
@@ -10,6 +11,7 @@ import { ago } from "../spec-view/labels";
 import { guard } from "../unsaved/store";
 import { useWorkspace } from "../workspace/store";
 import { type FocusAfter, focusAround, notSeeable, rowSubject, SEEN_KEY, SKIP_KEY, type Split, splitRows, undoSkip, useQueueActions } from "./actions";
+import { HOME_COMPACT, useHomeFit } from "./home";
 import { copyLabel, groupId, type GroupRow, isFiltered, kindLabel, reasonText, type Row, specFolder, specName, type WaitingRow, waitingRows } from "./model";
 import { ProjectMenu } from "./ProjectMenu";
 import { useQueue } from "./store";
@@ -108,17 +110,40 @@ function Filters({ view, projectRef }: { view: View; projectRef: RefObject<HTMLB
     ...filter.projects.map((p) => ({ key: `p:${p}`, label: projectLabel(p), remove: () => setFilter({ ...filter, projects: filter.projects.filter((x) => x !== p) }) })),
     ...filter.kinds.map((k) => ({ key: `k:${k}`, label: kindLabel(k), remove: () => setFilter({ ...filter, kinds: filter.kinds.filter((x) => x !== k) }) })),
   ];
+  const height = useWindowHeight();
+  const compact = height < HOME_COMPACT;
+  // At 150% in a 960×600 window, the multi-line filters alone can hide the first card.
+  const foldable = height < 450;
+  const [open, setOpen] = useState(false);
+  const filtersId = useId();
+  const hiddenProjectRef = useRef<HTMLButtonElement>(null);
+  const hidden = foldable && !open;
   return (
-    <div className="mt-5 flex flex-col gap-2">
-      <div role="group" aria-label={t("queue.filters")} className="flex flex-wrap items-center gap-x-4 gap-y-2">
-        <ProjectMenu projects={view.projects} value={project} onChange={(p) => setFilter({ ...filter, projects: p ? [p] : [] })} buttonRef={projectRef} />
-        <Segmented<SignalKind | "all">
-          label={t("queue.kind")}
-          options={options}
-          value={kind}
-          onChange={(v) => setFilter({ ...filter, kinds: v === "all" ? [] : [v] })}
-          wrap
-        />
+    <div className={cx("flex flex-col gap-2", compact ? "mt-3" : "mt-5")}>
+      {foldable ? (
+        <Button
+          ref={hidden ? projectRef : null}
+          aria-controls={filtersId}
+          aria-expanded={open}
+          variant="ghost"
+          className="h-7 self-start"
+          icon={open ? <ChevronDown className="size-3.5" /> : <ChevronRight className="size-3.5" />}
+          onClick={() => setOpen(!open)}
+        >
+          {t("queue.filters")}
+        </Button>
+      ) : null}
+      <div id={filtersId} hidden={hidden}>
+        <div role="group" aria-label={t("queue.filters")} className="flex flex-wrap items-center gap-x-4 gap-y-2" onFocus={() => setOpen(true)}>
+          <ProjectMenu projects={view.projects} value={project} onChange={(p) => setFilter({ ...filter, projects: p ? [p] : [] })} buttonRef={hidden ? hiddenProjectRef : projectRef} />
+          <Segmented<SignalKind | "all">
+            label={t("queue.kind")}
+            options={options}
+            value={kind}
+            onChange={(v) => setFilter({ ...filter, kinds: v === "all" ? [] : [v] })}
+            wrap
+          />
+        </div>
       </div>
       {isFiltered(filter) ? (
         <div role="group" aria-label={t("queue.active")} className="flex flex-wrap items-center gap-1.5">
@@ -465,6 +490,7 @@ function List({ view, split, now }: { view: View; split: Split; now: number }) {
   const items = [...main, ...(skippedOpen ? skippedIds : []), ...(waitingOpen ? waiting.map((r) => r.id) : [])];
   const roving = useRovingFocus<string>({ items, selected: focused, orientation: "vertical", loop: false, followFocus: false });
   const restored = useRef(false);
+  const compact = useHomeFit() === "compact";
   useLayoutEffect(() => {
     if (restored.current) return;
     restored.current = true;
@@ -508,7 +534,7 @@ function List({ view, split, now }: { view: View; split: Split; now: number }) {
   return (
     <>
       {split.groups.length > 0 ? (
-        <ul aria-label={t("queue.list")} className="m-0 mt-5 flex list-none flex-col gap-3 p-0">
+        <ul aria-label={t("queue.list")} className={cx("m-0 flex list-none flex-col gap-3 p-0", compact ? "mt-3" : "mt-5")}>
           {split.groups.map(({ group: g, rows }) => (
             <li key={groupId(g)} className="rounded-[var(--radius-md)] border border-line bg-panel px-1 py-1">
               <h2 className="m-0 flex min-w-0 items-baseline gap-2 px-3 pt-1.5 pb-1 text-[13.5px] font-semibold">
@@ -675,9 +701,10 @@ export function QueueView({ before }: { before?: ReactNode }) {
   const split = view ? splitRows(view, skips, pending) : null;
   const noWorkspace = view ? view.roots.length === 0 : config !== null && config.scanPaths.length === 0;
   const groups = split?.groups.length ?? 0;
+  const compact = useHomeFit() === "compact";
   return (
     <div ref={scroller} className="min-h-0 flex-1 overflow-y-auto" onScroll={(e) => useQueue.getState().setScrollTop(e.currentTarget.scrollTop)}>
-      <section aria-labelledby="queue-title" className="mx-auto max-w-[880px] px-10 pt-8 pb-24">
+      <section aria-labelledby="queue-title" className={cx("mx-auto max-w-[880px] px-10 pb-24", compact ? "pt-5" : "pt-8")}>
         {before}
         <header className="flex items-baseline gap-3">
           <h1 id="queue-title" className="m-0 text-lg font-semibold">

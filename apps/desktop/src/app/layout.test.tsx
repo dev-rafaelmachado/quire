@@ -96,6 +96,14 @@ const handlers: Record<string, (...a: unknown[]) => unknown> = {
   readFile: (_id, file) => ({ name: file, kind: "markdown", size: SPEC.length, text: SPEC, large: false }),
   referencesAt: () => [],
   orphanTemps: () => [],
+  openForEdit: (_id, name) => ({
+    name,
+    text: SPEC,
+    format: { bom: false, eol: "lf", mixed: false, finalNewline: true },
+    fingerprint: "h",
+    locked: null,
+    readOnly: false,
+  }),
 };
 vi.mock("../lib/ipc", () => ({
   asCmdError: (e: unknown) => (typeof e === "object" && e !== null && "code" in e ? e : { code: "x", message: String(e) }),
@@ -124,8 +132,10 @@ const { hideTooltip, TIP_DELAY, TooltipLayer } = await import("../ui");
 const { hover, tipOf } = await import("../ui/tooltip.testing");
 const zoomModule = await import("./zoom");
 
+const originalHeight = window.innerHeight;
 beforeEach(() => {
   resetColumns();
+  window.innerHeight = originalHeight;
   navigation = saved;
   updateNavigation.mockClear();
   calls.length = 0;
@@ -253,10 +263,11 @@ describe("layout review (v0.3)", () => {
 // ---------------------------------------------------------------------------------------------
 // B7: adaptive layout.
 
-/** Resizes the window the way the browser does: a new `innerWidth` and a `resize` event. */
-function resize(width: number) {
+/** Resizes the window the way the webview does, with CSS dimensions and a resize event. */
+function resize(width: number, height = window.innerHeight) {
   act(() => {
     window.innerWidth = width;
+    window.innerHeight = height;
     window.dispatchEvent(new Event("resize"));
   });
 }
@@ -392,6 +403,62 @@ describe("adaptive layout (B7)", () => {
       expect(code).not.toMatch(/devicePixelRatio|visualViewport|getZoom|useZoom|from "\.\/zoom"|\bzoom\b/i);
     }
     expect(readFileSync(`${process.cwd()}/src/app/Shell.tsx`, "utf8")).toMatch(/\(\) => window\.innerWidth\)/);
+  });
+
+  it("at 960x700 in 200% the tab row gives access to the spec actions without taking space from the text (T31)", async () => {
+    resize(480, 350);
+    useWorkspace.setState({ selectedSpecId: 5 });
+    render(<App />);
+    const panel = await screen.findByRole("tabpanel");
+    await within(panel).findByText("Texto.");
+    panel.scrollTop = 80;
+    const disclosure = screen.getByRole("button", { name: "Estado e ações" });
+    expect(disclosure.getAttribute("aria-expanded")).toBe("false");
+    expect(screen.queryByRole("group", { name: "Estado da spec" })).toBeNull();
+
+    screen.getByRole("tab", { selected: true }).focus();
+    tab();
+    expect(document.activeElement).toBe(disclosure);
+    // A native button's keyboard activation dispatches a click.
+    fireEvent.click(disclosure);
+    const strip = screen.getByRole("group", { name: "Estado da spec" });
+    expect(document.getElementById(disclosure.getAttribute("aria-controls")!)?.contains(strip)).toBe(true);
+    expect(disclosure.getAttribute("aria-expanded")).toBe("true");
+    await screen.findByRole("radiogroup", { name: "Modo do arquivo" });
+    tab();
+    expect(document.activeElement).toBe(screen.getByRole("radio", { name: "Ler" }));
+    press("Escape");
+    expect(document.activeElement).toBe(disclosure);
+    expect(disclosure.getAttribute("aria-expanded")).toBe("false");
+    expect(screen.queryByRole("group", { name: "Estado da spec" })).toBeNull();
+    expect(screen.getByRole("tabpanel")).toBe(panel);
+    expect(panel.scrollTop).toBe(80);
+  });
+
+  it("keeps focus and scroll while zooming across the short viewport limit (T31)", async () => {
+    resize(640, 467);
+    useWorkspace.setState({ selectedSpecId: 5 });
+    render(<App />);
+    const panel = await screen.findByRole("tabpanel");
+    await within(panel).findByText("Texto.");
+    expect(screen.queryByRole("button", { name: "Estado e ações" })).toBeNull();
+    const more = screen.getByRole("button", { name: "Mais ações" });
+    act(() => more.focus());
+    panel.scrollTop = 80;
+
+    resize(480, 350);
+    const disclosure = screen.getByRole("button", { name: "Estado e ações" });
+    expect(disclosure.getAttribute("aria-expanded")).toBe("true");
+    expect(document.activeElement).toBe(more);
+    press("Escape");
+    expect(document.activeElement).toBe(disclosure);
+
+    resize(640, 450);
+    expect(screen.queryByRole("button", { name: "Estado e ações" })).toBeNull();
+    expect(screen.getByRole("button", { name: "Mais ações" })).toBe(more);
+    expect(document.activeElement).toBe(screen.getByRole("tab", { selected: true }));
+    expect(screen.getByRole("tabpanel")).toBe(panel);
+    expect(panel.scrollTop).toBe(80);
   });
 
   it("at 960x600 in 150% (640 px) the panel opens by keyboard, reaches its last control, closes with Esc and gives the focus back (LAY-02)", () => {

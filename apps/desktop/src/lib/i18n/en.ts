@@ -167,6 +167,7 @@ export const en: Catalog = {
     detached: "detached HEAD",
   },
   statusStrip: {
+    disclosure: "Status and actions",
     label: "Spec status",
     loading: "Loading the spec status",
     progress: { one: "{done}/{total} task", other: "{done}/{total} tasks" },
@@ -964,6 +965,8 @@ export const en: Catalog = {
     remove: "Remove from recents",
     showMore: "Show {n} more",
     showLess: "Show fewer",
+    showRecents: { one: "Show {n} more recent spec", other: "Show {n} more recent specs" },
+    otherCopies: { one: "{n} other copy", other: "{n} other copies" },
     empty: "No recents yet",
     emptyHint: "The specs you open show up here, so you can pick up where you left off.",
     loadFailed: "Could not read the recents:",

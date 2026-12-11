@@ -1,4 +1,6 @@
-import { useCallback, useEffect, useMemo, useRef } from "react";
+import { ChevronDown } from "lucide-react";
+import { type KeyboardEvent as ReactKeyboardEvent, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useWindowHeight } from "../../app/viewport";
 import { t } from "../../lib/i18n";
 import type { ResolvedRef } from "../../lib/ipc";
 import { Outline } from "../../lib/markdown/Outline";
@@ -7,7 +9,7 @@ import { annotateDoc, usesByKey } from "../references/annotate";
 import { ReferencesPanel } from "../references/ReferencesPanel";
 import { RefsContext, type RefsValue } from "../references/RefLink";
 import { useReferences } from "../references/store";
-import { ErrorText } from "../../ui";
+import { Button, cx, ErrorText } from "../../ui";
 import { GatesPanel } from "../logs-view/GatesPanel";
 import { LogsError, LogsSkeleton } from "../logs-view/LogsError";
 import { LessonsAside, LessonsPanel } from "../logs-view/Lessons";
@@ -253,8 +255,78 @@ export function SpecView() {
   const boundaryKey = `${instanceId ?? ""}\u0000${tab ?? ""}\u0000${file ?? ""}`;
   const reload = useCallback(() => void useSpecView.getState().refresh(), []);
   const orphans = detail && instanceId !== undefined ? <OrphanNotice instanceId={instanceId} version={detail} /> : null;
-  const tabs = detail ? <Tabs detail={detail} counts={counts} tab={tab} unsaved={unsaved} changed={changedTabs} onSelect={(next) => confirmLeave(() => selectTab(next))} /> : null;
   const editing = mode !== "read" && buffer !== null && buffer.name === file && buffer.locked === null && buffer.format !== null;
+
+  // Reserve room for the file at high zoom by keeping one disclosure next to the tabs (T31).
+  // Use the viewport's CSS height, already adjusted for zoom, and keep the reader in place.
+  const compact = useWindowHeight() < 450;
+  const controlsId = useId();
+  const controls = useRef<HTMLDivElement>(null);
+  const controlsButton = useRef<HTMLButtonElement>(null);
+  const buttonFocused = useRef(false);
+  const [controlsOpen, setControlsOpen] = useState(false);
+  const [controlsFocused, setControlsFocused] = useState(false);
+  const expanded = controlsOpen || controlsFocused;
+  const closeControls = () => {
+    controlsButton.current?.focus({ preventScroll: true });
+    setControlsFocused(false);
+    setControlsOpen(false);
+  };
+  const escapeControls = (event: ReactKeyboardEvent) => {
+    if (!compact || !expanded || event.key !== "Escape") return;
+    event.preventDefault();
+    event.stopPropagation();
+    closeControls();
+  };
+  useLayoutEffect(() => {
+    // A resize must not hide an action that already has focus.
+    if (compact && controlsFocused) setControlsOpen(true);
+    // The disclosure disappears on resize; move its focus to the selected file tab.
+    if (compact || !buttonFocused.current) return;
+    buttonFocused.current = false;
+    controls.current?.closest("main")?.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]')?.focus({ preventScroll: true });
+  }, [compact, controlsFocused]);
+  const endControl =
+    compact && !editing && !changesOpen && !compareOpen && !historyOpen ? (
+      <Button
+        ref={controlsButton}
+        variant="ghost"
+        data-spec-controls-toggle
+        aria-controls={controlsId}
+        aria-expanded={expanded}
+        className="gap-1 whitespace-nowrap aria-expanded:bg-raise"
+        onFocus={() => {
+          buttonFocused.current = true;
+        }}
+        onBlur={() => {
+          buttonFocused.current = false;
+        }}
+        onClick={() => (expanded ? closeControls() : setControlsOpen(true))}
+        onKeyDown={escapeControls}
+      >
+        {t("statusStrip.disclosure")}
+        <ChevronDown aria-hidden="true" className={cx("size-3.5 flex-none", expanded && "rotate-180")} />
+      </Button>
+    ) : null;
+  const tabs = detail ? (
+    <Tabs detail={detail} counts={counts} tab={tab} unsaved={unsaved} changed={changedTabs} endControl={endControl} onSelect={(next) => confirmLeave(() => selectTab(next))} />
+  ) : null;
+  const readControls = (withModes = false) => (
+    <div
+      id={controlsId}
+      ref={controls}
+      hidden={compact && !expanded}
+      className="flex-none"
+      onFocusCapture={() => setControlsFocused(true)}
+      onBlurCapture={(event) => {
+        if (!event.currentTarget.contains(event.relatedTarget)) setControlsFocused(false);
+      }}
+      onKeyDown={escapeControls}
+    >
+      {withModes ? <EditBar /> : null}
+      {detail ? <SpecHeader detail={detail} /> : null}
+    </div>
+  );
   if (detail && editing && file !== null) {
     return (
       <>
@@ -305,7 +377,7 @@ export function SpecView() {
       <>
         {tabs}
         {orphans}
-        <SpecHeader detail={detail} />
+        {readControls()}
         <div role="tabpanel" className="min-h-0 flex-1 overflow-y-auto">
           <MissingFile key={`${instanceId}\u0000${tab}`} instanceId={instanceId} name={tab} />
         </div>
@@ -318,7 +390,7 @@ export function SpecView() {
     return (
       <>
         {tabs}
-        <SpecHeader detail={detail} />
+        {readControls()}
         <div role="tabpanel" className="flex min-h-0 flex-1 flex-col">
           <LogsSkeleton file={tab ?? ""} />
         </div>
@@ -331,7 +403,7 @@ export function SpecView() {
     return (
       <>
         {tabs}
-        <SpecHeader detail={detail} />
+        {readControls()}
         <div role="tabpanel" className="min-h-0 flex-1 overflow-y-auto px-6 py-4">
           <LogsError file={tab ?? ""} error={logsError} onRetry={() => void retryLogs()} />
         </div>
@@ -343,7 +415,7 @@ export function SpecView() {
     return (
       <>
         {tabs}
-        <SpecHeader detail={detail} />
+        {readControls()}
         <div role="tabpanel" className="flex min-h-0 flex-1 flex-col">
           <TabBoundary resetKey={boundaryKey} name={tab ?? ""} text={content?.text} onReload={reload}>
             {tab === "gates.jsonl" && logsGates ? <GatesPanel gates={logsGates} /> : null}
@@ -361,7 +433,7 @@ export function SpecView() {
       <>
         {tabs}
         {orphans}
-        <SpecHeader detail={detail} />
+        {readControls()}
         <div role="tabpanel" className="flex min-h-0 flex-1 flex-col">
           <TasksSkeleton />
         </div>
@@ -374,8 +446,7 @@ export function SpecView() {
       <>
         {tabs}
         {orphans}
-        <EditBar />
-        <SpecHeader detail={detail} />
+        {readControls(true)}
         <SeenBar instanceId={instanceId} file={file} />
         <ChangedBar instanceId={instanceId} file={file} />
         <SeenMarker instanceId={instanceId} name={content?.name === file ? file : null} fingerprint={content?.fingerprint ?? null} />
@@ -394,8 +465,7 @@ export function SpecView() {
       {orphans}
       {tab === OTHERS ? <OthersBar /> : null}
       {link ? <ExternalLinkPanel /> : null}
-      {file !== null && (link === null || linkOpen) ? <EditBar /> : null}
-      {detail ? <SpecHeader detail={detail} /> : null}
+      {detail || file !== null ? readControls(file !== null && (link === null || linkOpen)) : null}
       {/* "Seen" marks are for files of the spec: nothing about a file out of the worktree is kept. */}
       {detail && link === null ? <SeenBar instanceId={instanceId} file={file} /> : null}
       {detail && link === null ? <ChangedBar instanceId={instanceId} file={file} /> : null}
@@ -405,7 +475,7 @@ export function SpecView() {
       <div ref={scroller} role="tabpanel" tabIndex={-1} className="min-h-0 flex-1 overflow-y-auto focus-visible:outline-none">
         {/* Centered with the guide's maximum widths, so an ultrawide window keeps a readable line
             (LAY-06): 960 px for code and plain text, the reading width of .md for Markdown. */}
-        <div data-reading className="mx-auto w-full max-w-[1040px] px-10 pt-9 pb-24 [&_.md]:mx-auto">
+        <div data-reading className={cx("mx-auto w-full max-w-[1040px] px-10 pb-24 [&_.md]:mx-auto", compact ? "pt-5" : "pt-9")}>
           {error ? (
             <p role="alert" className="m-0 text-warn">
               <ErrorText error={error} />

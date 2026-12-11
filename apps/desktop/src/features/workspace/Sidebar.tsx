@@ -1,5 +1,6 @@
 import { AlertTriangle, ChevronDown, ChevronRight, Folder, GitBranch, Inbox, Layers, Search, Settings, Sparkles, X } from "lucide-react";
 import { type FocusEvent as ReactFocusEvent, useId, useLayoutEffect, useRef, useState } from "react";
+import { useWindowHeight } from "../../app/viewport";
 import { t } from "../../lib/i18n";
 import type { ProjectSummary, SpecSummary } from "../../lib/ipc";
 import { Button, cx, IconButton, ProgressBar, Segmented, tooltipProps, type BarTone, type SegmentOption } from "../../ui";
@@ -14,6 +15,13 @@ import { SpecChanged } from "../seen/Changed";
 import { remember } from "../navigation/store";
 import { scrollWithin } from "../spec-view/scrollWithin";
 import { goHome, HOME_SHORTCUT, useQueueShowing } from "../queue/home";
+
+/** Below this window height (CSS px of `innerHeight`, already zoomed), the sidebar scrolls as a
+ *  whole, the list in the flow of the filters, instead of the list alone: the drawer at 200% in a
+ *  960x700 window (350 px) left the list ~10 px under the fixed parts (T31). 500 px keeps about
+ *  four rows of list under the filters and the scan footer in the drawer; the docked sidebar
+ *  (no close bar) has 36 px more. */
+export const SHORT_SIDEBAR = 500;
 
 const STATE_LABEL = {
   complete: "specState.complete",
@@ -247,7 +255,7 @@ const EMPTY_CONTROL = "empty";
 /** The projects and their specs as one keyboard list (B4b): a single tab stop, ↑/↓ through
  *  headers and specs, ←/→ to collapse and expand, Enter to open, Home and End. Every key is read
  *  on the items themselves, so nothing fires while typing in the filter or the editor. */
-function SpecList({ visible, onClearFilter }: { visible: ProjectSummary[]; onClearFilter: () => void }) {
+function SpecList({ visible, onClearFilter, short }: { visible: ProjectSummary[]; onClearFilter: () => void; short: boolean }) {
   const projects = useWorkspace((s) => s.projects);
   const loaded = useWorkspace((s) => s.loaded);
   const collapsed = useWorkspace((s) => s.collapsed);
@@ -336,9 +344,8 @@ function SpecList({ visible, onClearFilter }: { visible: ProjectSummary[]; onCle
       onFocus: (e) => {
         base.onFocus();
         tracked.onFocus(e);
-        // The focused item is always in view, also when the focus came by code (KSB-04). Only
-        // the list scrolls, never the window (RL-08).
-        if (scroller.current) scrollWithin(scroller.current, e.currentTarget, "nearest");
+        // In a short window the sidebar scrolls as a whole and handles focus itself.
+        if (!short && scroller.current) scrollWithin(scroller.current, e.currentTarget, "nearest");
       },
       onBlur: tracked.onBlur,
       onKeyDown: (e) => {
@@ -353,7 +360,9 @@ function SpecList({ visible, onClearFilter }: { visible: ProjectSummary[]; onCle
 
   const emptyTrack = track(EMPTY_CONTROL);
   return (
-    <div ref={scroller} data-sidebar-list className="min-h-0 flex-1 overflow-y-auto pt-1">
+    // Tall: the list scrolls on its own and never gets under 96 px (three rows), whatever the scan
+    // footer holds; past that the whole sidebar scrolls. Short: one scroll for everything.
+    <div ref={scroller} data-sidebar-list className={cx("pt-1", short ? "flex-none" : "min-h-24 flex-1 overflow-y-auto")}>
       {visible.map((p) => (
         <ProjectGroup key={p.id} project={p} item={item} />
       ))}
@@ -391,6 +400,7 @@ export function Sidebar() {
   const setStatus = useWorkspace((s) => s.setStatus);
   const highlight = useWorkspace((s) => s.highlight);
   const filterRef = useRef<HTMLInputElement>(null);
+  const short = useWindowHeight() < SHORT_SIDEBAR;
   const visible = filterProjects(projects, text, status);
   const options: ReadonlyArray<SegmentOption<StatusFilter>> = [
     { value: "all", label: t("sidebar.statusAll") },
@@ -405,7 +415,13 @@ export function Sidebar() {
     filterRef.current?.focus();
   };
   return (
-    <>
+    <div
+      data-sidebar-scroll={short ? "whole" : "list"}
+      className="flex min-h-0 flex-1 flex-col overflow-y-auto"
+      onFocus={(e) => {
+        if (short) scrollWithin(e.currentTarget, e.target, "nearest");
+      }}
+    >
       <QueueEntry />
       <div className="flex items-center gap-2 pt-2.5 pr-2.5 pb-1.5 pl-4">
         <h2 className="m-0 flex-1 text-[11px] font-semibold tracking-[.06em] text-faint uppercase">{t("sidebar.title")}</h2>
@@ -426,8 +442,8 @@ export function Sidebar() {
         <Segmented label={t("sidebar.statusFilterLabel")} options={options} value={status} onChange={setStatus} />
       </div>
       {highlight ? <HighlightBar count={highlight.specIds.length} query={highlight.query} /> : null}
-      <SpecList visible={visible} onClearFilter={clearFilter} />
+      <SpecList visible={visible} onClearFilter={clearFilter} short={short} />
       <ScanFooter />
-    </>
+    </div>
   );
 }

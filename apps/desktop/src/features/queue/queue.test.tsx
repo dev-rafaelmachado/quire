@@ -374,6 +374,27 @@ describe("Precisa de mim (A2b)", () => {
     expect(document.activeElement).toBe(projectButton());
   });
 
+  it("keeps the filters accessible by the queue shortcut in a short window (T31)", async () => {
+    vi.stubGlobal("innerHeight", 400); // 960×600 at 150%.
+    try {
+      render(<QueueView />);
+      await screen.findByRole("heading", { name: /Repetir cobrança/ });
+      const toggle = screen.getByRole("button", { name: "Filtros da fila" });
+      expect(toggle.getAttribute("aria-expanded")).toBe("false");
+      expect(screen.queryByRole("group", { name: "Filtros da fila" })).toBeNull();
+      fireEvent.keyDown(rows()[0]!, { key: "/" });
+      expect(document.activeElement).toBe(toggle);
+      fireEvent.click(toggle);
+      expect(toggle.getAttribute("aria-expanded")).toBe("true");
+      fireEvent.keyDown(toggle, { key: "/" });
+      expect(document.activeElement).toBe(projectButton());
+      fireEvent.click(toggle);
+      expect(screen.queryByRole("group", { name: "Filtros da fila" })).toBeNull();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
   it("a reason gone from its copy warns, refreshes and opens nothing (R4)", async () => {
     render(<QueueView />);
     await screen.findByRole("heading", { name: /Repetir cobrança/ });

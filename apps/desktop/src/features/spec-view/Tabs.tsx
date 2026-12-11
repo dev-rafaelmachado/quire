@@ -1,5 +1,5 @@
 import { ChevronDown, FilePlus, FolderOpen } from "lucide-react";
-import { type RefObject, useEffect, useId, useRef, useState } from "react";
+import { type ReactNode, type RefObject, useEffect, useId, useRef, useState } from "react";
 import { t } from "../../lib/i18n";
 import type { FileChanged, SpecDetail } from "../../lib/ipc";
 import { cx, tooltipProps } from "../../ui";
@@ -21,6 +21,7 @@ function count(file: string, detail: SpecDetail, counts: TabCounts): string | nu
 interface TabsProps {
   detail: SpecDetail;
   counts: TabCounts;
+  endControl?: ReactNode;
   tab: string | null;
   /** File with unsaved changes in the editor (EDT-06). */
   unsaved?: string | null;
@@ -200,7 +201,7 @@ function MoreTabs({ hidden, tab, name, onPick }: { hidden: string[]; tab: string
 /** One tab per primary file that exists, the missing Markdown ones (NEW-01), then "outros"
  *  (VIW-01). One tab stop, arrows, Home and End; selection follows focus (KBD-01). Ctrl+1…5,
  *  Ctrl+[ and Ctrl+] switch tabs while this is the active component (KBD-02). */
-export function Tabs({ detail, counts, tab, unsaved = null, changed, onSelect }: TabsProps) {
+export function Tabs({ detail, counts, tab, unsaved = null, changed, endControl, onSelect }: TabsProps) {
   const othersUnsaved = unsaved !== null && detail.others.includes(unsaved);
   // Links out of the worktree and broken links are listed under "outros", never opened (C4a).
   const extra = detail.others.length + detail.excluded.length;
@@ -326,6 +327,7 @@ export function Tabs({ detail, counts, tab, unsaved = null, changed, onSelect }:
         {edges.right ? <span aria-hidden="true" className="pointer-events-none absolute top-0 bottom-px right-0 w-8 bg-linear-to-l from-bg to-transparent" /> : null}
       </div>
       <MoreTabs hidden={edges.hidden} tab={tab} name={name} onPick={(file) => void roving.select(file)} />
+      {endControl ? <div className="flex flex-none items-center border-b border-line px-2">{endControl}</div> : null}
     </div>
   );
 }
