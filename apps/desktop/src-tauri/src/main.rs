@@ -1730,20 +1730,34 @@ mod tests {
         assert_eq!(info["warning"], Value::Null);
         assert_eq!(info["budgetBytes"], 64 * 1024 * 1024);
 
-        let nav = json!({ "recents": [], "filters": { "sidebar.status": "done" }, "collapsed": ["/home/dev/acme/acme_billing/.git"], "palette": ["command:theme"], "layout": { "sidebarCollapsed": true, "rightCollapsed": false } });
+        // ZOM-03: the zoom of the app sits next to the layout, in percent.
+        let nav = json!({ "recents": [], "filters": { "sidebar.status": "done" }, "collapsed": ["/home/dev/acme/acme_billing/.git"], "palette": ["command:theme"], "layout": { "sidebarCollapsed": true, "rightCollapsed": false }, "zoom": 150 });
         invoke(
             &webview,
             "update_navigation",
-            json!({ "patch": { "filters": nav["filters"], "collapsed": nav["collapsed"], "palette": nav["palette"], "layout": nav["layout"] } }),
+            json!({ "patch": { "filters": nav["filters"], "collapsed": nav["collapsed"], "palette": nav["palette"], "layout": nav["layout"], "zoom": nav["zoom"] } }),
         )
         .unwrap();
         assert_eq!(invoke(&webview, "get_navigation", json!({})).unwrap(), nav);
         assert!(dir.join("navigation.json").exists());
+        // A zoom the app does not offer is kept as 100%.
+        invoke(
+            &webview,
+            "update_navigation",
+            json!({ "patch": { "zoom": 250 } }),
+        )
+        .unwrap();
+        let after = invoke(&webview, "get_navigation", json!({})).unwrap();
+        assert_eq!(
+            (&after["zoom"], &after["layout"]),
+            (&json!(100), &nav["layout"])
+        );
         let info = invoke(&webview, "forget_navigation", json!({})).unwrap();
         assert_eq!(info["files"][0]["name"], "navigation.json");
+        let forgotten = invoke(&webview, "get_navigation", json!({})).unwrap();
         assert_eq!(
-            invoke(&webview, "get_navigation", json!({})).unwrap()["recents"],
-            json!([])
+            (&forgotten["recents"], &forgotten["zoom"]),
+            (&json!([]), &json!(100))
         );
         let info = invoke(&webview, "forget_seen", json!({})).unwrap();
         assert_eq!(info["marks"], 0);

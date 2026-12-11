@@ -1016,6 +1016,8 @@ export type NavigationPatch_Deserialize = {
 	collapsed?: string[] | null,
 	palette?: string[] | null,
 	layout?: Layout_Deserialize | null,
+	/**  Zoom in percent; a value the app does not offer is kept as 100% (ZOM-03). */
+	zoom?: number | null,
 };
 
 /**
@@ -1027,6 +1029,8 @@ export type NavigationPatch_Serialize = {
 	collapsed: string[] | null,
 	palette: string[] | null,
 	layout: Layout_Serialize | null,
+	/**  Zoom in percent; a value the app does not offer is kept as 100% (ZOM-03). */
+	zoom: number | null,
 };
 
 /**  What `navigation.json` keeps. */
@@ -1044,6 +1048,11 @@ export type Navigation_Deserialize = {
 	 *  without writing here. Absent in files written before it, read as both shown.
 	 */
 	layout?: Layout_Deserialize,
+	/**
+	 *  Zoom of the app in percent (ZOM-02, ZOM-03): [`ZOOM_MIN`] to [`ZOOM_MAX`] in steps of
+	 *  [`ZOOM_STEP`]. Absent, out of range or not a number, it reads as [`ZOOM_DEFAULT`].
+	 */
+	zoom?: number,
 };
 
 /**  What `navigation.json` keeps. */
@@ -1061,6 +1070,11 @@ export type Navigation_Serialize = {
 	 *  without writing here. Absent in files written before it, read as both shown.
 	 */
 	layout: Layout_Serialize,
+	/**
+	 *  Zoom of the app in percent (ZOM-02, ZOM-03): [`ZOOM_MIN`] to [`ZOOM_MAX`] in steps of
+	 *  [`ZOOM_STEP`]. Absent, out of range or not a number, it reads as [`ZOOM_DEFAULT`].
+	 */
+	zoom: number,
 };
 
 /**

@@ -7,6 +7,10 @@
 //! an index row, so it survives a rebuilt index (RES-03). A version 1 file is migrated in place
 //! when opened: its layout, filters and collapsed projects stay; its recents and last spec were
 //! never written by the app and hold no identity, so they are dropped.
+//!
+//! The zoom of the app (T31, ZOM-03) sits next to the layout as an integer percent, so steps of
+//! 10 never drift. It came after version 2 without a new version: a file without it, or with a
+//! value out of range or of another type, reads as 100% and keeps everything else.
 
 use std::collections::BTreeMap;
 use std::fs;
@@ -23,7 +27,7 @@ pub const FILE: &str = "navigation.json";
 const VERSION: u32 = 2;
 
 /// What `navigation.json` keeps.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(default, rename_all = "camelCase")]
 pub struct Navigation {
@@ -38,6 +42,47 @@ pub struct Navigation {
     /// Columns collapsed by an explicit click (LAY-05). A narrow window shows them as panels
     /// without writing here. Absent in files written before it, read as both shown.
     pub layout: Layout,
+    /// Zoom of the app in percent (ZOM-02, ZOM-03): [`ZOOM_MIN`] to [`ZOOM_MAX`] in steps of
+    /// [`ZOOM_STEP`]. Absent, out of range or not a number, it reads as [`ZOOM_DEFAULT`].
+    #[serde(deserialize_with = "zoom_or_default")]
+    #[cfg_attr(feature = "specta", specta(type = u16))]
+    pub zoom: u16,
+}
+
+impl Default for Navigation {
+    fn default() -> Self {
+        Self {
+            recents: Vec::new(),
+            filters: BTreeMap::new(),
+            collapsed: Vec::new(),
+            palette: Vec::new(),
+            layout: Layout::default(),
+            zoom: ZOOM_DEFAULT,
+        }
+    }
+}
+
+/// Smallest zoom of the app, in percent (ZOM-02).
+pub const ZOOM_MIN: u16 = 80;
+/// Largest zoom of the app, in percent (ZOM-02).
+pub const ZOOM_MAX: u16 = 200;
+/// One step of the zoom shortcuts, in percent (ZOM-02).
+pub const ZOOM_STEP: u16 = 10;
+/// The zoom of a first start and of `Ctrl+0`, in percent.
+pub const ZOOM_DEFAULT: u16 = 100;
+
+/// `percent` when it is a zoom the app offers (in range and on a step), else 100% (ZOM-03).
+pub fn valid_zoom(percent: i64) -> u16 {
+    match u16::try_from(percent) {
+        Ok(p) if (ZOOM_MIN..=ZOOM_MAX).contains(&p) && p % ZOOM_STEP == 0 => p,
+        _ => ZOOM_DEFAULT,
+    }
+}
+
+/// Reads the zoom of any JSON value: never fails, so a bad zoom never loses the rest of the file.
+fn zoom_or_default<'de, D: serde::Deserializer<'de>>(d: D) -> Result<u16, D::Error> {
+    let value = serde_json::Value::deserialize(d)?;
+    Ok(value.as_i64().map_or(ZOOM_DEFAULT, valid_zoom))
 }
 
 /// A spec the reader opened, by identity (R3) and with the tab they were on (RES-01, RES-03).
@@ -77,6 +122,8 @@ pub struct NavigationPatch {
     pub collapsed: Option<Vec<String>>,
     pub palette: Option<Vec<String>>,
     pub layout: Option<Layout>,
+    /// Zoom in percent; a value the app does not offer is kept as 100% (ZOM-03).
+    pub zoom: Option<u16>,
 }
 
 /// Most palette items kept.
@@ -97,6 +144,9 @@ impl Navigation {
         }
         if let Some(l) = patch.layout {
             next.layout = l;
+        }
+        if let Some(z) = patch.zoom {
+            next.zoom = valid_zoom(i64::from(z));
         }
         next
     }
@@ -311,6 +361,7 @@ mod tests {
                 sidebar_collapsed: true,
                 right_collapsed: false,
             },
+            zoom: 130,
         }
     }
 
@@ -388,11 +439,14 @@ mod tests {
                 right_collapsed: false
             }
         );
-        // Written back as version 2 at once.
+        // ZOM-03: a file of before the zoom opens at 100%.
+        assert_eq!(nav.zoom, ZOOM_DEFAULT);
+        // Written back as version 2 at once, with the zoom next to the layout.
         let on_disk: serde_json::Value =
             serde_json::from_slice(&fs::read(store.path()).unwrap()).unwrap();
         assert_eq!(on_disk["version"], 2);
         assert!(on_disk.get("lastSpec").is_none());
+        assert_eq!(on_disk["zoom"], 100);
         assert_eq!(NavigationStore::open(&store.dir).1, nav);
     }
 
@@ -408,6 +462,75 @@ mod tests {
         assert_eq!(recreated, None);
         assert_eq!(nav.collapsed, ["beta"]);
         assert_eq!(nav.layout, Layout::default());
+    }
+
+    #[test]
+    fn zom_03_a_version_2_file_written_before_the_zoom_reads_100_and_keeps_the_rest() {
+        let (_tmp, store) = store();
+        fs::write(
+            store.path(),
+            "{\"version\": 2, \"collapsed\": [\"beta\"], \"layout\": {\"sidebarCollapsed\": true}}",
+        )
+        .unwrap();
+        let (_, nav, recreated) = NavigationStore::open(&store.dir);
+        assert_eq!(recreated, None);
+        assert_eq!(nav.zoom, 100);
+        assert_eq!(nav.collapsed, ["beta"]);
+        assert!(nav.layout.sidebar_collapsed);
+    }
+
+    #[test]
+    fn zom_03_a_zoom_out_of_range_or_off_step_reads_100_and_keeps_the_rest() {
+        for zoom in [
+            "70", "210", "0", "115", "-10", "70000", "1.5", "\"150\"", "null", "true", "[]",
+        ] {
+            let (_tmp, store) = store();
+            fs::write(
+                store.path(),
+                format!(
+                    "{{\"version\": 2, \"collapsed\": [\"beta\"], \"layout\": {{\"rightCollapsed\": true}}, \"zoom\": {zoom}}}"
+                ),
+            )
+            .unwrap();
+            let (_, nav, recreated) = NavigationStore::open(&store.dir);
+            assert_eq!(recreated, None, "{zoom}");
+            assert_eq!(nav.zoom, ZOOM_DEFAULT, "{zoom}");
+            assert_eq!(nav.collapsed, ["beta"], "{zoom}");
+            assert!(nav.layout.right_collapsed, "{zoom}");
+        }
+    }
+
+    #[test]
+    fn zom_02_every_step_from_80_to_200_reads_back_as_written() {
+        let steps: Vec<u16> = (ZOOM_MIN..=ZOOM_MAX).step_by(ZOOM_STEP.into()).collect();
+        assert_eq!(steps.len(), 13);
+        for zoom in steps {
+            let (_tmp, store) = store();
+            store.save(&Navigation { zoom, ..sample() }).unwrap();
+            assert_eq!(NavigationStore::open(&store.dir).1.zoom, zoom);
+        }
+        assert_eq!(valid_zoom(79), 100);
+        assert_eq!(valid_zoom(201), 100);
+        assert_eq!(valid_zoom(i64::MAX), 100);
+    }
+
+    #[test]
+    fn zom_03_a_patch_keeps_only_a_zoom_the_app_offers() {
+        let nav = sample();
+        let zoomed = |z| {
+            nav.patched(NavigationPatch {
+                zoom: Some(z),
+                ..NavigationPatch::default()
+            })
+        };
+        assert_eq!(zoomed(150).zoom, 150);
+        assert_eq!(zoomed(150).layout, nav.layout);
+        assert_eq!(zoomed(80).zoom, 80);
+        assert_eq!(zoomed(200).zoom, 200);
+        assert_eq!(zoomed(300).zoom, 100);
+        assert_eq!(zoomed(125).zoom, 100);
+        // No zoom in the patch: the zoom stays.
+        assert_eq!(nav.patched(NavigationPatch::default()).zoom, 130);
     }
 
     #[test]
