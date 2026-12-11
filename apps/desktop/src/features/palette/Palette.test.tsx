@@ -166,6 +166,24 @@ describe("command palette (CMD-01..05)", () => {
     expect(group.querySelector("[data-place] [aria-hidden=true]")?.textContent).toBe("lng-platfo…-monorepo");
   });
 
+  it("shows a spec's snippet group like its row: same icon, key in the same type", async () => {
+    search.mockResolvedValue({
+      truncated: false,
+      terms: ["tokens"],
+      groups: [{ specId: 1, folder: "acme-142-service-tokens", issueKey: "ACME-142", title: null, projectId: 1, project: "acme_gateway", hits: [{ instanceId: 10, file: "spec.md", heading: "Problema", line: 9, snippet: "\u0002tokens\u0003 de serviço", branch: null }] }],
+    });
+    render(<Harness />);
+    act(() => usePalette.getState().setOpen(true));
+    fireEvent.change(screen.getByRole("combobox"), { target: { value: "tokens" } });
+    const group = await screen.findByRole("group", { name: "ACME-142 · Tokens de serviço · acme_gateway" });
+    const heading = group.querySelector("[data-section-heading]") as HTMLElement;
+    const row = screen.getAllByRole("option").find((o) => o.textContent?.includes("ACME-142 Tokens de serviço")) as HTMLElement;
+    // Both lead with the document icon; the key is no longer a blue code chip in the heading.
+    expect(heading.querySelector("svg")?.getAttribute("class")).toBe(row.querySelector("svg")?.getAttribute("class"));
+    const key = within(heading).getByText("ACME-142");
+    expect(key.className).not.toMatch(/font-code|text-acc/);
+  });
+
   it("navigating with unsaved changes asks first (CMD-05)", () => {
     useEditor.setState({ dirty: true, buffer: { instanceId: 1, name: "spec.md", savedText: "", base: "1-a", format: { bom: false, eol: "lf", mixed: false, finalNewline: true }, readOnly: false, locked: null } });
     render(<Harness />);

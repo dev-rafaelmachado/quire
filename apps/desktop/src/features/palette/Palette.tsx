@@ -268,10 +268,12 @@ export function Palette() {
           {sections.map((section) => (
             <div key={section.id} role="group" aria-label={section.label}>
               {section.heading ? (
-                <div aria-hidden="true" className="flex min-w-0 items-baseline gap-2 px-3 pt-2 pb-1 text-xs whitespace-nowrap" {...tooltipProps(section.spec ? section.label : undefined)}>
+                <div data-section-heading aria-hidden="true" className="flex min-w-0 items-center gap-2 px-3 pt-2 pb-1 text-xs whitespace-nowrap" {...tooltipProps(section.spec ? section.label : undefined)}>
                   {section.spec ? (
+                    // The same spec as its row above: same icon, key and title in the same type.
                     <>
-                      <span className="flex-none font-code text-acc">{section.spec.key}</span>
+                      <FileText aria-hidden="true" className="size-3.5 flex-none text-faint" />
+                      <span className="flex-none font-medium text-text">{section.spec.key}</span>
                       <span className="min-w-0 truncate font-medium text-text">{section.spec.title}</span>
                       <Place name={section.spec.project} className="text-faint" />
                     </>
