@@ -464,6 +464,7 @@ export const ptBR = {
     instance: "Trocar para a cópia {branch} · {worktree}",
     mode: "Modo {mode}",
     save: "Salvar o arquivo",
+    home: "Ir para Precisa de mim",
     searchContent: "Buscar no conteúdo",
     theme: "Alternar tema claro/escuro",
     preferences: "Abrir preferências",

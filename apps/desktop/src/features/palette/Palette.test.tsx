@@ -109,6 +109,20 @@ describe("command palette (CMD-01..05)", () => {
     await waitFor(() => expect(useWorkspace.getState().selectedSpecId).toBe(1));
   });
 
+  it("lists the way back to 'Precisa de mim' with its shortcut and runs it (A2b)", async () => {
+    useWorkspace.setState({ selectedSpecId: 2, prefsOpen: false });
+    useSearch.setState({ open: true });
+    render(<Harness />);
+    act(() => usePalette.getState().setOpen(true));
+    fireEvent.change(screen.getByRole("combobox"), { target: { value: "precisa" } });
+    const option = screen.getAllByRole("option")[0] as HTMLElement;
+    expect(option.textContent).toContain("Ir para Precisa de mim");
+    expect(option.textContent).toContain("Alt+Home");
+    fireEvent.keyDown(screen.getByRole("combobox"), { key: "Enter" });
+    await waitFor(() => expect(useWorkspace.getState().selectedSpecId).toBeNull());
+    expect(useSearch.getState().open).toBe(false);
+  });
+
   it("navigating with unsaved changes asks first (CMD-05)", () => {
     useEditor.setState({ dirty: true, buffer: { instanceId: 1, name: "spec.md", savedText: "", base: "1-a", format: { bom: false, eol: "lf", mixed: false, finalNewline: true }, readOnly: false, locked: null } });
     render(<Harness />);

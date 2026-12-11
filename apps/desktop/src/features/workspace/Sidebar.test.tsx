@@ -1,7 +1,9 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { InstanceSummary, ProjectSummary, SpecSummary } from "../../lib/ipc";
+import { tipOf } from "../../ui/tooltip.testing";
+import { QUEUE_LOCATION, useNavigation } from "../navigation/store";
 import { Sidebar } from "./Sidebar";
 import { useWorkspace } from "./store";
 
@@ -115,5 +117,30 @@ describe("Sidebar", () => {
     expect(useWorkspace.getState().selectedSpecId).toBe(2);
     fireEvent.click(screen.getByRole("button", { name: "Recolher acme_gateway" }));
     expect(screen.queryByText("Limite de taxa")).toBeNull();
+  });
+
+  it("starts with 'Precisa de mim', selected while the queue shows, and a spec opened from it is a step back (A2b)", () => {
+    useNavigation.setState({ back: [], forward: [] });
+    render(<Sidebar />);
+    const entry = screen.getByRole("button", { name: "Precisa de mim" });
+    // First stop of the keyboard in the sidebar, a real button with its shortcut.
+    const first = [...document.querySelectorAll<HTMLElement>("button, input")][0];
+    expect(first).toBe(entry);
+    expect(entry.getAttribute("aria-current")).toBe("page");
+    expect(entry.getAttribute("aria-keyshortcuts")).toBe("Alt+Home");
+    expect(tipOf(entry)).toBe("Precisa de mim (Alt+Home)");
+    fireEvent.click(screen.getByText("Limite de taxa"));
+    expect(useWorkspace.getState().selectedSpecId).toBe(2);
+    expect(entry.getAttribute("aria-current")).toBeNull();
+    // The queue it left is where Alt+← and the back arrow go.
+    expect(useNavigation.getState().back).toEqual([QUEUE_LOCATION]);
+    fireEvent.click(entry);
+    expect(useWorkspace.getState().selectedSpecId).toBeNull();
+    expect(entry.getAttribute("aria-current")).toBe("page");
+    // Neither the preferences nor the search count as the queue.
+    act(() => useWorkspace.setState({ prefsOpen: true }));
+    expect(screen.getByRole("button", { name: "Precisa de mim" }).getAttribute("aria-current")).toBeNull();
+    fireEvent.click(entry);
+    expect(useWorkspace.getState().prefsOpen).toBe(false);
   });
 });

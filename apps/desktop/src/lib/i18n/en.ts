@@ -466,6 +466,7 @@ export const en: Catalog = {
     instance: "Switch to the copy {branch} · {worktree}",
     mode: "{mode} mode",
     save: "Save the file",
+    home: "Go to Needs me",
     searchContent: "Search the content",
     theme: "Toggle light/dark theme",
     preferences: "Open preferences",

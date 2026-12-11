@@ -601,6 +601,49 @@ describe("adaptive layout (B7)", () => {
     await waitFor(() => expect(screen.queryByRole("dialog", { name: "Projetos e specs" })).toBeNull());
     expect(useColumns.getState().open).toBeNull();
   });
+
+  it("the drawer starts with 'Precisa de mim', which brings the queue back; the back arrow too (A2b)", async () => {
+    window.innerWidth = 640;
+    useWorkspace.setState({ selectedSpecId: null });
+    const { useNavigation } = await import("../features/navigation/store");
+    useNavigation.setState({ back: [], forward: [] });
+    render(<App />);
+    await screen.findByRole("heading", { name: "Precisa de mim" });
+    press("b", { ctrl: true });
+    let drawer = screen.getByRole("dialog", { name: "Projetos e specs" });
+    // First control of the drawer, past its close bar; selected while the queue shows.
+    const entry = within(drawer).getByRole("button", { name: "Precisa de mim" });
+    expect(document.activeElement).toBe(entry);
+    expect(entry.getAttribute("aria-current")).toBe("page");
+    expect(entry.getAttribute("aria-keyshortcuts")).toBe("Alt+Home");
+    fireEvent.click(await within(drawer).findByText("ACME-7"));
+    await waitFor(() => expect(useSpecView.getState().detail).not.toBeNull());
+    expect(screen.queryByRole("heading", { name: "Precisa de mim" })).toBeNull();
+    // The queue was the previous view: the back arrow is enabled and returns to it.
+    const back = screen.getByRole("button", { name: "Voltar (Alt+←)" }) as HTMLButtonElement;
+    expect(back.disabled).toBe(false);
+    fireEvent.click(back);
+    await screen.findByRole("heading", { name: "Precisa de mim" });
+    expect(useWorkspace.getState().selectedSpecId).toBeNull();
+    // Forward to the spec, then the entry of the drawer brings the queue back.
+    fireEvent.click(screen.getByRole("button", { name: "Avançar (Alt+→)" }));
+    await waitFor(() => expect(useSpecView.getState().detail).not.toBeNull());
+    press("b", { ctrl: true });
+    drawer = screen.getByRole("dialog", { name: "Projetos e specs" });
+    const again = within(drawer).getByRole("button", { name: "Precisa de mim" });
+    expect(again.getAttribute("aria-current")).toBeNull();
+    fireEvent.click(again);
+    await screen.findByRole("heading", { name: "Precisa de mim" });
+    expect(screen.queryByRole("dialog", { name: "Projetos e specs" })).toBeNull();
+    // The spec it left is a step back.
+    expect(useNavigation.getState().back.at(-1)).toMatchObject({ specId: 5 });
+    // Alt+Home from a spec does the same.
+    fireEvent.click(screen.getByRole("button", { name: "Voltar (Alt+←)" }));
+    await waitFor(() => expect(useSpecView.getState().detail).not.toBeNull());
+    press("Home", { alt: true });
+    await screen.findByRole("heading", { name: "Precisa de mim" });
+    expect(useWorkspace.getState().selectedSpecId).toBeNull();
+  });
 });
 
 describe("adaptive layout (B7), docking an open panel", () => {

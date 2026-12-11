@@ -1,14 +1,16 @@
-import { AlertTriangle, ChevronDown, ChevronRight, Folder, GitBranch, Layers, Search, Sparkles, X } from "lucide-react";
+import { AlertTriangle, ChevronDown, ChevronRight, Folder, GitBranch, Inbox, Layers, Search, Sparkles, X } from "lucide-react";
 import { useState } from "react";
 import { t } from "../../lib/i18n";
 import type { ProjectSummary, SpecSummary } from "../../lib/ipc";
-import { cx, IconButton, ProgressBar, Segmented, type BarTone, type SegmentOption } from "../../ui";
+import { cx, IconButton, ProgressBar, Segmented, tooltipProps, type BarTone, type SegmentOption } from "../../ui";
 import { filterProjects, specState, specTitle, type SpecState, type StatusFilter } from "./model";
 import { ScanFooter } from "./ScanFooter";
 import { guard } from "../unsaved/store";
 import { useWorkspace } from "./store";
 import { ProblemBadge } from "../problems/ProblemsPanel";
 import { SpecChanged } from "../seen/Changed";
+import { remember } from "../navigation/store";
+import { goHome, HOME_SHORTCUT, useQueueShowing } from "../queue/home";
 
 const STATE_LABEL = {
   complete: "specState.complete",
@@ -118,7 +120,14 @@ function ProjectGroup({ project }: { project: ProjectSummary }) {
               spec={spec}
               selected={spec.id === selectedSpecId}
               highlighted={highlight?.specIds.includes(spec.id) ?? false}
-              onSelect={() => guard(() => select(spec.id))}
+              onSelect={() =>
+                guard(() => {
+                  // Like the palette: where the reader was (the queue, another spec) is a step
+                  // back of the history (REF-07, QUE-02).
+                  if (spec.id !== useWorkspace.getState().selectedSpecId) remember();
+                  select(spec.id);
+                })
+              }
             />
           ))}
     </div>
@@ -165,6 +174,32 @@ function HighlightBar({ count, query }: { count: number; query: string }) {
   );
 }
 
+/** "Precisa de mim", fixed above the projects: the way back to the queue from any spec, also in
+ *  the drawer of a narrow window. Selected while the queue is on screen. */
+function QueueEntry() {
+  const showing = useQueueShowing();
+  const label = t("queue.title");
+  return (
+    <div className="border-b border-line px-2 py-2">
+      <button
+        type="button"
+        data-queue-entry
+        aria-current={showing ? "page" : undefined}
+        aria-keyshortcuts={HOME_SHORTCUT.aria}
+        onClick={goHome}
+        {...tooltipProps(t("layout.withShortcut", { label, keys: HOME_SHORTCUT.keys }))}
+        className={cx(
+          "flex h-8 w-full items-center gap-2 rounded-[var(--radius-md)] border-l-2 px-2.5 text-left text-[13px]",
+          showing ? "border-acc bg-raise font-semibold text-text" : "border-transparent font-medium text-muted hover:bg-panel hover:text-text",
+        )}
+      >
+        <Inbox aria-hidden="true" className={cx("size-4 flex-none", showing ? "text-acc" : "text-faint")} />
+        <span className="min-w-0 flex-1 truncate">{label}</span>
+      </button>
+    </div>
+  );
+}
+
 export function Sidebar() {
   const projects = useWorkspace((s) => s.projects);
   const loaded = useWorkspace((s) => s.loaded);
@@ -181,6 +216,7 @@ export function Sidebar() {
   ];
   return (
     <>
+      <QueueEntry />
       <div className="flex items-center gap-2 pt-2.5 pr-2.5 pb-1.5 pl-4">
         <h2 className="m-0 flex-1 text-[11px] font-semibold tracking-[.06em] text-faint uppercase">{t("sidebar.title")}</h2>
       </div>

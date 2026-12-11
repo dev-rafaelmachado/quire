@@ -29,6 +29,7 @@ import { ExportDialog } from "./features/export/ExportDialog";
 import { pinDocument } from "./features/spec-view/scrollWithin";
 import { useChangedUpdates } from "./features/seen/changes";
 import { QueueView } from "./features/queue/QueueView";
+import { installHomeKey } from "./features/queue/home";
 import { OpenEmpty, ResumeCard } from "./features/resume/ResumeCard";
 import { keepNavigation, recordVisits } from "./features/resume/persist";
 import { cancelRestore, restoreOnOpen, useResume } from "./features/resume/store";
@@ -103,6 +104,8 @@ export function App() {
   useChangedUpdates();
   // Alt+←/→ and the mouse side buttons (REF-07).
   useEffect(() => installNavigationKeys(window), []);
+  // Alt+Home: back to "Precisa de mim" from anywhere (A2b).
+  useEffect(() => installHomeKey(window), []);
   const canBack = useNavigation((s) => s.back.length > 0);
   const canForward = useNavigation((s) => s.forward.length > 0);
 
