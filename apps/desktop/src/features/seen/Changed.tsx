@@ -6,7 +6,7 @@ import { useEffect, useMemo, useRef } from "react";
 import { DiffView } from "../../lib/diff/DiffView";
 import { t } from "../../lib/i18n";
 import type { CopyChanged, FileChanged, NoDiff, SeenDiff } from "../../lib/ipc";
-import { Button, ErrorText, IconButton } from "../../ui";
+import { Button, ErrorText, IconButton, tooltipProps } from "../../ui";
 import { useHistory } from "../history/store";
 import { formatWhen } from "../logs-view/format";
 import { ago } from "../spec-view/labels";
@@ -30,7 +30,7 @@ export function SpecChanged({ instanceIds }: { instanceIds: readonly number[] })
   if (!copy) return null;
   const title = t("changes.rowTitle", { files: copy.files.map((f) => f.name).join(", "), seen: when(copy.seenAt) });
   return (
-    <span data-changed-row className="flex items-center gap-1 text-xs text-acc" title={title}>
+    <span data-changed-row className="flex items-center gap-1 text-xs text-acc" {...tooltipProps(title)}>
       <FileDiff aria-hidden="true" className="size-3 flex-none" />
       <span className="min-w-0 truncate">{t("changes.row", { ago: since(copy.changedAt) })}</span>
     </span>

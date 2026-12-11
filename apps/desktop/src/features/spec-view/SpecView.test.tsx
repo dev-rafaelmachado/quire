@@ -126,7 +126,7 @@ describe("spec view", () => {
     render(<Tabs detail={detail({ tabs: ["spec.md", name] })} counts={{}} tab={name} onSelect={() => undefined} />);
     const tab = screen.getByRole("tab", { name: /anexo-com-um-nome/ });
     expect(tab.className).toContain("max-w-[180px]");
-    expect(tab.getAttribute("title")).toBe("anexo-com-um-nome-muito-comprido-de-verdade-2026");
+    expect(tipOf(tab)).toBe("anexo-com-um-nome-muito-comprido-de-verdade-2026");
     expect(tab.querySelector(".truncate")).not.toBeNull();
     // Off to the right: the strip scrolls so the tab and the fade margin fit; in view: unchanged.
     expect(revealOffset(0, 300, 500, 100)).toBe(332);

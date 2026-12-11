@@ -22,6 +22,16 @@ const { useChanged, changedFiles, changedOfSpec } = await import("./changes");
 const { ChangedBar, ChangesView, SpecChanged } = await import("./Changed");
 const { Tabs, tabNames } = await import("../spec-view/Tabs");
 const { useHistory } = await import("../history/store");
+const { hideTooltip, TIP_DELAY, TooltipLayer } = await import("../../ui");
+const { hover, tipOf } = await import("../../ui/tooltip.testing");
+
+/** Hovers `el` past the delay with the tooltip layer mounted and returns what the layer draws. */
+function hoverTip(el: Element): string | null {
+  if (!vi.isFakeTimers()) vi.useFakeTimers();
+  hover(el);
+  act(() => vi.advanceTimersByTime(TIP_DELAY + 10));
+  return document.querySelector("[data-tooltip]")?.textContent ?? null;
+}
 
 const NOW = Date.now();
 const MIN = 60_000;
@@ -82,7 +92,14 @@ beforeEach(() => {
   markSeen.mockReset();
   useChanged.setState({ byInstance: {}, recent: {}, reading: null, view: null });
 });
-afterEach(cleanup);
+afterEach(() => {
+  hideTooltip();
+  // jsdom runs its focus fixup and animation frames on a setInterval: one started under fake
+  // timers would never end and no requestAnimationFrame would run again in this file.
+  if (vi.isFakeTimers()) act(() => vi.advanceTimersByTime(100));
+  vi.useRealTimers();
+  cleanup();
+});
 
 describe("the list of changed copies", () => {
   it("keeps a file of the copy being read as alterada after its mark moves, until another copy opens", async () => {
@@ -124,7 +141,7 @@ describe("the list of changed copies", () => {
     useChanged.setState({ byInstance: { 12: older } });
     render(<SpecChanged instanceIds={[9, 12]} />);
     expect(screen.getByText(t("changes.row", { ago: t("instances.agoHours", { n: 1 }) }))).toBeTruthy();
-    expect(document.querySelector("[data-changed-row]")?.getAttribute("title")).toContain("spec.md");
+    expect(tipOf(document.querySelector("[data-changed-row]") as HTMLElement)).toContain("spec.md");
     cleanup();
     useChanged.setState({ byInstance: {} });
     render(<SpecChanged instanceIds={[9, 12]} />);
@@ -139,13 +156,40 @@ describe("the alterada tab", () => {
     render(<Tabs detail={detail()} counts={{}} tab="spec.md" changed={{ "spec.md": file! }} onSelect={() => true} />);
     const tab = screen.getByRole("tab", { name: t("changes.tab", { name: "spec", ago: when }) });
     expect(tab.querySelector("[data-changed-tab]")).toBeTruthy();
-    expect(tab.getAttribute("title")).toBe(t("changes.tabTitle", { name: "spec", ago: when }));
+    expect(tipOf(tab)).toBe(t("changes.tabTitle", { name: "spec", ago: when }));
     expect(screen.getByRole("tab", { name: "design" }).querySelector("[data-changed-tab]")).toBeNull();
 
     const both = tabNames("spec.md", true, file, NOW).label ?? "";
     expect(both).toContain(t("editor.unsavedTab", { name: "spec" }));
     expect(both).toContain(t("changes.badge"));
     expect(tabNames("spec.md", false, undefined).label).toBeUndefined();
+  });
+
+  it("shows the tab's tooltip through the app layer on hover, and a click on the tab closes it", () => {
+    const file = copy(9, ["spec.md"]).files[0];
+    const when = t("instances.agoMinutes", { n: 12 });
+    const onSelect = vi.fn(() => true);
+    render(
+      <>
+        <Tabs detail={detail()} counts={{}} tab="design.md" changed={{ "spec.md": file! }} onSelect={onSelect} />
+        <TooltipLayer />
+      </>,
+    );
+    const tab = screen.getByRole("tab", { name: t("changes.tab", { name: "spec", ago: when }) });
+    expect(tab.hasAttribute("title")).toBe(false);
+    expect(hoverTip(tab)).toBe(t("changes.tabTitle", { name: "spec", ago: when }));
+    fireEvent.pointerDown(tab);
+    fireEvent.click(tab);
+    expect(document.querySelector("[data-tooltip]")).toBeNull();
+    act(() => vi.advanceTimersByTime(5000));
+    expect(document.querySelector("[data-tooltip]")).toBeNull();
+    expect(onSelect).toHaveBeenCalled();
+    // A plain tab says its name the same way.
+    const design = screen.getByRole("tab", { name: "design" });
+    expect(design.hasAttribute("title")).toBe(false);
+    fireEvent.pointerLeave(tab);
+    act(() => vi.advanceTimersByTime(1000));
+    expect(hoverTip(design)).toBe("design");
   });
 });
 
@@ -231,6 +275,22 @@ describe("Ver o que mudou", () => {
     fireEvent.click(screen.getByRole("button", { name: t("changes.retry") }));
     expect((await settled()).textContent).toBe(t("changes.same", { file: "spec.md" }));
     expect(seenDiff).toHaveBeenCalledTimes(2);
+  });
+
+  it("shows the ✕ tooltip through the app layer on hover, and its click closes both", async () => {
+    seenDiff.mockResolvedValue({ kind: "same", seenAt: SEEN });
+    open();
+    render(<TooltipLayer />);
+    await settled();
+    const close = screen.getByRole("button", { name: t("changes.close") });
+    expect(close.hasAttribute("title")).toBe(false);
+    expect(hoverTip(close)).toBe(t("changes.close"));
+    fireEvent.pointerDown(close);
+    fireEvent.click(close);
+    expect(useChanged.getState().view).toBeNull();
+    expect(document.querySelector("[data-tooltip]")).toBeNull();
+    act(() => vi.advanceTimersByTime(5000));
+    expect(document.querySelector("[data-tooltip]")).toBeNull();
   });
 
   it("closes on Esc and gives the focus back to the button that opened it", async () => {
