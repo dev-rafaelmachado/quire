@@ -307,6 +307,6 @@ Cada critério aponta para o teste que o prova ou para a evidência em `evidenci
 | KBD-01 a KBD-05 | T10 | — |
 | TRG-01 a TRG-09 | T11 | `crates/quire-core/src/triage/tests.rs`, `crates/quire-core/tests/triage.rs` (TEC-10: contadores e tempos) |
 | QUE-01 a QUE-08 | T12 | — |
-| RES-01 a RES-07 | T13 | — |
+| RES-01 a RES-07 | T13 | `crates/quire-core/src/userstate/resume.rs` (testes), `crates/quire-core/src/userstate/navigation.rs` (migração v1→v2), `crates/quire-core/tests/resume.rs`, `crates/quire-core/src/config.rs`, `apps/desktop/src-tauri/src/resume_view.rs`, `apps/desktop/src-tauri/src/main.rs`, `apps/desktop/src/features/resume/resume.test.tsx`, `apps/desktop/src/features/settings/Preferences.test.tsx` |
 | SEEN-01 a SEEN-08 | T14 | `crates/quire-core/src/userstate/reading.rs` (testes), `apps/desktop/src-tauri/src/main.rs`, `apps/desktop/src/features/seen/seen.test.tsx` |
 | CHG-01 a CHG-07 | T15 | — |
