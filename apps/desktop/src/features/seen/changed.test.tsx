@@ -255,6 +255,9 @@ describe("Ver o que mudou", () => {
     const status = await settled();
     expect(status.textContent).toContain(t("changes.unavailable", { file: "spec.md" }));
     expect(status.textContent).toContain(t("changes.reason.evicted"));
+    // Plain words, no jargon: the version seen was not kept (T29r5).
+    expect(status.textContent).toContain("A versão que você viu não foi guardada");
+    expect(status.textContent).not.toMatch(/base descartada|descartad/);
     fireEvent.click(screen.getByRole("button", { name: t("changes.history") }));
     expect(show).toHaveBeenCalledWith(9);
     expect(useChanged.getState().view).toBeNull();
