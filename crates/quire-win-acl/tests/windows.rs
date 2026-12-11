@@ -46,6 +46,11 @@ fn set_owner(path: &Path, who: &str) -> bool {
         return true;
     }
     assert!(!elevated(), "icacls /setowner {who}: {out:?}");
+    // The CI never skips it: a pass there means the case ran.
+    assert!(
+        std::env::var_os("CI").is_none(),
+        "the CI must run this case: {out:?}"
+    );
     eprintln!("skipped: icacls /setowner needs an elevated token");
     false
 }

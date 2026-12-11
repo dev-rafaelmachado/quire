@@ -54,6 +54,11 @@ fn owned_by_users(path: &Path) -> bool {
     let groups = Command::new("whoami").arg("/groups").output().unwrap();
     let elevated = String::from_utf8_lossy(&groups.stdout).contains("S-1-16-12288");
     assert!(!elevated, "icacls /setowner: {out:?}");
+    // The CI never skips it: a pass there means the case ran.
+    assert!(
+        std::env::var_os("CI").is_none(),
+        "the CI must run this case: {out:?}"
+    );
     eprintln!("skipped: icacls /setowner needs an elevated token");
     false
 }
