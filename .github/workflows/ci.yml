@@ -26,6 +26,17 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
+      # TD-07 of the v0.4 design: `unsafe` (blocks, fn, impl, trait, extern, and lint levels that
+      # allow it) only in crates/quire-core/src/userstate/acl.rs, the Windows access list of the
+      # local state (USR-04). The compiler forbids it at the crate roots, except quire-core on
+      # Windows, where the workspace `deny` is what holds; this catches an `allow` added anywhere,
+      # in any file, on any system. First, so it reports even when a later step fails; the
+      # sources are the same on both systems, so Linux is enough.
+      - name: unsafe only in the Windows access list (Linux)
+        if: runner.os == 'Linux'
+        shell: bash
+        run: scripts/check-unsafe.sh
+
       - name: Install Tauri system dependencies (Linux)
         if: runner.os == 'Linux'
         run: |
