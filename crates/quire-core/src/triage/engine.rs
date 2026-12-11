@@ -4,7 +4,9 @@
 //! index), its content hash, the content hashes of its sibling copies (for `diverged`), the stat
 //! of the repository's `STATE.md` (read by the lint), whether git is present and what A3c fed.
 //! A change in one copy recomputes only that copy and, when its content hash changed, its
-//! siblings of the same spec.
+//! siblings of the same spec. A copy with a file that could not be read is the exception: a
+//! permission change moves neither size nor mtime, so it is read again on every refresh until
+//! everything reads (only those copies pay for it).
 
 use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
@@ -111,6 +113,12 @@ fn skip_reason(reason: &SkipReason) -> String {
 /// `summary.md`), and `gates.jsonl`, all through `scope` (C4a). Returns the input and the number
 /// of files read.
 pub fn load(source: &CopySource, siblings: Vec<Sibling>) -> (CopyInput, usize) {
+    let (input, read, _) = load_checked(source, siblings);
+    (input, read)
+}
+
+/// [`load`], plus whether some read failed (a file, the folder or `STATE.md` could not be read).
+fn load_checked(source: &CopySource, siblings: Vec<Sibling>) -> (CopyInput, usize, bool) {
     let settings = &source.settings;
     let spec = SpecInput::read(&source.dir, &source.repo_root);
     let mut files_read = spec.files.len() + spec.skipped.len() + usize::from(spec.state.is_some());
@@ -173,6 +181,11 @@ pub fn load(source: &CopySource, siblings: Vec<Sibling>) -> (CopyInput, usize) {
             })
         })
         .collect();
+    let read_failed = matches!(gates, Input::Unreadable { .. })
+        || spec
+            .skipped
+            .iter()
+            .any(|s| matches!(s.reason, SkipReason::Unreadable(_)));
     let lint = lint::lint(&spec, &settings.preset, &settings.levels);
     let mtimes: BTreeMap<String, i64> = source
         .files
@@ -192,7 +205,7 @@ pub fn load(source: &CopySource, siblings: Vec<Sibling>) -> (CopyInput, usize) {
         changed: source.changed.clone(),
         mtimes,
     };
-    (input, files_read)
+    (input, files_read, read_failed)
 }
 
 /// Counters of the last [`Triage::refresh`] or [`Triage::resolve`], for TEC-10.
@@ -220,6 +233,9 @@ struct Stamp {
 struct Entry {
     stamp: Stamp,
     report: CopyReport,
+    /// Some read failed: the stamp cannot tell when it reads again, so the next refresh
+    /// recomputes the copy whatever the stamp says.
+    read_failed: bool,
 }
 
 /// The triage of a workspace with a per-copy cache.
@@ -237,6 +253,21 @@ fn state_stat(repo_root: &Path) -> Option<(u64, Option<i64>)> {
         .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
         .and_then(|d| i64::try_from(d.as_millis()).ok());
     Some((meta.len(), mtime))
+}
+
+fn stamp_of(
+    source: &CopySource,
+    siblings: Vec<Sibling>,
+    state: Option<(u64, Option<i64>)>,
+) -> Stamp {
+    Stamp {
+        files: source.files.clone(),
+        content_hash: source.content_hash.clone(),
+        siblings,
+        state,
+        git: source.git,
+        changed: source.changed.clone(),
+    }
 }
 
 /// The other copies of every spec, by identity.
@@ -296,22 +327,16 @@ impl Triage {
             let state = *states
                 .entry(source.repo_root.as_path())
                 .or_insert_with(|| state_stat(&source.repo_root));
-            let stamp = Stamp {
-                files: source.files.clone(),
-                content_hash: source.content_hash.clone(),
-                siblings: siblings.remove(&source.identity).unwrap_or_default(),
-                state,
-                git: source.git,
-                changed: source.changed.clone(),
-            };
+            let siblings = siblings.remove(&source.identity).unwrap_or_default();
+            let stamp = stamp_of(source, siblings, state);
             if self
                 .cache
                 .get(&source.identity)
-                .is_some_and(|e| e.stamp == stamp)
+                .is_some_and(|e| e.stamp == stamp && !e.read_failed)
             {
                 continue;
             }
-            let (input, read) = load(source, stamp.siblings.clone());
+            let (input, read, read_failed) = load_checked(source, stamp.siblings.clone());
             self.stats.copies_recomputed += 1;
             self.stats.files_read += read;
             self.cache.insert(
@@ -319,6 +344,7 @@ impl Triage {
                 Entry {
                     stamp,
                     report: evaluate(&input),
+                    read_failed,
                 },
             );
         }

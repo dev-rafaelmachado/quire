@@ -135,8 +135,20 @@ pub fn fingerprint(
     files: &[String],
     is_primary: &dyn Fn(&str) -> bool,
 ) -> (String, Option<i64>) {
+    let (hash, newest, _) = fingerprint_checked(spec_dir, files, is_primary);
+    (hash, newest)
+}
+
+/// [`fingerprint`], plus whether some primary file could not be read (its marker is in the
+/// hash, so the hash is only good until the file reads again).
+pub fn fingerprint_checked(
+    spec_dir: &Path,
+    files: &[String],
+    is_primary: &dyn Fn(&str) -> bool,
+) -> (String, Option<i64>, bool) {
     let mut hasher = Xxh3::new();
     let mut newest: Option<i64> = None;
+    let mut unreadable = false;
     for name in files.iter().filter(|f| is_primary(f)) {
         let path = spec_dir.join(name);
         hasher.update(name.as_bytes());
@@ -148,7 +160,10 @@ pub fn fingerprint(
                 hasher.update(&normalized);
             }
             // Unreadable files still count as "present but different from readable ones".
-            Err(_) => hasher.update(b"\xffunreadable"),
+            Err(_) => {
+                unreadable = true;
+                hasher.update(b"\xffunreadable");
+            }
         }
         let mtime = fs::metadata(&path)
             .and_then(|m| m.modified())
@@ -157,7 +172,7 @@ pub fn fingerprint(
             .and_then(|d| i64::try_from(d.as_millis()).ok());
         newest = newest.max(mtime);
     }
-    (format!("{:032x}", hasher.digest128()), newest)
+    (format!("{:032x}", hasher.digest128()), newest, unreadable)
 }
 
 fn normalize_newlines(bytes: &[u8]) -> Vec<u8> {

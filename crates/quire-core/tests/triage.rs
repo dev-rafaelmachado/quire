@@ -285,6 +285,114 @@ fn unreadable_files_are_reasons_with_a_cause() {
     );
 }
 
+/// A file that could not be read and reads again with the same size and mtime (only its
+/// permission changed): the triage reads the copy again on every refresh while a read fails, and
+/// the index hashes it again on every reconcile, so neither keeps the "unreadable" state.
+#[cfg(unix)]
+#[test]
+fn a_file_readable_again_is_read_again() {
+    use std::os::unix::fs::PermissionsExt;
+    let tmp = tempfile::tempdir().unwrap();
+    let ws = tmp.path().join("ws");
+    let repo = ws.join("acme-ledger");
+    fs::create_dir_all(&repo).unwrap();
+    git(&repo, &["init", "-q"]);
+    let dir = spec_dir(&repo, "locked");
+    quiet_spec(&dir, 1);
+    quiet_spec(&spec_dir(&repo, "other"), 2);
+    let design = dir.join("design.md");
+    write(&design, "# Design\n");
+    let config = config(&["acme-ledger"], "exban");
+    let mut index = Index::open_in_memory().unwrap();
+    reconcile(&mut index, &ws, &config);
+    let hash = |index: &Index| {
+        sources(index, &config)
+            .into_iter()
+            .find(|c| c.identity.spec == "locked")
+            .unwrap()
+            .content_hash
+    };
+    let readable = hash(&index);
+    let mut triage = Triage::new();
+    let q0 = triage.refresh(&sources(&index, &config));
+
+    // Locked with a new mtime, so the index sees it.
+    let mtime = fs::metadata(&design).unwrap().modified().unwrap();
+    let later = mtime + Duration::from_secs(60);
+    fs::File::options()
+        .write(true)
+        .open(&design)
+        .unwrap()
+        .set_modified(later)
+        .unwrap();
+    fs::set_permissions(&design, fs::Permissions::from_mode(0o000)).unwrap();
+    if fs::read(&design).is_ok() {
+        eprintln!("skipped: running with permission to read mode 000 files (root?)");
+        return;
+    }
+    reconcile(&mut index, &ws, &config);
+    assert_ne!(hash(&index), readable);
+    let src = sources(&index, &config);
+    let locked = triage.refresh(&src);
+    assert!(kinds_of(&locked, "locked").contains(&SignalKind::Unreadable));
+    // While the read fails the copy is read on every refresh; only that copy.
+    triage.refresh(&src);
+    assert_eq!(triage.stats().copies_recomputed, 1);
+
+    // Readable again, chmod only: the triage sees it before the index catches up.
+    fs::set_permissions(&design, fs::Permissions::from_mode(0o644)).unwrap();
+    let q = triage.refresh(&src);
+    assert_eq!(triage.stats().copies_recomputed, 1);
+    assert!(!kinds_of(&q, "locked").contains(&SignalKind::Unreadable));
+    triage.refresh(&src);
+    assert_eq!(triage.stats().copies_recomputed, 0);
+
+    // The index hashes it again: the hash of the readable bytes, and the queue of a cold run.
+    reconcile(&mut index, &ws, &config);
+    let src = sources(&index, &config);
+    let readable_again = triage.refresh(&src);
+    assert_eq!(hash(&index), readable);
+    assert_eq!(readable_again, Triage::new().refresh(&src));
+    assert_eq!(kinds_of(&readable_again, "locked"), kinds_of(&q0, "locked"));
+    reconcile(&mut index, &ws, &config);
+    assert_eq!(hash(&index), readable);
+}
+
+/// Known limitation: a readable file that loses its read permission with nothing else changed
+/// (same size, same mtime) is not noticed until something else changes in the copy or the cache
+/// is rebuilt. Noticing it would mean opening every file on every reconcile and refresh, which
+/// the TEC-10 budget does not allow; a lost permission is rare and shows on the next edit.
+#[cfg(unix)]
+#[test]
+#[ignore = "limitation: a permission change alone moves neither size nor mtime (TEC-10)"]
+fn a_file_locked_without_other_change_is_noticed() {
+    use std::os::unix::fs::PermissionsExt;
+    let tmp = tempfile::tempdir().unwrap();
+    let ws = tmp.path().join("ws");
+    let repo = ws.join("acme-ledger");
+    fs::create_dir_all(&repo).unwrap();
+    git(&repo, &["init", "-q"]);
+    let dir = spec_dir(&repo, "locked");
+    quiet_spec(&dir, 1);
+    let design = dir.join("design.md");
+    write(&design, "# Design\n");
+    let config = config(&["acme-ledger"], "exban");
+    let mut index = Index::open_in_memory().unwrap();
+    reconcile(&mut index, &ws, &config);
+    let mut triage = Triage::new();
+    triage.refresh(&sources(&index, &config));
+
+    fs::set_permissions(&design, fs::Permissions::from_mode(0o000)).unwrap();
+    if fs::read(&design).is_ok() {
+        eprintln!("skipped: running with permission to read mode 000 files (root?)");
+        return;
+    }
+    reconcile(&mut index, &ws, &config);
+    let q = triage.refresh(&sources(&index, &config));
+    fs::set_permissions(&design, fs::Permissions::from_mode(0o644)).unwrap();
+    assert!(kinds_of(&q, "locked").contains(&SignalKind::Unreadable));
+}
+
 /// TRG-07: acting on a reason re-reads the same copy and follows the origin there.
 #[test]
 fn acting_on_a_reason_resolves_it_in_the_same_copy() {

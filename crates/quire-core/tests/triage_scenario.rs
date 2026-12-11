@@ -538,13 +538,11 @@ fn unlock(file: &Path) {
 
 /// A file that could not be read and is readable again, with the same size and mtime (only its
 /// permission changed): the next reconcile must read it again (TEC-07: what the cache says is
-/// what a rebuilt cache says). Today the index keeps the
-/// instance as unchanged (same name, size and mtime of every file), so the content hash taken
-/// with the "unreadable" marker stays, and the triage cache (same stamp) keeps the reason. A
-/// rebuilt cache disagrees with the incremental one.
+/// what a rebuilt cache says). Name, size and mtime alone would keep the instance as unchanged,
+/// with the content hash taken with the "unreadable" marker, and the triage cache (same stamp)
+/// would keep the reason.
 #[cfg(unix)]
 #[test]
-#[ignore = "known bug: the index does not re-read a file that became readable without changing size or mtime"]
 fn a_file_readable_again_is_read_again() {
     let Indexed {
         _tmp,
