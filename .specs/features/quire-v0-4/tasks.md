@@ -62,10 +62,10 @@ T11 → T12 → T13
 T14 → T15 → (changed entra em T11/T12)
 ```
 
-- [ ] T11: Motor de sinais (A2a)
+- [ ] T11: Motor de sinais (A2a) (3ca1863: 6dc8999, 284020c, ac692a4) (gate passou, aguardando aprovação do orçamento TEC-10 pelo autor)
 - [ ] T12: Tela "Precisa de mim" (A2b)
 - [ ] T13: Retomar de onde parei (A2c)
-- [ ] T14: Marcar o que eu vi (A3b)
+- [ ] T14: Marcar o que eu vi (A3b) (a984265: 9bd28ea, 4a8cacc, 204a1de) (gate passou, aguardando revisão visual)
 - [ ] T15: O que mudou desde o visto (A3c)
 - [ ] T29: Ressalvas das rodadas 2 e 3 do lote 1 (Iris, `revisao-v0-4-lote1.md`): com painel ou gaveta abertos, o cabeçalho e a barra de status não escurecem sob o `--scrim` e os botões do cabeçalho parecem ativos sem responder; escurecer os dois junto com o fundo (ou mostrá-los desativados); o botão da barra lateral diz "Mostrar" com a gaveta aberta e precisa refletir o estado (Mostrar/Ocultar) e o `aria-expanded`; a 640 px CSS (960 com zoom de 150%) a trilha perde o nome da spec, que deve ter prioridade sobre o do projeto; o painel "Neste arquivo" tem uma parada de Tab por tópico e passa a foco rotativo (uma parada e setas, `useRovingFocus`); ao fechar um painel aberto por atalho com o foco no `body`, o foco volta a um lugar visível (de72c91: 7ce0d34, 3459b6b) (gate passou, aguardando revisão visual)
 - [ ] T30: "database is locked" na barra de varredura (rodada 2): investigar se há concorrência real no SQLite (fila do C1 contra o armazenamento do A3a, ou leitura e gravação do índice), com um teste que reproduza; corrigir na origem (`busy_timeout`, WAL ou retry) e mostrar o motivo em pt-BR, não o texto cru do SQLite (ccfd965: d9986bf, d7d5a3e) (gate passou, aguardando revisão visual)
@@ -305,8 +305,8 @@ Cada critério aponta para o teste que o prova ou para a evidência em `evidenci
 | ERR-01 a ERR-06 | T8 | — |
 | LAY-01 a LAY-07 | T9 | — |
 | KBD-01 a KBD-05 | T10 | — |
-| TRG-01 a TRG-09 | T11 | — |
+| TRG-01 a TRG-09 | T11 | `crates/quire-core/src/triage/tests.rs`, `crates/quire-core/tests/triage.rs` (TEC-10: contadores e tempos) |
 | QUE-01 a QUE-08 | T12 | — |
 | RES-01 a RES-07 | T13 | — |
-| SEEN-01 a SEEN-08 | T14 | — |
+| SEEN-01 a SEEN-08 | T14 | `crates/quire-core/src/userstate/reading.rs` (testes), `apps/desktop/src-tauri/src/main.rs`, `apps/desktop/src/features/seen/seen.test.tsx` |
 | CHG-01 a CHG-07 | T15 | — |
