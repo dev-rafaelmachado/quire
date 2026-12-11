@@ -63,12 +63,12 @@ T14 → T15 → (changed entra em T11/T12)
 ```
 
 - [ ] T11: Motor de sinais (A2a) (3ca1863: 6dc8999, 284020c, ac692a4) (gate passou, aguardando aprovação do orçamento TEC-10 pelo autor)
-- [ ] T12: Tela "Precisa de mim" (A2b)
+- [ ] T12: Tela "Precisa de mim" (A2b) (a778e95: f843e17, e6ad0da, f88d69f, dd0329f, e581c30, 0dd3ab0; o `changed` da T15 entra na triagem no próprio merge; filtro de tipo quebra linha a 960 px em df155eb) (gate passou, aguardando revisão visual)
 - [ ] T13: Retomar de onde parei (A2c)
-- [ ] T14: Marcar o que eu vi (A3b) (a984265: 9bd28ea, 4a8cacc, 204a1de) (gate passou, aguardando revisão visual)
-- [ ] T15: O que mudou desde o visto (A3c)
-- [ ] T29: Ressalvas das rodadas 2 e 3 do lote 1 (Iris, `revisao-v0-4-lote1.md`): com painel ou gaveta abertos, o cabeçalho e a barra de status não escurecem sob o `--scrim` e os botões do cabeçalho parecem ativos sem responder; escurecer os dois junto com o fundo (ou mostrá-los desativados); o botão da barra lateral diz "Mostrar" com a gaveta aberta e precisa refletir o estado (Mostrar/Ocultar) e o `aria-expanded`; a 640 px CSS (960 com zoom de 150%) a trilha perde o nome da spec, que deve ter prioridade sobre o do projeto; o painel "Neste arquivo" tem uma parada de Tab por tópico e passa a foco rotativo (uma parada e setas, `useRovingFocus`); ao fechar um painel aberto por atalho com o foco no `body`, o foco volta a um lugar visível (de72c91: 7ce0d34, 3459b6b) (gate passou, aguardando revisão visual)
-- [ ] T30: "database is locked" na barra de varredura (rodada 2): investigar se há concorrência real no SQLite (fila do C1 contra o armazenamento do A3a, ou leitura e gravação do índice), com um teste que reproduza; corrigir na origem (`busy_timeout`, WAL ou retry) e mostrar o motivo em pt-BR, não o texto cru do SQLite (ccfd965: d9986bf, d7d5a3e) (gate passou, aguardando revisão visual)
+- [x] T14: Marcar o que eu vi (A3b) (a984265: 9bd28ea, 4a8cacc, 204a1de; ressalvas 1 e 2 da Iris em 94a60a9 e f417059) (aprovada com ressalvas pela Iris; os critérios SEEN-01, SEEN-02 e SEEN-05 voltam a ser conferidos com a T15)
+- [ ] T15: O que mudou desde o visto (A3c) (3fb1246: d03c324, 59709d3) (gate passou, aguardando revisão visual e aprovação do orçamento TEC-10 pelo autor)
+- [ ] T29: Ressalvas das rodadas 2 e 3 do lote 1 (Iris, `revisao-v0-4-lote1.md`): com painel ou gaveta abertos, o cabeçalho e a barra de status não escurecem sob o `--scrim` e os botões do cabeçalho parecem ativos sem responder; escurecer os dois junto com o fundo (ou mostrá-los desativados); o botão da barra lateral diz "Mostrar" com a gaveta aberta e precisa refletir o estado (Mostrar/Ocultar) e o `aria-expanded`; a 640 px CSS (960 com zoom de 150%) a trilha perde o nome da spec, que deve ter prioridade sobre o do projeto; o painel "Neste arquivo" tem uma parada de Tab por tópico e passa a foco rotativo (uma parada e setas, `useRovingFocus`); ao fechar um painel aberto por atalho com o foco no `body`, o foco volta a um lugar visível (de72c91: 7ce0d34, 3459b6b; rodada 3: fd4da35, 9569273; rodada 4: dica própria do app no cabeçalho e na faixa da spec em f417059) (gate passou, aguardando a Iris reconferir a dica)
+- [x] T30: "database is locked" na barra de varredura (rodada 2): investigar se há concorrência real no SQLite (fila do C1 contra o armazenamento do A3a, ou leitura e gravação do índice), com um teste que reproduza; corrigir na origem (`busy_timeout`, WAL ou retry) e mostrar o motivo em pt-BR, não o texto cru do SQLite (ccfd965: d9986bf, d7d5a3e) (aprovada pela Iris na rodada 3)
 
 ### Fase 3: Lote 3, Should
 
@@ -84,7 +84,7 @@ T19   T20   T21   T22   T23   T31
 - [ ] T20: Teclado na sidebar (B4b)
 - [ ] T21: Salvar repetido não sobrescreve edição externa (C3)
 - [ ] T22: Interface para links externos (C4b)
-- [ ] T23: Restante da revisão de layout: B1.1, B1.2, B1.3, B1.5, B1.6. Mais as sugestões leves da pré-revisão do lote 1 (Iris): na aba "outros" (T5), o motivo de um arquivo fora da worktree também pelo teclado, não só no `title`, e uma mensagem para o estado vazio; no Estado local (T6), os botões "Esquecer" com cara de botão antes do hover. E da pré-revisão do lote 2 (Iris, T29): o projeto cede largura antes da spec na trilha em qualquer largura (a 960 px e 100% o nome da spec ainda corta com o projeto visível); o foco inicial de "Neste arquivo" vai ao tópico destacado, não ao último
+- [ ] T23: Restante da revisão de layout: B1.1, B1.2, B1.3, B1.5, B1.6. Mais as sugestões leves da pré-revisão do lote 1 (Iris): na aba "outros" (T5), o motivo de um arquivo fora da worktree também pelo teclado, não só no `title`, e uma mensagem para o estado vazio; no Estado local (T6), os botões "Esquecer" com cara de botão antes do hover. E da pré-revisão do lote 2 (Iris, T29): o projeto cede largura antes da spec na trilha em qualquer largura (a 960 px e 100% o nome da spec ainda corta com o projeto visível); o foco inicial de "Neste arquivo" vai ao tópico destacado, não ao último. E da revisão da T14 (Iris): a aba "outros" vira "+1" depois de carregar porque o `useEdges` do `Tabs.tsx` só observa o contêiner e mede antes das fontes; medir de novo em `document.fonts.ready` e observar as abas, não só a faixa
 - [ ] T31: Zoom do app (parte do B7; decisão do autor de 2026-12-10)
 
 ### Fase 4: Lote 4, Could

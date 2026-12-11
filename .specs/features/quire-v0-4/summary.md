@@ -20,11 +20,11 @@ Abrir o Quire e ver, entre projetos e cópias, qual spec precisa do autor e por 
 
 ## Onde parou
 
-- **Fase / tarefa:** Fase 2. T11, T14, T29 e T30 integradas com gate verde; T29 e T30 com as correções da rodada 3 da Iris, aguardando aprovação; T14 aguardando revisão visual; T11 aguardando o orçamento TEC-10
-- **Concluídas:** T1 a T10 (lote 1)
-- **Em andamento:** T15 (A3c) numa worktree; T11, T14, T29 e T30 em revisão
-- **Próximo passo:** T12 (já liberada pela T11); T13 depois da T12; ligar o `changed` da T15 na triagem
-- **Bloqueios:** nenhum
+- **Fase / tarefa:** Fase 2. T11, T12, T14, T15, T29 e T30 integradas com gate verde; T14 e T30 aprovadas pela Iris; T12 e T15 aguardando revisão visual; T29 aguardando a Iris reconferir a dica própria do app; T11 e T15 aguardando o orçamento TEC-10
+- **Concluídas:** T1 a T10 (lote 1), T14, T30
+- **Em andamento:** T13 (A2c) numa worktree; T11, T12, T15 e T29 em revisão
+- **Próximo passo:** integrar a T13 e mandar para a revisão visual; lote 3 depois do lote 2 aprovado
+- **Bloqueios:** T11 e T15 só fecham com o orçamento TEC-10 e as leituras "A confirmar" aprovados pelo autor
 - **Arquivos sem commit:** nenhum
 - **Branch / worktree:** `feat/v0-4`, criada do `a4b00d6` da `feat/v0-3`
 
@@ -74,3 +74,9 @@ Publicada em 2026-12-10 com ressalva (decisão do autor, opção "publicar com a
 
 > [!question] A confirmar (T11)
 > "Histórico legível" = `gates.jsonl` legível e git presente; divergência usa o `content_hash` do índice; um gate aprovado cujo `head` começa com o commit da tarefa conta como gate dela; nota bloqueada gera o sinal de bloqueio; mudança no `STATE.md` recalcula o repositório inteiro. Ficou de fora: commits marcados por repositório, checagem de ancestralidade no git, `STATE.md` ilegível como motivo; o teste de `chmod` só roda no Unix.
+
+- 2026-12-10 · revisão · Iris, rodada 3 sobre T29 e T30 e revisão da T14: T30 aprovada; T14 aprovada com ressalvas (detalhe da falha em inglês e com caminho completo; dica nativa do "Visto" sobre o menu; SEEN-01, SEEN-02 e SEEN-05 só conferidos com a T15; corrida "outros" → "+1" no `Tabs.tsx`, que foi para a T23). Na T29, a dica nativa do WebKitGTK agendada no hover ainda aparecia depois do clique sobre o ✕, mesmo sem `title`.
+- 2026-12-10 · dev · Dica própria do app (`ui/Tooltip.tsx`, f417059): um store global e uma camada única no `Shell`, só por hover (600 ms; a seguinte sai na hora por 300 ms), fechada por `pointerdown`, clique, qualquer tecla, rolagem, perda de foco da janela e pela abertura de painel ou gaveta; uma dica agendada não sai sobre elemento `inert` ou desmontado. Substitui o `title` em todo o cabeçalho (botões, trilha, colunas), no seletor de instância, no "Visto", na faixa da spec e no badge de problemas. Testes conferem que a dica some depois de abrir o painel pelo clique e pelo atalho. O detalhe da falha do estado local sai no idioma do app, com o caminho da spec no lugar do caminho completo (94a60a9).
+- 2026-12-10 · dev · T15 integrada em 3fb1246 sem conflito: `ChangeTracker` no núcleo, que guarda o hash de cada arquivo pelo tamanho e mtime do índice e só lê de novo o que mudou; `changed_summary` e `seen_diff` por IPC; linha "alterada há…" na sidebar, ponto na aba, barra "Ver o que mudou" e a vista com os motivos de não haver diff. O par V1→V2 passa a ser guardado em qualquer abertura, não só pela fila, para "Ver o que mudou" continuar valendo depois que a marca avança. `seen.sqlite` vai para o esquema v2 (coluna `missing`), migrado no lugar. TEC-10 (i5-1235U, release, 900 arquivos, mediana/p95): alterada com cache 7,9/8,0 ms; frio 16,7/17,0 ms; depois de um arquivo mudar 7,8/8,5 ms; diff de 2 MB 1,8/2,2 ms (sem o desenho do diff no navegador). Orçamentos: 150 ms e 300 ms.
+- 2026-12-10 · dev · T12 integrada em a778e95, com conflitos só de texto (`App.tsx`, `devHooks.ts`, `ipc/index.ts`, bindings). A tela inicial virou a fila "Precisa de mim", posição do voltar/avançar, com filtros por projeto e tipo, estados e teclado; abrir um motivo resolve de novo na mesma cópia. No merge, a triagem passou a receber da T15 o que mudou em cada cópia (motivo "alterada"), e marcar, desfazer, marcar em lote ou esquecer atualiza a fila sem esperar varredura. Achado: o rastreador da T15 confia no tamanho e mtime do índice, então um arquivo gravado só é visto como alterado depois da reconciliação que o watcher dispara; o teste de IPC da T14 passou a varrer depois de gravar a V2. A 960 px o filtro de tipo passava da coluna e ficava cortado; agora quebra linha dentro da moldura (df155eb).
+
