@@ -16,6 +16,11 @@
 //! writer can change the file, and the rename then replaces that change. The file system offers
 //! no "rename only if the content is still X", so no write here promises absolute protection
 //! against any writer (RTY-05; also in `docs/e2e.md`, "Conflito com o agente").
+//!
+//! What each check reads is a separate matter (C4a, SCP-05): the fingerprint comes from the file
+//! a scope reader opened and verified ([`Source`]), never from a second open by name, so a link
+//! pointed out of the worktree during a check is refused and none of its bytes are hashed. That
+//! makes the read safe; it does not shorten the window between the last check and the rename.
 
 use std::fs::{self, File, OpenOptions};
 use std::io::Write;
@@ -237,6 +242,13 @@ pub enum Checkpoint {
 /// A check run at both checkpoints, with the path that will be replaced.
 pub trait Guard {
     fn check(&self, at: Checkpoint, target: &Path) -> Result<(), WriteError>;
+
+    /// The fingerprint of what is at `target` now, for the payload of a conflict, read only the
+    /// way this guard allows (SCP-05). `None` when it is missing or may not be read; the default
+    /// reads nothing.
+    fn disk(&self, _target: &Path) -> Option<Fingerprint> {
+        None
+    }
 }
 
 /// No check: used by tests of the bare pipeline.
@@ -490,7 +502,7 @@ pub(crate) fn save_with(
     if let Some(m) = &original {
         if expect == Expect::Absent {
             return Err(WriteError::Conflict {
-                disk: Fingerprint::of(&dest).ok().flatten(),
+                disk: guard.disk(&dest),
             });
         }
         if m.permissions().readonly() {
@@ -577,7 +589,7 @@ fn fill_and_place(
         Expect::Existing | Expect::Replace => replace_with_retry(fs_ops, tmp, dest, guard),
         Expect::Absent => {
             guard.check(Checkpoint::BeforeRename, dest)?;
-            create_new_name(fs_ops, tmp, dest, bytes)
+            create_new_name(fs_ops, tmp, dest, bytes, guard)
         }
     }
 }
@@ -592,9 +604,10 @@ fn create_new_name(
     tmp: &Path,
     dest: &Path,
     bytes: &[u8],
+    guard: &dyn Guard,
 ) -> Result<(), WriteError> {
     let taken = || WriteError::Conflict {
-        disk: Fingerprint::of(dest).ok().flatten(),
+        disk: guard.disk(dest),
     };
     match fs_ops.hard_link(tmp, dest) {
         Ok(()) => {
@@ -636,23 +649,95 @@ fn create_new_name(
     }
 }
 
+/// Where a guard reads the file it compares (C4a, SCP-05): never by name, always the file a scope
+/// reader opened and verified, so a link pointed out of the worktree (or away from the chosen
+/// destination) between the check and the read is refused and none of its bytes are hashed.
+#[derive(Debug, Clone, Copy)]
+pub enum Source<'a> {
+    /// A file of the worktree, through [`crate::scope::open_checked`].
+    Worktree(&'a Path),
+    /// The external file the user allowed editing for, through [`crate::scope::open_chosen`]
+    /// (C4b, SCU-02): the open file must still be that destination.
+    Chosen {
+        worktree: &'a Path,
+        origin: &'a Path,
+        destination: &'a crate::scope::Destination,
+    },
+}
+
+impl Source<'_> {
+    /// The fingerprint of `target` now, `None` when it does not exist. A refused read is the
+    /// error a save reports for it: `Outside`, `BrokenLink`, `Repointed`, `InUse` for a file
+    /// another program holds (RTY-03), otherwise `Io`.
+    pub fn fingerprint(&self, target: &Path) -> Result<Option<Fingerprint>, WriteError> {
+        use crate::scope::{ExternalError, ScopeError};
+        let io = |e: std::io::Error| {
+            if in_use(&e) {
+                WriteError::InUse
+            } else {
+                WriteError::Io {
+                    step: Step::Resolve,
+                    message: e.to_string(),
+                }
+            }
+        };
+        match *self {
+            Source::Worktree(worktree) => {
+                Fingerprint::of_checked(worktree, target).map_err(|e| match e {
+                    ScopeError::Outside => WriteError::Outside,
+                    ScopeError::Broken => WriteError::BrokenLink,
+                    ScopeError::Io(e) => io(e),
+                    // `Missing` is `Ok(None)`; `Changed` kept moving while it was opened.
+                    e @ (ScopeError::Missing | ScopeError::Changed) => WriteError::Io {
+                        step: Step::Resolve,
+                        message: e.to_string(),
+                    },
+                })
+            }
+            Source::Chosen {
+                worktree,
+                origin,
+                destination,
+            } => {
+                if destination.path != target {
+                    return Err(WriteError::Repointed);
+                }
+                match crate::scope::open_chosen(worktree, origin, destination) {
+                    Ok(mut file) => Fingerprint::of_file(&mut file).map(Some).map_err(io),
+                    Err(ExternalError::Missing) => Ok(None),
+                    Err(ExternalError::Broken) => Err(WriteError::BrokenLink),
+                    Err(
+                        ExternalError::Repointed
+                        | ExternalError::NotExternal
+                        | ExternalError::NotAFile,
+                    ) => Err(WriteError::Repointed),
+                    Err(ExternalError::Io(e)) => Err(io(e)),
+                }
+            }
+        }
+    }
+}
+
 /// The conflict check of both checkpoints (CNF-03, TD-13): the disk must still hold exactly the
 /// content the caller loaded, compared by size and hash of the raw bytes, never by `mtime`.
-/// A file another program holds so that it cannot even be read is reported as `InUse`, so the
-/// retry of the replacement waits for it instead of failing (RTY-03).
-pub struct Unchanged(pub Fingerprint);
+/// The bytes come from the file `source` opened and verified, never from a second open by name
+/// (SCP-05). A file another program holds so that it cannot even be read is reported as `InUse`,
+/// so the retry of the replacement waits for it instead of failing (RTY-03).
+pub struct Unchanged<'a> {
+    pub base: Fingerprint,
+    pub source: Source<'a>,
+}
 
-impl Guard for Unchanged {
+impl Guard for Unchanged<'_> {
     fn check(&self, _at: Checkpoint, target: &Path) -> Result<(), WriteError> {
-        match Fingerprint::of(target) {
-            Ok(Some(disk)) if disk == self.0 => Ok(()),
-            Ok(disk) => Err(WriteError::Conflict { disk }),
-            Err(e) if in_use(&e) => Err(WriteError::InUse),
-            Err(e) => Err(WriteError::Io {
-                step: Step::Resolve,
-                message: e.to_string(),
-            }),
+        match self.source.fingerprint(target)? {
+            Some(disk) if disk == self.base => Ok(()),
+            disk => Err(WriteError::Conflict { disk }),
         }
+    }
+
+    fn disk(&self, target: &Path) -> Option<Fingerprint> {
+        self.source.fingerprint(target).ok().flatten()
     }
 }
 
@@ -677,6 +762,13 @@ impl Guard for Within<'_> {
             Scope::Missing => Err(WriteError::Conflict { disk: None }),
         }
     }
+
+    fn disk(&self, target: &Path) -> Option<Fingerprint> {
+        Source::Worktree(self.worktree)
+            .fingerprint(target)
+            .ok()
+            .flatten()
+    }
 }
 
 /// Saves over a file of the worktree `worktree` the caller loaded with fingerprint `base`
@@ -687,7 +779,10 @@ pub fn save_over(
     bytes: &[u8],
     base: &Fingerprint,
 ) -> Result<Fingerprint, WriteError> {
-    let inner = Unchanged(*base);
+    let inner = Unchanged {
+        base: *base,
+        source: Source::Worktree(worktree),
+    };
     save(
         target,
         bytes,
@@ -729,6 +824,21 @@ impl Guard for Chosen<'_> {
             }),
         }
     }
+
+    fn disk(&self, target: &Path) -> Option<Fingerprint> {
+        self.source().fingerprint(target).ok().flatten()
+    }
+}
+
+impl<'a> Chosen<'a> {
+    /// The reader of the chosen destination.
+    fn source(&self) -> Source<'a> {
+        Source::Chosen {
+            worktree: self.worktree,
+            origin: self.origin,
+            destination: self.destination,
+        }
+    }
 }
 
 /// Saves over the external file the link `origin` leads to, the caller loaded with `base`,
@@ -741,7 +851,14 @@ pub fn save_over_chosen(
     base: &Fingerprint,
     destination: &crate::scope::Destination,
 ) -> Result<Fingerprint, WriteError> {
-    let inner = Unchanged(*base);
+    let inner = Unchanged {
+        base: *base,
+        source: Source::Chosen {
+            worktree,
+            origin,
+            destination,
+        },
+    };
     save(
         origin,
         bytes,
@@ -1100,10 +1217,17 @@ mod tests {
         let f = d.path().join("copy.md");
         save(&f, b"first", Expect::Absent, &NoGuard).unwrap();
         assert_eq!(fs::read(&f).unwrap(), b"first");
-        assert!(matches!(
-            save(&f, b"second", Expect::Absent, &NoGuard),
-            Err(WriteError::Conflict { disk: Some(_) })
-        ));
+        // The fingerprint of the conflict is read through the scope reader of the guard.
+        let within = Within {
+            worktree: d.path(),
+            inner: &NoGuard,
+        };
+        assert_eq!(
+            save(&f, b"second", Expect::Absent, &within),
+            Err(WriteError::Conflict {
+                disk: Some(Fingerprint::of_bytes(b"first"))
+            })
+        );
         assert_eq!(fs::read(&f).unwrap(), b"first");
         // Replacing a file that vanished is a conflict, not a silent re-creation (CNF-07).
         let gone = d.path().join("gone.md");
@@ -1497,11 +1621,16 @@ mod tests {
             &copy,
             b"buffer",
             Expect::Absent,
-            &NoGuard,
+            &Within {
+                worktree: d.path(),
+                inner: &NoGuard,
+            },
         );
-        assert!(
-            matches!(r, Err(WriteError::Conflict { disk: Some(_) })),
-            "{r:?}"
+        assert_eq!(
+            r,
+            Err(WriteError::Conflict {
+                disk: Some(Fingerprint::of_bytes(b"theirs"))
+            })
         );
         assert_eq!(fs::read(&copy).unwrap(), b"theirs");
         assert!(leftovers(d.path()).is_empty());
@@ -1581,8 +1710,8 @@ mod tests {
     // ---------------------------------------------------------------- conflicts (T13)
 
     /// Writes as an agent would at one checkpoint, then lets `Unchanged` check.
-    struct AgentAt(Checkpoint, &'static [u8], Unchanged);
-    impl Guard for AgentAt {
+    struct AgentAt<'a>(Checkpoint, &'static [u8], Unchanged<'a>);
+    impl Guard for AgentAt<'_> {
         fn check(&self, at: Checkpoint, target: &Path) -> Result<(), WriteError> {
             if at == self.0 {
                 fs::write(target, self.1).unwrap();
@@ -1618,7 +1747,14 @@ mod tests {
                 &f,
                 b"mine",
                 Expect::Existing,
-                &AgentAt(at, b"agent", Unchanged(base)),
+                &AgentAt(
+                    at,
+                    b"agent",
+                    Unchanged {
+                        base,
+                        source: Source::Worktree(d.path()),
+                    },
+                ),
             );
             assert!(
                 matches!(r, Err(WriteError::Conflict { .. })),
@@ -1871,7 +2007,10 @@ mod tests {
         bytes: &[u8],
         base: Fingerprint,
     ) -> Result<Fingerprint, WriteError> {
-        let unchanged = Unchanged(base);
+        let unchanged = Unchanged {
+            base,
+            source: Source::Worktree(worktree),
+        };
         let within = Within {
             worktree,
             inner: &unchanged,
@@ -2205,7 +2344,14 @@ mod tests {
             }
         }
         let other = away.join("other.md");
-        let unchanged = Unchanged(base);
+        let unchanged = Unchanged {
+            base,
+            source: Source::Chosen {
+                worktree: &work,
+                origin: &l,
+                destination: &chosen,
+            },
+        };
         let chosen_guard = Chosen {
             worktree: &work,
             origin: &l,
@@ -2231,5 +2377,222 @@ mod tests {
             Err(WriteError::BrokenLink)
         );
         assert!(!away.join("nothing.md").exists());
+    }
+
+    // ------------------------------------------- what a save reads (C4a, SCP-05)
+
+    /// A worktree and a folder out of it, both resolved (the scope reader compares resolved
+    /// paths).
+    #[cfg(unix)]
+    fn work_and_away(d: &tempfile::TempDir) -> (PathBuf, PathBuf) {
+        let root = d.path().canonicalize().unwrap();
+        let (work, away) = (root.join("work"), root.join("away"));
+        fs::create_dir_all(&work).unwrap();
+        fs::create_dir_all(&away).unwrap();
+        (work, away)
+    }
+
+    /// Runs `swap` on the `nth` scoped read of `watched` on this thread, until dropped.
+    #[cfg(unix)]
+    fn swap_on_read(
+        watched: &Path,
+        nth: usize,
+        swap: impl Fn() + 'static,
+    ) -> crate::scope::swap_hook::Installed {
+        let watched = watched.to_path_buf();
+        let mut seen = 0;
+        crate::scope::swap_hook::install(move |path, _| {
+            if path == watched {
+                seen += 1;
+                if seen == nth {
+                    swap();
+                }
+            }
+        })
+    }
+
+    /// The normal save: `spec.md` is swapped for a link to a file out of the worktree that holds
+    /// exactly the loaded bytes, between the open and the check of the read. The guard never
+    /// takes those bytes for "unchanged", and the save is refused with nothing written.
+    #[cfg(unix)]
+    #[test]
+    fn a_save_never_compares_a_file_swapped_out_of_the_worktree() {
+        use std::os::unix::fs::symlink;
+        let d = tmpdir();
+        let (work, away) = work_and_away(&d);
+        let (f, twin) = (work.join("spec.md"), away.join("twin.md"));
+        fs::write(&f, b"# loaded\n").unwrap();
+        fs::write(&twin, b"# loaded\n").unwrap();
+        let base = Fingerprint::of_bytes(b"# loaded\n");
+        let swap = {
+            let (f, twin) = (f.clone(), twin.clone());
+            move || {
+                fs::remove_file(&f).unwrap();
+                symlink(&twin, &f).unwrap();
+            }
+        };
+        let swapped = |f: &Path| fs::symlink_metadata(f).unwrap().file_type().is_symlink();
+
+        // The guard of `save_over`, swapped on its read.
+        let unchanged = Unchanged {
+            base,
+            source: Source::Worktree(&work),
+        };
+        let within = Within {
+            worktree: &work,
+            inner: &unchanged,
+        };
+        {
+            let _hook = swap_on_read(&f, 1, swap.clone());
+            assert_eq!(
+                within.check(Checkpoint::BeforeTemp, &f),
+                Err(WriteError::Outside)
+            );
+        }
+        assert!(swapped(&f), "the hook ran");
+
+        // The whole save, swapped on the read of the second check, right before the rename.
+        fs::remove_file(&f).unwrap();
+        fs::write(&f, b"# loaded\n").unwrap();
+        {
+            let _hook = swap_on_read(&f, 2, swap);
+            assert_eq!(
+                save_over(&work, &f, b"# mine\n", &base),
+                Err(WriteError::Outside)
+            );
+        }
+        assert!(swapped(&f), "the hook ran");
+        assert_eq!(fs::read(&twin).unwrap(), b"# loaded\n");
+        assert!(leftovers(&work).is_empty() && leftovers(&away).is_empty());
+    }
+
+    /// The save the user allowed for an external destination (C4b): another file with exactly
+    /// the loaded bytes takes the place of the destination while it is read. The guard never
+    /// takes it for the chosen file, and the save is refused with nothing written.
+    #[cfg(unix)]
+    #[test]
+    fn a_chosen_save_never_compares_a_file_swapped_for_the_destination() {
+        use crate::scope::destination;
+        use std::os::unix::fs::symlink;
+        let d = tmpdir();
+        let (work, away) = work_and_away(&d);
+        let shared = away.join("shared.md");
+        fs::write(&shared, b"# loaded\n").unwrap();
+        let l = work.join("external.md");
+        symlink(&shared, &l).unwrap();
+        let base = Fingerprint::of_bytes(b"# loaded\n");
+        // Same path, same bytes, another file.
+        let swap = {
+            let (away, shared) = (away.clone(), shared.clone());
+            move || {
+                fs::write(away.join("twin.md"), b"# loaded\n").unwrap();
+                fs::rename(away.join("twin.md"), &shared).unwrap();
+            }
+        };
+
+        // The guard of `save_over_chosen`, swapped on its read.
+        let chosen = destination(&work, &l).unwrap();
+        let unchanged = Unchanged {
+            base,
+            source: Source::Chosen {
+                worktree: &work,
+                origin: &l,
+                destination: &chosen,
+            },
+        };
+        let guard = Chosen {
+            worktree: &work,
+            origin: &l,
+            destination: &chosen,
+            inner: &unchanged,
+        };
+        {
+            let _hook = swap_on_read(&l, 1, swap.clone());
+            assert_eq!(
+                guard.check(Checkpoint::BeforeTemp, &chosen.path),
+                Err(WriteError::Repointed)
+            );
+        }
+        assert_ne!(destination(&work, &l).unwrap(), chosen, "the hook ran");
+
+        // The whole save, swapped on the read of the second check, right before the rename.
+        let chosen = destination(&work, &l).unwrap();
+        {
+            let _hook = swap_on_read(&l, 2, swap);
+            assert_eq!(
+                save_over_chosen(&work, &l, b"# mine\n", &base, &chosen),
+                Err(WriteError::Repointed)
+            );
+        }
+        assert_ne!(destination(&work, &l).unwrap(), chosen, "the hook ran");
+        assert_eq!(fs::read(&shared).unwrap(), b"# loaded\n");
+        assert!(leftovers(&away).is_empty() && leftovers(&work).is_empty());
+    }
+
+    /// A name a new file cannot take (conflict copy, re-creation) is a conflict whose fingerprint
+    /// is read through the scope reader: a file out of the worktree there, reached through a
+    /// folder link, swapped in during the read or linked right after the last check, gives no
+    /// fingerprint, and nothing of it is hashed or written.
+    #[cfg(unix)]
+    #[test]
+    fn a_conflict_never_carries_the_fingerprint_of_a_file_out_of_the_worktree() {
+        use std::os::unix::fs::symlink;
+        let d = tmpdir();
+        let (work, away) = work_and_away(&d);
+        let secret = away.join("secret.md");
+        fs::write(&secret, b"# secret\n").unwrap();
+        let none = Err(WriteError::Conflict { disk: None });
+
+        // Through a folder link out of the worktree.
+        symlink(&away, work.join("assets")).unwrap();
+        assert_eq!(
+            save_new(&work, &work.join("assets/secret.md"), b"# mine\n"),
+            none
+        );
+
+        // A name taken inside, swapped for a link out while the conflict reads it.
+        let copy = work.join("copy.md");
+        fs::write(&copy, b"# copy\n").unwrap();
+        {
+            let (c, s) = (copy.clone(), secret.clone());
+            let _hook = swap_on_read(&copy, 1, move || {
+                fs::remove_file(&c).unwrap();
+                symlink(&s, &c).unwrap();
+            });
+            assert_eq!(save_new(&work, &copy, b"# mine\n"), none);
+        }
+        assert_eq!(fs::read_link(&copy).unwrap(), secret, "the hook ran");
+
+        // A link out appears at the name right after the last check: the final step finds the
+        // name taken (`create_new_name`).
+        struct LinkAfter<'a> {
+            within: Within<'a>,
+            to: &'a Path,
+        }
+        impl Guard for LinkAfter<'_> {
+            fn check(&self, at: Checkpoint, target: &Path) -> Result<(), WriteError> {
+                self.within.check(at, target)?;
+                if at == Checkpoint::BeforeRename {
+                    symlink(self.to, target).unwrap();
+                }
+                Ok(())
+            }
+            fn disk(&self, target: &Path) -> Option<Fingerprint> {
+                self.within.disk(target)
+            }
+        }
+        let late = work.join("late.md");
+        let guard = LinkAfter {
+            within: Within {
+                worktree: &work,
+                inner: &NoGuard,
+            },
+            to: &secret,
+        };
+        assert_eq!(save(&late, b"# mine\n", Expect::Absent, &guard), none);
+        assert_eq!(fs::read_link(&late).unwrap(), secret);
+
+        assert_eq!(fs::read(&secret).unwrap(), b"# secret\n");
+        assert!(leftovers(&work).is_empty() && leftovers(&away).is_empty());
     }
 }

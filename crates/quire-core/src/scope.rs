@@ -134,8 +134,9 @@ fn between_hook(_: &Path, _: usize) {}
 #[cfg(test)]
 use swap_hook::run as between_hook;
 
-/// Tests of the callers of [`open_checked`] (index, compare) move a target between the open and
-/// the second check of every scoped read on their thread, as `open_checked_with` does here.
+/// Tests of the callers of [`open_checked`] (index, compare, save) move a target between the open
+/// and the second check of every scoped read on their thread, as `open_checked_with` does here;
+/// [`open_chosen`] runs the hook too, with attempt 0.
 #[cfg(test)]
 pub(crate) mod swap_hook {
     use std::cell::RefCell;
@@ -411,7 +412,7 @@ pub fn open_chosen(
     path: &Path,
     chosen: &Destination,
 ) -> Result<File, ExternalError> {
-    open_chosen_with(worktree, path, chosen, || {})
+    open_chosen_with(worktree, path, chosen, || between_hook(path, 0))
 }
 
 /// `open_chosen` with a hook between the open and the second check; the swap tests use it.
