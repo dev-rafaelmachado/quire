@@ -332,8 +332,11 @@ impl PresetResolver<'_> {
             None if self.builtins.contains_key(name) => name,
             None => preset::GENERIC,
         };
-        // A preset that extends its own name builds on the built-in one.
-        let mut p = if base != name && self.tables.contains_key(base) {
+        // A table base is built first, except that a preset that extends its own built-in name
+        // builds on the built-in one; a custom preset that extends its own name is a cycle.
+        let table_base =
+            self.tables.contains_key(base) && (base != name || !self.builtins.contains_key(base));
+        let mut p = if table_base {
             if self.chain.iter().any(|c| c == base) {
                 return Err(self.cycle(base));
             }
@@ -1216,11 +1219,63 @@ extends = "exban"
             assert!(err.to_string().contains(cycle), "{err}");
             assert!(!err.to_string().contains(LEGACY_NAME), "{err}");
         }
-        let err = Config::parse("[presets.foo]\nextends = \"foo\"\n").unwrap_err();
+        // The two-name cycle points at the first explicit `extends` of the cycle.
+        let err = Config::parse("[presets.a]\nextends = \"b\"\n[presets.b]\nextends = \"a\"\n")
+            .unwrap_err();
         assert!(
-            err.to_string().contains("unknown base preset \"foo\""),
-            "{err}"
+            matches!(
+                err,
+                ConfigError::Invalid {
+                    line: 2,
+                    column: 11,
+                    ..
+                }
+            ),
+            "{err:?}"
         );
+    }
+
+    #[test]
+    fn a_custom_preset_that_extends_its_own_name_is_a_cycle() {
+        let err = Config::parse("# mine\n[presets.mine]\nextends = \"mine\"\n").unwrap_err();
+        let ConfigError::Invalid {
+            line,
+            column,
+            message,
+        } = &err
+        else {
+            panic!("{err:?}");
+        };
+        assert_eq!((*line, *column), (3, 11), "{err:?}");
+        assert_eq!(message, "preset inheritance cycle: \"mine\" -> \"mine\"");
+        // Also when another preset reaches it, and it is not reported as an unknown base.
+        let err = Config::parse(
+            "[presets.aaa]\nextends = \"mine\"\n[presets.mine]\nextends = \"mine\"\n",
+        )
+        .unwrap_err();
+        assert!(
+            matches!(&err, ConfigError::Invalid { line: 4, column: 11, message, .. }
+                if message == "preset inheritance cycle: \"mine\" -> \"mine\""),
+            "{err:?}"
+        );
+        // A table that overrides a built-in preset and extends its own name, under either name
+        // of `sdd`, builds on the built-in original.
+        for (table, base) in [
+            ("sdd", "sdd"),
+            ("sdd", LEGACY_NAME),
+            (LEGACY_NAME, LEGACY_NAME),
+            (LEGACY_NAME, "sdd"),
+            ("generic", "generic"),
+        ] {
+            let text = format!("[presets.{table}]\nextends = \"{base}\"\nheader_files = []\n");
+            let c = Config::parse(&text).unwrap_or_else(|e| panic!("{text}: {e}"));
+            let name = preset::canonical_name(table);
+            let builtin = &builtin_presets()[name];
+            let p = c.preset(name).unwrap();
+            assert_eq!(p.primary_files, builtin.primary_files, "{text}");
+            assert_eq!(p.tasks, builtin.tasks, "{text}");
+            assert!(p.header_files.is_empty(), "{text}");
+        }
     }
 
     #[test]
