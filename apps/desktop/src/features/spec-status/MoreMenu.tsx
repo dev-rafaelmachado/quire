@@ -9,6 +9,7 @@ import { useHistory } from "../history/store";
 import { useReferences } from "../references/store";
 import { useSeen } from "../seen/store";
 import { displayed } from "../spec-view/labels";
+import { useMenuPlacement } from "./placement";
 
 type Action = "history" | "export" | "citedBy" | "unseen" | "allSeen" | "meta";
 
@@ -40,6 +41,9 @@ export function MoreMenu({ detail, seen = false, meta }: { detail: SpecDetail; s
   const [start, setStart] = useState<"first" | "last">("first");
   const box = useRef<HTMLDivElement>(null);
   const button = useRef<HTMLButtonElement>(null);
+  const list = useRef<HTMLDivElement>(null);
+  // In the scrolling "Estado e ações" panel the menu opens over the window, not cut by it (T23).
+  const placement = useMenuPlacement(open, button, list);
   const menuId = useId();
   const roving = useRovingFocus({ items, selected: null, orientation: "vertical", followFocus: false, disabled: off });
   const close = (refocus: boolean) => {
@@ -121,9 +125,11 @@ export function MoreMenu({ detail, seen = false, meta }: { detail: SpecDetail; s
       </button>
       {open ? (
         <div
+          ref={list}
           id={menuId}
           role="menu"
           aria-label={t("statusStrip.moreItems")}
+          style={placement}
           onKeyDown={(e) => {
             if (e.key === "Escape") {
               e.preventDefault();

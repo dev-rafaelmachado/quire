@@ -53,6 +53,10 @@ import { useChanged } from "../seen/changes";
 
 const NO_REFS: ResolvedRef[] = [];
 
+/** The open "Estado e ações" panel of a short window (below 450 CSS px): at most half of the
+ *  spec column, scrolling on its own past that (T23). */
+export const CONTROLS_PANEL = "max-h-[50%] flex-none overflow-y-auto overscroll-contain";
+
 /** Center column: the rendered file of the open spec. */
 export function SpecView() {
   const detail = useSpecView((s) => s.detail);
@@ -337,12 +341,16 @@ export function SpecView() {
       />
     ) : null;
   const tabs = tabsWith(false);
+  // Under "Estado e ações" the panel scrolls on its own and takes at most half of the column, so
+  // every control stays reachable and the document keeps the other half (T23: at 960x700 in 200%
+  // the strip and an open metadata line left the document 21 px and could push it out of view).
   const readControls = (withModes = false) => (
     <div
       id={controlsId}
       ref={controls}
       hidden={compact && !expanded}
-      className="flex-none"
+      data-controls-scroll={compact || undefined}
+      className={compact ? CONTROLS_PANEL : "flex-none"}
       onFocusCapture={() => setControlsFocused(true)}
       onBlurCapture={(event) => {
         if (!event.currentTarget.contains(event.relatedTarget)) setControlsFocused(false);

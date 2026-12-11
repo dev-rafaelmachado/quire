@@ -24,6 +24,14 @@ export const ITEM = "flex h-6 min-w-0 max-w-full flex-none items-center";
  *  the gap that pushes the actions to the right end. Its floor, "Próxima Txx", stays whole and is
  *  far narrower than the narrowest strip. Same height as the others (BAR-03). */
 export const NEXT_ITEM = "flex h-6 max-w-[max-content] grow basis-0 items-center";
+/** The last gate and the problem count (or their failures): they give way after the next task's
+ *  title, and before anything wraps (T23). Like that item, each enters the line with its floor
+ *  (`basis-0` and its min-content, where its texts count for little: see `FIT_TEXT`) and grows up
+ *  to its natural width; their large `grow` gives them the free space before the title gets any.
+ *  Short of their natural width the texts end in an ellipsis; the whole of them is in the tooltip
+ *  and the name. Floors: the icon and three letters, or the icons and the numbers of the counts.
+ *  With them and "···", the strip keeps one line down to about 400 px. */
+export const FIT_ITEM = "flex h-6 max-w-[max-content] grow-[1000] basis-0 items-center";
 const BODY = "inline-flex h-6 min-w-0 max-w-full items-center gap-1.5 rounded-[var(--radius-sm)] px-1 text-[12px] text-muted";
 const ACTION = cx(BODY, "hover:bg-raise hover:text-text focus-visible:bg-raise");
 const ICON = "size-3.5 flex-none";
@@ -33,12 +41,32 @@ const ICON = "size-3.5 flex-none";
 export const NEXT_TITLE = "grid min-w-0 grid-cols-[minmax(0,max-content)] overflow-hidden";
 /** The title itself, cut with an ellipsis; the whole title is in the tooltip and the name. */
 export const NEXT_TITLE_TEXT = "max-w-[24ch] truncate";
+/** The box of a text of the gate or the problems, like the title's: its min-content is 32 px
+ *  (three letters and the ellipsis), its max-content the whole text (T23). */
+export const FIT_TEXT = "grid min-w-8 grid-cols-[minmax(0,max-content)] overflow-hidden";
+/** The word after a count ("erros", "avisos"): it may go entirely, the number stays (T23). */
+export const FIT_WORD = "grid min-w-0 grid-cols-[minmax(0,max-content)] overflow-hidden";
+
+/** A text that gives way, cut with an ellipsis inside its `FIT_TEXT` box. */
+function Fit({ box = FIT_TEXT, className, children }: { box?: string; className?: string | undefined; children: ReactNode }) {
+  return (
+    <span className={box}>
+      <span className={cx("truncate", className)}>{children}</span>
+    </span>
+  );
+}
 
 export type StripItem = "progress" | "next" | "gate" | "problems";
 
+/** The box of an item: the gate and the problems give way before anything wraps (T23). */
+function boxOf(item: StripItem): string {
+  return item === "gate" || item === "problems" ? FIT_ITEM : ITEM;
+}
+
 /** A grey bar about as wide as the item it stands for, so the items wrap the same way before
  *  and after they load (BAR-03). The next task's bar has a fixed part for "Próxima Txx" and a
- *  part for the title that gives way first, like the title does. */
+ *  part for the title that gives way first, like the title does; the gate's and the problems'
+ *  have the icon's place and a part that gives way like their text (T23). */
 function Skeleton({ item, width }: { item: StripItem; width: string }) {
   const bar = "block h-3 animate-pulse rounded bg-raise";
   if (item === "next") {
@@ -53,6 +81,18 @@ function Skeleton({ item, width }: { item: StripItem; width: string }) {
       </div>
     );
   }
+  if (item === "gate" || item === "problems") {
+    return (
+      <div data-status-item={item} data-loading="" className={FIT_ITEM}>
+        <span aria-hidden="true" className="flex min-w-0 items-center gap-1.5 px-1">
+          <span className={cx(bar, "size-3.5 flex-none")} />
+          <span className={FIT_TEXT}>
+            <span className={cx(bar, "max-w-full", width)} />
+          </span>
+        </span>
+      </div>
+    );
+  }
   return (
     <div data-status-item={item} data-loading="" className={ITEM}>
       <span aria-hidden="true" className={cx("mx-1", bar, width)} />
@@ -61,7 +101,7 @@ function Skeleton({ item, width }: { item: StripItem; width: string }) {
 }
 
 /** One item: a button when it leads somewhere, plain text otherwise; the tooltip is the app's. */
-function Item({ item, label, tip, onClick, box = ITEM, children }: { item: StripItem; label: string; tip: string; onClick?: (() => void) | undefined; box?: string; children: ReactNode }) {
+function Item({ item, label, tip, onClick, box = boxOf(item), children }: { item: StripItem; label: string; tip: string; onClick?: (() => void) | undefined; box?: string; children: ReactNode }) {
   return (
     <div data-status-item={item} className={box}>
       {onClick ? (
@@ -160,6 +200,11 @@ export function gateDetail(last: LastGate): string {
   return parts.join(" · ");
 }
 
+/** The commit of the last gate, at most 9 characters (the rest is in the tooltip). */
+export function shortHead(head: string): string {
+  return head.length > 9 ? `${head.slice(0, 8)}…` : head;
+}
+
 function GateItem({ gate, canOpen }: { gate: GateStatus; canOpen: boolean }) {
   const go = canOpen ? openGates : undefined;
   switch (gate.kind) {
@@ -168,7 +213,7 @@ function GateItem({ gate, canOpen }: { gate: GateStatus; canOpen: boolean }) {
       return (
         <Item item="gate" label={t("statusStrip.noGates")} tip={t("logs.noGates")} onClick={gate.kind === "empty" ? go : undefined}>
           <CircleDashed aria-hidden="true" className={ICON} />
-          <span className="truncate">{t("statusStrip.noGates")}</span>
+          <Fit>{t("statusStrip.noGates")}</Fit>
         </Item>
       );
     case "unreadable": {
@@ -176,7 +221,7 @@ function GateItem({ gate, canOpen }: { gate: GateStatus; canOpen: boolean }) {
       return (
         <Item item="gate" label={label} tip={t("logs.unreadable", { reason: gate.reason })} onClick={go}>
           <FileQuestion aria-hidden="true" className={cx(ICON, "text-warn")} />
-          <span className="truncate text-warn">{t("statusStrip.gatesUnreadable")}</span>
+          <Fit className="text-warn">{t("statusStrip.gatesUnreadable")}</Fit>
         </Item>
       );
     }
@@ -186,9 +231,13 @@ function GateItem({ gate, canOpen }: { gate: GateStatus; canOpen: boolean }) {
       return (
         <Item item="gate" label={t("statusStrip.gateLabel", { detail })} tip={detail} onClick={go}>
           <OutcomeIcon outcome={last.outcome} className={ICON} />
-          <span className="flex-none">{t("statusStrip.lastGate")}</span>
-          <span className={cx("flex-none", last.outcome === "failed" ? "text-err" : last.outcome === "passed" ? "text-ok" : undefined)}>{outcomeText(last.outcome)}</span>
-          {last.head ? <span className="min-w-0 max-w-[9ch] truncate font-code text-faint">{last.head}</span> : null}
+          {/* One line, cut from its end when the strip is short of room: the commit goes first,
+              then the outcome (T23). */}
+          <Fit>
+            {t("statusStrip.lastGate")}
+            <span className={cx("ml-1.5", last.outcome === "failed" ? "text-err" : last.outcome === "passed" ? "text-ok" : undefined)}>{outcomeText(last.outcome)}</span>
+            {last.head ? <span className="ml-1.5 font-code text-faint">{shortHead(last.head)}</span> : null}
+          </Fit>
         </Item>
       );
     }
@@ -204,7 +253,7 @@ function ProblemsItem({ instanceId }: { instanceId: number }) {
     return (
       <Item item="problems" label={label} tip={label} onClick={openProblems}>
         <TriangleAlert aria-hidden="true" className={cx(ICON, "text-warn")} />
-        <span className="truncate text-warn">{t("statusStrip.lintUnavailable")}</span>
+        <Fit className="text-warn">{t("statusStrip.lintUnavailable")}</Fit>
       </Item>
     );
   }
@@ -214,7 +263,7 @@ function ProblemsItem({ instanceId }: { instanceId: number }) {
     return (
       <Item item="problems" label={t("statusStrip.noProblemsLabel")} tip={t("problems.none")} onClick={openProblems}>
         <ShieldCheck aria-hidden="true" className={ICON} />
-        <span className="truncate">{t("statusStrip.noProblems")}</span>
+        <Fit>{t("statusStrip.noProblems")}</Fit>
       </Item>
     );
   }
@@ -222,18 +271,35 @@ function ProblemsItem({ instanceId }: { instanceId: number }) {
   return (
     <Item item="problems" label={t("statusStrip.problemsLabel", { errors: t("problems.errors", { n: errors }), warnings: t("problems.warnings", { n: warnings }) })} tip={counts} onClick={openProblems}>
       {errors > 0 ? (
-        <span className="inline-flex flex-none items-center gap-1 text-err">
-          <CircleX aria-hidden="true" className={ICON} />
-          {t("problems.errors", { n: errors })}
+        <span className="inline-flex min-w-0 items-center text-err">
+          <CircleX aria-hidden="true" className={cx(ICON, "mr-1")} />
+          <Count text={t("problems.errors", { n: errors })} n={errors} />
         </span>
       ) : null}
       {warnings > 0 ? (
-        <span className="inline-flex flex-none items-center gap-1 text-warn">
-          <TriangleAlert aria-hidden="true" className={ICON} />
-          {t("problems.warnings", { n: warnings })}
+        <span className="inline-flex min-w-0 items-center text-warn">
+          <TriangleAlert aria-hidden="true" className={cx(ICON, "mr-1")} />
+          <Count text={t("problems.warnings", { n: warnings })} n={warnings} />
         </span>
       ) : null}
     </Item>
+  );
+}
+
+/** "2 avisos": the number stays, the word gives way (T23). The translated text is split at the
+ *  number, wherever the language puts it; a text without it gives way whole. The space between
+ *  the number and the word is a margin, which goes with the word. */
+function Count({ text, n }: { text: string; n: number }) {
+  const at = text.indexOf(String(n));
+  if (at < 0) return <Fit>{text}</Fit>;
+  const before = text.slice(0, at).trim();
+  const after = text.slice(at + String(n).length).trim();
+  return (
+    <>
+      {before ? <Fit box={cx(FIT_WORD, "mr-1")}>{before}</Fit> : null}
+      <span className="flex-none">{n}</span>
+      {after ? <Fit box={cx(FIT_WORD, "ml-1")}>{after}</Fit> : null}
+    </>
   );
 }
 
@@ -242,7 +308,7 @@ function Unavailable({ item, error }: { item: StripItem; error: CmdError }) {
   return (
     <Item item={item} label={label} tip={label}>
       <TriangleAlert aria-hidden="true" className={cx(ICON, "text-warn")} />
-      <span className="truncate text-warn">{t("statusStrip.unavailable")}</span>
+      <Fit className="text-warn">{t("statusStrip.unavailable")}</Fit>
     </Item>
   );
 }

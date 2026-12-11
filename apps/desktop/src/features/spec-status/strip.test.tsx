@@ -13,7 +13,7 @@ vi.mock("../../lib/ipc", () => ({
   },
 }));
 
-const { StatusStrip, ITEM, NEXT_ITEM, NEXT_TITLE, NEXT_TITLE_TEXT } = await import("./StatusStrip");
+const { StatusStrip, ITEM, NEXT_ITEM, FIT_ITEM, FIT_TEXT, FIT_WORD, NEXT_TITLE, NEXT_TITLE_TEXT, shortHead } = await import("./StatusStrip");
 const { SpecHeader } = await import("./SpecHeader");
 const { useSpecStatus } = await import("./store");
 const { useProblems } = await import("../problems/store");
@@ -104,8 +104,8 @@ describe("status strip", () => {
     expect(strip().textContent).toContain("Próxima T8Medir o limite por cliente");
     expect(strip().textContent).toContain("Último gate");
     expect(strip().textContent).toContain("falho");
-    expect(strip().textContent).toContain("1 erro");
-    expect(strip().textContent).toContain("2 avisos");
+    // The counts are split at their numbers, the spaces being margins (T23): "1 erro", "2 avisos".
+    expect(strip().querySelector("[data-status-item=problems]")!.textContent).toBe("1erro2avisos");
 
     fireEvent.click(screen.getByRole("button", { name: "Próxima tarefa: T8, Medir o limite por cliente. Abrir no tasks.md" }));
     await waitFor(() => expect(useTasks.getState().selected).toBe("T8"));
@@ -151,13 +151,16 @@ describe("status strip", () => {
     // ...where the title counts for nothing: its box is a grid column of minmax(0, max-content).
     const box = item.querySelector<HTMLElement>("[data-next-title]")!;
     expect(box.className.split(" ")).toEqual(expect.arrayContaining(["grid", "min-w-0", "grid-cols-[minmax(0,max-content)]"]));
-    // Then the item takes what is left of the line, up to its natural width (title included);
-    // it is the only item that grows, so the free space goes to the title first.
+    // Then the item takes what is left of the line, up to its natural width (title included).
+    // The gate and the problems grow too, but a thousand times faster, so the free space goes to
+    // them first and the title is what gives way first (T23); the progress never grows.
     expect(classes).toEqual(expect.arrayContaining(["grow", "max-w-[max-content]"]));
-    for (const other of items().filter((i) => i !== item)) {
-      expect(other.className).toBe(ITEM);
-      expect(other.className).toContain("flex-none");
-      expect(other.className).not.toMatch(/\bgrow\b/);
+    const [progress, gate, problems] = items().filter((i) => i !== item);
+    expect(progress!.className).toBe(ITEM);
+    expect(progress!.className).toContain("flex-none");
+    for (const other of [gate, problems]) {
+      expect(other!.className).toBe(FIT_ITEM);
+      expect(other!.className.split(" ")).toEqual(expect.arrayContaining(["grow-[1000]", "basis-0", "max-w-[max-content]"]));
     }
     // Hidden or cut, the title stays whole in the tooltip and in the accessible name.
     const button = within(item).getByRole("button", { name: `Próxima tarefa: T6, ${long}. Abrir no tasks.md` });
@@ -176,11 +179,38 @@ describe("status strip", () => {
     expect(strip().className.split(" ")).toEqual(expect.arrayContaining(["flex", "flex-wrap"]));
     const [progress, next, gate, problems] = items();
     // ...and the line-breaking width of "next" is its floor, not its natural width: a long title
-    // never sends an item to the next line. "Próxima T8" and the other items stay whole: their
-    // texts never shrink to an ellipsis to keep the line.
+    // never sends an item to the next line. "Próxima T8" and the progress stay whole.
     expect(next!.className).toContain("basis-0");
-    for (const item of [progress, gate, problems]) expect(item!.className).toContain("flex-none");
+    expect(progress!.className).toContain("flex-none");
     expect(within(next!).getByText("Próxima T8").className).toContain("flex-none");
+    // The gate and the problems break the line on a small floor too (`basis-0` and their
+    // min-content), so with "···" the strip keeps one line down to about 400 px (T23)...
+    for (const item of [gate, problems]) {
+      expect(item!.className.split(" ")).toEqual(expect.arrayContaining(["basis-0", "grow-[1000]", "max-w-[max-content]"]));
+      expect(item!.className).not.toMatch(/flex-none|min-w-/);
+    }
+    // ...where their texts count for little: the gate's text sits in a box of minmax(0,
+    // max-content) held at `min-w-8` (three letters and the ellipsis), cut with an ellipsis.
+    expect(FIT_TEXT.split(" ")).toEqual(expect.arrayContaining(["grid", "min-w-8", "grid-cols-[minmax(0,max-content)]", "overflow-hidden"]));
+    const gateText = within(gate!).getByText("Último gate", { exact: false });
+    expect(gateText.className).toContain("truncate");
+    expect(gateText.parentElement!.className).toBe(FIT_TEXT);
+    // The counts keep their numbers whole; the words after them may go entirely (`min-w-0`).
+    expect(FIT_WORD.split(" ")).toEqual(expect.arrayContaining(["grid", "min-w-0", "grid-cols-[minmax(0,max-content)]", "overflow-hidden"]));
+    for (const [n, word] of [["1", "erro"], ["2", "avisos"]] as const) {
+      expect(within(problems!).getByText(n).className).toContain("flex-none");
+      const text = within(problems!).getByText(word);
+      expect(text.className).toContain("truncate");
+      expect(text.parentElement!.className.split(" ")).toEqual(expect.arrayContaining([...FIT_WORD.split(" "), "ml-1"]));
+    }
+    // The skeletons have the same boxes, so the strip wraps alike before and after they load.
+    cleanup();
+    show(null, null);
+    for (const item of ["gate", "problems"]) {
+      const skeleton = strip().querySelector<HTMLElement>(`[data-status-item=${item}]`)!;
+      expect(skeleton.className).toBe(FIT_ITEM);
+      expect(skeleton.querySelector(`[class="${FIT_TEXT}"]`)).toBeTruthy();
+    }
     // Wrapped or not, every item keeps the 24 px box (BAR-03).
     for (const item of items()) expect(item.className).toContain("h-6");
   });
@@ -243,7 +273,7 @@ describe("status strip", () => {
     expect(strip().getAttribute("aria-busy")).toBe("true");
     const loading = items();
     expect(loading.map((i) => i.dataset["statusItem"])).toEqual(["progress", "next", "gate", "problems"]);
-    const box = (i: HTMLElement) => (i.dataset["statusItem"] === "next" ? NEXT_ITEM : ITEM);
+    const box = (i: HTMLElement) => ({ next: NEXT_ITEM, gate: FIT_ITEM, problems: FIT_ITEM })[i.dataset["statusItem"] ?? ""] ?? ITEM;
     expect(loading.every((i) => i.hasAttribute("data-loading") && i.className === box(i))).toBe(true);
     const boxBefore = strip().className;
     // Only the lint is still on its way: the other items are there, the problems keep a skeleton.
@@ -295,12 +325,17 @@ describe("status strip", () => {
     const gate = screen.getByRole("button", { name: /Último gate/ });
     expect(gate.getAttribute("aria-label")).toContain(HEAD);
     expect(tipOf(gate)).toContain(HEAD);
-    const hash = within(gate).getByText(HEAD);
-    expect(hash.className).toContain("truncate");
+    // At most 9 characters on screen, at the end of the gate's one line, which an ellipsis cuts
+    // from its end: the commit gives way before the outcome (T23).
+    const hash = within(gate).getByText("0f3c2a9e…");
+    expect(hash.closest(".truncate")).toBe(within(gate).getByText("Último gate", { exact: false }));
+    expect(shortHead("abc1234")).toBe("abc1234");
+    expect(shortHead("abc123456")).toBe("abc123456");
+    expect(shortHead(HEAD)).toBe("0f3c2a9e…");
     // Items wrap as whole units and shrink inside, never cut at the edge.
     expect(strip().className).toContain("flex-wrap");
-    // "next" has no cap of its own: its floor is "Próxima T8" and its title shrinks to nothing.
-    for (const item of items()) expect(item.className).toContain(item.dataset["statusItem"] === "next" ? "max-w-[max-content]" : "max-w-full");
+    // "next", the gate and the problems grow up to their natural width; the progress has a cap.
+    for (const item of items()) expect(item.className).toContain(item.dataset["statusItem"] === "progress" ? "max-w-full" : "max-w-[max-content]");
     // The app's tooltip only.
     expect(strip().querySelector("[title]")).toBeNull();
   });
@@ -468,6 +503,30 @@ describe("spec header in a narrow strip (T16 review)", () => {
     expect(screen.queryByRole("button", { name: /Visto/ })).toBeNull();
     expect(screen.queryByRole("button", { name: /metadados/ })).toBeNull();
     expect(screen.getByRole("button", { name: "Mais ações" })).toBeTruthy();
+  });
+
+  it("counts the gate and the problems with their whole text: they are cut only after Visto and Metadados fold (T23)", () => {
+    // The gate's text is cut by 30 px on screen (its box 120 px, its text 30 px wider).
+    let cut = 30;
+    vi.spyOn(HTMLElement.prototype, "scrollWidth", "get").mockImplementation(function (this: HTMLElement) {
+      return this.closest("[data-status-item=gate]") && this.matches(".truncate") ? 100 + cut : 0;
+    });
+    vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockImplementation(function (this: HTMLElement) {
+      if (this.hasAttribute("data-status-strip")) return stripWidth;
+      return this.closest("[data-status-item=gate]") && this.matches(".truncate") ? 100 : 0;
+    });
+    useSpecStatus.setState({ instanceId: 9, status: read(), error: null });
+    useProblems.setState({ instanceId: 9, report: lint(0, 0), error: null });
+    // The 4 items and the actions need 663 px, plus the 30 px cut from the gate.
+    stripWidth = 692;
+    render(<SpecHeader detail={detail()} />);
+    expect(screen.queryByRole("button", { name: /Visto/ })).toBeNull();
+    resizeStrip(693);
+    expect(screen.getByRole("button", { name: "Visto: marcar esta spec ou o projeto" })).toBeTruthy();
+    // Whole again, the gate leaves the same room.
+    cut = 0;
+    resizeStrip(663);
+    expect(screen.getByRole("button", { name: /Visto/ })).toBeTruthy();
   });
 
   it("puts the Visto actions and the metadata toggle in ··· with the same keyboard (T16 review)", async () => {

@@ -132,6 +132,7 @@ const { hideTooltip, TIP_DELAY, TooltipLayer } = await import("../ui");
 const { hover, tipOf } = await import("../ui/tooltip.testing");
 const zoomModule = await import("./zoom");
 const { useSpecStatus } = await import("../features/spec-status/store");
+const { CONTROLS_PANEL } = await import("../features/spec-view/SpecView");
 const getSpec = handlers["getSpec"]!;
 
 const originalHeight = window.innerHeight;
@@ -482,10 +483,11 @@ describe("adaptive layout (B7)", () => {
    *  "5/9 tarefas", "Próxima T6" (its title takes 181.7 px more, which the strip gives up first),
    *  "nenhum gate registrado", "1 erro 2 avisos", then "Visto", "Metadados" and "···". jsdom has no
    *  stylesheet, so the padding (2 × 20 px) and the gaps (12 px between items, 10 px between
-   *  actions) are folded into those widths. Only the fold of the actions is decided in script; the
-   *  rest (the title giving way, the wrap) is CSS, checked in the app (T16 review, round 2). */
-  function modelStrip() {
-    const ITEMS: Record<string, number> = { progress: 116.6, next: 97.8, gate: 163.2, problems: 128.3 };
+   *  actions) are folded into those widths. The fold of the actions is decided in script; the
+   *  wrap is CSS, which `lines()` repeats from the classes on the items (T16 review, round 2; T23).
+   *  `data` swaps in another copy, with the widths (and the floors) measured for it in the app. */
+  function modelStrip(data: StripData = NO_GATES) {
+    const ITEMS = data.items;
     const TITLE = 181.7;
     const column = (): number => {
       const main = document.querySelector("main");
@@ -515,13 +517,59 @@ describe("adaptive layout (B7)", () => {
     vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockImplementation(function (this: HTMLElement) {
       return this.hasAttribute("data-status-strip") ? column() - 40 : 0;
     });
-    handlers["getSpecStatus"] = () => ({
-      tasks: { kind: "read", done: 5, total: 9, next: { id: "T6", title: "Medir o limite por cliente no acme_gateway", line: 40 } },
-      gate: { kind: "missing" },
-    });
-    handlers["lintSpec"] = () => ({ problems: [], warnings: [], errorCount: 1, warningCount: 2 });
-    return { column };
+    handlers["getSpecStatus"] = () => data.status;
+    handlers["lintSpec"] = data.lint;
+    /** The items as the browser breaks the line: each enters it with its flex basis, or with its
+     *  floor when its basis is 0, its min-content: "Próxima Txx" for the next task; the icon and
+     *  three letters for the gate, the icons and the numbers for the problem counts (measured in
+     *  the app). The actions enter with their whole width ("···" alone once folded). The lines
+     *  the strip takes: 1 when all of that fits in it. */
+    const lines = (): number => {
+      const strip = document.querySelector("[data-status-strip]")!;
+      let used = 0;
+      for (const el of strip.children) {
+        const item = el.getAttribute("data-status-item");
+        const classes = el.className.split(" ");
+        if (item && !classes.includes("basis-0")) used += widthOf(el)!;
+        else if (item === "next") used += ITEMS["next"]! + 12;
+        else if (item) used += data.floors[item]! + 12;
+        else for (const action of el.querySelector("[data-strip-actions]")?.children ?? []) used += widthOf(action) ?? 0;
+      }
+      return used <= column() - 40 + 0.5 ? 1 : 2;
+    };
+    /** The width the items and "···" need with every text whole: past the room, something wraps
+     *  unless the gate and the problems give way (it did, before T23). */
+    const whole = (): number => Object.values(ITEMS).reduce((sum, width) => sum + width + 12, 0) + 28;
+    return { column, lines, whole };
   }
+
+  type StripData = { items: Record<string, number>; floors: Record<string, number>; status: unknown; lint: () => unknown };
+  /** `demo=statusnogates`: "5/9 tarefas", "Próxima T6", "nenhum gate registrado", "1 erro 2 avisos". */
+  const NO_GATES: StripData = {
+    items: { progress: 116.6, next: 97.8, gate: 163.2, problems: 129.5 },
+    floors: { gate: 60, problems: 70.2 },
+    status: { tasks: { kind: "read", done: 5, total: 9, next: { id: "T6", title: "Medir o limite por cliente no acme_gateway", line: 40 } }, gate: { kind: "missing" } },
+    lint: () => ({ problems: [], warnings: [], errorCount: 1, warningCount: 2 }),
+  };
+  const LAST_GATE = { line: 3, ts: "2026-11-30T10:00:00Z", level: "bill", cmd: "cargo test" };
+  /** acme-142 of the fixtures, where the T23 reports came from: "progresso indisponível neste
+   *  projeto", "Último gate aprovado f6a7b8c9…", "5 avisos". */
+  const ACME_142: StripData = {
+    items: { progress: 234.1, gate: 223, problems: 73.2 },
+    floors: { gate: 60, problems: 37.1 },
+    status: { tasks: { kind: "notApplicable" }, gate: { kind: "read", runs: 2, last: { ...LAST_GATE, outcome: "passed", head: "f6a7b8c9d0e1", status: "pass" } } },
+    lint: () => ({ problems: [], warnings: [], errorCount: 0, warningCount: 5 }),
+  };
+  /** `demo=statuslintunavailable`: "5/9 tarefas", "Próxima T6", "Último gate falho 0f3c2a9e…",
+   *  "lint indisponível". */
+  const LINT_DOWN: StripData = {
+    items: { progress: 116.6, next: 97.8, gate: 197.8, problems: 115.8 },
+    floors: { gate: 60, problems: 60 },
+    status: { tasks: NO_GATES.status && (NO_GATES.status as { tasks: unknown }).tasks, gate: { kind: "read", runs: 3, last: { ...LAST_GATE, outcome: "failed", head: "0f3c2a9e5b7d41c8a6e2f90b1d3c5e7a9b0c2d4e", status: "fail" } } },
+    lint: () => {
+      throw { code: "index_busy", message: "index busy: database is locked" };
+    },
+  };
 
   describe("with the strip laid out as in the app (T16 review, round 2)", () => {
     afterEach(() => {
@@ -536,14 +584,14 @@ describe("adaptive layout (B7)", () => {
       await openWithMeta();
       expect(column()).toBe(688);
       const strip = screen.getByRole("group", { name: "Estado da spec" });
-      await within(strip).findByText("1 erro");
+      await within(strip).findByRole("button", { name: /^1 erro e 2 avisos/ });
       expect(screen.getByRole("group", { name: "Metadados da spec" })).toBeTruthy();
-      // The items without the title and the actions need 746 px; the strip has 648 inside.
+      // The items without the title and the actions need 747 px; the strip has 648 inside.
       await waitFor(() => expect(within(strip).queryByRole("button", { name: /Visto/ })).toBeNull());
       expect(within(strip).queryByRole("button", { name: /metadados/ })).toBeNull();
       expect(within(strip).getByRole("button", { name: "Mais ações" })).toBeTruthy();
-      // Without the title the items and "···" need 582 px: one line, and the title gets the
-      // remaining 66 px (measured in the app: 66 px). The whole title is in the item's name.
+      // Without the title the items and "···" need 583 px: one line, and the title gets the
+      // remaining 65 px. The whole title is in the item's name.
       expect(within(strip).getByRole("img", { name: /^Próxima tarefa: T6, Medir o limite por cliente no acme_gateway\./ })).toBeTruthy();
     });
 
@@ -554,8 +602,8 @@ describe("adaptive layout (B7)", () => {
       await openWithMeta();
       await waitFor(() => expect(column()).toBe(960));
       const strip = screen.getByRole("group", { name: "Estado da spec" });
-      await within(strip).findByText("1 erro");
-      // 746 px without the title fit in 920; with the whole title (928 px) they would not: the
+      await within(strip).findByRole("button", { name: /^1 erro e 2 avisos/ });
+      // 747 px without the title fit in 920; with the whole title (929 px) they would not: the
       // title is cut, the actions stay inline.
       expect(within(strip).getByRole("button", { name: "Visto: marcar esta spec ou o projeto" })).toBeTruthy();
       expect(within(strip).getByRole("button", { name: "Ocultar os metadados da spec" }).getAttribute("aria-expanded")).toBe("true");
@@ -565,6 +613,43 @@ describe("adaptive layout (B7)", () => {
       resize(960, 700);
       expect(column()).toBe(688);
       await waitFor(() => expect(within(strip).queryByRole("button", { name: /Visto/ })).toBeNull());
+    });
+
+    // The cases of the T23 report, where "···" went alone to a second line: the actions were in
+    // "···", but the items with their whole text and "···" did not fit. Now the gate and the
+    // problems give way (an ellipsis) before anything wraps; measured in the app, one line each.
+    it.each([
+      { zoom: "100% at 1120x700", width: 1120, height: 700, data: ACME_142, room: 560, problems: /^0 erros e 5 avisos/ },
+      { zoom: "110% at 960x700", width: 873, height: 636, data: ACME_142, room: 561, problems: /^0 erros e 5 avisos/ },
+      { zoom: "110% at 1240x700", width: 1127, height: 636, data: ACME_142, room: 567, problems: /^0 erros e 5 avisos/ },
+      { zoom: "150% at 960x700, lint unavailable", width: 640, height: 467, data: LINT_DOWN, room: 600, problems: /^Lint indisponível/ },
+    ])("at $zoom the strip keeps one line with ··· at its end: the gate and the problems give way first (T23)", async ({ width, height, data, room, problems }) => {
+      resize(width, height);
+      const { column, lines, whole } = modelStrip(data);
+      await openWithMeta();
+      const strip = screen.getByRole("group", { name: "Estado da spec" });
+      await within(strip).findByRole("button", { name: problems });
+      // The right column docks once its content is there; jsdom has no ResizeObserver: the
+      // resize event stands for the one the app gets from the strip.
+      resize(width, height);
+      expect(column() - 40).toBe(room);
+      await waitFor(() => expect(within(strip).queryByRole("button", { name: /Visto/ })).toBeNull());
+      expect(within(strip).getByRole("button", { name: "Mais ações" })).toBeTruthy();
+      // With every text whole, the items and "···" need more than the room: "···" used to wrap.
+      expect(whole()).toBeGreaterThan(room);
+      expect(lines()).toBe(1);
+    });
+
+    it("below about 400 px of strip the items wrap, never cut at the edge (T23)", async () => {
+      resize(420, 700);
+      const { column, lines } = modelStrip(ACME_142);
+      await openWithMeta();
+      const strip = screen.getByRole("group", { name: "Estado da spec" });
+      await within(strip).findByRole("button", { name: /^0 erros e 5 avisos/ });
+      // "progresso indisponível neste projeto" (246 px), the gate's floor (72 px), the problems'
+      // ("5" and its icon, 49 px) and "···": 395 px, more than the 380 px of the strip.
+      expect(column() - 40).toBe(380);
+      expect(lines()).toBe(2);
     });
   });
 
@@ -632,6 +717,47 @@ describe("adaptive layout (B7)", () => {
     press("Escape");
     expect(document.activeElement).toBe(disclosure);
     expect(screen.queryByRole("group", { name: "Estado da spec" })).toBeNull();
+  });
+
+  it("at 960x700 in 200% the open Estado e ações panel takes at most half of the column and scrolls on its own; its menus open in the window (T23)", async () => {
+    resize(480, 350);
+    const panel = await openWithMeta();
+    const disclosure = screen.getByRole("button", { name: "Estado e ações" });
+    fireEvent.click(disclosure);
+    const controls = document.getElementById(disclosure.getAttribute("aria-controls")!)!;
+    // Before T23 the panel had no cap: with the metadata line open it left the document 21 px.
+    expect(controls.className).toBe(CONTROLS_PANEL);
+    expect(CONTROLS_PANEL.split(" ")).toEqual(expect.arrayContaining(["max-h-[50%]", "overflow-y-auto", "flex-none"]));
+    expect(controls.hasAttribute("data-controls-scroll")).toBe(true);
+    // The document stays in the column under it, the only part that grows.
+    expect(controls.parentElement!.contains(panel)).toBe(true);
+    // "···" sits low in the window: its menu opens over the button, fixed in the window, so the
+    // panel's own scroll never cuts it; it is never taller than the window.
+    const more = within(controls).getByRole("button", { name: "Mais ações" });
+    vi.spyOn(more, "getBoundingClientRect").mockReturnValue({ width: 28, height: 28, x: 440, y: 300, top: 300, left: 440, right: 468, bottom: 328, toJSON: () => null } as DOMRect);
+    vi.spyOn(HTMLElement.prototype, "offsetHeight", "get").mockImplementation(function (this: HTMLElement) {
+      return this.getAttribute("role") === "menu" ? 180 : 0;
+    });
+    try {
+      fireEvent.click(more);
+      const menu = await screen.findByRole("menu", { name: "Ações da spec" });
+      await waitFor(() => expect(menu.style.position).toBe("fixed"));
+      expect(menu.style.top).toBe(`${300 - 4 - 180}px`);
+      expect(menu.style.right).toBe(`${480 - 468}px`);
+      expect(menu.style.maxHeight).toBe(`${350 - 116 - 4}px`);
+      expect(menu.style.overflowY).toBe("auto");
+    } finally {
+      vi.restoreAllMocks();
+    }
+    press("Escape");
+    // In a taller window the panel is the plain strip again, and the menu keeps its own place.
+    fireEvent.click(disclosure);
+    resize(640, 467);
+    expect(screen.queryByRole("button", { name: "Estado e ações" })).toBeNull();
+    const strip = screen.getByRole("group", { name: "Estado da spec" });
+    expect(strip.closest("[data-controls-scroll]")).toBeNull();
+    fireEvent.click(within(strip).getByRole("button", { name: "Mais ações" }));
+    expect((await screen.findByRole("menu", { name: "Ações da spec" })).style.position).toBe("");
   });
 
   it("in a short window Ler / Editar / Dividir sit next to the tabs, and the focus follows them across the limit (T16 review)", async () => {

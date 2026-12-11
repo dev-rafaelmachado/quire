@@ -345,10 +345,10 @@ function zoomHook(): void {
   setZoom(Number(value), { save: false, notice: false });
 }
 
-const STATUS_DEMOS = ["statusloading", "statusnotasks", "statusnogates", "statusgatesunreadable", "statuslintunavailable", "statusalldone"] as const;
+const STATUS_DEMOS = ["statusloading", "statuserror", "statusnotasks", "statusnogates", "statusgatesunreadable", "statuslintunavailable", "statusalldone"] as const;
 
 /** The synthetic status of a `?demo=status*`: 5 of 9 tasks, the last gate failed. */
-function demoStatus(demo: (typeof STATUS_DEMOS)[number]): SpecStatus {
+function demoStatus(demo: Exclude<(typeof STATUS_DEMOS)[number], "statusloading" | "statuserror">): SpecStatus {
   const status: SpecStatus = {
     tasks: { kind: "read", done: 5, total: 9, next: { id: "T6", title: "Medir o limite por cliente no acme_gateway", line: 42 } },
     gate: {
@@ -364,8 +364,10 @@ function demoStatus(demo: (typeof STATUS_DEMOS)[number]): SpecStatus {
   return status;
 }
 
-/** `?demo=statusloading|statusnotasks|statusnogates|statusgatesunreadable|statuslintunavailable|statusalldone`:
- *  the status strip of the open spec in each state (BAR-01..BAR-04), in memory. The strip is
+/** `?demo=statusloading|statuserror|statusnotasks|statusnogates|statusgatesunreadable|statuslintunavailable|statusalldone`:
+ *  the status strip of the open spec in each state (BAR-01..BAR-04), in memory. `statuserror`
+ *  is the whole status call failing (the index busy): "estado indisponível" for the tasks and
+ *  the gate, with the problem count, which comes on its own, still there (BAR-04, T23). The strip is
  *  held afterwards, so a live reload does not replace the demo. */
 function specStatusHook(): void {
   const demo = devParam("demo");
@@ -382,6 +384,11 @@ function specStatusHook(): void {
       if (which === "statusloading") {
         useSpecStatus.setState({ instanceId: id, status: null, error: null });
         useProblems.setState({ instanceId: id, report: null, error: null });
+        return;
+      }
+      if (which === "statuserror") {
+        useSpecStatus.setState({ instanceId: id, status: null, error: { code: "index_busy", message: "index busy: database is locked" } });
+        useProblems.setState({ instanceId: id, report: { problems: [], warnings: [], errorCount: 1, warningCount: 2 }, error: null });
         return;
       }
       useSpecStatus.setState({ instanceId: id, status: demoStatus(which), error: null });
