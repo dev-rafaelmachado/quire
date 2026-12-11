@@ -3,6 +3,7 @@ import { create } from "zustand";
 import { type Access, asCmdError, type CmdError, commands, type EditableFile, type ExternalLink, type FileContent, type OpenOrigin, type SpecDetail } from "../../lib/ipc";
 import { stripHeaderMapped } from "../../lib/markdown/header";
 import { ancestry, buildDoc, type Doc, outline, type OutlineEntry, toHast } from "../../lib/markdown/pipeline";
+import { useEditor } from "../editor/store";
 import { displayed } from "./labels";
 
 /** Tab id of the "outros" tab; primary tabs use their file name. */
@@ -129,14 +130,35 @@ async function loadCounts(detail: SpecDetail): Promise<TabCounts> {
   return counts;
 }
 
+/** What the session allows for `link`, as the editor depends on it. */
+function accessOf(link: ExternalLink | null): Access | "closed" | null {
+  return link === null ? null : (link.access ?? "closed");
+}
+
+/** The editor's lock follows the access of the link it shows (SCU-01, SCU-02, EDT-08): closed is
+ *  `outside_worktree`, open for reading is `edit_external`, editing allowed has no lock. The
+ *  editor asks the backend again once the access changed. `force` is a choice of the user (the
+ *  buffer is locked, or its edits were already dealt with); without it unsaved edits are kept,
+ *  and the backend refuses to save them where the access no longer allows it. */
+async function followAccess(instanceId: number, file: string, force: boolean): Promise<void> {
+  const editor = useEditor.getState();
+  const buffer = editor.buffer;
+  if (!buffer || buffer.instanceId !== instanceId || buffer.name !== file) return;
+  if (!force && editor.dirty) return;
+  await editor.load(instanceId, file);
+}
+
 /** Asks where the excluded `file` leads and reads it when the session allows it (SCU-01). `keep`
  *  leaves the choice error and the reading position as they are (a re-read). */
 async function loadLink(instanceId: number, file: string, keep: boolean): Promise<void> {
   const s = useSpecView;
   try {
+    const before = s.getState().link;
     const link = await commands.externalLink(instanceId, file);
     if (s.getState().file !== file) return;
     s.setState(keep ? { link } : { link, linkError: null });
+    // A re-read that finds another access (the link was pointed elsewhere): the editor follows.
+    if (before !== null && before.name === file && accessOf(before) !== accessOf(link)) await followAccess(instanceId, file, false);
     if (link.state === "external" && link.access !== null && link.access !== undefined) await readLink(instanceId, file, s.getState().detail, keep);
     else s.setState({ content: null, doc: null, outline: [] });
   } catch (e) {
@@ -316,6 +338,7 @@ export const useSpecView = create<SpecViewState>((set, get) => ({
       if (get().file !== file) return false;
       set({ link: next, linkBusy: false });
       await readLink(instance.id, file, detail, false);
+      await followAccess(instance.id, file, true);
       return true;
     } catch (e) {
       if (get().file !== file) return false;
@@ -334,6 +357,7 @@ export const useSpecView = create<SpecViewState>((set, get) => ({
       const next = await commands.revokeExternal(instance.id, file);
       if (get().file !== file) return;
       set({ link: next, linkBusy: false, content: null, doc: null, outline: [] });
+      await followAccess(instance.id, file, true);
     } catch (e) {
       if (get().file === file) set({ linkError: asCmdError(e), linkBusy: false });
     }

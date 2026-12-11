@@ -9,7 +9,6 @@ import type { Access, ExternalLink } from "../../lib/ipc";
 import { Button, cx, ErrorText } from "../../ui";
 import { useEditor } from "../editor/store";
 import { guard } from "../unsaved/store";
-import { displayed } from "./labels";
 import { useSpecView } from "./store";
 
 type Shown = "closed" | Access;
@@ -67,24 +66,18 @@ export function ExternalLinkPanel({ compact = false }: { compact?: boolean }) {
   const access = shownAccess(link);
   const external = link.state === "external";
 
+  // Each choice reloads the editor (the store asks the backend again), so its lock and reason
+  // follow the access: the lock goes away only for the destination allowed.
   const openRead = () => void useSpecView.getState().chooseLink("read");
   const allowEdit = async () => {
-    const spec = useSpecView.getState();
-    const instance = spec.detail ? displayed(spec.detail) : undefined;
-    if (!(await spec.chooseLink("edit")) || !instance) return;
-    // The editor asks the backend again: the lock goes away only for the destination allowed.
+    if (!(await useSpecView.getState().chooseLink("edit"))) return;
     const editor = useEditor.getState();
-    await editor.load(instance.id, link.name);
-    if (useEditor.getState().buffer?.locked === null) editor.setMode("edit");
+    if (editor.buffer?.name === link.name && editor.buffer.locked === null) editor.setMode("edit");
   };
   const revoke = () =>
     guard(async () => {
-      const spec = useSpecView.getState();
-      const instance = spec.detail ? displayed(spec.detail) : undefined;
-      await spec.revokeLink();
-      const editor = useEditor.getState();
-      editor.setMode("read");
-      if (instance) await editor.load(instance.id, link.name);
+      await useSpecView.getState().revokeLink();
+      useEditor.getState().setMode("read");
     });
 
   return (
