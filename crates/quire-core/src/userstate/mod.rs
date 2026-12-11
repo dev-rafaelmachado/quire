@@ -9,15 +9,17 @@ use std::fs::{self, File, OpenOptions};
 use std::io;
 use std::path::{Path, PathBuf};
 
+pub mod changes;
 pub mod navigation;
 pub mod reading;
 pub mod seen;
 
+pub use changes::{ChangeStats, ChangeTracker, ChangedFile, CopyChanges, DiffSource, NoDiff};
 pub use navigation::{Layout, Navigation, NavigationStore};
 pub use reading::{
     Bulk, BulkAction, Disk, OpenOrigin, Pair, PairInfo, Reading, SeenKey, SeenState, Shown,
 };
-pub use seen::{Limits, Mark, SeenEntry, SeenStore, Usage};
+pub use seen::{Limits, Mark, MarkInfo, NoBase, SeenEntry, SeenStore, Usage};
 
 /// Folder of the state, inside the index's folder.
 pub const DIR_NAME: &str = "user-state";
