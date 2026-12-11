@@ -84,7 +84,7 @@ T19   T20   T21   T22   T23   T31
 - [ ] T20: Teclado na sidebar (B4b)
 - [ ] T21: Salvar repetido não sobrescreve edição externa (C3)
 - [ ] T22: Interface para links externos (C4b)
-- [ ] T23: Restante da revisão de layout: B1.1, B1.2, B1.3, B1.5, B1.6. Mais as sugestões leves da pré-revisão do lote 1 (Iris): na aba "outros" (T5), o motivo de um arquivo fora da worktree também pelo teclado, não só no `title`, e uma mensagem para o estado vazio; no Estado local (T6), os botões "Esquecer" com cara de botão antes do hover
+- [ ] T23: Restante da revisão de layout: B1.1, B1.2, B1.3, B1.5, B1.6. Mais as sugestões leves da pré-revisão do lote 1 (Iris): na aba "outros" (T5), o motivo de um arquivo fora da worktree também pelo teclado, não só no `title`, e uma mensagem para o estado vazio; no Estado local (T6), os botões "Esquecer" com cara de botão antes do hover. E da pré-revisão do lote 2 (Iris, T29): o projeto cede largura antes da spec na trilha em qualquer largura (a 960 px e 100% o nome da spec ainda corta com o projeto visível); o foco inicial de "Neste arquivo" vai ao tópico destacado, não ao último
 - [ ] T31: Zoom do app (parte do B7; decisão do autor de 2026-12-10)
 
 ### Fase 4: Lote 4, Could
