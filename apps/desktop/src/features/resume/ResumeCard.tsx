@@ -1,14 +1,17 @@
 import { ChevronDown, ChevronRight, CircleX, History, TriangleAlert, X } from "lucide-react";
-import { useEffect, useState } from "react";
+import { Fragment, useEffect, useId, useState } from "react";
 import { t } from "../../lib/i18n";
 import { events, type ResumeCopy, type ResumeItem } from "../../lib/ipc";
 import { Button, Chip, ErrorText, tooltipProps } from "../../ui";
 import { type ItemProps, useRovingFocus } from "../../ui/roving";
 import { copyLabel } from "../queue/model";
-import { ago, shortInstancePath, tabLabel } from "../spec-view/labels";
+import { ago, tabLabel } from "../spec-view/labels";
 import { useResume } from "./store";
 
 const RELOAD_DELAY = 300;
+/** Recents under "Continuar" before "Ver mais": the queue stays in view at 960x700 (A2c). All the
+ *  recents kept (8 by default) are still a click away. */
+export const VISIBLE_RECENTS = 4;
 
 function idOf(item: ResumeItem): string {
   return `${item.project}\u0000${item.spec}`;
@@ -32,6 +35,27 @@ function itemLabel(item: ResumeItem, now: number): string {
   return t("resume.itemLabel", { spec: nameOf(item), where: whereOf(item, item.target.found), ago: when });
 }
 
+/** The copy that is gone, shortened to its folder (the title names the spec already), with line
+ *  breaks offered only after `/` and `-`: "…/ACME-101-invoice-retry" never breaks mid-word unless
+ *  a single piece is wider than the column. The whole path is in the tooltip and read aloud. */
+function GonePath({ path }: { path: string }) {
+  const folder = path.split(/[\\/]/).filter(Boolean).at(-1) ?? path;
+  const pieces = `…/${folder}`.split(/(?<=[/-])/);
+  return (
+    <span data-gone-path className="font-code text-xs [overflow-wrap:anywhere]" {...tooltipProps(path)}>
+      <span aria-hidden="true">
+        {pieces.map((p, i) => (
+          <Fragment key={i}>
+            {p}
+            {i < pieces.length - 1 ? <wbr /> : null}
+          </Fragment>
+        ))}
+      </span>
+      <span className="sr-only">{path}</span>
+    </span>
+  );
+}
+
 /** "Não está mais disponível" (RES-04): the copy is gone, nothing was opened; the other copies
  *  of the same spec in the same project are offered, never followed on their own. */
 function Gone({ item, alternatives }: { item: ResumeItem; alternatives: ResumeCopy[] }) {
@@ -40,7 +64,7 @@ function Gone({ item, alternatives }: { item: ResumeItem; alternatives: ResumeCo
   return (
     <div role="group" aria-label={t("resume.goneGroup", { spec: item.spec })} className="mt-1 mb-1 ml-3 flex flex-col gap-2 border-l border-line pl-3 text-[12.5px]">
       <p className="m-0 text-muted">
-        {t("resume.goneHint")} <span className="font-code text-xs break-all">{shortInstancePath(item.copy)}</span>
+        {t("resume.goneHint")} <GonePath path={item.copy} />
       </p>
       {alternatives.length > 0 ? (
         <>
@@ -80,7 +104,7 @@ function Row({ item, props, now, first }: { item: ResumeItem; props: ItemProps; 
         aria-label={itemLabel(item, now)}
         aria-expanded={gone && !first ? expanded : undefined}
         onClick={() => (target.state === "available" ? open(item, target.found.copy) : setExpanded(!expanded))}
-        className="flex w-full flex-col gap-0.5 rounded-[var(--radius-md)] px-3 py-2 text-left hover:bg-raise focus-visible:bg-raise"
+        className={`flex w-full flex-col gap-0.5 rounded-[var(--radius-md)] px-3 text-left hover:bg-raise focus-visible:bg-raise ${first ? "py-2" : "py-1.5"}`}
       >
         <span className="flex min-w-0 items-center gap-2">
           {gone && !first ? expanded ? <ChevronDown aria-hidden="true" className="size-3.5 flex-none text-muted" /> : <ChevronRight aria-hidden="true" className="size-3.5 flex-none text-muted" /> : null}
@@ -135,15 +159,19 @@ export function ResumeCard() {
     };
   }, [load]);
 
+  const [more, setMore] = useState(false);
+  const moreId = useId();
   const items = view?.items ?? [];
-  const ids = items.map(idOf);
+  const [first, ...rest] = items;
+  const hidden = Math.max(0, rest.length - VISIBLE_RECENTS);
+  const shown = more ? rest : rest.slice(0, VISIBLE_RECENTS);
+  const ids = (first ? [first, ...shown] : []).map(idOf);
   const roving = useRovingFocus<string>({ items: ids, selected: null, orientation: "vertical", loop: false, followFocus: false });
   const now = Date.now();
-  const [first, ...rest] = items;
 
   if (view === null && error === null) return null;
   return (
-    <section aria-labelledby="resume-title" className="mb-8">
+    <section aria-labelledby="resume-title" className="mb-6">
       <h2 id="resume-title" className="m-0 mb-2 text-[13px] font-semibold text-muted">
         {t("resume.continue")}
       </h2>
@@ -170,20 +198,40 @@ export function ResumeCard() {
           </ul>
           {rest.length > 0 ? (
             <>
-              <h3 id="resume-recents" className="m-0 mt-4 mb-1 px-3 text-[11px] font-semibold tracking-[.06em] text-muted uppercase">
+              <h3 id="resume-recents" className="m-0 mt-3 mb-1 px-3 text-[11px] font-semibold tracking-[.06em] text-muted uppercase">
                 {t("resume.recents")}
               </h3>
-              <ul aria-labelledby="resume-recents" className="m-0 flex list-none flex-col p-0">
-                {rest.map((item) => (
+              <ul id={moreId} aria-labelledby="resume-recents" className="m-0 flex list-none flex-col p-0">
+                {shown.map((item) => (
                   <Row key={idOf(item)} item={item} props={roving.item(idOf(item))} now={now} first={false} />
                 ))}
               </ul>
+              {hidden > 0 ? (
+                // A disclosure like "Aguardando outra pessoa" in the queue, kept short: the queue
+                // below stays in view.
+                <button
+                  type="button"
+                  aria-expanded={more}
+                  aria-controls={moreId}
+                  onClick={() => setMore(!more)}
+                  className="mt-0.5 flex items-center gap-1 rounded-[var(--radius-md)] px-3 py-0.5 text-[12.5px] font-medium text-muted hover:bg-raise hover:text-text focus-visible:bg-raise"
+                >
+                  {more ? <ChevronDown aria-hidden="true" className="size-3.5" /> : <ChevronRight aria-hidden="true" className="size-3.5" />}
+                  {more ? t("resume.showLess") : t("resume.showMore", { n: hidden })}
+                </button>
+              ) : null}
             </>
           ) : null}
         </>
       )}
     </section>
   );
+}
+
+/** The center column at startup, until "Ao abrir" is known (RES-02): nothing, rather than the
+ *  home screen for an instant before "Vazio" or the last spec. */
+export function Starting() {
+  return <div data-starting aria-busy="true" className="min-h-0 flex-1" />;
 }
 
 /** "Ao abrir: Vazio" (RES-02): nothing in the center column until the reader asks for it. */

@@ -27,7 +27,8 @@ vi.mock("../../lib/ipc", () => ({
   events: { specsChanged: { listen: async () => () => undefined } },
 }));
 
-const { ResumeCard, OpenEmpty } = await import("./ResumeCard");
+const { ResumeCard, OpenEmpty, VISIBLE_RECENTS } = await import("./ResumeCard");
+const { TIP_DELAY, TooltipLayer, hideTooltip } = await import("../../ui");
 const { cancelRestore, resetResume, restoreOnOpen, restoreState, useResume } = await import("./store");
 const { keepNavigation, recordVisits, resetKeep, FILTER } = await import("./persist");
 const { applyCliOpen } = await import("../workspace/cli");
@@ -148,6 +149,48 @@ describe("Retomar de onde parei (A2c)", () => {
     expect(useNavigation.getState().back).toHaveLength(1);
   });
 
+  it("shows Continuar and 4 recents, then \"Ver mais\" expands the other recents in place (A2c-1)", async () => {
+    // Eight recents, as kept by default: Continuar and seven more.
+    const more = [5, 6, 7, 8, 9].map((n) => available(copy(20 + n, 200 + n, PORTAL, `acme-30${n}-extra`, null, "main"), "acme_portal", `ACME-30${n} Extra`, null, 60 * n));
+    getResume.mockResolvedValue(view([retry, login, tax, ...more]));
+    render(<ResumeCard />);
+    await screen.findByRole("list", { name: "Continuar" });
+    const recents = () => within(screen.getByRole("list", { name: "Recentes" })).getAllByRole("button");
+    expect(VISIBLE_RECENTS).toBe(4);
+    expect(recents().map((b) => b.textContent?.match(/ACME-\d+/)?.[0])).toEqual(["ACME-207", "ACME-118", "ACME-305", "ACME-306"]);
+    const toggle = screen.getByRole("button", { name: "Ver mais 3" });
+    expect(toggle.tagName).toBe("BUTTON");
+    expect(toggle.getAttribute("aria-expanded")).toBe("false");
+    expect(toggle.getAttribute("aria-controls")).toBe(screen.getByRole("list", { name: "Recentes" }).id);
+    // The arrows stop at the last recent shown.
+    const shown = recents();
+    shown[3]?.focus();
+    fireEvent.keyDown(shown[3] as HTMLElement, { key: "ArrowDown" });
+    expect(document.activeElement).toBe(shown[3]);
+
+    // A real button in the tab order (Enter and Space press it natively).
+    expect(toggle.tabIndex).toBe(0);
+    toggle.focus();
+    fireEvent.click(toggle);
+    expect(recents()).toHaveLength(7);
+    expect(recents().at(-1)?.textContent).toContain("ACME-309");
+    expect(toggle.getAttribute("aria-expanded")).toBe("true");
+    expect(toggle.textContent).toBe("Ver menos");
+    expect(document.activeElement).toBe(toggle);
+    fireEvent.keyDown(recents()[3] as HTMLElement, { key: "ArrowDown" });
+    expect(document.activeElement).toBe(recents()[4]);
+    fireEvent.click(toggle);
+    expect(recents()).toHaveLength(4);
+    cleanup();
+
+    // Continuar and up to 4 recents need no button.
+    getResume.mockResolvedValue(view([retry, login, tax, ...more.slice(0, 2)]));
+    render(<ResumeCard />);
+    await screen.findByRole("list", { name: "Continuar" });
+    expect(recents()).toHaveLength(4);
+    expect(screen.queryByRole("button", { name: /^Ver mais/ })).toBeNull();
+  });
+
   it("records the copy and the tab the reader settles on, by instance, once per change (RES-01, RES-03)", async () => {
     const stop = recordVisits(0);
     const instance = { id: 111 };
@@ -231,6 +274,37 @@ describe("Retomar de onde parei (A2c)", () => {
     await waitFor(() => expect(useWorkspace.getState().selectedSpecId).toBe(11));
     expect(useSpecView.getState().chosen).toEqual({ 11: 112 });
     expect(useSpecView.getState().requestedTab).toBe("tasks.md");
+  });
+
+  it("the gone copy shows as …/folder, breaking only after / and -, with the whole path in the tooltip (RES-04)", async () => {
+    const gone: ResumeItem = { ...goneRetry, spec: "ACME-101-invoice-retry", copy: "/home/dev/acme/acme_billing-wt/invoice-retry-old/.specs/features/ACME-101-invoice-retry" };
+    getResume.mockResolvedValue(view([gone, login]));
+    render(
+      <>
+        <ResumeCard />
+        <TooltipLayer />
+      </>,
+    );
+    const group = await screen.findByRole("group", { name: "ACME-101-invoice-retry não está mais disponível" });
+    const path = group.querySelector("[data-gone-path]") as HTMLElement;
+    const shown = path.querySelector("[aria-hidden]") as HTMLElement;
+    expect(shown.textContent).toBe("…/ACME-101-invoice-retry");
+    // Break opportunities after each / and -, none inside a word; anywhere only as a last resort.
+    expect(shown.innerHTML).toBe("…/<wbr>ACME-<wbr>101-<wbr>invoice-<wbr>retry");
+    expect(path.className).not.toContain("break-all");
+    expect(path.className).toContain("[overflow-wrap:anywhere]");
+    // A screen reader hears the whole path; the pointer gets it in the app tooltip.
+    expect(within(path).getByText(gone.copy).className).toContain("sr-only");
+    expect(path.getAttribute("title")).toBeNull();
+    vi.useFakeTimers();
+    try {
+      fireEvent.pointerEnter(path);
+      act(() => vi.advanceTimersByTime(TIP_DELAY + 10));
+      expect(document.querySelector("[data-tooltip]")?.textContent).toBe(gone.copy);
+    } finally {
+      hideTooltip();
+      vi.useRealTimers();
+    }
   });
 
   it("a gone recent further down opens its offer on a click, and can be removed (RES-04)", async () => {

@@ -1,8 +1,9 @@
 import { CircleCheck, Plus, TriangleAlert, X } from "lucide-react";
-import { type FormEvent, useState } from "react";
+import { type FormEvent, type ReactNode, useState } from "react";
 import { useTheme } from "../../app/theme";
 import { isLocale, t } from "../../lib/i18n";
 import { errorText } from "../../lib/i18n/errors";
+import { InlineMd } from "../../lib/markdown/InlineMd";
 import { asCmdError, type CmdError, commands, type ConfigView, type OnOpenView, type ProjectSummary } from "../../lib/ipc";
 import { Button, Chip, ErrorDetail, ErrorText, IconButton, Segmented } from "../../ui";
 import { useWorkspace } from "../workspace/store";
@@ -25,7 +26,7 @@ function draftProjects(config: ConfigView, projects: readonly ProjectSummary[]):
   });
 }
 
-function Section({ title, hint, children }: { title: string; hint?: string; children: React.ReactNode }) {
+function Section({ title, hint, children }: { title: string; hint?: ReactNode; children: ReactNode }) {
   return (
     <section className="flex flex-col gap-3">
       <div>
@@ -232,7 +233,7 @@ export function Preferences({ config }: { config: ConfigView }) {
           </label>
         </Section>
 
-        <Section title={t("prefs.startup")} hint={t("prefs.onOpenHint")}>
+        <Section title={t("prefs.startup")} hint={<InlineMd text={t("prefs.onOpenHint")} />}>
           <div className="flex items-center gap-3 text-[12.5px]">
             <span aria-hidden="true" className="w-56">
               {t("prefs.onOpen")}

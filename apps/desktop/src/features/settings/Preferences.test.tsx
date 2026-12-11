@@ -188,11 +188,27 @@ describe("preferences", () => {
     expect(within(onOpen).getAllByRole("radio").map((r) => r.textContent)).toEqual(["Tela inicial", "Reabrir a última spec", "Vazio"]);
     expect((within(onOpen).getByRole("radio", { name: "Tela inicial" }) as HTMLElement).getAttribute("aria-checked")).toBe("true");
     fireEvent.click(within(onOpen).getByRole("radio", { name: "Reabrir a última spec" }));
-    fireEvent.change(screen.getByLabelText("Specs recentes na tela inicial"), { target: { value: "12" } });
+    // The number counts "Continuar" too: 8 is Continuar and 7 recents (A2c-1).
+    fireEvent.change(screen.getByLabelText("Specs recentes na tela inicial (contando o Continuar)"), { target: { value: "12" } });
     expect(setConfig).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole("button", { name: "Salvar" }));
     await screen.findByText("Preferências salvas.");
     expect(setConfig.mock.calls[0]?.[0]).toMatchObject({ onOpen: "last-spec", recents: 12 });
+  });
+
+  it.each([
+    ["pt-BR", "Início", "sempre têm prioridade"],
+    ["en", "Start", "always come first"],
+  ] as const)("the %s Início hint shows quire open and quire . as inline code (RES-02)", (locale, title, rest) => {
+    setLocale(locale);
+    render(<Preferences config={config} />);
+    const hint = screen.getByRole("heading", { name: title }).nextElementSibling as HTMLElement;
+    expect(hint.textContent).toContain(rest);
+    expect(hint.textContent).not.toContain("`");
+    const code = [...hint.querySelectorAll("code")];
+    expect(code.map((c) => c.textContent)).toEqual(["quire open", "quire ."]);
+    // Same look as inline code elsewhere (task titles, fields): mono on a subtle background.
+    for (const c of code) expect(c.className.split(" ")).toEqual(expect.arrayContaining(["font-code", "bg-raise"]));
   });
 
   it("saves the switch with the preferences and writes it as rememberSeen (USR-06)", async () => {

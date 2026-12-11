@@ -30,9 +30,9 @@ import { pinDocument } from "./features/spec-view/scrollWithin";
 import { useChangedUpdates } from "./features/seen/changes";
 import { QueueView } from "./features/queue/QueueView";
 import { installHomeKey } from "./features/queue/home";
-import { OpenEmpty, ResumeCard } from "./features/resume/ResumeCard";
+import { OpenEmpty, ResumeCard, Starting } from "./features/resume/ResumeCard";
 import { keepNavigation, recordVisits } from "./features/resume/persist";
-import { cancelRestore, restoreOnOpen, useResume } from "./features/resume/store";
+import { cancelRestore, RESTORE_WAIT, restoreOnOpen, useResume } from "./features/resume/store";
 import { devParam } from "./lib/devParams";
 
 export function App() {
@@ -51,11 +51,18 @@ export function App() {
   const selected = findSelected(projects, selectedSpecId);
 
   const blank = useResume((s) => s.blank);
+  const starting = useResume((s) => s.starting);
 
   useEffect(() => {
     // `?open=` is a request like the command line's: it comes before "Ao abrir" (RES-02).
     if (devParam("open") !== null) cancelRestore();
-    void init().then(() => restoreOnOpen());
+    // Until "Ao abrir" is known the center column is empty; an answer that never comes ends that.
+    const giveUp = setTimeout(cancelRestore, RESTORE_WAIT);
+    void init()
+      .catch(() => undefined)
+      .then(() => restoreOnOpen())
+      .finally(() => clearTimeout(giveUp));
+    return () => clearTimeout(giveUp);
   }, [init]);
   // Filters, collapsed projects and palette recents as they were left; each visit is recorded
   // (RES-01, RES-07).
@@ -137,7 +144,7 @@ export function App() {
       main={
         <>
           <Notice />
-          {searchOpen ? <SearchPanel /> : showPrefs ? <Preferences config={config} /> : selected ? <SpecView /> : blank ? <OpenEmpty /> : <QueueView before={<ResumeCard />} />}
+          {searchOpen ? <SearchPanel /> : showPrefs ? <Preferences config={config} /> : selected ? <SpecView /> : starting ? <Starting /> : blank ? <OpenEmpty /> : <QueueView before={<ResumeCard />} />}
         </>
       }
       right={selected && right.kind && !showPrefs && !searchOpen ? <SpecRight /> : undefined}
