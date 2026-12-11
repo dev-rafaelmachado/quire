@@ -38,6 +38,7 @@ function reason(kind: SignalKind, c: CopyRef, origin: Signal["origin"], hoursAgo
   return {
     key: `demo-${kind}-${c.instanceId}-${at}`,
     signal: { kind, copy: c.identity, origin, detail, at: now - hoursAgo * HOUR },
+    clearedBySeen: kind === "changed",
   };
 }
 

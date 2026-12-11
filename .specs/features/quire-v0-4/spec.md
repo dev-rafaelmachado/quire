@@ -47,7 +47,9 @@ Tudo o que a seção 8 das stories lista: A6 (resumo de diferenças por requisit
 - **B6 aceita com restrições:** `--err` só em falhas, com ícone e palavra, nunca nos diffs, matiz da Iris, guia atualizado na story. Efeito: ERR.
 - **B6a Must, B6b Should no lote 1.**
 - **E1 e E2 confirmadas** (P4, P5).
-- **Pendente:** aprovação da convenção de estado (A1a) antes da A1b; aprovação dos orçamentos de desempenho (`design.md`, TEC-10) antes da A2a, A3c e A4.
+- **Convenção de estado (A1a) e orçamentos do TEC-10 aprovados** (2026-12-10); a mudança do A2a sobe para 75 ms no p95 (2026-12-11, `design.md`).
+- **Ações na fila** (2026-12-11): "Pular por agora" e "Marcar como visto" direto na fila entram na v0.4 (T32). Efeito: QAC.
+- **Lote 4 fica na v0.4** (2026-12-11): T24 a T26.
 
 ## Histórias de usuário
 
@@ -283,6 +285,15 @@ Itens: B1.1 (RL-10) selects e checkboxes com os tokens do guia, foco visível e 
 4. Preferências tem o controle do zoom, operável pelo teclado. <!-- ZOM-04 -->
 5. Mudar o zoom mostra um aviso breve na barra de status. <!-- ZOM-05 -->
 6. Os limites L1 e L2 continuam lendo `window.innerWidth`, sem segunda divisão pelo zoom. <!-- ZOM-06 -->
+
+#### A2b (parte): ações na fila (decisão do autor de 2026-12-11)
+
+1. Cada linha ou card da fila tem "Marcar como visto": botão visível no hover e no foco da linha, e atalho na linha focada. Usa a mesma marca da A3b, com o mesmo desfazer, e a linha sai da fila na hora. <!-- QAC-01 -->
+2. "Pular por agora" tira o item da fila até acontecer algo novo nele (novo sinal ou nova mudança) ou até o app reabrir; o critério exato fica no `design.md`. <!-- QAC-02 -->
+3. Os itens pulados ficam no grupo recolhido "Pulados (N)", que expande e desfaz por item, como "Esperando outra coisa". <!-- QAC-03 -->
+4. Gate falho e erro não podem ser marcados como vistos, porque não somem por terem sido vistos: para eles só existe "Pular", e a linha mostra por que a outra ação não está ali. <!-- QAC-04 -->
+5. Dica do app, alvos mínimos da B6a, foco que vai para a linha seguinte depois da ação e anúncio em `aria-live`. <!-- QAC-05 -->
+6. Os atalhos não colidem com os da fila, da B4 nem do zoom, e entram na folha de atalhos da B4c e no roteiro E2E. <!-- QAC-06 -->
 
 ### Lote 4
 

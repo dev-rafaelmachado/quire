@@ -17,6 +17,7 @@ const { useEditor } = await import("../editor/store");
 const { useUnsaved } = await import("../unsaved/store");
 const { useSearch } = await import("../search/store");
 const { useTheme } = await import("../../app/theme");
+const { useContent } = await import("./content");
 
 const spec = (id: number, folder: string, key: string, title: string): SpecSummary => ({
   id,
@@ -42,6 +43,8 @@ function Harness() {
 
 beforeEach(() => {
   search.mockReset();
+  search.mockResolvedValue({ truncated: false, terms: [], groups: [] });
+  useContent.getState().clear();
   usePalette.setState({ open: false, query: "", recent: [] });
   useWorkspace.setState({ projects, selectedSpecId: null, prefsOpen: false });
   useEditor.setState({ dirty: false, buffer: null, mode: "read" });
@@ -103,7 +106,8 @@ describe("command palette (CMD-01..05)", () => {
     act(() => usePalette.getState().setOpen(true));
     fireEvent.change(screen.getByRole("combobox"), { target: { value: "/integra" } });
     await waitFor(() => expect(search).toHaveBeenCalledWith(expect.objectContaining({ text: "integra" })));
-    await screen.findByText("ACME-142 · spec.md · Problema");
+    const group = await screen.findByRole("group", { name: "ACME-142 · Tokens de serviço · acme_gateway" });
+    expect(group.textContent).toContain("spec.md · Problema");
     expect(screen.getByRole("listbox", { name: "Resultados da busca" })).toBeTruthy();
     fireEvent.keyDown(screen.getByRole("combobox"), { key: "Enter" });
     await waitFor(() => expect(useWorkspace.getState().selectedSpecId).toBe(1));

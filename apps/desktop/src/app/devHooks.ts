@@ -6,6 +6,7 @@ import type { EditorHandle } from "../features/editor/codemirror";
 import { useEditor } from "../features/editor/store";
 import { useConflict } from "../features/conflict/store";
 import { useExport } from "../features/export/store";
+import { setContentSource, useContent } from "../features/palette/content";
 import { useCompare } from "../features/history/compare";
 import { useHistory } from "../features/history/store";
 import { displayed } from "../features/spec-view/labels";
@@ -21,7 +22,7 @@ import { defaultExpanded, phaseKey } from "../features/tasks-view/model";
 import { useTasks } from "../features/tasks-view/store";
 import { guard, useUnsaved } from "../features/unsaved/store";
 import { devParam } from "../lib/devParams";
-import type { CopyChanged, SpecStatus, TasksView } from "../lib/ipc";
+import { commands, type CopyChanged, type SpecStatus, type TasksView } from "../lib/ipc";
 import { setWindowTitle } from "../lib/window";
 import { setZoom } from "./zoom";
 
@@ -170,6 +171,27 @@ function clickHook(): void {
   });
 }
 
+/** `?focus=<CSS selector>`: like `?click=`, but moves the focus there without a pointer, so the
+ *  shot shows the keyboard focus ring (for example `[data-sidebar-item][aria-current]`). */
+function focusHook(): void {
+  const selector = devParam("focus");
+  if (!selector) return;
+  const unsubscribe = useSpecView.subscribe((s) => {
+    if (!s.detail || s.doc === null) return;
+    unsubscribe();
+    let timer = 0;
+    const arm = () => {
+      window.clearTimeout(timer);
+      timer = window.setTimeout(() => {
+        window.removeEventListener("resize", arm);
+        document.querySelector<HTMLElement>(selector)?.focus({ focusVisible: true } as FocusOptions);
+      }, 2000);
+    };
+    window.addEventListener("resize", arm);
+    arm();
+  });
+}
+
 /** `?demo=seenundo|seenfail|seennewer`: the bar after "Marcar tudo como visto" with its
  *  "Desfazer", a failed write of the marks (SEEN-07, SEEN-08), and the "nova versão" notice of an
  *  open pair (SEEN-02). In memory only: "Desfazer" in the demo reaches the backend with a token it
@@ -281,6 +303,15 @@ function queueHook(): void {
     setQueueSource(demoSource(demo));
     void useQueue.getState().load();
   });
+}
+
+/** `?demo=queueactions|queuenoseen|queueskipped|queueannounce`: the queue of `?demo=queue` with
+ *  the T32 row actions in view: a changed row focused (actions shown), the failed gate focused
+ *  with why it cannot be marked as seen, "Pulados (2)" open, and "Marcada como vista: …". */
+function queueActionsHook(): void {
+  const demo = devParam("demo");
+  if (demo !== "queueactions" && demo !== "queuenoseen" && demo !== "queueskipped" && demo !== "queueannounce") return;
+  void import("../features/queue/actionsDemo").then(({ startQueueActionsDemo }) => startQueueActionsDemo(demo));
 }
 
 /** `?demo=resume|resume-empty|resume-gone`: "Continuar" and the recents above the queue, fed by
@@ -436,6 +467,39 @@ function tasksHook(): void {
   });
 }
 
+/** `?demo=palette-indexing|palette-error|palette-loading|palette-gone`, with `?palette=<text>`
+ *  (B2, FND-04, FND-05): the palette while the index is updating (the scan held at "indexing";
+ *  the answers are the real ones), its content search failing (index busy), still waiting, or
+ *  a result that was gone when opened. In memory only; nothing reaches the backend but `search`. */
+function paletteHook(): void {
+  const demo = devParam("demo");
+  if (demo === "palette-indexing") {
+    const apply = (s: ReturnType<typeof useWorkspace.getState>) => {
+      if (s.scan?.phase === "indexing") return;
+      const found = s.scan?.found ?? 12;
+      useWorkspace.setState({ scan: { phase: "indexing", found, processed: Math.ceil(found / 2), total: found, errors: [], message: null, code: null } });
+    };
+    apply(useWorkspace.getState());
+    useWorkspace.subscribe(apply);
+  } else if (demo === "palette-error") {
+    setContentSource({ search: () => Promise.reject({ code: "index_busy", message: "index busy: database is locked" }) });
+  } else if (demo === "palette-loading") {
+    setContentSource({ search: () => new Promise(() => undefined) });
+  } else if (demo === "palette-gone") {
+    let shown = false;
+    setContentSource({
+      search: async (text) => {
+        const results = await commands.search({ text, projectId: null, file: null, specId: null });
+        if (!shown) {
+          shown = true;
+          setTimeout(() => useContent.getState().setNotice({ kind: "gone" }), 0);
+        }
+        return results;
+      },
+    });
+  }
+}
+
 let started = false;
 
 /** `?demo=conflict` and `?demo=notice`: an edit in memory and a pretend change on disk. Runs once
@@ -446,6 +510,7 @@ export function startDevHooks(): void {
   started = true;
   zoomHook();
   clickHook();
+  focusHook();
   statusHook();
   exportHook();
   compareHook();
@@ -456,8 +521,10 @@ export function startDevHooks(): void {
   changedHook();
   queueHook();
   resumeHook();
+  queueActionsHook();
   specStatusHook();
   tasksHook();
+  paletteHook();
   const demo = devParam("demo");
   if (demo !== "conflict" && demo !== "notice") return;
   const unsubscribe = useEditor.subscribe((s) => {

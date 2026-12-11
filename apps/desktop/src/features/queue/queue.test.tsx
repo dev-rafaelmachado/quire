@@ -45,8 +45,9 @@ function pickProject(name: RegExp): void {
   fireEvent.click(screen.getByRole("menuitemradio", { name }));
 }
 
+/** The rows of the queue proper (each row also has its action buttons, T32). */
 function rows(): HTMLElement[] {
-  return within(screen.getByRole("list", { name: /Motivos/ })).getAllByRole("button");
+  return [...screen.getByRole("list", { name: /Motivos/ }).querySelectorAll<HTMLElement>("[data-row]")];
 }
 
 beforeEach(() => {
@@ -72,7 +73,7 @@ describe("Precisa de mim (A2b)", () => {
     expect(screen.getByText("6 specs precisam de você")).toBeTruthy();
     const group = screen.getByRole("heading", { name: /Repetir cobrança de fatura/ }).closest("li") as HTMLElement;
     expect(within(group).getByText("acme_billing")).toBeTruthy();
-    const [gate, lint] = within(group).getAllByRole("button");
+    const [gate, lint] = [...group.querySelectorAll<HTMLElement>("[data-row]")];
     // Most urgent first; a failure is a word and an icon, not a colour alone.
     expect(gate?.textContent).toContain("Gate falhou");
     expect(gate?.textContent).toContain("review, linha 14 de gates.jsonl");

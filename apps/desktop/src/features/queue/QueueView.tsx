@@ -1,13 +1,16 @@
-import { Ban, ChevronDown, ChevronRight, CircleCheck, CircleX, Clock, FilePen, FileX, FolderX, GitCompare, RefreshCw, Settings, ShieldQuestion, TriangleAlert, UserRound, X } from "lucide-react";
-import { type ReactNode, type RefObject, useEffect, useLayoutEffect, useRef } from "react";
+import { Ban, ChevronDown, ChevronRight, CircleCheck, CircleX, Clock, Eye, EyeOff, FilePen, FileX, FolderX, GitCompare, Info, RefreshCw, Settings, ShieldQuestion, SkipForward, TriangleAlert, Undo2, UserRound, X } from "lucide-react";
+import { type KeyboardEvent as ReactKeyboardEvent, type ReactNode, type RefObject, useEffect, useId, useLayoutEffect, useRef } from "react";
 import { t } from "../../lib/i18n";
 import { type CopyRef, events, type QueueGroupView, type QueueView as View, type SignalKind } from "../../lib/ipc";
 import { Button, Chip, ErrorText, IconButton, Segmented, type SegmentOption, type Tone, cx, tooltipProps } from "../../ui";
 import { type ItemProps, useRovingFocus } from "../../ui/roving";
+import { SeenBar } from "../seen/SeenBar";
+import { useSeen } from "../seen/store";
 import { ago } from "../spec-view/labels";
 import { guard } from "../unsaved/store";
 import { useWorkspace } from "../workspace/store";
-import { copyLabel, groupId, type GroupRow, isFiltered, kindLabel, reasonText, type Row, rowsOf, specFolder, specName, type WaitingRow, waitingRows } from "./model";
+import { type FocusAfter, focusAround, notSeeable, rowSubject, SEEN_KEY, SKIP_KEY, type Split, splitRows, undoSkip, useQueueActions } from "./actions";
+import { copyLabel, groupId, type GroupRow, isFiltered, kindLabel, reasonText, type Row, specFolder, specName, type WaitingRow, waitingRows } from "./model";
 import { ProjectMenu } from "./ProjectMenu";
 import { useQueue } from "./store";
 
@@ -71,11 +74,14 @@ function rowLabel(row: GroupRow, now: number): string {
   });
 }
 
+/** An empty or blocked state. Its heading takes the focus when the last row leaves (QAC-05). */
 function Centered({ icon, title, children }: { icon: ReactNode; title: string; children?: ReactNode }) {
   return (
     <div className="flex flex-col items-center gap-2 py-16 text-center">
       {icon}
-      <p className="m-0 text-sm font-medium">{title}</p>
+      <h2 data-queue-empty tabIndex={-1} className="m-0 text-sm font-medium">
+        {title}
+      </h2>
       {children}
     </div>
   );
@@ -226,15 +232,84 @@ function RowButton({ row, item, children, label }: { row: Row; item: ItemProps; 
   );
 }
 
-function GroupRows({ group, item, now }: { group: QueueGroupView; item: (id: string) => ItemProps; now: number }) {
+/** What a row's actions do; `null` for a row with none (a task waiting for something else). */
+interface RowAct {
+  seen: () => void;
+  skip: () => void;
+}
+
+/** "Marcar como visto" and "Pular por agora" (or "Voltar à fila" for a skipped row), shown on
+ *  hover and while the focus is in the row (QAC-01). Seeing a row the core does not clear by
+ *  seeing keeps its place, marked unavailable, and says why (QAC-04). Only the focused row's
+ *  buttons are in the Tab order. */
+function RowActions({ row, act, stop, skipped }: { row: GroupRow; act: RowAct; stop: boolean; skipped: boolean }) {
+  const whyId = useId();
+  const subject = rowSubject(row);
+  const blocked = notSeeable(row);
+  const tabIndex = stop ? 0 : -1;
+  return (
+    <div
+      role="group"
+      aria-label={t("queue.actions.group", { subject })}
+      data-row-actions
+      className="absolute top-1 right-1 flex items-center gap-0.5 rounded-[var(--radius-md)] bg-raise p-0.5 opacity-0 group-focus-within/row:opacity-100 group-hover/row:opacity-100"
+    >
+      {skipped ? null : blocked === null ? (
+        <IconButton label={t("queue.actions.markSeen", { subject })} tip={t("queue.actions.markSeenTip")} icon={<Eye className="size-4" />} aria-keyshortcuts={SEEN_KEY} tabIndex={tabIndex} onClick={act.seen} />
+      ) : (
+        <>
+          <IconButton
+            label={t("queue.actions.markSeen", { subject })}
+            tip={t("queue.actions.noSeenTip", { why: t(`queue.actions.why.${blocked}`) })}
+            icon={<EyeOff className="size-4" />}
+            aria-disabled="true"
+            aria-describedby={whyId}
+            aria-keyshortcuts={SEEN_KEY}
+            data-no-seen={blocked}
+            tabIndex={tabIndex}
+            onClick={act.seen}
+            className="cursor-default text-faint hover:bg-transparent hover:text-faint"
+          />
+          <span id={whyId} className="sr-only">
+            {t(`queue.actions.why.${blocked}`)}
+          </span>
+        </>
+      )}
+      {skipped ? (
+        <IconButton label={t("queue.actions.unskip", { subject })} tip={t("queue.actions.unskipTip")} icon={<Undo2 className="size-4" />} aria-keyshortcuts={SKIP_KEY} tabIndex={tabIndex} onClick={act.skip} />
+      ) : (
+        <IconButton label={t("queue.actions.skip", { subject })} tip={t("queue.actions.skipTip")} icon={<SkipForward className="size-4" />} aria-keyshortcuts={SKIP_KEY} tabIndex={tabIndex} onClick={act.skip} />
+      )}
+    </div>
+  );
+}
+
+/** A row with its actions; V and P act on it while the focus is anywhere in it (QAC-06). */
+function ActionItem({ row, act, item, skipped, children }: { row: GroupRow; act: RowAct; item: ItemProps; skipped: boolean; children: ReactNode }) {
+  const onKeyDown = (e: ReactKeyboardEvent<HTMLLIElement>) => {
+    if (e.defaultPrevented || e.ctrlKey || e.metaKey || e.altKey || e.repeat) return;
+    const key = e.key.toUpperCase();
+    if (key !== SEEN_KEY && key !== SKIP_KEY) return;
+    e.preventDefault();
+    if (key === SEEN_KEY) act.seen();
+    else act.skip();
+  };
+  return (
+    <li className="group/row relative" onKeyDown={onKeyDown}>
+      {children}
+      <RowActions row={row} act={act} stop={item.tabIndex === 0} skipped={skipped} />
+    </li>
+  );
+}
+
+function GroupRows({ group, rows, item, act, now }: { group: QueueGroupView; rows: GroupRow[]; item: (id: string) => ItemProps; act: (row: GroupRow) => RowAct; now: number }) {
   const expanded = useQueue((s) => s.expanded[groupId(group)] === true);
   const opening = useQueue((s) => s.opening);
   const openCopy = useQueue((s) => s.openCopy);
-  const rows = rowsOf(group);
   return (
     <ul className="m-0 flex list-none flex-col p-0">
       {rows.map((row) => (
-        <li key={row.id}>
+        <ActionItem key={row.id} row={row} act={act(row)} item={item(row.id)} skipped={false}>
           <RowButton row={row} item={item(row.id)} label={rowLabel(row, now)}>
             <span className="flex min-w-0 items-center gap-2">
               <KindChip kind={rowKind(row)} />
@@ -262,9 +337,44 @@ function GroupRows({ group, item, now }: { group: QueueGroupView; item: (id: str
               ))}
             </div>
           ) : null}
-        </li>
+        </ActionItem>
       ))}
     </ul>
+  );
+}
+
+/** "Pulados (N)": out of the queue for this session, each with "Voltar à fila" (QAC-03). Built
+ *  like "Esperando outra coisa": a toggle with its count, closed by default. */
+function SkippedSection({ rows, item, act, now }: { rows: GroupRow[]; item: (id: string) => ItemProps; act: (row: GroupRow) => RowAct; now: number }) {
+  const open = useQueueActions((s) => s.skippedOpen);
+  const setOpen = useQueueActions((s) => s.setSkippedOpen);
+  if (rows.length === 0) return null;
+  return (
+    <section className="mt-8">
+      <button type="button" aria-expanded={open} onClick={() => setOpen(!open)} className="flex min-h-6 items-center gap-1.5 text-[13px] font-semibold text-muted hover:text-text">
+        {open ? <ChevronDown aria-hidden="true" className="size-4" /> : <ChevronRight aria-hidden="true" className="size-4" />}
+        {t("queue.actions.skippedGroup", { n: rows.length })}
+      </button>
+      {open ? (
+        <>
+          <p className="m-0 mt-1 mb-2 pl-5.5 text-xs text-muted">{t("queue.actions.skippedHint")}</p>
+          <ul aria-label={t("queue.actions.skippedGroup", { n: rows.length })} className="m-0 flex list-none flex-col p-0">
+            {rows.map((row) => (
+              <ActionItem key={row.id} row={row} act={act(row)} item={item(row.id)} skipped>
+                <RowButton row={row} item={item(row.id)} label={rowLabel(row, now)}>
+                  <span className="flex min-w-0 items-center gap-2">
+                    <KindChip kind={rowKind(row)} />
+                    <span className="min-w-0 flex-1 truncate text-[13px]">{specName(row.group)}</span>
+                    <span className="flex-none text-xs text-muted">{when(row.at, now)}</span>
+                  </span>
+                  {row.type === "reason" ? <CopyLine copy={row.copy} lead={reasonText(row)} /> : <span className="pl-0.5 text-xs text-muted">{reasonText(row)}</span>}
+                </RowButton>
+              </ActionItem>
+            ))}
+          </ul>
+        </>
+      ) : null}
+    </section>
   );
 }
 
@@ -344,12 +454,15 @@ function Loading() {
   );
 }
 
-function List({ view, now }: { view: View; now: number }) {
+function List({ view, split, now }: { view: View; split: Split; now: number }) {
   const focused = useQueue((s) => s.focused);
   const waitingOpen = useQueue((s) => s.waitingOpen);
-  const groupRows = view.groups.flatMap(rowsOf);
+  const skippedOpen = useQueueActions((s) => s.skippedOpen);
+  const focusAfter = useQueueActions((s) => s.focusAfter);
+  const main = split.groups.flatMap((g) => g.rows.map((r) => r.id));
+  const skippedIds = split.skipped.map((r) => r.id);
   const waiting = waitingRows(view.waiting);
-  const items = [...groupRows.map((r) => r.id), ...(waitingOpen ? waiting.map((r) => r.id) : [])];
+  const items = [...main, ...(skippedOpen ? skippedIds : []), ...(waitingOpen ? waiting.map((r) => r.id) : [])];
   const roving = useRovingFocus<string>({ items, selected: focused, orientation: "vertical", loop: false, followFocus: false });
   const restored = useRef(false);
   useLayoutEffect(() => {
@@ -357,28 +470,101 @@ function List({ view, now }: { view: View; now: number }) {
     restored.current = true;
     if (focused && items.includes(focused)) roving.focus(focused);
   });
+  // After an action the focus goes to the nearest row left, else to the empty state's heading
+  // (QAC-05); after an undo it waits for the row to be back.
+  useLayoutEffect(() => {
+    if (!focusAfter) return;
+    const id = focusAfter.ids.find((i) => items.includes(i));
+    if (id !== undefined) {
+      roving.focus(id);
+      useQueue.getState().setFocused(id);
+      useQueueActions.getState().focusLater(null);
+      return;
+    }
+    const heading = focusAfter.empty ? document.querySelector<HTMLElement>("[data-queue-empty]") : null;
+    if (heading) {
+      heading.focus();
+      useQueueActions.getState().focusLater(null);
+    }
+  });
+  const act = (row: GroupRow): RowAct => {
+    const skipped = skippedIds.includes(row.id);
+    return {
+      seen: () => {
+        if (skipped) return;
+        if (notSeeable(row) !== null) useQueueActions.getState().explain(row);
+        else void useQueueActions.getState().markSeen(row, focusAround(main, row.id));
+      },
+      skip: () => {
+        if (!skipped) {
+          useQueueActions.getState().skip(row, focusAround(main, row.id));
+          return;
+        }
+        const around: FocusAfter = focusAround(skippedIds, row.id);
+        useQueueActions.getState().unskip(row, { ids: [...around.ids, row.id], empty: true });
+      },
+    };
+  };
   return (
     <>
-      {view.groups.length > 0 ? (
+      {split.groups.length > 0 ? (
         <ul aria-label={t("queue.list")} className="m-0 mt-5 flex list-none flex-col gap-3 p-0">
-          {view.groups.map((g) => (
+          {split.groups.map(({ group: g, rows }) => (
             <li key={groupId(g)} className="rounded-[var(--radius-md)] border border-line bg-panel px-1 py-1">
               <h2 className="m-0 flex min-w-0 items-baseline gap-2 px-3 pt-1.5 pb-1 text-[13.5px] font-semibold">
                 <span className="min-w-0 truncate">{specName(g)}</span>
                 <span className="flex-none text-xs font-normal text-muted">{g.projectLabel}</span>
                 {g.issueKey && g.title && !g.title.includes(g.issueKey) ? <span className="flex-none font-code text-xs font-normal text-muted">{g.issueKey}</span> : null}
               </h2>
-              <GroupRows group={g} item={roving.item} now={now} />
+              <GroupRows group={g} rows={rows} item={roving.item} act={act} now={now} />
             </li>
           ))}
         </ul>
       ) : null}
+      <SkippedSection rows={split.skipped} item={roving.item} act={act} now={now} />
       <WaitingSection rows={waiting} item={roving.item} />
     </>
   );
 }
 
-function Body({ view, projectRef }: { view: View; projectRef: RefObject<HTMLButtonElement | null> }) {
+/** What the last queue action did, for every reader (QAC-05): the "Visto" bar with its
+ *  "Desfazer" (the T14 one), or a skip with its own "Desfazer", or why a row cannot be marked.
+ *  The live region is always there, so a new message is announced; one message at a time. */
+function ActionBar({ view }: { view: View }) {
+  const said = useQueueActions((s) => s.said);
+  const seenMessage = useSeen((s) => s.message);
+  const place = {
+    onUndone: () => {
+      const id = useQueueActions.getState().lastSeen;
+      if (id) useQueueActions.getState().focusLater({ ids: [id], empty: false });
+      void useQueue.getState().load();
+    },
+    onClose: () => {
+      const id = useQueue.getState().focused;
+      useQueueActions.getState().focusLater({ ids: id ? [id] : [], empty: true });
+    },
+  };
+  const close = () => {
+    useQueueActions.getState().hush();
+    place.onClose();
+  };
+  return (
+    <div data-queue-live aria-live="polite" aria-atomic="true" className="sticky top-0 z-10 mt-4 empty:mt-0">
+      {seenMessage ? (
+        <SeenBar instanceId={undefined} file={null} queue={place} />
+      ) : said ? (
+        <div data-queue-said={said.kind} className="flex flex-wrap items-center gap-2 rounded-[var(--radius-md)] bg-acc-bg px-3 py-1.5 text-[12.5px] text-acc">
+          {said.kind === "noSeen" ? <Info aria-hidden="true" className="size-4 flex-none" /> : <SkipForward aria-hidden="true" className="size-4 flex-none" />}
+          <span className="min-w-0 flex-1">{said.text}</span>
+          {said.kind === "skipped" ? <Button onClick={() => undoSkip(view)}>{t("queue.actions.undo")}</Button> : null}
+          <IconButton label={t("queue.dismiss")} icon={<X className="size-3.5" />} onClick={close} tip={t("queue.dismiss")} className="size-6 text-acc" />
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
+function Body({ view, split, projectRef }: { view: View; split: Split; projectRef: RefObject<HTMLButtonElement | null> }) {
   const filter = useQueue((s) => s.filter);
   const clear = useQueue((s) => s.clearFilters);
   const now = Date.now();
@@ -403,13 +589,19 @@ function Body({ view, projectRef }: { view: View; projectRef: RefObject<HTMLButt
       </Centered>
     );
   }
-  const empty = view.groups.length === 0;
+  const empty = split.groups.length === 0;
+  const allSkipped = empty && split.skipped.length > 0;
   return (
     <>
       <Banners view={view} />
       {view.total > 0 || filtered ? <Filters view={view} projectRef={projectRef} /> : null}
       <NoticeBar />
-      {empty && filtered ? (
+      <ActionBar view={view} />
+      {allSkipped ? (
+        <Centered icon={<SkipForward aria-hidden="true" className="size-8 text-faint" />} title={t("queue.actions.allSkippedTitle")}>
+          <p className="m-0 text-[12.5px] text-muted">{t("queue.actions.allSkippedHint")}</p>
+        </Centered>
+      ) : empty && filtered ? (
         <Centered icon={<CircleX aria-hidden="true" className="size-8 text-faint" />} title={t("queue.noMatchTitle")}>
           {view.total > 0 ? <p className="m-0 text-[12.5px] text-muted">{t("queue.noMatchHint", { n: view.total })}</p> : null}
           <Button className="mt-2" onClick={clear}>
@@ -425,7 +617,7 @@ function Body({ view, projectRef }: { view: View; projectRef: RefObject<HTMLButt
           </p>
         </Centered>
       ) : null}
-      <List view={view} now={now} />
+      <List view={view} split={split} now={now} />
       <Unrecognized view={view} />
     </>
   );
@@ -441,6 +633,9 @@ export function QueueView({ before }: { before?: ReactNode }) {
   const projectRef = useRef<HTMLButtonElement>(null);
 
   useEffect(() => {
+    // What the spec view said about "Visto", or the queue said before, is not about this screen.
+    useSeen.getState().dismiss();
+    useQueueActions.getState().hush();
     void useQueue.getState().load();
     let unlisten: (() => void) | null = null;
     let cancelled = false;
@@ -475,8 +670,11 @@ export function QueueView({ before }: { before?: ReactNode }) {
     return () => window.removeEventListener("keydown", onKey);
   }, []);
 
+  const skips = useQueueActions((s) => s.skips);
+  const pending = useQueueActions((s) => s.pending);
+  const split = view ? splitRows(view, skips, pending) : null;
   const noWorkspace = view ? view.roots.length === 0 : config !== null && config.scanPaths.length === 0;
-  const groups = view?.groups.length ?? 0;
+  const groups = split?.groups.length ?? 0;
   return (
     <div ref={scroller} className="min-h-0 flex-1 overflow-y-auto" onScroll={(e) => useQueue.getState().setScrollTop(e.currentTarget.scrollTop)}>
       <section aria-labelledby="queue-title" className="mx-auto max-w-[880px] px-10 pt-8 pb-24">
@@ -500,10 +698,10 @@ export function QueueView({ before }: { before?: ReactNode }) {
             <ErrorText error={error} className="text-text" />
             <Button onClick={() => void useQueue.getState().load()}>{t("queue.retry")}</Button>
           </div>
-        ) : view === null ? (
+        ) : view === null || split === null ? (
           <Loading />
         ) : (
-          <Body view={view} projectRef={projectRef} />
+          <Body view={view} split={split} projectRef={projectRef} />
         )}
       </section>
     </div>

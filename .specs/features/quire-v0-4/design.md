@@ -1,7 +1,7 @@
 # Design: QUIRE v0.4 — Triagem
 
 **Spec:** `spec.md` (mesma pasta)
-**Status:** proposta para o lote 1 e para o método do TEC-10; números de desempenho aguardando aprovação do autor
+**Status:** lote 1 aprovado; método e orçamentos do TEC-10 aprovados (a mudança do A2a sobe para 75 ms no p95 em 2026-12-11)
 
 ## Decisões
 
@@ -139,6 +139,14 @@ Dois limites em pixels CSS (largura de `window.innerWidth`, que já vem ajustada
 - `triage::signals(copy: &CopyInput) -> Vec<Signal>`; cada sinal lê só as suas entradas (TRG-01). `CopyInput` vem do índice mais leituras sob demanda por `scope`.
 - Cache por cópia com a chave `(identity, mtime+tamanho de tasks/summary/gates/lint)`. Uma mudança numa cópia recalcula só ela e as irmãs da mesma spec (para `diverged`).
 - `TriageStats { copies_recomputed, files_read }` exposto ao teste para o contador do TEC-10.
+- Leituras aprovadas pelo autor (2026-12-11): "histórico legível" = `gates.jsonl` legível e git presente; divergência pelo `content_hash` do índice; um gate aprovado cujo `head` começa com o commit da tarefa conta para ela; nota bloqueada gera o sinal de bloqueio; mudança no `STATE.md` recalcula o repositório inteiro.
+- Ações na fila (T32, decisão do autor de 2026-12-11): "Marcar como visto" usa a marca da A3b; "Pular por agora" vale até surgir algo novo no item ou até o app reabrir. O critério exato do "algo novo" é registrado aqui quando a T32 for integrada.
+
+### B2: busca única na barra superior (lote 3, T19)
+
+- Campo na barra superior que abre a paleta; só o ícone abaixo de 800 px da própria barra (container query, que já respeita o zoom da T31).
+- **N = 3** letras ou dígitos para a paleta buscar conteúdo; `/` busca desde a primeira letra. O índice casa o último termo como prefixo, sem tabela de prefixos, então com 1 ou 2 letras vem ruído de todas as specs. Com 3, termos curtos reais (api, jwt, sql, ttl) continuam funcionando. Detalhe em `features/palette/content.ts` (`CONTENT_MIN`).
+- R4 antes de abrir um trecho: mesmo comando `search`, restrito à spec e ao arquivo. Mesma cópia e seção na mesma linha, ou em exatamente uma outra linha, abre. Várias linhas é ambíguo; nenhuma, ou só noutra cópia, é "sumiu", e nunca cai para outra cópia. A paleta e a busca em tela cheia usam o mesmo `openHit`.
 
 ## TEC-10: método e orçamentos propostos
 
@@ -155,11 +163,13 @@ Como pede D2 das stories, o número final de cada story é fixado depois de medi
 | Medida | Início → fim | Orçamento proposto (p95) | Contador no CI |
 | --- | --- | --- | --- |
 | A2a abertura a frio | índice aberto → fila completa calculada | ≤ 500 ms | `copies_recomputed == 320` |
-| A2a mudança em uma cópia | evento entregue à fila → fila recalculada (sem o debounce de 150 ms) | ≤ 50 ms | `copies_recomputed == 1 + irmãs da mesma spec` |
-| A2a irmãs afetadas | idem, com a spec que tem duas worktrees | ≤ 50 ms | `== 2` |
+| A2a mudança em uma cópia | evento entregue à fila → fila recalculada (sem o debounce de 150 ms) | ≤ 75 ms | `copies_recomputed == 1 + irmãs da mesma spec` |
+| A2a irmãs afetadas | idem, com a spec que tem duas worktrees | ≤ 75 ms | `== 2` |
 | A3c `changed` no workspace | índice aberto → marcas `changed` de 300 specs | ≤ 150 ms | `files_hashed == 0` quando `mtime` e tamanho não mudaram |
 | A3c abrir spec grande | clique → diff pronto (arquivo de 2 MB) | ≤ 300 ms | — |
 | A4 faixa | spec aberta → faixa com R1, R2 e lint | ≤ 50 ms | `files_read <= 3` |
+
+- **Decisão do autor (2026-12-11):** a mudança em uma cópia e as irmãs afetadas do A2a sobem de 50 para **75 ms**, medidos no p95. Motivo: na T11 uma das três execuções rodou cerca de 3× mais lenta no todo e chegou a 54,8 ms no p95 das duas worktrees; as outras ficaram abaixo de 50. Os demais orçamentos seguem como propostos; a T15 coube nos seus (150 e 300 ms).
 
 Se a primeira medição mostrar que um orçamento está longe do real, o design é atualizado com o número medido e a nova proposta vai ao autor antes de a story fechar.
 

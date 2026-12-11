@@ -23,6 +23,7 @@ import { UnsavedDialog } from "./features/unsaved/UnsavedDialog";
 import { ConflictDialog } from "./features/conflict/ConflictDialog";
 import { SearchPanel } from "./features/search/SearchPanel";
 import { Palette, usePaletteShortcut } from "./features/palette/Palette";
+import { usePalette } from "./features/palette/store";
 import { useSearch } from "./features/search/store";
 import { installNavigationKeys, useNavigation } from "./features/navigation/store";
 import { useProblemUpdates } from "./features/problems/store";
@@ -134,7 +135,7 @@ export function App() {
           crumbs={selected ? { project: selected.project.alias ?? selected.project.name, spec: selected.spec.folder } : undefined}
           actions={selected && !showPrefs && !searchOpen ? <InstanceBadge /> : null}
           onPreferences={() => guard(() => setPrefsOpen(!prefsOpen))}
-          onSearch={() => (searchOpen ? useSearch.getState().setOpen(false) : guard(() => useSearch.getState().setOpen(true)))}
+          onFind={() => usePalette.getState().setOpen(true)}
           navigation={{
             canBack,
             canForward,

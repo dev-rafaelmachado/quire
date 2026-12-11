@@ -516,7 +516,7 @@ fn stats(mut v: Vec<Duration>) -> (f64, f64) {
     (ms(v[v.len() / 2]), ms(p95))
 }
 
-/// TEC-10 latency, for the journal (not run in CI; budgets are proposals):
+/// TEC-10 latency, for the journal (not run in CI; budgets in `design.md`, a change is 75 ms at p95):
 /// `cargo test --release -p quire-core --test triage -- --ignored --nocapture`.
 #[test]
 #[ignore = "timing: run by hand in release mode"]
