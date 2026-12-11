@@ -5,6 +5,7 @@ import { cleanup, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it } from "vitest";
 import { ChipList } from "../../ui/ChipList";
 import { NoteBadge } from "./state";
+import { tipOf } from "../../ui/tooltip.testing";
 
 afterEach(cleanup);
 
@@ -31,7 +32,7 @@ describe("state of notes and status (STA-12, STA-16)", () => {
       render(<NoteBadge note={note} category={category} />);
       const text = screen.getByText(note);
       expect(text.closest("span.inline-flex")?.className).toContain(tone);
-      expect(text.getAttribute("title")).toBe(`${label}: ${note}`);
+      expect(tipOf(text)).toBe(`${label}: ${note}`);
       expect(screen.getByText(`Nota (${label}):`)).toBeTruthy();
       cleanup();
     }

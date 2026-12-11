@@ -2,7 +2,7 @@ import { ChevronDown, FilePlus, FolderOpen } from "lucide-react";
 import { type RefObject, useEffect, useId, useRef, useState } from "react";
 import { t } from "../../lib/i18n";
 import type { FileChanged, SpecDetail } from "../../lib/ipc";
-import { cx } from "../../ui";
+import { cx, tooltipProps } from "../../ui";
 import { type SelectResult, useRovingFocus } from "../../ui/roving";
 import { type TabCommand, useTabShortcuts } from "../../ui/shortcuts";
 import { ago, displayed, tabLabel } from "./labels";
@@ -140,7 +140,7 @@ function MoreTabs({ hidden, tab, name, onPick }: { hidden: string[]; tab: string
         aria-expanded={open}
         aria-controls={open ? menuId : undefined}
         aria-label={label}
-        title={label}
+        {...tooltipProps(label)}
         onClick={() => {
           setStart("first");
           setOpen((o) => !o);
@@ -265,7 +265,7 @@ export function Tabs({ detail, counts, tab, unsaved = null, changed, onSelect }:
                 data-tab={file}
                 aria-selected={tab === file}
                 aria-label={names.label}
-                title={names.title}
+                {...tooltipProps(names.title)}
                 {...roving.item(file)}
                 onClick={() => void roving.select(file)}
                 data-cut={cut.has(file) || undefined}
@@ -286,7 +286,7 @@ export function Tabs({ detail, counts, tab, unsaved = null, changed, onSelect }:
               data-tab={file}
               aria-selected={tab === file}
               aria-label={t("create.missingTab", { name: tabLabel(file) })}
-              title={t("create.missing")}
+              {...tooltipProps(t("create.missing"))}
               {...roving.item(file)}
               onClick={() => void roving.select(file)}
               className={cx(

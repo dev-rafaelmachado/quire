@@ -2,7 +2,7 @@ import { X } from "lucide-react";
 import type { Lesson, LessonsView } from "../../lib/ipc";
 import { commands, type RefTarget } from "../../lib/ipc";
 import { t } from "../../lib/i18n";
-import { Chip, type Tone } from "../../ui";
+import { Chip, type Tone, tooltipProps } from "../../ui";
 import { SkippedNotice } from "./GatesPanel";
 import { useReferences } from "../references/store";
 import { useSpecView } from "../spec-view/store";
@@ -39,7 +39,7 @@ function LessonCard({ lesson }: { lesson: Lesson }) {
           type="button"
           className="self-start text-left font-code text-xs break-all text-acc underline"
           aria-label={t("references.follow", { key: lesson.source.trim() })}
-          title={t("logs.source", { source: lesson.source })}
+          {...tooltipProps(t("logs.source", { source: lesson.source }))}
           onClick={() => void useReferences.getState().followRequirement(lesson.source?.trim() ?? "")}
         >
           {lesson.source}
@@ -124,7 +124,7 @@ function LessonPath({ source }: { source: string }) {
       <button
         type="button"
         className="self-start text-left font-code text-xs break-all text-acc underline"
-        title={t("logs.source", { source })}
+        {...tooltipProps(t("logs.source", { source }))}
         onClick={() => useNavigation.getState().goTo({ specId, instanceId: instanceId ?? null, file, line: target.lines[0] ?? null, anchor: null })}
       >
         {source}

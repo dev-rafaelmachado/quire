@@ -6,6 +6,7 @@ vi.mock("../../lib/ipc", () => ({ asCmdError: (e: unknown) => e, commands: {} })
 const { EditBar } = await import("./EditBar");
 const { useEditor } = await import("./store");
 const { useUnsaved } = await import("../unsaved/store");
+const { tipOf } = await import("../../ui/tooltip.testing");
 
 const buffer = { instanceId: 1, name: "spec.md", savedText: "", base: "1-a", format: { bom: false, eol: "lf" as const, mixed: false, finalNewline: true }, readOnly: false, locked: null };
 
@@ -37,6 +38,10 @@ describe("edit bar (EDT-01, EDT-08)", () => {
     rerender(<EditBar />);
     expect(screen.getByText("Alterações não salvas")).toBeTruthy();
     expect((screen.getByRole("button", { name: "Salvar" }) as HTMLButtonElement).disabled).toBe(false);
+    // The shortcut is the app tooltip of a wrapper, so a disabled Save still shows it.
+    const save = screen.getByRole("button", { name: "Salvar" });
+    expect(save.hasAttribute("title")).toBe(false);
+    expect(tipOf(save.parentElement as HTMLElement)).toBe("Salvar (Ctrl+S)");
   });
 
   it("is a radio group with one tab stop and arrows (KBD-01)", async () => {

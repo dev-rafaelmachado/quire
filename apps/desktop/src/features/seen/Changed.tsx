@@ -1,12 +1,13 @@
 // "O que mudou desde o visto" on screen (A3c): the "alterada" line of a spec in the list, the
 // strip over a changed file with "Ver o que mudou" (CHG-01), and the view of the diff, which only
 // reads: no mark moves and nothing is consumed (CHG-02).
-import { CircleAlert, FileDiff, History, X } from "lucide-react";
+import { CircleAlert, FileDiff, History, Loader2, X } from "lucide-react";
 import { useEffect, useMemo, useRef } from "react";
 import { DiffView } from "../../lib/diff/DiffView";
 import { t } from "../../lib/i18n";
-import type { CopyChanged, FileChanged, NoDiff, SeenDiff } from "../../lib/ipc";
-import { Button, ErrorText, IconButton } from "../../ui";
+import { errorDetail, errorText } from "../../lib/i18n/errors";
+import type { CmdError, CopyChanged, FileChanged, NoDiff, SeenDiff } from "../../lib/ipc";
+import { Button, IconButton, tooltipProps } from "../../ui";
 import { useHistory } from "../history/store";
 import { formatWhen } from "../logs-view/format";
 import { ago } from "../spec-view/labels";
@@ -30,7 +31,7 @@ export function SpecChanged({ instanceIds }: { instanceIds: readonly number[] })
   if (!copy) return null;
   const title = t("changes.rowTitle", { files: copy.files.map((f) => f.name).join(", "), seen: when(copy.seenAt) });
   return (
-    <span data-changed-row className="flex items-center gap-1 text-xs text-acc" title={title}>
+    <span data-changed-row className="flex items-center gap-1 text-xs text-acc" {...tooltipProps(title)}>
       <FileDiff aria-hidden="true" className="size-3 flex-none" />
       <span className="min-w-0 truncate">{t("changes.row", { ago: since(copy.changedAt) })}</span>
     </span>
@@ -114,7 +115,7 @@ function Body({ result, name, instanceId }: { result: SeenDiff; name: string; in
               {t("changes.fromPair")}
             </p>
           ) : null}
-          <DiffView before={result.before} after={result.after} label={t("changes.diffLabel", { file: name })} />
+          <DiffView before={result.before} after={result.after} label={t("changes.diffLabel", { file: name })} reveal />
         </div>
       );
     case "same":
@@ -161,6 +162,22 @@ function Body({ result, name, instanceId }: { result: SeenDiff; name: string; in
   }
 }
 
+/** Why the comparison failed, not just its kind (T29r5). A local state failure reads in the
+ *  app's language (`errorDetail`) and is the message; any other backend text stays English, so
+ *  it is the detail under the translated message (DEB-02), shown rather than folded away. */
+function Failure({ error }: { error: CmdError }) {
+  const detail = error.message === "" ? null : errorDetail(error);
+  const translated = detail !== null && detail !== error.message;
+  return (
+    <span className="flex min-w-0 flex-col gap-0.5">
+      <span>
+        {t("changes.failed")} {translated ? detail : errorText(error)}
+      </span>
+      {detail !== null && !translated ? <span className="font-code text-xs break-all text-faint">{detail}</span> : null}
+    </span>
+  );
+}
+
 /** "Ver o que mudou" of one file: the version seen against the version now (CHG-02, CHG-03), the
  *  reason when there is no diff (CHG-04), and loading, empty and error states (CHG-05). Esc or
  *  the close button go back to the file. */
@@ -199,15 +216,14 @@ export function ChangesView() {
       </header>
       <div className="min-h-0 min-w-0 flex-1 overflow-y-auto px-8 py-6">
         {loading ? (
-          <p role="status" className="m-0 text-[13px] text-muted">
+          <p role="status" className="m-0 flex items-center gap-2 text-[13px] text-muted">
+            <Loader2 aria-hidden="true" className="size-4 flex-none animate-spin text-faint" />
             {t("changes.loading")}
           </p>
         ) : error ? (
           <div role="alert" className="flex flex-wrap items-center gap-2 text-[13px] text-warn">
             <CircleAlert aria-hidden="true" className="size-4 flex-none" />
-            <span>
-              {t("changes.failed")} <ErrorText error={error} />
-            </span>
+            <Failure error={error} />
             <Button className="h-7 px-2 text-[12px]" onClick={() => void useChanged.getState().retry()}>
               {t("changes.retry")}
             </Button>

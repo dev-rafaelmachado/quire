@@ -1,7 +1,7 @@
 import { CircleCheck, Lock, PartyPopper } from "lucide-react";
 import type { ReactNode } from "react";
 import { t } from "../../lib/i18n";
-import { Chip } from "../../ui";
+import { Chip, tooltipProps } from "../../ui";
 import { CommitChip } from "./TasksPanel";
 import { NoteBadge } from "../spec-view/state";
 import { dependsOn, fieldItems, fieldList, fieldText, gateRunOf, markOf, nextTaskId } from "./model";
@@ -96,7 +96,7 @@ export function TaskDetailPanel() {
                   key={r}
                   type="button"
                   aria-label={t("references.follow", { key: r })}
-                  title={t("references.follow", { key: r })}
+                  {...tooltipProps(t("references.follow", { key: r }))}
                   className="flex min-h-6 max-w-full min-w-0 items-center rounded-[var(--radius-sm)] text-left focus-visible:outline-2 focus-visible:outline-acc"
                   onClick={() => void useReferences.getState().followRequirement(r)}
                 >

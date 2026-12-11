@@ -674,7 +674,7 @@ export const en: Catalog = {
       unshown: "The file was never opened: Quire kept only the fingerprint of the version seen, not its text.",
       tooLarge: "The version seen was over the per-file limit and its text was not kept.",
       notText: "The version seen was not text.",
-      evicted: "The text of the version seen was dropped to fit the reserved space (base discarded).",
+      evicted: "The version you saw was not kept: Quire deletes the oldest texts to stay within its reserved space.",
       unknown: "The text of the version seen was not kept.",
       currentNotText: "The version on disk now is not text.",
       unreadable: "The file cannot be read right now.",

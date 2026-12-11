@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { TasksView } from "../../lib/ipc";
 import { TaskDetailPanel } from "./TaskDetailPanel";
 import { TasksPanel } from "./TasksPanel";
+import { tipOf } from "../../ui/tooltip.testing";
 import { useTasks } from "./store";
 import { defaultExpanded, nextTaskId } from "./model";
 import type { NoteCategory } from "../../lib/ipc";
@@ -118,7 +119,7 @@ describe("tasks view", () => {
     const row = screen.getByRole("button", { name: /T4/ });
     expect(row.textContent).toContain("Pagar após a compra em STATE.md");
     expect(row.textContent).not.toContain("**");
-    expect(within(row).getByTitle("Pagar após a compra em STATE.md")).toBeTruthy();
+    expect(tipOf(row.querySelector(".truncate") as HTMLElement)).toBe("Pagar após a compra em STATE.md");
     const detail = screen.getByRole("region", { name: "Detalhe da tarefa" });
     expect(within(detail).getByText("após a compra").tagName).toBe("STRONG");
     expect(within(detail).getByText("STATE.md").tagName).toBe("CODE");

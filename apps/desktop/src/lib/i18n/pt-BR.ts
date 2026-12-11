@@ -672,7 +672,7 @@ export const ptBR = {
       unshown: "O arquivo nunca foi aberto: o Quire guardou só a impressão digital da versão vista, não o texto.",
       tooLarge: "A versão vista passava do limite por arquivo e o texto dela não foi guardado.",
       notText: "A versão vista não era texto.",
-      evicted: "O texto da versão vista foi descartado para caber no espaço reservado (base descartada).",
+      evicted: "A versão que você viu não foi guardada: o Quire apaga os textos mais antigos para não passar do espaço reservado.",
       unknown: "O texto da versão vista não foi guardado.",
       currentNotText: "A versão que está no disco agora não é texto.",
       unreadable: "Não foi possível ler o arquivo agora.",
