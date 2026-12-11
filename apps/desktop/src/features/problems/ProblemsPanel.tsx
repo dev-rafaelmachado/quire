@@ -114,7 +114,7 @@ export function ProblemsPanel() {
         {report && report.warnings.length > 0 ? (
           <div className="mt-3 border-t border-line px-3 pt-2 text-[12px] text-muted">
             <p className="m-0 pb-1 font-semibold">{t("problems.configIgnored")}</p>
-            <ul className="m-0 list-none p-0">
+            <ul className="m-0 flex list-none flex-col gap-1.5 p-0">
               {report.warnings.map((w, i) => (
                 <li key={`${w.scope}.${w.key}.${i}`} className="font-mono text-xs">
                   {t(WARNING_TEXT[w.code] ?? "problems.unknownLevel", { scope: w.scope, key: w.key, value: w.value ?? "" })}
