@@ -282,7 +282,7 @@ T27 → T28
 - sem colisão com os atalhos da B4 e do CodeMirror.
 **Pronto quando**:
 - a 960 px com 150% a gaveta da sidebar aparece (cerca de 640 px CSS);
-- a 125% o B7 segue os limites aprovados;
+- a 130% o B7 segue os limites aprovados (125% não é um passo do zoom; ver a nota da T31 no `design.md`);
 - nada de layout quebrado de 80% a 200% nas larguras da matriz UX-12;
 - o zoom não interfere na exportação HTML e PDF.
 **Gate**: fase · revisão visual da Iris
