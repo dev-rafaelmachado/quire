@@ -24,8 +24,8 @@ use quire_core::git::GitResolver;
 use quire_core::index::{Index, InstanceInfo};
 use quire_core::lint::Rule;
 use quire_core::triage::{
-    ChangedInput, CopySource, DivergenceAction, Origin, Queue, Resolution, Signal, SignalKind,
-    Triage, UnknownCause, sources_from_index,
+    ChangedInput, CopyIdentity, CopySource, DivergenceAction, Origin, PairCheck, PairResolution,
+    Queue, Resolution, Signal, SignalKind, Triage, UnknownCause, check_pair, sources_from_index,
 };
 use quire_core::userstate::reading::{self, SeenKey};
 use quire_core::userstate::resume::{self, Whereabouts};
@@ -281,6 +281,15 @@ fn unknown_of(q: &Queue, project: &str, spec: &str) -> Vec<(SignalKind, UnknownC
         .filter(|u| project_label(&u.copy.project) == project && u.copy.spec == spec)
         .map(|u| (u.kind, u.cause))
         .collect()
+}
+
+/// The identity of the copy `label` of `spec`.
+fn copy_of(src: &[CopySource], spec: &str, label: &str) -> CopyIdentity {
+    src.iter()
+        .find(|s| s.identity.spec == spec && copy_label(&s.identity.copy) == label)
+        .unwrap_or_else(|| panic!("no copy {label} of {spec}"))
+        .identity
+        .clone()
 }
 
 struct Indexed {
@@ -870,4 +879,99 @@ fn deleting_the_cache_rebuilds_disk_signals_and_starts_personal_state_over() {
         .into_bytes()
     );
     assert_eq!(after["config/quire.toml"], CONFIG.as_bytes());
+}
+
+/// R4 for a divergence (A2a, A2b): two of the versions of `led-102-reconcile`, checked against
+/// the disk at the moment of opening, by identity, with the queue built before the change.
+#[test]
+fn a_divergence_is_checked_again_before_comparing() {
+    let Indexed {
+        _tmp,
+        scenario: s,
+        config,
+        index_path,
+    } = indexed();
+    let mut index = Index::open(&index_path).unwrap();
+    reconcile(&mut index, &s.ws, &config);
+    let src = sources(&index, &config);
+    let (main, a, b) = (
+        copy_of(&src, RECONCILE, LEDGER),
+        copy_of(&src, RECONCILE, LEDGER_A),
+        copy_of(&src, RECONCILE, LEDGER_B),
+    );
+    let diverged = |x: &CopyIdentity, y: &CopyIdentity| PairCheck {
+        resolution: PairResolution::Diverged {
+            a: x.clone(),
+            b: y.clone(),
+        },
+        index_behind: false,
+    };
+
+    // Any two of the three versions, as the queue shows them.
+    assert_eq!(check_pair(&src, &main, &b), diverged(&main, &b));
+    assert_eq!(check_pair(&src, &a, &b), diverged(&a, &b));
+    assert_eq!(check_pair(&src, &b, &main), diverged(&b, &main));
+    // Two copies of the same version: nothing to compare.
+    let c = copy_of(&src, RECONCILE, LEDGER_C);
+    assert_eq!(
+        check_pair(&src, &a, &c).resolution,
+        PairResolution::Converged
+    );
+    // Never the same copy twice, never two specs.
+    assert_eq!(
+        check_pair(&src, &a, &a).resolution,
+        PairResolution::OtherSpec
+    );
+    let other = copy_of(&src, BILLING, PORTAL);
+    assert_eq!(
+        check_pair(&src, &main, &other).resolution,
+        PairResolution::OtherSpec
+    );
+
+    // ledger-b takes the content of the main checkout after the queue was built.
+    let main_dir = s.dir(LEDGER, RECONCILE);
+    let b_dir = s.dir(LEDGER_B, RECONCILE);
+    fs::write(
+        b_dir.join("spec.md"),
+        fs::read(main_dir.join("spec.md")).unwrap(),
+    )
+    .unwrap();
+    assert_eq!(
+        check_pair(&src, &main, &b),
+        PairCheck {
+            resolution: PairResolution::Converged,
+            index_behind: true,
+        }
+    );
+    // The other pairs still differ.
+    assert_eq!(
+        check_pair(&src, &a, &b).resolution,
+        PairResolution::Diverged {
+            a: a.clone(),
+            b: b.clone()
+        }
+    );
+
+    // ledger-b goes away: gone, whatever it was paired with; nothing else is picked instead.
+    s.remove_copy();
+    for other in [&main, &a] {
+        assert_eq!(
+            check_pair(&src, other, &b),
+            PairCheck {
+                resolution: PairResolution::Gone,
+                index_behind: true,
+            }
+        );
+    }
+    // After the scan, the index no longer knows it.
+    reconcile(&mut index, &s.ws, &config);
+    let src = sources(&index, &config);
+    assert_eq!(
+        check_pair(&src, &main, &b),
+        PairCheck {
+            resolution: PairResolution::Gone,
+            index_behind: false,
+        }
+    );
+    assert_eq!(check_pair(&src, &main, &a), diverged(&main, &a));
 }

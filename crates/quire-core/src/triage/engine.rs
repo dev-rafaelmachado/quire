@@ -15,16 +15,19 @@ use std::time::UNIX_EPOCH;
 
 use serde::Serialize;
 
+use super::resolve::resolve_in;
 use super::{
-    ChangedInput, CopyIdentity, CopyInput, CopyReport, GatesInput, Input, Queue, Resolution,
-    Sibling, Signal, SummaryInput, UnreadableFile, evaluate, queue, resolve,
+    ChangedInput, CopyIdentity, CopyInput, CopyReport, GatesInput, Input, PairResolution, Queue,
+    Resolution, Sibling, Signal, SummaryInput, UnreadableFile, evaluate, queue, resolve_pair,
 };
 use crate::config::Config;
 use crate::error::IndexError;
 use crate::index::Index;
 use crate::lint::{self, Levels, SkipReason, SpecInput};
+use crate::model;
 use crate::parse::{self, TasksDoc};
 use crate::preset::{Preset, TasksGrammar};
+use crate::scan;
 use crate::scope::{self, ScopeError};
 use crate::state::{self, StateVocabulary};
 
@@ -371,15 +374,60 @@ impl Triage {
         let (input, read, read_failed) = load_checked(source, stamp.siblings.clone());
         self.stats.copies_recomputed = 1;
         self.stats.files_read = read;
-        let resolution = resolve(signal, &input);
+        let report = evaluate(&input);
+        let resolution = resolve_in(signal, &input, &report);
         self.cache.insert(
             source.identity.clone(),
             Entry {
                 stamp,
-                report: evaluate(&input),
+                report,
                 read_failed,
             },
         );
         resolution
     }
+}
+
+/// [`check_pair`]: the answer, and whether the index is behind the disk for one of the two.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PairCheck {
+    pub resolution: PairResolution,
+    /// The content read now differs from the indexed one, or a copy is gone from disk: the
+    /// queue was built from an old index and a scan of these copies is due.
+    pub index_behind: bool,
+}
+
+/// Acting on a divergence (TRG-05, R4): reads the primary files of `a` and `b` again, by
+/// identity, and checks that both are still copies of the spec and still differ. Never another
+/// copy; nothing is cached.
+pub fn check_pair(sources: &[CopySource], a: &CopyIdentity, b: &CopyIdentity) -> PairCheck {
+    let now = |id: &CopyIdentity| {
+        let source = sources.iter().find(|s| &s.identity == id)?;
+        let hash = content_now(source);
+        Some((hash.as_deref() != Some(source.content_hash.as_str()), hash))
+    };
+    let (now_a, now_b) = (now(a), now(b));
+    let index_behind = [&now_a, &now_b]
+        .into_iter()
+        .any(|n| n.as_ref().is_some_and(|(behind, _)| *behind));
+    let hash = |n: &Option<(bool, Option<String>)>| n.as_ref().and_then(|(_, h)| h.clone());
+    let (hash_a, hash_b) = (hash(&now_a), hash(&now_b));
+    PairCheck {
+        resolution: resolve_pair(a, hash_a.as_deref(), b, hash_b.as_deref()),
+        index_behind,
+    }
+}
+
+/// The content hash of the copy on disk now, computed as the index does; `None` when the
+/// folder is gone or no longer has a primary file of its preset.
+fn content_now(source: &CopySource) -> Option<String> {
+    if !source.dir.is_dir() {
+        return None;
+    }
+    let files = scan::list_files(&source.repo_root, &source.dir);
+    let preset = &source.settings.preset;
+    if !files.iter().any(|f| preset.is_primary(f)) {
+        return None;
+    }
+    Some(model::fingerprint(&source.dir, &files, &|f| preset.is_primary(f)).0)
 }

@@ -37,6 +37,7 @@ const WRITERS = [
   "markFilesSeen",
   "undoSeen",
   "triageResolve",
+  "triageCompare",
   "allowExternal",
   "revokeExternal",
 ];

@@ -1,7 +1,8 @@
 //! "Precisa de mim" over IPC (A2b, QUE-01..07): the triage of the workspace (A2a) kept in the
 //! state, refreshed after every reconciliation on the scan thread (the engine recomputes only the
 //! copies whose files changed), filtered on request and announced with `triage://changed`.
-//! Acting on a reason re-resolves its origin in the same copy (R4) before anything is opened.
+//! Acting on a reason re-resolves its origin in the same copy (R4) before anything is opened;
+//! comparing the copies of a divergence checks again that both are there and still differ.
 
 use std::collections::{BTreeMap, HashMap};
 use std::hash::{DefaultHasher, Hash, Hasher};
@@ -12,8 +13,8 @@ use std::sync::{Mutex, MutexGuard};
 use quire_core::index::ProjectSummary;
 use quire_core::model::InstanceKind;
 use quire_core::triage::{
-    CopyIdentity, CopySource, DivergenceAction, Queue, Resolution, Signal, SignalKind, Triage,
-    UnknownCause, sources_from_index,
+    CopyIdentity, CopySource, DivergenceAction, PairResolution, Queue, Resolution, Signal,
+    SignalKind, Triage, UnknownCause, check_pair, sources_from_index,
 };
 use serde::{Deserialize, Serialize};
 use specta::Type;
@@ -212,6 +213,26 @@ pub struct ReasonResolution {
     pub resolution: Resolution,
     pub spec_id: Option<u32>,
     pub instance_id: Option<u32>,
+}
+
+/// Two copies of a spec to compare, picked from its divergence (R3 identities).
+#[derive(Debug, Clone, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct PairTarget {
+    pub project: String,
+    pub spec: String,
+    /// Paths of the two copies (the copy part of the identity).
+    pub a: String,
+    pub b: String,
+}
+
+/// Whether the two copies still differ (R4), and the pair to open when they do.
+#[derive(Debug, Clone, Serialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct PairResolutionView {
+    pub resolution: PairResolution,
+    /// The two copies as the index has them now; only with `diverged`.
+    pub pair: Option<(CopyRef, CopyRef)>,
 }
 
 // ------------------------------------------------------------------ state
@@ -679,6 +700,54 @@ pub async fn triage_resolve<R: Runtime>(
         refresh(&app);
     }
     Ok(out)
+}
+
+/// Comparing two copies of a divergence (QUE-02, R4): reads both again, by identity, and
+/// checks that they are still copies of the spec and still differ. `diverged` comes with the
+/// pair to open; anything else opens nothing and refreshes the queue (and emits). When the
+/// disk is ahead of the index (a copy changed or went away since the last scan), a scan is
+/// requested so the queue follows. Never another copy.
+#[tauri::command]
+#[specta::specta]
+pub async fn triage_compare<R: Runtime>(
+    app: AppHandle<R>,
+    state: State<'_, AppState>,
+    target: PairTarget,
+) -> Result<PairResolutionView, CmdError> {
+    let identity = |copy: String| CopyIdentity {
+        project: target.project.clone(),
+        spec: target.spec.clone(),
+        copy,
+    };
+    let (a, b) = (identity(target.a.clone()), identity(target.b.clone()));
+    let (sources, list) = sources_now(&state)?;
+    let check = check_pair(&sources, &a, &b);
+    let at = locate(&list);
+    let found = |id: &CopyIdentity| {
+        at.get(&id.copy)
+            .filter(|l| l.copy.identity == *id)
+            .map(|l| l.copy.clone())
+    };
+    let pair = match &check.resolution {
+        PairResolution::Diverged { a, b } => found(a).zip(found(b)),
+        _ => None,
+    };
+    let resolution = match check.resolution {
+        PairResolution::Diverged { .. } if pair.is_none() => PairResolution::Gone,
+        other => other,
+    };
+    if check.index_behind {
+        let dirs = [&a, &b]
+            .into_iter()
+            .filter_map(|id| sources.iter().find(|s| s.identity == *id))
+            .map(|s| s.dir.clone())
+            .collect();
+        let _ = crate::live::request_scan(&app, dirs);
+    }
+    if pair.is_none() {
+        refresh(&app);
+    }
+    Ok(PairResolutionView { resolution, pair })
 }
 
 #[cfg(test)]

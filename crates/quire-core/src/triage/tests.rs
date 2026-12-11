@@ -675,7 +675,10 @@ fn r4_resolves_again_in_the_same_copy() {
     c.tasks = tasks("### Fase 1: Base\n- [ ] T2: b\n");
     assert_eq!(resolve(&s, &c), Resolution::Gone);
 
-    c.tasks = tasks("### Fase 1: Base\n- [ ] T2: b\n- [ ] T1: a\n- [ ] T1: a de novo\n");
+    c.tasks = tasks(
+        "### Fase 1: Base\n- [ ] T2: b\n- [ ] T1 (aguardando revisão): a\n\
+         - [ ] T1 (aguardando revisão): a de novo\n",
+    );
     let Resolution::Ambiguous { candidates } = resolve(&s, &c) else {
         panic!("ambiguous")
     };
@@ -756,4 +759,109 @@ fn r4_files_divergence_and_changes() {
     for sig in &s {
         assert_eq!(resolve(sig, &fixed), Resolution::Gone, "{:?}", sig.kind);
     }
+}
+
+/// R4: the record is still there under the same key but the reason no longer holds there.
+#[test]
+fn r4_a_reason_that_stopped_holding_is_gone() {
+    // A gate whose result was edited from failed to passed, same date, level, command and head.
+    let mut c = quiet();
+    c.gates = gates(&gate_line(
+        "2026-03-01T10:00:00Z",
+        "fase",
+        "fail",
+        "a1b2c3d",
+    ));
+    let gate = signals(&c).remove(0);
+    assert!(matches!(resolve(&gate, &c), Resolution::Found { .. }));
+    c.gates = gates(&gate_line(
+        "2026-03-01T10:00:00Z",
+        "fase",
+        "pass",
+        "a1b2c3d",
+    ));
+    assert_eq!(resolve(&gate, &c), Resolution::Gone);
+    // Still failed, but no longer the last run of its level.
+    c.gates = gates(&format!(
+        "{}{}",
+        gate_line("2026-03-01T10:00:00Z", "fase", "fail", "a1b2c3d"),
+        gate_line("2026-03-02T10:00:00Z", "fase", "pass", "a1b2c3d"),
+    ));
+    assert_eq!(resolve(&gate, &c), Resolution::Gone);
+
+    // A task that no longer waits on review: same id, same line.
+    let review = review_signal();
+    let mut c = quiet();
+    c.tasks = tasks("### Fase 1: Base\n- [ ] T1: a\n- [ ] T2: b\n");
+    assert_eq!(resolve(&review, &c), Resolution::Gone);
+    // Now blocked instead: still a reason of the task, but not this one.
+    c.tasks = tasks("### Fase 1: Base\n- [ ] T1 (bloqueada): a\n- [ ] T2: b\n");
+    assert_eq!(kinds(&c), [SignalKind::Blocked]);
+    assert_eq!(resolve(&review, &c), Resolution::Gone);
+
+    // A lint error that became a warning.
+    let mut c = quiet();
+    c.lint = vec![problem(Severity::Error, 3)];
+    let lint = signals(&c).remove(0);
+    c.lint = vec![problem(Severity::Warning, 3)];
+    assert_eq!(resolve(&lint, &c), Resolution::Gone);
+
+    // A done task that got its passed gate.
+    let mut c = quiet();
+    c.tasks = tasks("### Fase 1: Base\n- [x] T1: a (a1b2c3d)\n");
+    let done = signals(&c).remove(0);
+    assert_eq!(done.kind, SignalKind::DoneWithoutGate);
+    c.gates = gates(&gate_line(
+        "2026-03-01T10:00:00Z",
+        "fase",
+        "pass",
+        "a1b2c3d",
+    ));
+    assert_eq!(resolve(&done, &c), Resolution::Gone);
+}
+
+/// R4: of two tasks with the same id, only the one where the reason still holds is a match.
+#[test]
+fn r4_only_matches_that_still_hold_count() {
+    let review = review_signal();
+    let mut c = quiet();
+    c.tasks =
+        tasks("### Fase 1: Base\n- [ ] T2: b\n- [ ] T1: a\n- [ ] T1 (aguardando revisão): a\n");
+    let Resolution::Moved { to, .. } = resolve(&review, &c) else {
+        panic!("moved")
+    };
+    assert!(matches!(to, Origin::Task { line: 4, .. }));
+}
+
+/// R4 for a divergence: the two copies picked, checked by identity against their content now.
+#[test]
+fn r4_pair_still_diverged_converged_or_gone() {
+    let (a, b) = (main_id(), worktree(1));
+    assert_eq!(
+        resolve_pair(&a, Some("h1"), &b, Some("h2")),
+        PairResolution::Diverged {
+            a: a.clone(),
+            b: b.clone()
+        }
+    );
+    assert_eq!(
+        resolve_pair(&a, Some("h1"), &b, Some("h1")),
+        PairResolution::Converged
+    );
+    assert_eq!(resolve_pair(&a, Some("h1"), &b, None), PairResolution::Gone);
+    assert_eq!(resolve_pair(&a, None, &b, Some("h2")), PairResolution::Gone);
+    // Never the same copy twice, never copies of two specs.
+    assert_eq!(
+        resolve_pair(&a, Some("h1"), &a, Some("h2")),
+        PairResolution::OtherSpec
+    );
+    let other = id(
+        PROJECT,
+        "demo-02-other",
+        "/w/acme/.specs/features/demo-02-other",
+    );
+    assert_eq!(
+        resolve_pair(&a, Some("h1"), &other, Some("h2")),
+        PairResolution::OtherSpec
+    );
 }

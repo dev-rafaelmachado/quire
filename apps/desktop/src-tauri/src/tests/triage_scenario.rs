@@ -1,7 +1,8 @@
 //! §7.2 item 2 over IPC: the scenario of `crates/quire-core/tests/scenario` (three repositories,
 //! the same key in two projects, divergent worktrees) through `triage_queue` and
 //! `triage_resolve`, as the interface gets it: for every reason, the copy it opens (instance and
-//! spec ids), and after each change, the same copy or nothing.
+//! spec ids), and after each change, the same copy or nothing. `triage_compare` does the same
+//! for the copies of a divergence.
 
 use serde_json::{Value, json};
 
@@ -285,4 +286,123 @@ fn acting_twice_on_the_same_reason_opens_the_same_copy_twice() {
         moved["instanceId"].as_u64(),
         Some(instance(&webview, NOTES, BLOCKED))
     );
+}
+
+/// R4 at click time: the record keeps its key but the cause went away before the click (a gate
+/// edited from failed to passed, a task that no longer waits for review). Nothing opens, and
+/// the queue is refreshed at once, before any scan.
+#[test]
+fn a_reason_whose_cause_went_away_opens_nothing() {
+    let (_app, webview, _tmp, s) = app();
+    let q = queue(&webview);
+    let (_, notes, failed) = find(&q, NOTES, GATES, NOTES, "gate-failed");
+    let (_, main, t2) = find(&q, LEDGER, RECONCILE, LEDGER, "awaiting-review");
+
+    // Same date, level, command and head: only the result changed.
+    std::fs::write(
+        s.dir(NOTES, GATES).join("gates.jsonl"),
+        gate(NEWER_TS, "pass", HEAD_NOTES),
+    )
+    .unwrap();
+    let out = resolve(&webview, &notes, &failed);
+    assert_eq!(out["resolution"]["kind"], "gone", "{out}");
+    assert!(out["instanceId"].is_null() && out["specId"].is_null());
+    let q = queue(&webview);
+    assert!(
+        !shape(&q).iter().any(|(_, spec, _)| spec == GATES),
+        "{:?}",
+        shape(&q)
+    );
+
+    // T2 is still on line 3; it just stopped waiting for review.
+    std::fs::write(
+        s.dir(LEDGER, RECONCILE).join("tasks.md"),
+        "### Fase 1: Base\n- [ ] T1: a\n- [ ] T2: b\n",
+    )
+    .unwrap();
+    let out = resolve(&webview, &main, &t2);
+    assert_eq!(out["resolution"]["kind"], "gone", "{out}");
+    assert!(out["instanceId"].is_null());
+    let q = queue(&webview);
+    let (_, _, copies) = shape(&q)
+        .into_iter()
+        .find(|(_, spec, _)| spec == RECONCILE)
+        .unwrap();
+    assert!(!copies.iter().any(|(c, _)| c == LEDGER), "{copies:?}");
+}
+
+/// Two copies of a divergence to compare, from their paths.
+fn compare(webview: &Webview, a: &Value, b: &Value) -> Value {
+    let target = json!({
+        "project": a["identity"]["project"],
+        "spec": a["identity"]["spec"],
+        "a": a["identity"]["copy"],
+        "b": b["identity"]["copy"],
+    });
+    invoke(webview, "triage_compare", json!({ "target": target })).unwrap()
+}
+
+/// The first copy of each version of the divergence of `led-102-reconcile`, by label.
+fn versions(q: &Value) -> Vec<(String, Value)> {
+    groups(q)
+        .into_iter()
+        .find(|g| g["spec"] == RECONCILE)
+        .unwrap()["divergence"]["versions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|v| (label(&v[0]), v[0].clone()))
+        .collect()
+}
+
+/// A2a, A2b: picking two of three versions compares those two once they are checked again;
+/// a copy that took the other's content, or went away, between the queue and the click opens
+/// nothing; the queue follows after the scan it asks for.
+#[test]
+fn comparing_two_versions_checks_them_again_first() {
+    let (app, webview, _tmp, s) = app();
+    let v = versions(&queue(&webview));
+    let labels: Vec<&str> = v.iter().map(|(l, _)| l.as_str()).collect();
+    assert_eq!(labels, [LEDGER, LEDGER_A, LEDGER_B]);
+    let (main, a, b) = (&v[0].1, &v[1].1, &v[2].1);
+
+    // Any two of the three: the pair to open, as the index has it.
+    for (x, y) in [(main, b), (a, b), (main, a)] {
+        let out = compare(&webview, x, y);
+        assert_eq!(out["resolution"]["kind"], "diverged", "{out}");
+        assert_eq!(out["pair"][0]["instanceId"], x["instanceId"]);
+        assert_eq!(out["pair"][1]["instanceId"], y["instanceId"]);
+        assert_eq!(out["pair"][0]["specId"], x["specId"]);
+    }
+    // Two different copies of this spec only: a path of another spec is not one of its copies.
+    let out = compare(&webview, a, a);
+    assert_eq!(out["resolution"]["kind"], "otherSpec", "{out}");
+    assert!(out["pair"].is_null());
+    let (_, portal, _) = find(&queue(&webview), PORTAL, BILLING, PORTAL, "gate-failed");
+    let out = compare(&webview, main, &portal);
+    assert_eq!(out["resolution"]["kind"], "gone", "{out}");
+    assert!(out["pair"].is_null());
+
+    // ledger-b takes the content of the main checkout after the queue was built.
+    let spec_md = std::fs::read(s.dir(LEDGER, RECONCILE).join("spec.md")).unwrap();
+    std::fs::write(s.dir(LEDGER_B, RECONCILE).join("spec.md"), spec_md).unwrap();
+    let out = compare(&webview, main, b);
+    assert_eq!(out["resolution"]["kind"], "converged", "{out}");
+    assert!(out["pair"].is_null());
+    // The other pair with ledger-b still differs.
+    assert_eq!(compare(&webview, a, b)["resolution"]["kind"], "diverged");
+    // The scan the command asked for brings the queue up to date: two versions left.
+    scan_and_wait(&app, &webview);
+    let v = versions(&queue(&webview));
+    assert_eq!(v.len(), 2, "{v:?}");
+
+    // ledger-b goes away before the click: gone, and nothing else is opened instead.
+    s.remove_copy();
+    let out = compare(&webview, main, b);
+    assert_eq!(out["resolution"]["kind"], "gone", "{out}");
+    assert!(out["pair"].is_null());
+    scan_and_wait(&app, &webview);
+    let out = compare(&webview, main, b);
+    assert_eq!(out["resolution"]["kind"], "gone", "{out}");
+    assert_eq!(compare(&webview, main, a)["resolution"]["kind"], "diverged");
 }

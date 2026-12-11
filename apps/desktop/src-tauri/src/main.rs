@@ -90,6 +90,7 @@ fn specta_builder() -> tauri_specta::Builder<Rt> {
             user_state::mark_files_seen::<Rt>,
             triage_view::triage_queue,
             triage_view::triage_resolve::<Rt>,
+            triage_view::triage_compare::<Rt>,
         ])
         .events(tauri_specta::collect_events![
             events::ScanProgress,

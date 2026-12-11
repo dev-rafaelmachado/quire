@@ -227,6 +227,14 @@ export const commands = {
 	 *  the next action needs the key of the read that was just made. Never another copy.
 	 */
 	triageResolve: (target: ReasonTarget, options?: InvokeOptions) => __TAURI_INVOKE<ReasonResolution_Serialize>("triage_resolve", { target }, options),
+	/**
+	 *  Comparing two copies of a divergence (QUE-02, R4): reads both again, by identity, and
+	 *  checks that they are still copies of the spec and still differ. `diverged` comes with the
+	 *  pair to open; anything else opens nothing and refreshes the queue (and emits). When the
+	 *  disk is ahead of the index (a copy changed or went away since the last scan), a scan is
+	 *  requested so the queue follows. Never another copy.
+	 */
+	triageCompare: (target: PairTarget, options?: InvokeOptions) => __TAURI_INVOKE<PairResolutionView_Serialize>("triage_compare", { target }, options),
 };
 
 /** Events */
@@ -1353,6 +1361,43 @@ export type PairInfo = {
 	newer: boolean,
 };
 
+/**  Two copies picked to compare (the divergence of a spec, TRG-05), checked again. */
+export type PairResolution = 
+/**  Both copies are still there and their contents still differ: compare them. */
+{ kind: "diverged"; a: CopyIdentity; b: CopyIdentity } | 
+/**  Both are still there with the same content now: nothing to compare. */
+{ kind: "converged" } | 
+/**  One of them, or both, is no longer a copy of the spec. */
+{ kind: "gone" } | 
+/**  Not two different copies of one spec; nothing is opened. */
+{ kind: "otherSpec" };
+
+/**  Whether the two copies still differ (R4), and the pair to open when they do. */
+export type PairResolutionView = PairResolutionView_Serialize | PairResolutionView_Deserialize;
+
+/**  Whether the two copies still differ (R4), and the pair to open when they do. */
+export type PairResolutionView_Deserialize = {
+	resolution: PairResolution,
+	/**  The two copies as the index has them now; only with `diverged`. */
+	pair?: [CopyRef_Deserialize, CopyRef_Deserialize] | null,
+};
+
+/**  Whether the two copies still differ (R4), and the pair to open when they do. */
+export type PairResolutionView_Serialize = {
+	resolution: PairResolution,
+	/**  The two copies as the index has them now; only with `diverged`. */
+	pair: [CopyRef_Serialize, CopyRef_Serialize] | null,
+};
+
+/**  Two copies of a spec to compare, picked from its divergence (R3 identities). */
+export type PairTarget = {
+	project: string,
+	spec: string,
+	/**  Paths of the two copies (the copy part of the identity). */
+	a: string,
+	b: string,
+};
+
 export type Phase = Phase_Serialize | Phase_Deserialize;
 
 export type PhaseState = "complete" | "inProgress" | "pending";
@@ -1746,7 +1791,10 @@ export type Resolution_Deserialize =
 { kind: "found"; origin: Origin_Deserialize } | 
 /**  Found once, elsewhere in the same copy: open the new position. */
 { kind: "moved"; from: Origin_Deserialize; to: Origin_Deserialize } | 
-/**  No longer there (or the copy is gone): warn and refresh the queue. */
+/**
+ *  No longer there, no longer a reason there (a gate that passed, a task that stopped
+ *  waiting), or the copy is gone: warn and refresh the queue.
+ */
 { kind: "gone" } | 
 /**  Several matches: warn and refresh the queue, open none. */
 { kind: "ambiguous"; candidates: Origin_Deserialize[] } | 
@@ -1759,7 +1807,10 @@ export type Resolution_Serialize =
 { kind: "found"; origin: Origin_Serialize } | 
 /**  Found once, elsewhere in the same copy: open the new position. */
 { kind: "moved"; from: Origin_Serialize; to: Origin_Serialize } | 
-/**  No longer there (or the copy is gone): warn and refresh the queue. */
+/**
+ *  No longer there, no longer a reason there (a gate that passed, a task that stopped
+ *  waiting), or the copy is gone: warn and refresh the queue.
+ */
 { kind: "gone" } | 
 /**  Several matches: warn and refresh the queue, open none. */
 { kind: "ambiguous"; candidates: Origin_Serialize[] } | 
