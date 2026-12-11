@@ -168,31 +168,32 @@ impl SpecInput {
 pub const MAX_BYTES: u64 = 4 * 1024 * 1024;
 
 /// The text of `path`; `Ok(None)` when it is missing, not a file, or not a file of the worktree
-/// `root` (a link out of it or a broken link, C4a).
+/// `root` (a link out of it or a broken link, C4a). The file is opened through the scope reader
+/// and only the open file is read, so a link pointed out of the worktree after the check is
+/// never read (SCP-04, SCP-05).
 fn read_text(root: &Path, path: &Path) -> Result<Option<String>, SkipReason> {
-    if !matches!(
-        crate::scope::check(root, path),
-        crate::scope::Scope::Inside(_)
-    ) {
-        return Ok(None);
-    }
-    let meta = match std::fs::metadata(path) {
-        Ok(m) => m,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
-        Err(e) => return Err(SkipReason::Unreadable(e.to_string())),
+    use crate::scope::ScopeError;
+    use std::io::Read;
+    let unreadable = |e: std::io::Error| SkipReason::Unreadable(e.to_string());
+    let mut file = match crate::scope::open_checked(root, path) {
+        Ok((file, _)) => file,
+        Err(ScopeError::Outside | ScopeError::Broken | ScopeError::Missing) => return Ok(None),
+        // Gone between the listing and the read: as if it was never there.
+        Err(ScopeError::Io(e)) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        // A folder named `*.md` (it does not open as a file everywhere).
+        Err(ScopeError::Io(_)) if path.is_dir() => return Ok(None),
+        Err(ScopeError::Io(e)) => return Err(unreadable(e)),
+        Err(e @ ScopeError::Changed) => return Err(SkipReason::Unreadable(e.to_string())),
     };
+    let meta = file.metadata().map_err(unreadable)?;
     if !meta.is_file() {
         return Ok(None);
     }
     if meta.len() > MAX_BYTES {
         return Err(SkipReason::TooLarge);
     }
-    let bytes = match std::fs::read(path) {
-        Ok(b) => b,
-        // Gone between the listing and the read: as if it was never there.
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
-        Err(e) => return Err(SkipReason::Unreadable(e.to_string())),
-    };
+    let mut bytes = Vec::new();
+    file.read_to_end(&mut bytes).map_err(unreadable)?;
     String::from_utf8(bytes)
         .map(|t| Some(t.trim_start_matches('\u{feff}').to_owned()))
         .map_err(|_| SkipReason::NotText)
@@ -309,5 +310,56 @@ pub fn message_en(p: &Problem) -> String {
             get("tasks")
         ),
         Rule::CriterionWithoutEvidence => format!("{} has no row in validation.md", get("id")),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// C4a (SCP-02, SCP-04, SCP-05): a Markdown file of the spec and `STATE.md` are links inside
+    /// the worktree when they are checked and are pointed out of it between the open and the
+    /// second check. The lint never gets the outside text.
+    #[cfg(unix)]
+    #[test]
+    fn files_swapped_out_of_the_worktree_are_not_linted() {
+        use std::fs;
+        use std::os::unix::fs::symlink;
+        let tmp = tempfile::tempdir().unwrap();
+        let (work, away) = (tmp.path().join("work"), tmp.path().join("away"));
+        let dir = work.join(".specs/features/acme-1");
+        fs::create_dir_all(&dir).unwrap();
+        fs::create_dir_all(work.join("notes")).unwrap();
+        fs::create_dir_all(&away).unwrap();
+        fs::write(dir.join("spec.md"), "# Spec\n").unwrap();
+        fs::write(work.join("notes/design.md"), "# Inside\n").unwrap();
+        fs::write(work.join("notes/STATE.md"), "# Inside\n").unwrap();
+        fs::write(away.join("secret.md"), "# OUTSIDE-MARKER\n").unwrap();
+        let links = [dir.join("design.md"), work.join(".specs/STATE.md")];
+        symlink(work.join("notes/design.md"), &links[0]).unwrap();
+        symlink(work.join("notes/STATE.md"), &links[1]).unwrap();
+
+        let (ls, secret) = (links.clone(), away.join("secret.md"));
+        let hook = crate::scope::swap_hook::install(move |path, _| {
+            if let Some(l) = ls.iter().find(|l| path == l.as_path()) {
+                if fs::read_link(l).is_ok_and(|t| t != secret) {
+                    fs::remove_file(l).unwrap();
+                    symlink(&secret, l).unwrap();
+                }
+            }
+        });
+        let input = SpecInput::read(&dir, &work);
+        drop(hook);
+        for l in &links {
+            assert_eq!(
+                fs::read_link(l).unwrap(),
+                away.join("secret.md"),
+                "the hook ran"
+            );
+        }
+        assert!(input.files.contains_key("spec.md"));
+        assert!(!input.files.contains_key("design.md"), "{:?}", input.files);
+        assert_eq!(input.state, None);
+        assert!(!format!("{input:?}").contains("OUTSIDE-MARKER"));
     }
 }
