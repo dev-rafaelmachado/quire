@@ -472,6 +472,7 @@ export const en: Catalog = {
     userStateWhatOther: "the local state",
     userStateReasonFull: "disk full",
     userStateReasonDenied: "no permission",
+    userStateReasonPrivate: "could not limit access to your user",
     userStateReasonWrite: "write failed",
     userStateReasonRead: "read failed",
     scan: "could not start the scan",

@@ -106,8 +106,10 @@ impl AppState {
 /// The local state goes next to the index and keeps the text of seen versions, so the index,
 /// its `user-state` folder and whatever that folder already holds are also checked where they
 /// really lead (links followed): none may be inside a git worktree, where a commit could take
-/// them along (USR-01). On Windows they must be inside the user's profile, whose permissions
-/// the default location relies on (USR-04). Nothing is created before these checks.
+/// them along (USR-01). On Windows they must also be inside the user's profile, like the
+/// default location; the `user-state` folder and its files then get an access list for the
+/// user alone, wherever they are (USR-04, `userstate::ensure_dir`). Nothing is created before
+/// these checks.
 pub fn check_index_path(path: PathBuf) -> Result<PathBuf, String> {
     if !path.is_absolute() {
         return Err(format!(
@@ -196,8 +198,8 @@ fn git_worktree_of(real: &Path) -> Option<&Path> {
         .find(|a| std::fs::symlink_metadata(a.join(".git")).is_ok())
 }
 
-/// Whether `real` is inside the user's profile folder (resolved too), whose ACL is what keeps
-/// the default location private on Windows.
+/// Whether `real` is inside the user's profile folder (resolved too), as the default location
+/// is. The local state does not rely on it: its folder and files get their own access list.
 #[cfg(windows)]
 fn inside_profile(real: &Path) -> bool {
     dirs::home_dir()
@@ -355,6 +357,62 @@ mod tests {
         }
     }
 
+    #[cfg(windows)]
+    #[test]
+    fn a_custom_location_is_as_private_as_the_default_one_on_windows() {
+        // USR-04: a folder of the profile readable by other users, with a state folder and a
+        // file of it already there and open to them too. After the start, the folder and every
+        // file (old, new and SQLite's) let in only the user running the app.
+        use quire_core::userstate::acl::access_of;
+        let grant = |p: &Path, rights: &str| {
+            // SIDs (Everyone, Users), so the test does not depend on the system's language.
+            let out = std::process::Command::new("icacls")
+                .arg(p)
+                .args(["/grant", &format!("*S-1-1-0{rights}")])
+                .args(["/grant", &format!("*S-1-5-32-545{rights}")])
+                .output()
+                .unwrap();
+            assert!(out.status.success(), "icacls failed: {out:?}");
+            assert!(!access_of(p).unwrap().owner_only, "{}", p.display());
+        };
+        let tmp = tempfile::tempdir().unwrap();
+        let cache = tmp.path().join("cache");
+        let dir = cache.join("user-state");
+        fs::create_dir_all(&dir).unwrap();
+        grant(&cache, ":(OI)(CI)R");
+        fs::write(dir.join("notes.txt"), "left by hand").unwrap();
+        grant(&dir.join("notes.txt"), ":R");
+        let state = start(tmp.path(), &cache.join("index.sqlite")).unwrap();
+        state
+            .user_state
+            .change_navigation(|nav| {
+                nav.zoom = 150;
+                true
+            })
+            .unwrap();
+        let dir_access = access_of(&dir).unwrap();
+        assert!(
+            dir_access.protected && dir_access.owner_only && dir_access.entries == 1,
+            "{dir_access:?}"
+        );
+        let files: Vec<_> = fs::read_dir(&dir)
+            .unwrap()
+            .flatten()
+            .map(|e| e.path())
+            .collect();
+        for name in ["seen.sqlite", "navigation.json", "notes.txt"] {
+            assert!(files.iter().any(|f| f.ends_with(name)), "{files:?}");
+        }
+        for file in &files {
+            let access = access_of(file).unwrap();
+            assert!(
+                access.protected && access.owner_only && access.entries == 1,
+                "{}: {access:?}",
+                file.display()
+            );
+        }
+    }
+
     /// A junction needs no privilege on Windows, unlike a symbolic link (SCP-06).
     #[cfg(windows)]
     fn junction(target: &Path, at: &Path) {
@@ -372,8 +430,8 @@ mod tests {
     #[cfg(windows)]
     #[test]
     fn a_junction_into_a_repository_or_a_folder_out_of_the_profile_is_refused() {
-        // USR-01 on the resolved path; USR-04: the state inherits the ACL of the folder it is
-        // made in, so a custom index must be in the user's profile, like the default one.
+        // USR-01 on the resolved path; a custom index must be in the user's profile, like the
+        // default one.
         let tmp = tempfile::tempdir().unwrap();
         let checkout = repo(&tmp.path().join("checkout"));
         let via = tmp.path().join("via");

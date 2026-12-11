@@ -123,9 +123,13 @@ describe("backend errors (DEB-02)", () => {
     const read = { code: "user_state_failed", message: "local state: cannot read seen.sqlite: read failed" };
     expect(errorCause(read)).toBe("o Quire não conseguiu ler o histórico do que você viu (falha na leitura)");
     expect(errorDetail(read)).not.toContain("gravad");
+    // Windows: the folder could not be made private to the user, so nothing was written (USR-04).
+    const notPrivate = { code: "user_state_denied", message: "local state: cannot write user-state: not private" };
+    expect(errorDetail(notPrivate)).toBe("O Quire não conseguiu gravar a pasta do estado local (não deu para limitar o acesso ao seu usuário).");
     setLocale("en");
     expect(errorDetail(denied)).toBe("Quire could not save the history of what you saw of .specs/features/acme-142-service-tokens/notes.md (no permission).");
     expect(errorDetail(read)).toBe("Quire could not read the history of what you saw (read failed).");
+    expect(errorDetail(notPrivate)).toBe("Quire could not save the local state folder (could not limit access to your user).");
     expect(errorCause({ code: "io", message: "x" })).toBeNull();
     // Any other detail stays the backend text.
     expect(errorDetail({ code: "path_not_found", message: "path does not exist: /x" })).toBe("path does not exist: /x");

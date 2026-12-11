@@ -9,10 +9,11 @@ export function errorText(error: Pick<CmdError, "code">): string {
   return error.code in ptBR.errors ? t(key as MessageKey) : t("errors.unknown");
 }
 
-const USER_STATE = /^local state: cannot (read|write) (\S+?)(?: for (.+))?: (disk full|no permission|write failed|read failed)$/;
+const USER_STATE = /^local state: cannot (read|write) (\S+?)(?: for (.+))?: (disk full|no permission|not private|write failed|read failed)$/;
 const REASON = {
   "disk full": "errors.userStateReasonFull",
   "no permission": "errors.userStateReasonDenied",
+  "not private": "errors.userStateReasonPrivate",
   "write failed": "errors.userStateReasonWrite",
   "read failed": "errors.userStateReasonRead",
 } as const;
