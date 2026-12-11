@@ -8,6 +8,7 @@
 
 use std::collections::{BTreeMap, HashMap};
 use std::fs;
+use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::time::UNIX_EPOCH;
 
@@ -17,6 +18,7 @@ use crate::config::Config;
 use crate::git::{GitResolver, NameSource, ProjectIdentity};
 use crate::preset;
 use crate::scan::Discovery;
+use crate::scope;
 
 /// Main checkout or linked worktree (DUP-05).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
@@ -129,35 +131,66 @@ pub fn default_index(instances: &[Instance]) -> usize {
         .map_or(0, |(i, _)| i)
 }
 
-/// Content hash and newest mtime of the primary files of a folder.
+/// Content hash and newest mtime of the primary files of a folder of the worktree `worktree`.
 pub fn fingerprint(
+    worktree: &Path,
     spec_dir: &Path,
     files: &[String],
     is_primary: &dyn Fn(&str) -> bool,
 ) -> (String, Option<i64>) {
+    let (hash, newest, _) = fingerprint_checked(worktree, spec_dir, files, is_primary);
+    (hash, newest)
+}
+
+/// [`fingerprint`], plus whether some primary file could not be read (its marker is in the
+/// hash, so the hash is only good until the file reads again).
+///
+/// Each file is opened through [`scope::open_checked`]: a file that leads out of `worktree` when
+/// it is opened (a link pointed elsewhere after the listing) is never read and counts as
+/// unreadable (SCP-02, SCP-05). The mtime is the open file's; for a file that is not opened it is
+/// the link's own, so nothing about an outside target is taken.
+pub fn fingerprint_checked(
+    worktree: &Path,
+    spec_dir: &Path,
+    files: &[String],
+    is_primary: &dyn Fn(&str) -> bool,
+) -> (String, Option<i64>, bool) {
     let mut hasher = Xxh3::new();
     let mut newest: Option<i64> = None;
+    let mut unreadable = false;
     for name in files.iter().filter(|f| is_primary(f)) {
         let path = spec_dir.join(name);
         hasher.update(name.as_bytes());
         hasher.update(&[0]);
-        match fs::read(&path) {
-            Ok(bytes) => {
+        let (read, meta) = match scope::open_checked(worktree, &path) {
+            Ok((mut file, _)) => {
+                let mut bytes = Vec::new();
+                let read = file.read_to_end(&mut bytes).map(|_| bytes);
+                (read.ok(), file.metadata())
+            }
+            Err(_) => (None, fs::symlink_metadata(&path)),
+        };
+        match read {
+            Some(bytes) => {
                 let normalized = normalize_newlines(&bytes);
                 hasher.update(&(normalized.len() as u64).to_le_bytes());
                 hasher.update(&normalized);
             }
-            // Unreadable files still count as "present but different from readable ones".
-            Err(_) => hasher.update(b"\xffunreadable"),
+            // Unreadable files, and files that lead out of the worktree, still count as
+            // "present but different from readable ones".
+            None => {
+                unreadable = true;
+                hasher.update(b"\xffunreadable");
+            }
         }
-        let mtime = fs::metadata(&path)
+        let mtime = meta
             .and_then(|m| m.modified())
             .ok()
             .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
             .and_then(|d| i64::try_from(d.as_millis()).ok());
         newest = newest.max(mtime);
     }
-    (format!("{:032x}", hasher.digest128()), newest)
+    (format!("{:032x}", hasher.digest128()), newest, unreadable)
 }
 
 fn normalize_newlines(bytes: &[u8]) -> Vec<u8> {
@@ -189,8 +222,9 @@ pub fn build_projects(
             continue;
         }
         let facts = git.worktree_facts(&d.repo_root);
-        let (content_hash, mtime_ms) =
-            fingerprint(&d.spec_dir, &d.files, &|f| preset.is_primary(f));
+        let (content_hash, mtime_ms) = fingerprint(&d.repo_root, &d.spec_dir, &d.files, &|f| {
+            preset.is_primary(f)
+        });
         let instance = Instance {
             spec_dir: d.spec_dir.clone(),
             repo_root: d.repo_root.clone(),
@@ -266,6 +300,41 @@ pub fn build_projects(
 mod tests {
     use super::*;
 
+    /// C4a (SCP-02): the newest mtime of a copy is the opened file's; a link out of the worktree
+    /// gives its own mtime, never its target's. A link inside still gives its target's.
+    #[cfg(unix)]
+    #[test]
+    fn the_mtime_of_a_link_out_of_the_worktree_is_its_own() {
+        use std::os::unix::fs::symlink;
+        use std::time::{Duration, SystemTime};
+        let tmp = tempfile::tempdir().unwrap();
+        let (work, away) = (tmp.path().join("work"), tmp.path().join("away"));
+        let dir = work.join("spec");
+        fs::create_dir_all(&dir).unwrap();
+        fs::create_dir_all(&away).unwrap();
+        let future = UNIX_EPOCH + Duration::from_secs(4_102_444_800); // 2100-01-01
+        let future_ms = i64::try_from(future.duration_since(UNIX_EPOCH).unwrap().as_millis()).ok();
+        for target in [away.join("t.md"), work.join("t.md")] {
+            fs::write(&target, "x").unwrap();
+            fs::File::options()
+                .write(true)
+                .open(&target)
+                .unwrap()
+                .set_modified(future)
+                .unwrap();
+        }
+        let files = ["spec.md".to_owned()];
+        let md = |_: &str| true;
+        symlink(away.join("t.md"), dir.join("spec.md")).unwrap();
+        let (_, newest) = fingerprint(&work, &dir, &files, &md);
+        assert!(newest.is_some() && newest < future_ms, "{newest:?}");
+        assert!(SystemTime::now() < future);
+
+        fs::remove_file(dir.join("spec.md")).unwrap();
+        symlink(work.join("t.md"), dir.join("spec.md")).unwrap();
+        assert_eq!(fingerprint(&work, &dir, &files, &md).1, future_ms);
+    }
+
     fn inst(path: &str, mtime: Option<i64>, hash: &str) -> Instance {
         Instance {
             spec_dir: PathBuf::from(path),
@@ -338,12 +407,12 @@ mod tests {
         let md = |f: &str| f.ends_with(".md");
         let files_a = vec!["spec.md".to_owned()];
         let files_b = vec!["image.png".to_owned(), "spec.md".to_owned()];
-        let (ha, ma) = fingerprint(&a, &files_a, &md);
-        let (hb, _) = fingerprint(&b, &files_b, &md);
+        let (ha, ma) = fingerprint(tmp.path(), &a, &files_a, &md);
+        let (hb, _) = fingerprint(tmp.path(), &b, &files_b, &md);
         assert_eq!(ha, hb);
         assert!(ma.is_some());
         fs::write(b.join("spec.md"), "x\ny\nz\n").unwrap();
-        assert_ne!(ha, fingerprint(&b, &files_b, &md).0);
+        assert_ne!(ha, fingerprint(tmp.path(), &b, &files_b, &md).0);
     }
 
     #[test]
@@ -352,8 +421,9 @@ mod tests {
         fs::write(tmp.path().join("spec.md"), "x").unwrap();
         fs::write(tmp.path().join("tasks.md"), "y").unwrap();
         let md = |f: &str| f.ends_with(".md");
-        let one = fingerprint(tmp.path(), &["spec.md".to_owned()], &md).0;
+        let one = fingerprint(tmp.path(), tmp.path(), &["spec.md".to_owned()], &md).0;
         let two = fingerprint(
+            tmp.path(),
             tmp.path(),
             &["spec.md".to_owned(), "tasks.md".to_owned()],
             &md,

@@ -7,6 +7,8 @@
 //! embedded at build time, and the command is built the way tauri-plugin-cli builds it, so the
 //! two never diverge (a test in the desktop shell compares them).
 
+#![forbid(unsafe_code)]
+
 pub mod lint;
 
 use std::ffi::OsString;

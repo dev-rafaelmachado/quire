@@ -4,10 +4,17 @@
 
 Quire is a lightweight, local-first desktop app (Tauri 2) to **read and edit spec-driven folders** (`spec.md`, `design.md`, `tasks.md`, `summary.md`, `validation.md`, `gates.jsonl`, `lessons.jsonl`) across many repositories and git worktrees, in a single place.
 
-**Status:** v0.3 (references, structure lint, history, export).
+**Status:** v0.4 (what needs you, what changed since you saw it, keyboard and zoom).
 
 ## What it does
 
+- **Shows what needs you.** The home screen "Needs me" lists, by project and spec, what waits for you: a failed gate, a file it cannot read, a structure error, a blocker, a task waiting for you, copies that diverge, a task done without a gate, a file changed since you saw it. Each row says why and opens on the spot (a gate on its line, a change on its diff). Filter by project and kind; mark a changed file as seen or skip a row for now (V and P), with undo. A row leaves the queue only when its cause goes away; a skipped one comes back when something new happens in it or the next time Quire opens.
+- **Shows what changed since you saw it.** Quire remembers the version of each file you saw and marks the specs and files changed since then, with the line diff against that version, no commit needed. The "Seen" menu marks a spec as not seen or a whole project as seen.
+- **Picks up where you left off.** "Continue" and the recent specs on the home screen, each with its copy and tab; Preferences can reopen the last spec. A copy that is gone is never opened on its own.
+- **Tells the state of a spec at a glance.** A status strip under the header: progress, the next task, the last gate and the problem count, each one a link.
+- **Works from the keyboard.** The sidebar, the queue and the tasks move with the arrows, Space checks a task (when checking is on), and `?` shows every shortcut. One search field at the top for specs and text.
+- **Zooms.** 80% to 200% (Ctrl+=, Ctrl+-, Ctrl+0 or Preferences), kept between sessions. On a narrow or zoomed window, the right column becomes a panel and the sidebar a drawer.
+- **Keeps links out of the worktree closed.** A symbolic link that leads outside the worktree shows where it goes and is not read until you open its destination for reading, or allow editing of a Markdown destination, one link at a time. The choice lasts while the app runs and while the link points to the same file. Search, the queue, "seen" and the export leave these files out.
 - **Finds your specs.** Point Quire at one or more folders; it finds every `.specs/` below them (respecting `.gitignore`, skipping `node_modules`, `target`, `dist`), and also the worktrees of those repositories that live elsewhere.
 - **One entry per spec.** Specs are grouped by project (git repository) and deduplicated across worktrees. When copies differ you get an "N versões" badge and can switch the copy you read.
 - **Reads each file properly.** Tabs per file, GitHub-flavored markdown with syntax highlighting and Mermaid, an outline and collapsible sections, `tasks.md` by phase with dependencies, `gates.jsonl` and `lessons.jsonl` as read-only tables.
@@ -15,7 +22,7 @@ Quire is a lightweight, local-first desktop app (Tauri 2) to **read and edit spe
 - **Edits Markdown safely.** Ler / Editar / Dividir on every `.md` of a spec: a CodeMirror editor with a live preview that scrolls along, Ctrl+S to save. See "Writing: guarantees and limits" below.
 - **Notices the agent.** When an agent changes the file you are editing, Quire reloads it if you have no unsaved changes, and otherwise warns you and lets you reload, overwrite, save a copy or look at the line diff.
 - **Searches every spec.** Full-text search (accents and case ignored, prefix on the last word) grouped by spec, filtered by project, file or the open spec, straight to the section.
-- **Command palette.** Ctrl+K anywhere: open a spec, switch tab or copy, change mode, save, search (`/` + words), switch theme.
+- **Command palette.** Ctrl+K anywhere, or the search field at the top: open a spec, switch tab or copy, change mode, save, search (`/` + words), switch theme.
 - **Checks tasks, if you want.** Per project and off by default, the `tasks.md` tab can check and uncheck tasks; only the character between the brackets changes.
 - **Follows references.** Requirement IDs, issue keys, `AD-xxx` decisions and `file:line` are links: from a task to its criterion, from a criterion to the tasks, commits, validation line and gates that back it, and back again with Alt+← / Alt+→. See "References" below.
 - **Checks the structure.** A lint panel per spec (duplicate or unknown IDs, criteria without tasks, broken references, dead links, progress out of sync…), live as files change, and `quire lint` for CI.
@@ -26,7 +33,7 @@ Quire is a lightweight, local-first desktop app (Tauri 2) to **read and edit spe
 - **Opens from the terminal.** `quire .`, `quire open ACME-142`, `quire open path/to/spec/tasks.md`.
 - **English or Portuguese.** Follows the system language (English for anything else); change it in Preferences.
 
-Everything comes from disk: Quire keeps no state of its own except a disposable index cache and sends nothing over the network. It writes to your specs only when you ask: Save, a choice in the conflict or unsaved-changes dialog, a task checkbox you turned on, or "Create" on a missing file. The lint, the references and the history never write.
+Everything comes from disk: Quire keeps no state of its own except a disposable index cache and a small local state (below), and sends nothing over the network. It writes to your specs only when you ask: Save, a choice in the conflict or unsaved-changes dialog, a task checkbox you turned on, or "Create" on a missing file. The lint, the references and the history never write.
 
 ## Writing: guarantees and limits
 
@@ -40,7 +47,7 @@ Everything comes from disk: Quire keeps no state of its own except a disposable 
 
 ## References
 
-With the `exban` preset, Quire knows four kinds of reference: requirement IDs (`AUTH-01`, defined by the `<!-- AUTH-01 -->` mark of a criterion), issue keys (`ACME-142`), decisions (`AD-001`, defined in the repository's `.specs/STATE.md`) and `file:line` (`src/catalog.rs:12`). The `generic` preset knows only `file:line` and links.
+With the `sdd` preset, Quire knows four kinds of reference: requirement IDs (`AUTH-01`, defined by the `<!-- AUTH-01 -->` mark of a criterion), issue keys (`ACME-142`), decisions (`AD-001`, defined in the repository's `.specs/STATE.md`) and `file:line` (`src/catalog.rs:12`). The `generic` preset knows only `file:line` and links.
 
 - **Scope.** An ID resolves only inside the same copy of the spec, so `TOK-01` of two specs never mix; a decision resolves in the `STATE.md` of the copy's repository; a `file:line` resolves under the repository root and never outside it.
 - **Click to go.** A resolved reference opens its target: the criterion, the line of a spec file, or, for code, a menu to open it in the default application or copy `path:line`. A broken one (undefined ID, missing file, line past the end) is marked and says why; it does not navigate.
@@ -69,7 +76,7 @@ The problems panel (the counters next to the spec's header and in the list) show
 A rule that needs a structure the spec does not have stays quiet: no `tasks.md`, no task rules; no `validation.md`, no evidence rule; the `generic` preset runs only `dead-link` and `broken-reference`. Severities (`error`, `warning`, `info`, `off`) are set in `config.toml`, the later scope winning:
 
 ```toml
-[presets.exban.lint]
+[presets.sdd.lint]
 criterion-without-evidence = "off"
 
 [projects."acme_gateway".lint]
@@ -104,14 +111,14 @@ Before anything is written, Quire looks for paths of your machine in the content
 Download the `.deb` or the `.AppImage` from the [releases page](https://github.com/dev-rafaelmachado/quire/releases).
 
 ```bash
-sudo apt install ./Quire_0.3.0_amd64.deb      # installs /usr/bin/quire and a menu entry
+sudo apt install ./Quire_0.4.0_amd64.deb      # installs /usr/bin/quire and a menu entry
 ```
 
 For the AppImage, make it executable and put it on your `PATH` as `quire`:
 
 ```bash
-chmod +x Quire_0.3.0_amd64.AppImage
-mkdir -p ~/.local/bin && mv Quire_0.3.0_amd64.AppImage ~/.local/bin/quire
+chmod +x Quire_0.4.0_amd64.AppImage
+mkdir -p ~/.local/bin && mv Quire_0.4.0_amd64.AppImage ~/.local/bin/quire
 ```
 
 Quire needs WebKitGTK 4.1 (`libwebkit2gtk-4.1`), present on current desktop distributions.
@@ -133,7 +140,7 @@ It installs `quire-cli.exe` next to `quire.exe` and a `bin\quire.cmd` that it ad
 Each release also carries `quire-cli-<version>-x86_64-unknown-linux-gnu.tar.gz`: a single `quire` binary that runs only `quire lint`, without WebKit or GTK, for CI runners and servers. It needs only the base system libraries and glibc 2.35 or newer (Ubuntu 22.04, Debian 12, Fedora 36 and later). Called with anything that opens the app (`quire`, `quire .`, `quire open …`), it says that it only carries the lint and exits with 1.
 
 ```bash
-VERSION=0.3.0
+VERSION=0.4.0
 base=https://github.com/dev-rafaelmachado/quire/releases/download/v$VERSION
 file=quire-cli-$VERSION-x86_64-unknown-linux-gnu.tar.gz
 curl -fsSL -O "$base/$file" -O "$base/$file.sha256"
@@ -146,7 +153,7 @@ In GitHub Actions:
 ```yaml
 - name: Lint the specs
   run: |
-    VERSION=0.3.0
+    VERSION=0.4.0
     base=https://github.com/dev-rafaelmachado/quire/releases/download/v$VERSION
     file=quire-cli-$VERSION-x86_64-unknown-linux-gnu.tar.gz
     curl -fsSL -O "$base/$file" -O "$base/$file.sha256"
@@ -188,8 +195,15 @@ quire --help | --version
 | Keys | Action |
 | --- | --- |
 | Ctrl+K | Command palette (also inside the editor); `/` + words searches the content |
-| Ctrl+Shift+F | Search panel |
+| Ctrl+Shift+F | Full-screen search |
 | Ctrl+S | Save, in Editar and Dividir |
+| `?` | All the shortcuts, by area (outside a text field) |
+| Alt+Home | Go to "Needs me" |
+| Alt+← / Alt+→ | Back / forward |
+| Ctrl+B / Ctrl+Shift+B | Show or hide the sidebar / the right column |
+| Ctrl+= / Ctrl+- / Ctrl+0 | Zoom in / out / back to 100% |
+| V / P | In "Needs me": mark as seen / skip for now (or bring back) |
+| Space / N | In the tasks: check or uncheck (when checking is on) / go to the next pending task |
 
 A second `quire …` call does not start a second window: the running one comes to front and navigates.
 
@@ -202,9 +216,12 @@ scan_paths = ["~/projects", "~/work"]
 poll_interval_ms = 3000          # polling interval where file events are not delivered
 theme = "dark"                   # or "light"
 language = "en"                  # "pt-BR" or "en"; absent: the system language, else English
+remember_seen = false            # keep what you saw between sessions; default true
+on_open = "last-spec"            # "home" (default), "last-spec" or "empty"; `quire open` comes first
+recents = 8                      # recent specs on the home screen, 1 to 20; default 8
 
 [projects."acme_gateway"]        # keyed by project name (the origin repository name)
-preset = "exban"                 # how the folder is read; default "generic"
+preset = "sdd"                   # how the folder is read; default "generic"
 alias = "gateway"
 issue_url_base = "https://tracker.example/browse/"
 tasks_checkbox = true            # check tasks from the app; default false
@@ -215,11 +232,12 @@ mode = "auto"                    # auto | native | poll
 "/mnt/c/projects" = "poll"       # force polling for a path
 ```
 
-- **Presets.** `generic` reads any `.md` and `.jsonl`. `exban` reads the convention described in [docs/spec-format.md](docs/spec-format.md) (primary files in tab order, bold header fields, `tasks.md` by phase, requirement ids). Quire suggests `exban` when a project looks like it. You can override a preset or define your own under `[presets.<name>]` (`extends`, `primary_files`, `primary_extensions`, `header_files`, `tasks = "phases" | "none"`, `id_pattern`, `issue_key_pattern`).
+- **Presets.** `generic` reads any `.md` and `.jsonl`. `sdd` reads the convention described in [docs/spec-format.md](docs/spec-format.md) (primary files in tab order, bold header fields, `tasks.md` by phase, requirement ids). Quire suggests `sdd` when a project looks like it. You can override a preset or define your own under `[presets.<name>]` (`extends`, `primary_files`, `primary_extensions`, `header_files`, `tasks = "phases" | "none"`, `id_pattern`, `issue_key_pattern`).
 - **Watching.** Quire watches only the `.specs` folders and the repository roots. It switches to polling on network and WSL mounts (9p, drvfs, cifs, nfs, fuse) and on `\\wsl$` / UNC paths, or where `[watch]` says so.
 - **Index cache.** `~/.local/share/quire/index.sqlite` (Linux). Deleting it is safe: the next start rebuilds it.
+- **Local state.** A `user-state/` folder next to the index cache (`~/.local/share/quire/user-state/` on Linux, `%APPDATA%\quire\user-state\` on Windows). It holds `navigation.json` (recent specs, the last one opened, filters, collapsed groups, the hidden columns, the zoom and the palette recents) and `seen.sqlite` (for each file you saw: its fingerprint, when, and the text of that version, so Quire can show what changed since). The first scan with files counts every spec file as seen, keeping only its fingerprint and no text, so a new install does not call everything new; files found later start unseen. Only Markdown files up to 2 MB keep their text, with 64 MB of text in total; past that the oldest versions are dropped and their diff shows as unavailable. On Linux the folder is `0700` and the files `0600`; on Windows the folder and its files get an access list that lets in only your user and inherits nothing from the folder above (if that cannot be set, nothing is written and the status bar says so). On Windows a location other accounts control is refused the same way: the folder of the cache, or an existing `user-state`, owned by an account other than yours, SYSTEM or Administrators, or letting another account create, delete or rename what is in it or change its permissions (reading is fine), or a file of the state owned by another account. Point `QUIRE_INDEX` at a folder of your profile, or fix its permissions, to use it. This check is strict: a managed (corporate) profile, a group that can change the folder or an owner delegated to another account can make Quire refuse a folder that is in fact safe, and then it keeps no copies of the text and says why in the status bar. The text never goes to a log or an error message. Quire does not send your local state over the network. Keep the cache on a private, unsynced local drive if the copies of your specs must stay on this device: Quire does not detect a folder synced by OneDrive or a redirected `%APPDATA%`. **Preferences → Local state** shows the folder, the sizes and the limits, and has "Forget what I saw", "Forget the state" and the "Remember what I saw" switch. Deleting the folder is also safe. Skipped queue rows and the choices for links out of the worktree are kept only in memory and end with the app. A damaged file starts over empty; a write that fails (disk full, no permission) keeps the last good version and shows a warning in the status bar.
 
-`QUIRE_CONFIG` and `QUIRE_INDEX` point to another config file and cache, which is how the demo below runs. They must be absolute paths (relative ones are refused: `pnpm --filter desktop tauri dev` runs the app from `apps/desktop/src-tauri`), and the cache cannot live inside a `.specs` folder.
+`QUIRE_CONFIG` and `QUIRE_INDEX` point to another config file and cache, which is how the demo below runs. They must be absolute paths (relative ones are refused: `pnpm --filter desktop tauri dev` runs the app from `apps/desktop/src-tauri`), and the cache cannot live inside a `.specs` folder or, following links, inside a git repository or worktree (the local state next to it keeps copies of the specs you read). On Windows a custom cache must also be inside your user profile.
 
 ## Try it on the synthetic workspace
 
@@ -230,7 +248,7 @@ QUIRE_CONFIG="$PWD/fixtures/quire.toml" pnpm --filter desktop tauri dev
 
 ## Docs
 
-- [v0.1 spec, design and tasks](.specs/features/quire-v0-1/), [v0.2](.specs/features/quire-v0-2/) and [v0.3](.specs/features/quire-v0-3/) (this project is built with its own workflow)
+- [v0.1 spec, design and tasks](.specs/features/quire-v0-1/), [v0.2](.specs/features/quire-v0-2/), [v0.3](.specs/features/quire-v0-3/) and [v0.4](.specs/features/quire-v0-4/) (this project is built with its own workflow)
 - [Changelog](CHANGELOG.md)
 - [Spec folder format](docs/spec-format.md) · [Ideation and MoSCoW](docs/ideation/moscow.md) · [Design and wireframes](docs/design/README.md)
 - [End-to-end test script](docs/e2e.md)

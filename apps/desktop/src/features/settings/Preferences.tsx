@@ -1,11 +1,15 @@
 import { CircleCheck, Plus, TriangleAlert, X } from "lucide-react";
-import { type FormEvent, useState } from "react";
+import { type FormEvent, type ReactNode, useState } from "react";
 import { useTheme } from "../../app/theme";
 import { isLocale, t } from "../../lib/i18n";
 import { errorText } from "../../lib/i18n/errors";
-import { asCmdError, type CmdError, commands, type ConfigView, type ProjectSummary } from "../../lib/ipc";
+import { InlineMd } from "../../lib/markdown/InlineMd";
+import { asCmdError, type CmdError, commands, type ConfigView, type OnOpenView, type ProjectSummary } from "../../lib/ipc";
 import { Button, Chip, ErrorDetail, ErrorText, IconButton, Segmented } from "../../ui";
+import { keysText } from "../shortcuts/catalog";
 import { useWorkspace } from "../workspace/store";
+import { LocalState } from "./LocalState";
+import { ZoomControl } from "./ZoomControl";
 
 interface ProjectDraft {
   name: string;
@@ -24,7 +28,7 @@ function draftProjects(config: ConfigView, projects: readonly ProjectSummary[]):
   });
 }
 
-function Section({ title, hint, children }: { title: string; hint?: string; children: React.ReactNode }) {
+function Section({ title, hint, children }: { title: string; hint?: ReactNode; children: ReactNode }) {
   return (
     <section className="flex flex-col gap-3">
       <div>
@@ -37,7 +41,9 @@ function Section({ title, hint, children }: { title: string; hint?: string; chil
 }
 
 const input =
-  "h-[30px] min-w-0 rounded-[var(--radius-md)] border border-line bg-bg px-2.5 text-[12.5px] text-text outline-none focus-visible:border-acc disabled:opacity-60";
+  "h-[30px] min-w-0 rounded-[var(--radius-md)] border border-line-strong bg-bg px-2.5 text-[12.5px] text-text outline-none focus-visible:border-acc disabled:opacity-60";
+/** The preset select; its arrow, focus ring and disabled look come from index.css (RL-10). */
+const select = "h-[30px] min-w-0 rounded-[var(--radius-md)] border border-line-strong bg-bg px-2.5 text-[12.5px] text-text";
 
 /** Preferences (T23): scan paths with status, per-project preset/alias/tracker, polling and
  *  theme. Saving is the only action that writes config.toml. */
@@ -51,6 +57,9 @@ export function Preferences({ config }: { config: ConfigView }) {
   const [interval, setIntervalSeconds] = useState(String(config.pollIntervalMs / 1000));
   const [theme, setThemeDraft] = useState<"dark" | "light">(config.theme === "light" ? "light" : "dark");
   const [language, setLanguage] = useState<string | null>(config.language);
+  const [rememberSeen, setRememberSeen] = useState(config.rememberSeen);
+  const [onOpen, setOnOpen] = useState<OnOpenView>(config.onOpen);
+  const [recents, setRecents] = useState(String(config.recents));
   const [rows, setRows] = useState<ProjectDraft[]>(() => draftProjects(config, projects));
   const [state, setState] = useState<{ kind: "idle" | "saving" | "saved" } | { kind: "error"; error: CmdError }>({ kind: "idle" });
   const editable = config.editable;
@@ -81,6 +90,9 @@ export function Preferences({ config }: { config: ConfigView }) {
           issueUrlBase: r.issueUrlBase || null,
           tasksCheckbox: r.tasksCheckbox,
         })),
+        rememberSeen,
+        onOpen,
+        recents: Math.round(Number(recents)),
       });
       setConfig(next);
       setPaths(next.scanPaths);
@@ -93,7 +105,7 @@ export function Preferences({ config }: { config: ConfigView }) {
 
   return (
     <div className="min-h-0 flex-1 overflow-y-auto">
-      <div className="flex max-w-[760px] flex-col gap-8 px-10 pt-8 pb-24">
+      <div className="mx-auto flex w-full max-w-[760px] flex-col gap-8 px-10 pt-8 pb-24">
         <div className="flex items-start gap-3">
           <div className="flex-1">
             <h1 className="m-0 text-[22px] font-semibold tracking-tight">{t("prefs.title")}</h1>
@@ -166,7 +178,7 @@ export function Preferences({ config }: { config: ConfigView }) {
                   <tr key={r.name} className="border-t border-line">
                     <td className="py-2 pr-3 font-medium">{r.name}</td>
                     <td className="py-2 pr-3">
-                      <select aria-label={t("prefs.presetFor", { name: r.name })} value={r.preset} onChange={(e) => update(r.name, { preset: e.target.value })} disabled={!editable} className={input}>
+                      <select aria-label={t("prefs.presetFor", { name: r.name })} value={r.preset} onChange={(e) => update(r.name, { preset: e.target.value })} disabled={!editable} className={select}>
                         <option value="">{t("prefs.presetDefault")}</option>
                         {config.presets.map((p) => (
                           <option key={p} value={p}>
@@ -181,7 +193,7 @@ export function Preferences({ config }: { config: ConfigView }) {
                             type="button"
                             disabled={!editable}
                             onClick={() => update(r.name, { preset: suggested })}
-                            className="mt-1 block text-[11.5px] text-acc underline decoration-dotted disabled:opacity-60"
+                            className="mt-1 block text-xs text-acc underline decoration-dotted disabled:opacity-60"
                           >
                             {t("prefs.suggested", { preset: suggested })}
                           </button>
@@ -208,7 +220,7 @@ export function Preferences({ config }: { config: ConfigView }) {
                         checked={r.tasksCheckbox}
                         onChange={(e) => update(r.name, { tasksCheckbox: e.target.checked })}
                         disabled={!editable}
-                        className="size-4 accent-[var(--acc)]"
+                        className="size-4"
                       />
                     </td>
                   </tr>
@@ -222,6 +234,28 @@ export function Preferences({ config }: { config: ConfigView }) {
           <label className="flex items-center gap-3 text-[12.5px]">
             <span className="w-56">{t("prefs.pollInterval")}</span>
             <input type="number" min={0.5} max={60} step={0.5} value={interval} onChange={(e) => setIntervalSeconds(e.target.value)} disabled={!editable} className={`${input} w-24`} />
+          </label>
+        </Section>
+
+        <Section title={t("prefs.startup")} hint={<InlineMd text={t("prefs.onOpenHint")} />}>
+          <div className="flex items-center gap-3 text-[12.5px]">
+            <span aria-hidden="true" className="w-56">
+              {t("prefs.onOpen")}
+            </span>
+            <Segmented<OnOpenView>
+              label={t("prefs.onOpen")}
+              value={onOpen}
+              onChange={setOnOpen}
+              options={[
+                { value: "home", label: t("prefs.onOpenHome") },
+                { value: "last-spec", label: t("prefs.onOpenLast") },
+                { value: "empty", label: t("prefs.onOpenEmpty") },
+              ]}
+            />
+          </div>
+          <label className="flex items-center gap-3 text-[12.5px]">
+            <span className="w-56">{t("prefs.recentsCount")}</span>
+            <input type="number" min={1} max={20} step={1} value={recents} onChange={(e) => setRecents(e.target.value)} disabled={!editable} className={`${input} w-24`} />
           </label>
         </Section>
 
@@ -260,6 +294,21 @@ export function Preferences({ config }: { config: ConfigView }) {
               {t("prefs.languageUnknown", { value: language })}
             </p>
           ) : null}
+          <div className="flex items-start gap-3 text-[12.5px]">
+            <span aria-hidden="true" className="w-56 flex-none pt-[3px]">
+              {t("prefs.zoom")}
+            </span>
+            <div className="flex min-w-0 flex-col gap-1">
+              <ZoomControl describedBy="prefs-zoom-hint" />
+              <p id="prefs-zoom-hint" className="m-0 text-[12px] text-muted">
+                {t("prefs.zoomHint", { in: keysText("zoomIn"), out: keysText("zoomOut"), reset: keysText("zoomReset") })}
+              </p>
+            </div>
+          </div>
+        </Section>
+
+        <Section title={t("prefs.localState")} hint={t("prefs.localStateHint")}>
+          <LocalState rememberSeen={rememberSeen} onRememberSeen={setRememberSeen} editable={editable} />
         </Section>
 
         <div className="flex items-center gap-3 border-t border-line pt-5">

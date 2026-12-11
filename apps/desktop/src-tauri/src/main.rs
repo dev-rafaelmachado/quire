@@ -1,5 +1,8 @@
 // Prevents an extra console window on Windows in release builds.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+// No `unsafe` in the shell; the only exception of the workspace is in quire-core (TD-07 of the
+// v0.4 design), and `forbid` keeps any module here from allowing it.
+#![forbid(unsafe_code)]
 
 mod cli;
 mod cli_delivery;
@@ -7,12 +10,16 @@ mod commands;
 mod edit;
 mod events;
 mod export_view;
+mod external;
 mod history_view;
 mod lint_view;
 mod live;
 mod references;
+mod resume_view;
 mod search;
 mod state;
+mod triage_view;
+mod user_state;
 
 /// Runtime the commands are compiled for: the real webview in the app, the mock one in tests.
 /// The generated TypeScript does not depend on it.
@@ -39,6 +46,7 @@ fn specta_builder() -> tauri_specta::Builder<Rt> {
             commands::read_file,
             commands::get_tasks,
             commands::get_gates,
+            commands::get_spec_status,
             commands::get_lessons,
             commands::open_external::<Rt>,
             edit::open_for_edit,
@@ -47,6 +55,9 @@ fn specta_builder() -> tauri_specta::Builder<Rt> {
             edit::save_copy::<Rt>,
             edit::toggle_task::<Rt>,
             edit::orphan_temps,
+            external::external_link,
+            external::allow_external,
+            external::revoke_external,
             edit::remove_orphan_temp,
             edit::create_spec_file::<Rt>,
             edit::create_lock,
@@ -63,6 +74,26 @@ fn specta_builder() -> tauri_specta::Builder<Rt> {
             history_view::history_changes,
             history_view::history_commit,
             history_view::history_cancel,
+            user_state::user_state_info,
+            user_state::forget_seen::<Rt>,
+            user_state::forget_navigation::<Rt>,
+            user_state::get_navigation,
+            user_state::update_navigation::<Rt>,
+            resume_view::get_resume,
+            resume_view::record_visit::<Rt>,
+            resume_view::forget_recent::<Rt>,
+            user_state::get_user_state_status,
+            user_state::mark_seen::<Rt>,
+            user_state::seen_states,
+            user_state::seen_diff,
+            user_state::changed_summary,
+            user_state::mark_spec_unseen::<Rt>,
+            user_state::mark_project_seen::<Rt>,
+            user_state::undo_seen::<Rt>,
+            user_state::mark_files_seen::<Rt>,
+            triage_view::triage_queue,
+            triage_view::triage_resolve::<Rt>,
+            triage_view::triage_compare::<Rt>,
         ])
         .events(tauri_specta::collect_events![
             events::ScanProgress,
@@ -70,7 +101,9 @@ fn specta_builder() -> tauri_specta::Builder<Rt> {
             events::SpecChanged,
             events::WatchStatus,
             events::CliNavigate,
-            lint_view::LintChanged
+            lint_view::LintChanged,
+            user_state::UserStateStatus,
+            triage_view::TriageChanged
         ])
 }
 
@@ -190,6 +223,9 @@ mod tests {
 
     use super::*;
 
+    /// §7.2 item 2 (the integrated triage scenario) over IPC.
+    mod triage_scenario;
+
     fn manifest_dir() -> PathBuf {
         PathBuf::from(env!("CARGO_MANIFEST_DIR"))
     }
@@ -234,7 +270,7 @@ mod tests {
         ctx
     }
 
-    const FIXTURES_CONFIG: &str = "scan_paths = [\"ws/projects\"]\n[projects.acme_gateway]\npreset = \"exban\"\n[projects.acme_billing]\npreset = \"exban\"\n";
+    const FIXTURES_CONFIG: &str = "scan_paths = [\"ws/projects\"]\n[projects.acme_gateway]\npreset = \"sdd\"\n[projects.acme_billing]\npreset = \"sdd\"\n";
 
     fn app_on_fixtures(
         name: &str,
@@ -330,7 +366,7 @@ mod tests {
         let state = app.state::<state::AppState>();
         let t0 = Instant::now();
         // The write starts the reconciliation before returning; wait until it is done.
-        while state.scanning.load(std::sync::atomic::Ordering::SeqCst) {
+        while state.live.busy() {
             assert!(
                 t0.elapsed() < Duration::from_secs(60),
                 "scan did not finish"
@@ -616,6 +652,219 @@ mod tests {
         assert!(t0.elapsed() < Duration::from_secs(2), "{:?}", t0.elapsed());
     }
 
+    #[test]
+    fn triage_queue_filters_by_intersection_and_resolves_in_the_same_copy() {
+        // QUE-01..03, QUE-06, R4 over IPC, with the v0.3 lab as a second scan path.
+        let config = "scan_paths = [\"ws/projects\", \"ws/lab\"]\n[projects.acme_gateway]\npreset = \"sdd\"\n[projects.acme_billing]\npreset = \"sdd\"\n[projects.acme_lab]\npreset = \"sdd\"\n";
+        let (app, webview, _tmp) = app_on_fixtures_with("triage", config);
+        scan_and_wait(&app, &webview);
+        let all = json!({ "filter": { "projects": [], "kinds": [] } });
+        let queue = invoke(&webview, "triage_queue", all.clone()).unwrap();
+        let list = invoke(&webview, "list_projects", json!({})).unwrap();
+        let defects = instance_at(&list, "lab/acme_lab/.specs/features/spec-11-defects");
+        let groups = queue["groups"].as_array().unwrap();
+        assert_eq!(queue["total"].as_u64(), Some(groups.len() as u64));
+        assert!(queue["specs"].as_u64().unwrap() > 0);
+        // An unknown result never makes a row: every copy listed has at least one reason.
+        for g in groups {
+            for c in g["copies"].as_array().unwrap() {
+                assert!(!c["reasons"].as_array().unwrap().is_empty(), "{g}");
+            }
+        }
+        let group = groups
+            .iter()
+            .find(|g| g["spec"] == "spec-11-defects")
+            .expect("spec-11 has lint errors")
+            .clone();
+        let copy = group["copies"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|c| c["copy"]["instanceId"] == defects)
+            .unwrap()
+            .clone();
+        assert!(
+            copy["copy"]["relPath"]
+                .as_str()
+                .unwrap()
+                .ends_with("spec-11-defects")
+        );
+        let lint = copy["reasons"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|r| r["signal"]["kind"] == "lint-error")
+            .unwrap()
+            .clone();
+
+        // Project and kind combine by intersection (QUE-03); the answer echoes its filter (QUE-05).
+        let project = group["project"].clone();
+        let filter = json!({ "projects": [project], "kinds": ["lint-error"] });
+        let narrow = invoke(&webview, "triage_queue", json!({ "filter": filter })).unwrap();
+        assert_eq!(narrow["filter"], filter);
+        assert_eq!(narrow["total"], queue["total"]);
+        let narrow_groups = narrow["groups"].as_array().unwrap();
+        assert!(narrow_groups.iter().any(|g| g["spec"] == "spec-11-defects"));
+        for g in narrow_groups {
+            assert_eq!(g["project"], project);
+            assert!(g["divergence"].is_null());
+            for c in g["copies"].as_array().unwrap() {
+                for r in c["reasons"].as_array().unwrap() {
+                    assert_eq!(r["signal"]["kind"], "lint-error");
+                }
+            }
+        }
+        let none = json!({ "filter": { "projects": ["acme_nowhere"], "kinds": [] } });
+        let empty = invoke(&webview, "triage_queue", none).unwrap();
+        assert!(empty["groups"].as_array().unwrap().is_empty());
+        assert!(empty["waiting"].as_array().unwrap().is_empty());
+
+        // Acting on the reason re-resolves it in the same copy (QUE-02, R4).
+        let target = json!({
+            "project": copy["copy"]["identity"]["project"],
+            "spec": copy["copy"]["identity"]["spec"],
+            "copy": copy["copy"]["identity"]["copy"],
+            "key": lint["key"],
+        });
+        let resolved = invoke(&webview, "triage_resolve", json!({ "target": target })).unwrap();
+        assert_eq!(resolved["resolution"]["kind"], "found", "{resolved}");
+        assert_eq!(resolved["instanceId"].as_u64(), Some(defects));
+        assert_eq!(resolved["specId"], group["specId"]);
+        let mut stale = target.clone();
+        stale["key"] = json!("0000000000000000");
+        let gone = invoke(&webview, "triage_resolve", json!({ "target": stale })).unwrap();
+        assert_eq!(gone["resolution"]["kind"], "gone");
+        assert!(gone["instanceId"].is_null());
+
+        // A configuration change drops the queue until the next triage (QUE-04: loading).
+        triage_view::reset(app.handle());
+        assert!(
+            invoke(&webview, "triage_queue", all.clone())
+                .unwrap()
+                .is_null()
+        );
+        triage_view::after_scan(app.handle(), None);
+        assert!(!invoke(&webview, "triage_queue", all).unwrap().is_null());
+    }
+
+    #[test]
+    fn the_queue_lists_a_copy_changed_since_seen_until_it_is_seen_again() {
+        // A3c feeding A2b: "alterada" is a reason of the queue, and seeing the file clears it.
+        let (app, webview, _tmp) = app_on_fixtures("queue-changed");
+        scan_and_wait(&app, &webview);
+        let (id, dir) = acme_142(&webview);
+        let changed_in_queue = || {
+            let only = json!({ "filter": { "projects": [], "kinds": ["changed"] } });
+            let queue = invoke(&webview, "triage_queue", only).unwrap();
+            queue["groups"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .flat_map(|g| g["copies"].as_array().unwrap().clone())
+                .filter(|c| c["copy"]["instanceId"] == id)
+                .flat_map(|c| c["reasons"].as_array().unwrap().clone())
+                .collect::<Vec<Value>>()
+        };
+        let mark = |fp: &Value| {
+            invoke(
+                &webview,
+                "mark_seen",
+                json!({ "instanceId": id, "name": "spec.md", "fingerprint": fp, "origin": "direct" }),
+            )
+            .unwrap()
+        };
+        let read = || {
+            invoke(
+                &webview,
+                "read_file",
+                json!({ "instanceId": id, "name": "spec.md" }),
+            )
+            .unwrap()
+        };
+        let v1 = read();
+        assert_eq!(mark(&v1["fingerprint"])["shown"]["kind"], "marked");
+        assert!(changed_in_queue().is_empty());
+
+        // The agent writes V2; the reconciliation that follows puts the copy in the queue.
+        let v2_text = format!("{}\nLinha nova, sintética.\n", v1["text"].as_str().unwrap());
+        std::fs::write(dir.join("spec.md"), &v2_text).unwrap();
+        scan_and_wait(&app, &webview);
+        let reasons = changed_in_queue();
+        assert_eq!(reasons.len(), 1, "{reasons:?}");
+        assert_eq!(reasons[0]["signal"]["kind"], "changed");
+
+        // Seeing V2 moves the mark and refreshes the queue at once, with no scan.
+        assert_eq!(mark(&read()["fingerprint"])["shown"]["kind"], "marked");
+        assert!(changed_in_queue().is_empty());
+    }
+
+    #[test]
+    fn the_queue_marks_a_changed_row_seen_with_the_seen_undo() {
+        // T32 QAC-01/QAC-04: only "alterada" is clearable by seeing; the queue's "Marcar como
+        // visto" fixes the listed files with the T14 mark, and `undo_seen` brings the row back.
+        let (app, webview, _tmp) = app_on_fixtures("queue-mark-seen");
+        scan_and_wait(&app, &webview);
+        let (id, dir) = acme_142(&webview);
+        let all = json!({ "filter": { "projects": [], "kinds": [] } });
+        let reasons = || {
+            let queue = invoke(&webview, "triage_queue", all.clone()).unwrap();
+            queue["groups"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .flat_map(|g| g["copies"].as_array().unwrap().clone())
+                .flat_map(|c| c["reasons"].as_array().unwrap().clone())
+                .collect::<Vec<Value>>()
+        };
+        let changed_here = || {
+            let queue = invoke(&webview, "triage_queue", all.clone()).unwrap();
+            queue["groups"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .flat_map(|g| g["copies"].as_array().unwrap().clone())
+                .filter(|c| c["copy"]["instanceId"] == id)
+                .flat_map(|c| c["reasons"].as_array().unwrap().clone())
+                .filter(|r| r["signal"]["kind"] == "changed")
+                .count()
+        };
+        for r in reasons() {
+            let seeable = r["signal"]["kind"] == "changed";
+            assert_eq!(r["clearedBySeen"], seeable, "{r}");
+        }
+        let v1 = invoke(
+            &webview,
+            "read_file",
+            json!({ "instanceId": id, "name": "spec.md" }),
+        )
+        .unwrap();
+        invoke(
+            &webview,
+            "mark_seen",
+            json!({ "instanceId": id, "name": "spec.md", "fingerprint": v1["fingerprint"], "origin": "direct" }),
+        )
+        .unwrap();
+        let v2_text = format!("{}\nLinha nova, sintética.\n", v1["text"].as_str().unwrap());
+        std::fs::write(dir.join("spec.md"), &v2_text).unwrap();
+        scan_and_wait(&app, &webview);
+        assert_eq!(changed_here(), 1);
+
+        // A file outside the copy's index, or not Markdown, is ignored.
+        let bulk = invoke(
+            &webview,
+            "mark_files_seen",
+            json!({ "instanceId": id, "names": ["spec.md", "gates.jsonl", "../other.md"] }),
+        )
+        .unwrap();
+        assert_eq!(bulk["changed"], 1, "{bulk}");
+        assert_eq!(changed_here(), 0);
+        assert_eq!(
+            invoke(&webview, "undo_seen", json!({ "token": bulk["token"] })).unwrap(),
+            true
+        );
+        assert_eq!(changed_here(), 1);
+    }
+
     /// Instance id of the copy whose folder ends with `suffix` (path separators normalized).
     fn instance_at(list: &Value, suffix: &str) -> u64 {
         for p in list.as_array().unwrap() {
@@ -634,7 +883,7 @@ mod tests {
     #[test]
     fn references_over_ipc_stay_in_their_spec_and_list_citing_specs() {
         // REF-03..REF-05, REF-08 over IPC, with the v0.3 lab as a second scan path.
-        let config = "scan_paths = [\"ws/projects\", \"ws/lab\"]\n[projects.acme_gateway]\npreset = \"exban\"\n[projects.acme_billing]\npreset = \"exban\"\n[projects.acme_lab]\npreset = \"exban\"\n";
+        let config = "scan_paths = [\"ws/projects\", \"ws/lab\"]\n[projects.acme_gateway]\npreset = \"sdd\"\n[projects.acme_billing]\npreset = \"sdd\"\n[projects.acme_lab]\npreset = \"sdd\"\n";
         let (app, webview, _tmp) = app_on_fixtures_with("references", config);
         scan_and_wait(&app, &webview);
         let list = invoke(&webview, "list_projects", json!({})).unwrap();
@@ -763,7 +1012,7 @@ mod tests {
         // LNT-04, LNT-05, LNT-08 over IPC, with the v0.3 lab as a second scan path.
         use std::sync::{Arc, Mutex};
         use tauri::Listener;
-        let config = "scan_paths = [\"ws/projects\", \"ws/lab\"]\n[projects.acme_gateway]\npreset = \"exban\"\n[projects.acme_billing]\npreset = \"exban\"\n[projects.acme_lab]\npreset = \"exban\"\n";
+        let config = "scan_paths = [\"ws/projects\", \"ws/lab\"]\n[projects.acme_gateway]\npreset = \"sdd\"\n[projects.acme_billing]\npreset = \"sdd\"\n[projects.acme_lab]\npreset = \"sdd\"\n";
         let (app, webview, tmp) = app_on_fixtures_with("lint", config);
         scan_and_wait(&app, &webview);
         let list = invoke(&webview, "list_projects", json!({})).unwrap();
@@ -860,12 +1109,23 @@ mod tests {
             .collect();
         assert!(!rules.contains(&"duplicate-id"), "{rules:?}");
         assert!(rules.contains(&"unknown-id"));
+        // The counts the status strip shows are those of the report (LNT-04: info does not count).
+        let of = |sev: &str| {
+            report["problems"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .filter(|p| p["severity"] == sev)
+                .count() as u64
+        };
+        assert_eq!(report["errorCount"].as_u64(), Some(of("error")));
+        assert_eq!(report["warningCount"].as_u64(), Some(of("warning")));
     }
 
     #[test]
     fn history_over_ipc_reads_the_lab_and_finds_task_commits() {
         // HIS-01..HIS-04 over IPC on the lab's real commits.
-        let config = "scan_paths = [\"ws/lab\"]\n[projects.acme_lab]\npreset = \"exban\"\n";
+        let config = "scan_paths = [\"ws/lab\"]\n[projects.acme_lab]\npreset = \"sdd\"\n";
         let (app, webview, tmp) = app_on_fixtures_with("history", config);
         scan_and_wait(&app, &webview);
         let list = invoke(&webview, "list_projects", json!({})).unwrap();
@@ -955,7 +1215,7 @@ mod tests {
     #[test]
     fn a_missing_primary_file_is_created_from_the_template() {
         // NEW-02, NEW-03 over IPC on the lab: spec-12-collide only has spec.md.
-        let config = "scan_paths = [\"ws/lab\"]\n[projects.acme_lab]\npreset = \"exban\"\n";
+        let config = "scan_paths = [\"ws/lab\"]\n[projects.acme_lab]\npreset = \"sdd\"\n";
         let (app, webview, tmp) = app_on_fixtures_with("create", config);
         scan_and_wait(&app, &webview);
         let list = invoke(&webview, "list_projects", json!({})).unwrap();
@@ -1059,6 +1319,309 @@ mod tests {
                 .join("ws/lab/acme_lab/.specs/features/x.md")
                 .exists()
         );
+    }
+
+    /// C4a over IPC: links out of the worktree and broken links are listed apart and never
+    /// read; a link pointed out after the listing is refused at the read (SCP-01 to SCP-04).
+    #[cfg(unix)]
+    #[test]
+    fn links_out_of_the_worktree_are_excluded_and_never_read() {
+        use std::os::unix::fs::symlink;
+        let config = "scan_paths = [\"ws/lab\"]\n[projects.acme_lab]\npreset = \"sdd\"\n";
+        let (app, webview, tmp) = app_on_fixtures_with("scope", config);
+        let dir = tmp
+            .path()
+            .join("ws/lab/acme_lab/.specs/features/spec-12-collide");
+        let away = tmp.path().join("away");
+        std::fs::create_dir_all(&away).unwrap();
+        std::fs::write(away.join("design.md"), "# fora\n").unwrap();
+        std::fs::write(away.join("shot.png"), [0x89, b'P', b'N', b'G']).unwrap();
+        symlink(away.join("design.md"), dir.join("design.md")).unwrap();
+        symlink(away.join("shot.png"), dir.join("shot.png")).unwrap();
+        symlink(dir.join("gone.md"), dir.join("tasks.md")).unwrap();
+        symlink(dir.join("spec.md"), dir.join("notes.md")).unwrap();
+        scan_and_wait(&app, &webview);
+
+        let list = invoke(&webview, "list_projects", json!({})).unwrap();
+        let id = instance_at(&list, "lab/acme_lab/.specs/features/spec-12-collide");
+        let spec_id = spec_of(&list, "spec-12-collide").unwrap()["id"].clone();
+        let detail = invoke(
+            &webview,
+            "get_spec",
+            json!({ "specId": spec_id, "instanceId": id }),
+        )
+        .unwrap();
+        assert_eq!(
+            detail["excluded"],
+            json!([
+                { "name": "design.md", "reason": "outside" },
+                { "name": "shot.png", "reason": "outside" },
+                { "name": "tasks.md", "reason": "broken" },
+            ])
+        );
+        let names: Vec<&str> = detail["files"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|f| f["name"].as_str().unwrap())
+            .collect();
+        assert_eq!(names, ["notes.md", "spec.md"]);
+        assert_eq!(
+            detail["missingFiles"],
+            json!(["summary.md", "validation.md"])
+        );
+        for (name, code) in [
+            ("design.md", "outside_worktree"),
+            ("shot.png", "outside_worktree"),
+            ("tasks.md", "broken_link"),
+        ] {
+            let e = invoke(
+                &webview,
+                "read_file",
+                json!({ "instanceId": id, "name": name }),
+            )
+            .unwrap_err();
+            assert_eq!(e["code"], code, "{name}");
+        }
+        // SCP-01: the internal link reads as today.
+        let notes = invoke(
+            &webview,
+            "read_file",
+            json!({ "instanceId": id, "name": "notes.md" }),
+        )
+        .unwrap();
+        assert!(notes["text"].as_str().unwrap().starts_with("# SPEC-12"));
+
+        // SCP-04: pointed out of the worktree after the listing, the read is refused.
+        std::fs::remove_file(dir.join("notes.md")).unwrap();
+        symlink(away.join("design.md"), dir.join("notes.md")).unwrap();
+        let e = invoke(
+            &webview,
+            "read_file",
+            json!({ "instanceId": id, "name": "notes.md" }),
+        )
+        .unwrap_err();
+        assert_eq!(e["code"], "outside_worktree");
+        assert_eq!(
+            std::fs::read_to_string(away.join("design.md")).unwrap(),
+            "# fora\n"
+        );
+    }
+
+    /// C4b over IPC (SCU-01 to SCU-05), on fictitious data: an internal link, an external
+    /// Markdown file, an external image and a broken link. The backend refuses every read and
+    /// write the user did not choose for the destination the link leads to now, whatever the UI
+    /// sends.
+    #[cfg(unix)]
+    #[test]
+    fn external_links_open_only_by_a_choice_for_their_destination() {
+        use std::os::unix::fs::symlink;
+        let config = "scan_paths = [\"ws/lab\"]\n[projects.acme_lab]\npreset = \"sdd\"\n";
+        let (app, webview, tmp) = app_on_fixtures_with("external", config);
+        let dir = tmp
+            .path()
+            .join("ws/lab/acme_lab/.specs/features/spec-12-collide");
+        let away = tmp.path().join("away");
+        std::fs::create_dir_all(&away).unwrap();
+        std::fs::write(away.join("design.md"), "# fora\n").unwrap();
+        std::fs::write(away.join("other.md"), "# outro\n").unwrap();
+        std::fs::write(away.join("shot.png"), [0x89, b'P', b'N', b'G']).unwrap();
+        symlink(away.join("design.md"), dir.join("design.md")).unwrap();
+        symlink(away.join("shot.png"), dir.join("shot.png")).unwrap();
+        symlink(away.join("lost.png"), dir.join("lost.png")).unwrap();
+        symlink(dir.join("gone.md"), dir.join("tasks.md")).unwrap();
+        symlink(dir.join("spec.md"), dir.join("notes.md")).unwrap();
+        scan_and_wait(&app, &webview);
+        let list = invoke(&webview, "list_projects", json!({})).unwrap();
+        let id = instance_at(&list, "lab/acme_lab/.specs/features/spec-12-collide");
+        let link = |name: &str| {
+            invoke(
+                &webview,
+                "external_link",
+                json!({ "instanceId": id, "name": name }),
+            )
+        };
+        let read = |name: &str| {
+            invoke(
+                &webview,
+                "read_file",
+                json!({ "instanceId": id, "name": name }),
+            )
+        };
+        let open = |name: &str| {
+            invoke(
+                &webview,
+                "open_for_edit",
+                json!({ "instanceId": id, "name": name }),
+            )
+        };
+        let allow = |name: &str, access: &str, token: &Value| {
+            invoke(
+                &webview,
+                "allow_external",
+                json!({ "instanceId": id, "name": name, "access": access, "token": token }),
+            )
+        };
+        let format = open("notes.md").unwrap()["format"].clone();
+        let save = |text: &str, base: &str| {
+            invoke(
+                &webview,
+                "save_file",
+                json!({ "input": {
+                "instanceId": id, "name": "design.md", "text": text, "format": format,
+                "base": base, "confirmMixed": false } }),
+            )
+        };
+        let base_of = |bytes: &[u8]| quire_core::fingerprint::Fingerprint::of_bytes(bytes).token();
+
+        // SCU-01: origin and destination are shown before anything of the destination is read.
+        let design = link("design.md").unwrap();
+        assert_eq!(design["state"], "external");
+        assert_eq!(
+            design["origin"],
+            ".specs/features/spec-12-collide/design.md"
+        );
+        assert_eq!(
+            design["destination"],
+            away.join("design.md")
+                .canonicalize()
+                .unwrap()
+                .display()
+                .to_string()
+        );
+        assert_eq!(
+            design["written"],
+            away.join("design.md").display().to_string()
+        );
+        assert_eq!(design["access"], Value::Null);
+        assert_eq!(design["changed"], false);
+        assert_eq!(design["editable"], true);
+        let token = design["token"].clone();
+        assert!(token.is_string());
+        assert_eq!(link("shot.png").unwrap()["editable"], false);
+        // An internal link is a file of the spec, not an external link.
+        assert_eq!(link("notes.md").unwrap_err()["code"], "not_found");
+        assert_eq!(
+            read("notes.md").unwrap()["text"].as_str().unwrap().get(..9),
+            Some("# SPEC-12")
+        );
+
+        // SCU-04: a broken link has its own state and no destination; its target is untouched,
+        // and no choice applies to it.
+        let broken = link("tasks.md").unwrap();
+        assert_eq!(broken["state"], "broken");
+        assert_eq!(broken["destination"], Value::Null);
+        assert_eq!(broken["token"], Value::Null);
+        assert_eq!(broken["written"], dir.join("gone.md").display().to_string());
+        assert_eq!(read("tasks.md").unwrap_err()["code"], "broken_link");
+        assert_eq!(
+            allow("tasks.md", "read", &json!("0")).unwrap_err()["code"],
+            "broken_link"
+        );
+        assert!(!dir.join("gone.md").exists());
+
+        // SCU-05: a UI that skips the choice is refused by the backend, for reading and writing.
+        assert_eq!(read("design.md").unwrap_err()["code"], "outside_worktree");
+        assert_eq!(open("design.md").unwrap_err()["code"], "outside_worktree");
+        let r = save("mine", &base_of(b"# fora\n"));
+        assert_eq!(r.unwrap_err()["code"], "write_outside_worktree");
+        // A choice for another destination than the one shown is refused.
+        assert_eq!(
+            allow("design.md", "read", &json!("0000000000000000")).unwrap_err()["code"],
+            "external_changed"
+        );
+
+        // SCU-01: reading is a choice for this file only.
+        let granted = allow("design.md", "read", &token).unwrap();
+        assert_eq!(granted["access"], "read");
+        assert_eq!(read("design.md").unwrap()["text"], "# fora\n");
+        assert_eq!(read("shot.png").unwrap_err()["code"], "outside_worktree");
+        // SCU-02: reading does not allow editing.
+        let locked = open("design.md").unwrap();
+        assert_eq!(locked["locked"]["code"], "edit_external");
+        let r = save("mine", &base_of(b"# fora\n"));
+        assert_eq!(r.unwrap_err()["code"], "write_outside_worktree");
+        assert_eq!(
+            std::fs::read_to_string(away.join("design.md")).unwrap(),
+            "# fora\n"
+        );
+        // Only Markdown can be allowed for editing.
+        let shot_token = link("shot.png").unwrap()["token"].clone();
+        assert_eq!(
+            allow("shot.png", "edit", &shot_token).unwrap_err()["code"],
+            "write_refused"
+        );
+
+        // SCU-02: editing allowed for the current destination writes it and keeps the link.
+        assert_eq!(
+            allow("design.md", "edit", &token).unwrap()["access"],
+            "edit"
+        );
+        let editable = open("design.md").unwrap();
+        assert_eq!(editable["locked"], Value::Null);
+        assert_eq!(editable["text"], "# fora\n");
+        let saved = save("# editado\n", editable["fingerprint"].as_str().unwrap()).unwrap();
+        assert_eq!(
+            std::fs::read_to_string(away.join("design.md")).unwrap(),
+            "# editado\n"
+        );
+        assert!(
+            std::fs::symlink_metadata(dir.join("design.md"))
+                .unwrap()
+                .file_type()
+                .is_symlink()
+        );
+        // The save replaced the file at the same destination: the choice follows it.
+        let after = link("design.md").unwrap();
+        assert_eq!(after["access"], "edit");
+        save("# de novo\n", saved["fingerprint"].as_str().unwrap()).unwrap();
+
+        // SCU-02: repointed, the choice is void for reading and writing; the new destination is
+        // untouched and shown as changed.
+        std::fs::remove_file(dir.join("design.md")).unwrap();
+        symlink(away.join("other.md"), dir.join("design.md")).unwrap();
+        let moved = link("design.md").unwrap();
+        assert_eq!(moved["access"], Value::Null);
+        assert_eq!(moved["changed"], true);
+        assert_ne!(moved["token"], after["token"]);
+        assert_eq!(read("design.md").unwrap_err()["code"], "external_changed");
+        let r = save("mine", &base_of(b"# outro\n"));
+        assert_eq!(r.unwrap_err()["code"], "write_external_changed");
+        assert_eq!(
+            std::fs::read_to_string(away.join("other.md")).unwrap(),
+            "# outro\n"
+        );
+        // Closing the access clears the notice; a new choice is needed.
+        let closed = invoke(
+            &webview,
+            "revoke_external",
+            json!({ "instanceId": id, "name": "design.md" }),
+        )
+        .unwrap();
+        assert_eq!(closed["changed"], false);
+        assert_eq!(read("design.md").unwrap_err()["code"], "outside_worktree");
+
+        // SCU-03: in the export an external or broken image is omitted with the reason, even
+        // after reading it was allowed in the app.
+        allow("shot.png", "read", &shot_token).unwrap();
+        let image = |name: &str| {
+            invoke(
+                &webview,
+                "export_image",
+                json!({ "instanceId": id, "name": name }),
+            )
+            .unwrap()
+        };
+        assert_eq!(
+            image("shot.png"),
+            json!({ "kind": "omitted", "reason": "outside" })
+        );
+        assert_eq!(
+            image("lost.png"),
+            json!({ "kind": "omitted", "reason": "broken" })
+        );
+        assert_eq!(image("absent.png"), json!({ "kind": "unavailable" }));
+        assert!(!away.join("lost.png").exists());
     }
 
     #[test]
@@ -1271,7 +1834,7 @@ mod tests {
     #[test]
     fn checkbox_and_progress_without_the_watcher() {
         // Polling every 60 s: within this test, only the write itself can update the list.
-        let cfg = "scan_paths = [\"ws/projects\"]\npoll_interval_ms = 60000\n\n[watch]\nmode = \"poll\"\n\n[projects.acme_gateway]\npreset = \"exban\"\ntasks_checkbox = true\n\n[projects.acme_billing]\npreset = \"exban\"\n";
+        let cfg = "scan_paths = [\"ws/projects\"]\npoll_interval_ms = 60000\n\n[watch]\nmode = \"poll\"\n\n[projects.acme_gateway]\npreset = \"sdd\"\ntasks_checkbox = true\n\n[projects.acme_billing]\npreset = \"sdd\"\n";
         let (app, webview, _tmp) = app_on_fixtures_with("checkbox", cfg);
         scan_and_wait(&app, &webview);
         let (instance_id, dir) = acme_142(&webview);
@@ -1430,23 +1993,30 @@ mod tests {
             "nothing may be created relative to the cwd"
         );
 
-        // Index: relative, or inside a watched .specs folder, stops the start.
+        // Index: relative, or inside a watched .specs folder, stops the start. The config is
+        // a file of the test, so the user's own config is never read.
+        let cfg = tmp.path().join("quire.toml");
+        std::fs::write(&cfg, "scan_paths = []\n").unwrap();
         let rel_index = PathBuf::from(&rel_dir).join("index.sqlite");
-        let err = state::AppState::from_env(None, Some(rel_index.into_os_string()))
-            .err()
-            .unwrap();
+        let err = state::AppState::from_env(
+            Some(cfg.clone().into_os_string()),
+            Some(rel_index.into_os_string()),
+        )
+        .err()
+        .unwrap();
         assert!(err.contains("absolute"), "{err}");
         let inside = tmp.path().join(".specs").join("index.sqlite");
-        let err = state::AppState::from_env(None, Some(inside.clone().into_os_string()))
-            .err()
-            .unwrap();
+        let err = state::AppState::from_env(
+            Some(cfg.clone().into_os_string()),
+            Some(inside.clone().into_os_string()),
+        )
+        .err()
+        .unwrap();
         assert!(err.contains(".specs"), "{err}");
         assert!(!Path::new(&rel_dir).exists());
         assert!(!inside.exists() && !tmp.path().join(".specs").exists());
 
         // Absolute paths work as before.
-        let cfg = tmp.path().join("quire.toml");
-        std::fs::write(&cfg, "scan_paths = []\n").unwrap();
         let state = state::AppState::from_env(
             Some(cfg.into_os_string()),
             Some(tmp.path().join("ok.sqlite").into_os_string()),
@@ -1456,6 +2026,376 @@ mod tests {
         let view = invoke(&webview, "get_config", json!({})).unwrap();
         assert_eq!(view["error"], Value::Null);
         assert_eq!(view["editable"], true);
+    }
+
+    #[test]
+    fn a_config_that_cannot_be_read_is_never_overwritten() {
+        // A config the app could not load opens with the defaults, so saving the preferences
+        // would replace the user's file with them. It stays as it is: a preset in a cycle, and
+        // a bad value in a key the save itself would rewrite (only the refusal guards that).
+        for original in [
+            "# my notes\nscan_paths = [\"~/work\"]\n\n[presets.mine]\nextends = \"mine\"\n",
+            "# my notes\nscan_paths = [\"~/work\"]\npoll_interval_ms = \"fast\"\n",
+        ] {
+            a_config_that_cannot_be_read_stays(original);
+        }
+    }
+
+    fn a_config_that_cannot_be_read_stays(original: &str) {
+        let tmp = tempfile::tempdir().unwrap();
+        let cfg = tmp.path().join("quire.toml");
+        std::fs::write(&cfg, original).unwrap();
+        let state = state::AppState::from_env(
+            Some(cfg.clone().into_os_string()),
+            Some(tmp.path().join("index.sqlite").into_os_string()),
+        )
+        .unwrap();
+        let (_app, webview) = app_with_state(state);
+        let view = invoke(&webview, "get_config", json!({})).unwrap();
+        let code = view["error"]["code"].clone();
+        assert!(code.is_string(), "{view}");
+        assert_eq!(view["editable"], false);
+        assert_eq!(
+            view["scanPaths"],
+            json!([]),
+            "the defaults are what the UI holds"
+        );
+
+        for settings in [
+            json!({ "scanPaths": [], "pollIntervalMs": 3000, "theme": null, "language": null, "projects": [] }),
+            json!({ "scanPaths": ["~/work"], "pollIntervalMs": 3000, "theme": "dark", "language": "en", "projects": [], "rememberSeen": false, "onOpen": "last-spec", "recents": 3 }),
+        ] {
+            let saved = invoke(&webview, "set_config", json!({ "settings": settings }));
+            assert_eq!(saved.unwrap_err()["code"], code);
+        }
+        assert_eq!(std::fs::read_to_string(&cfg).unwrap(), original);
+        let names: Vec<_> = std::fs::read_dir(tmp.path())
+            .unwrap()
+            .map(|e| e.unwrap().file_name())
+            .collect();
+        assert!(
+            !names
+                .iter()
+                .any(|n| n.to_string_lossy().starts_with("quire.toml") && n != "quire.toml"),
+            "no temporary or backup copy is left next to it: {names:?}"
+        );
+    }
+
+    #[test]
+    fn local_state_lives_next_to_the_index_and_is_forgotten_on_request() {
+        // A3a: USR-01, USR-06, USR-07.
+        let tmp = tempfile::tempdir().unwrap();
+        let cfg = tmp.path().join("quire.toml");
+        std::fs::write(&cfg, "scan_paths = []\n").unwrap();
+        let index = tmp.path().join("cache").join("index.sqlite");
+        let state = state::AppState::from_env(
+            Some(cfg.clone().into_os_string()),
+            Some(index.into_os_string()),
+        )
+        .unwrap();
+        let (_app, webview) = app_with_state(state);
+        let dir = tmp.path().join("cache").join("user-state");
+        let info = invoke(&webview, "user_state_info", json!({})).unwrap();
+        assert_eq!(info["dir"], dir.display().to_string());
+        assert_eq!(info["rememberSeen"], true);
+        assert_eq!(info["warning"], Value::Null);
+        assert_eq!(info["budgetBytes"], 64 * 1024 * 1024);
+
+        // ZOM-03: the zoom of the app sits next to the layout, in percent.
+        let nav = json!({ "recents": [], "filters": { "sidebar.status": "done" }, "collapsed": ["/home/dev/acme/acme_billing/.git"], "palette": ["command:theme"], "layout": { "sidebarCollapsed": true, "rightCollapsed": false }, "zoom": 150 });
+        invoke(
+            &webview,
+            "update_navigation",
+            json!({ "patch": { "filters": nav["filters"], "collapsed": nav["collapsed"], "palette": nav["palette"], "layout": nav["layout"], "zoom": nav["zoom"] } }),
+        )
+        .unwrap();
+        assert_eq!(invoke(&webview, "get_navigation", json!({})).unwrap(), nav);
+        assert!(dir.join("navigation.json").exists());
+        // A zoom the app does not offer is kept as 100%.
+        invoke(
+            &webview,
+            "update_navigation",
+            json!({ "patch": { "zoom": 250 } }),
+        )
+        .unwrap();
+        let after = invoke(&webview, "get_navigation", json!({})).unwrap();
+        assert_eq!(
+            (&after["zoom"], &after["layout"]),
+            (&json!(100), &nav["layout"])
+        );
+        let info = invoke(&webview, "forget_navigation", json!({})).unwrap();
+        assert_eq!(info["files"][0]["name"], "navigation.json");
+        let forgotten = invoke(&webview, "get_navigation", json!({})).unwrap();
+        assert_eq!(
+            (&forgotten["recents"], &forgotten["zoom"]),
+            (&json!([]), &json!(100))
+        );
+        let info = invoke(&webview, "forget_seen", json!({})).unwrap();
+        assert_eq!(info["marks"], 0);
+        assert_eq!(
+            invoke(&webview, "get_user_state_status", json!({})).unwrap()["warning"],
+            Value::Null
+        );
+
+        // The switch is saved in config.toml only when off.
+        let settings = json!({ "scanPaths": [], "pollIntervalMs": 3000, "theme": null, "language": null, "projects": [], "rememberSeen": false });
+        let view = invoke(&webview, "set_config", json!({ "settings": settings })).unwrap();
+        assert_eq!(view["rememberSeen"], false);
+        assert!(
+            std::fs::read_to_string(&cfg)
+                .unwrap()
+                .contains("remember_seen = false")
+        );
+        let info = invoke(&webview, "user_state_info", json!({})).unwrap();
+        assert_eq!(info["rememberSeen"], false);
+    }
+
+    #[test]
+    fn the_seen_mark_moves_over_ipc_per_copy_with_undo() {
+        // A3b: SEEN-01, SEEN-03, SEEN-06, SEEN-07 at the command level.
+        let (app, webview, _tmp) = app_on_fixtures("seen");
+        scan_and_wait(&app, &webview);
+        // The first scan pinned everything (USR-02); start from a store with nothing seen.
+        invoke(&webview, "forget_seen", json!({})).unwrap();
+        let (id, dir) = acme_142(&webview);
+        let read = |name: &str| {
+            invoke(
+                &webview,
+                "read_file",
+                json!({ "instanceId": id, "name": name }),
+            )
+            .unwrap()
+        };
+        let mark = |fp: &Value, origin: &str| {
+            invoke(
+                &webview,
+                "mark_seen",
+                json!({ "instanceId": id, "name": "spec.md", "fingerprint": fp, "origin": origin }),
+            )
+            .unwrap()
+        };
+        let state_of = |name: &str| {
+            let states = invoke(&webview, "seen_states", json!({ "instanceId": id })).unwrap();
+            assert!(
+                states
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .all(|f| !f["name"].as_str().unwrap().ends_with(".jsonl")),
+                "{states}"
+            );
+            states
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|f| f["name"] == name)
+                .map(|f| f["state"]["kind"].clone())
+                .unwrap()
+        };
+
+        let v1 = read("spec.md");
+        let v1_text = v1["text"].as_str().unwrap().to_owned();
+        assert_eq!(state_of("spec.md"), "unseen");
+        let out = mark(&v1["fingerprint"], "direct");
+        assert_eq!(out["shown"], json!({ "kind": "marked", "base": true }));
+        assert_eq!(state_of("spec.md"), "seen");
+
+        // The agent writes V2; what is on screen is still V1: nothing moves (SEEN-03).
+        let v2_text = format!("{v1_text}\nLinha nova, sintética.\n");
+        std::fs::write(dir.join("spec.md"), &v2_text).unwrap();
+        // The watcher's reconciliation records the new size and mtime, which the change tracker
+        // keys its hashes by (the queue already hashed V1 when it was marked).
+        scan_and_wait(&app, &webview);
+        assert_eq!(mark(&v1["fingerprint"], "direct")["shown"]["kind"], "stale");
+        assert_eq!(state_of("spec.md"), "changed");
+
+        // A3c: the copy is "alterada" and "Ver o que mudou" shows V1→V2, without consuming it.
+        let diff = || {
+            invoke(
+                &webview,
+                "seen_diff",
+                json!({ "instanceId": id, "name": "spec.md" }),
+            )
+            .unwrap()
+        };
+        let changed = invoke(&webview, "changed_summary", json!({})).unwrap();
+        let this = changed
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|c| c["instanceId"] == id)
+            .unwrap();
+        assert_eq!(this["files"][0]["name"], "spec.md", "{changed}");
+        assert!(this["changedAt"].as_f64().unwrap() > 0.0);
+        let before = diff();
+        assert_eq!(before["kind"], "ready", "{before}");
+        assert_eq!(before["before"], v1_text);
+        assert_eq!(before["after"], v2_text);
+        assert_eq!(before["fromPair"], false);
+        assert_eq!(diff(), before, "reading the diff consumes nothing (CHG-02)");
+
+        // Opened from the queue: the pair V1→V2 is kept, then the mark moves (SEEN-01).
+        let v2 = read("spec.md");
+        let out = mark(&v2["fingerprint"], "queue");
+        assert_eq!(out["shown"]["kind"], "marked");
+        assert_eq!(out["pair"]["base"], true);
+        assert_eq!(out["pair"]["newer"], false);
+        let pair = diff();
+        assert_eq!(pair["kind"], "ready", "{pair}");
+        assert_eq!(pair["before"], v1_text);
+        assert_eq!(pair["after"], v2_text);
+        assert_eq!(pair["fromPair"], true);
+        assert_eq!(state_of("spec.md"), "seen");
+        let changed = invoke(&webview, "changed_summary", json!({})).unwrap();
+        assert!(
+            changed
+                .as_array()
+                .unwrap()
+                .iter()
+                .all(|c| c["instanceId"] != id),
+            "{changed}"
+        );
+
+        // A JSONL file is never marked (SEEN-06).
+        let gates = invoke(
+            &webview,
+            "mark_seen",
+            json!({ "instanceId": id, "name": "gates.jsonl", "fingerprint": "0-0", "origin": "direct" }),
+        )
+        .unwrap();
+        assert_eq!(gates["shown"]["kind"], "notEligible");
+
+        // "Marcar como não visto" and its undo (SEEN-07).
+        let bulk = invoke(&webview, "mark_spec_unseen", json!({ "instanceId": id })).unwrap();
+        assert_eq!(bulk["action"], "unseen");
+        assert_eq!(bulk["changed"], 1);
+        assert_eq!(state_of("spec.md"), "unseen");
+        let undone = invoke(&webview, "undo_seen", json!({ "token": bulk["token"] })).unwrap();
+        assert_eq!(undone, true);
+        assert_eq!(state_of("spec.md"), "seen");
+
+        // "Marcar tudo como visto" covers this copy only: the other copy stays unseen.
+        let detail = invoke(&webview, "list_projects", json!({})).unwrap();
+        let spec = spec_of(&detail, "acme-142-service-tokens").unwrap();
+        let this_root = spec["instances"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|i| i["id"] == id)
+            .unwrap()["repoRoot"]
+            .clone();
+        let other = spec["instances"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|i| i["repoRoot"] != this_root)
+            .unwrap()["id"]
+            .clone();
+        let bulk = invoke(&webview, "mark_project_seen", json!({ "instanceId": id })).unwrap();
+        assert_eq!(bulk["action"], "allSeen");
+        assert!(bulk["changed"].as_u64().unwrap() > 0, "{bulk}");
+        assert_eq!(state_of("design.md"), "seen");
+        let others = invoke(&webview, "seen_states", json!({ "instanceId": other })).unwrap();
+        assert!(
+            others
+                .as_array()
+                .unwrap()
+                .iter()
+                .all(|f| f["state"]["kind"] == "unseen"),
+            "{others}"
+        );
+        invoke(&webview, "undo_seen", json!({ "token": bulk["token"] })).unwrap();
+        assert_eq!(state_of("design.md"), "unseen");
+        assert_eq!(state_of("spec.md"), "seen");
+
+        // "Esquecer o que vi" drops the pair too: the file is unseen, nothing to compare.
+        invoke(&webview, "forget_seen", json!({})).unwrap();
+        let none = diff();
+        assert_eq!(none["kind"], "unavailable", "{none}");
+        assert_eq!(none["reason"], "unseen");
+        assert_eq!(state_of("spec.md"), "unseen");
+        let changed = invoke(&webview, "changed_summary", json!({})).unwrap();
+        assert_eq!(changed, json!([]));
+    }
+
+    #[test]
+    fn usr_02_the_first_scan_pins_every_file_as_seen_without_text() {
+        let (app, webview, _tmp) = app_on_fixtures("first-scan");
+        scan_and_wait(&app, &webview);
+        let (id, dir) = acme_142(&webview);
+        let states = || {
+            let states = invoke(&webview, "seen_states", json!({ "instanceId": id })).unwrap();
+            states
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|f| {
+                    (
+                        f["name"].as_str().unwrap().to_owned(),
+                        f["state"]["kind"].as_str().unwrap().to_owned(),
+                    )
+                })
+                .collect::<Vec<_>>()
+        };
+        let state_of = |name: &str| {
+            states()
+                .into_iter()
+                .find(|(n, _)| n == name)
+                .map(|(_, s)| s)
+                .unwrap()
+        };
+
+        // Every Markdown file counts as seen, by fingerprint only: no text was copied.
+        let first = states();
+        assert!(first.len() > 1, "{first:?}");
+        assert!(first.iter().all(|(_, s)| s == "seen"), "{first:?}");
+        let info = invoke(&webview, "user_state_info", json!({})).unwrap();
+        let marks = info["marks"].as_u64().unwrap();
+        assert!(marks >= first.len() as u64, "{info}");
+        assert_eq!(
+            (info["bases"].clone(), info["baseBytes"].clone()),
+            (json!(0), json!(0))
+        );
+        // A change after it has no text to compare: the version pinned was never shown.
+        let spec = dir.join("spec.md");
+        let text = std::fs::read_to_string(&spec).unwrap();
+        std::fs::write(&spec, format!("{text}\nLinha nova, sintética.\n")).unwrap();
+        scan_and_wait(&app, &webview);
+        assert_eq!(state_of("spec.md"), "changed");
+        let diff = invoke(
+            &webview,
+            "seen_diff",
+            json!({ "instanceId": id, "name": "spec.md" }),
+        )
+        .unwrap();
+        assert_eq!(
+            (diff["kind"].clone(), diff["reason"].clone()),
+            (json!("unavailable"), json!("unshown")),
+            "{diff}"
+        );
+
+        // A file that appears after the first scan is new, and a later scan does not mark it,
+        // nor marks again a file marked as not seen.
+        std::fs::write(dir.join("notes.md"), "# Notas sintéticas\n").unwrap();
+        invoke(&webview, "mark_spec_unseen", json!({ "instanceId": id })).unwrap();
+        scan_and_wait(&app, &webview);
+        scan_and_wait(&app, &webview);
+        let later = states();
+        assert!(later.iter().any(|(n, _)| n == "notes.md"), "{later:?}");
+        assert!(later.iter().all(|(_, s)| s == "unseen"), "{later:?}");
+        let info = invoke(&webview, "user_state_info", json!({})).unwrap();
+        assert_eq!(
+            info["marks"].as_u64().unwrap(),
+            marks - first.len() as u64,
+            "{info}"
+        );
+
+        // "Esquecer o que vi" does not make the next scan a first scan again.
+        invoke(&webview, "forget_seen", json!({})).unwrap();
+        scan_and_wait(&app, &webview);
+        let info = invoke(&webview, "user_state_info", json!({})).unwrap();
+        assert_eq!(info["marks"], 0, "{info}");
+        assert!(states().iter().all(|(_, s)| s == "unseen"));
     }
 
     fn invoke(
@@ -1487,7 +2427,7 @@ mod tests {
         invoke(webview, "start_scan", json!({})).unwrap();
         let state = app.state::<state::AppState>();
         let t0 = Instant::now();
-        while state.scanning.load(std::sync::atomic::Ordering::SeqCst) {
+        while state.live.busy() {
             assert!(
                 t0.elapsed() < Duration::from_secs(60),
                 "scan did not finish"
@@ -1524,6 +2464,88 @@ mod tests {
             .iter()
             .flat_map(|p| p["specs"].as_array().cloned().unwrap_or_default())
             .find(|s| s["folder"] == folder)
+    }
+
+    /// WAT-03: a round that fails or panics puts its reason in the watcher status; the next
+    /// request runs (the queue is not stuck) and clears it.
+    #[test]
+    fn a_failed_round_shows_its_reason_and_the_next_one_clears_it() {
+        let (app, webview, _tmp) = app_on_fixtures("scan-error");
+        scan_and_wait(&app, &webview);
+        let state = app.state::<state::AppState>();
+        let status = invoke(&webview, "get_watch_status", json!({})).unwrap();
+        assert_eq!(status["error"], Value::Null, "{status}");
+        for (fault, code) in [
+            (live::Fault::Error, "scan_failed"),
+            (live::Fault::Busy, "index_busy"),
+            (live::Fault::Panic, "scan_panicked"),
+        ] {
+            state.live.fail_next_round(fault);
+            scan_and_wait(&app, &webview);
+            let status = invoke(&webview, "get_watch_status", json!({})).unwrap();
+            assert_eq!(status["error"]["code"], code, "{status}");
+            assert!(
+                !status["error"]["message"].as_str().unwrap().is_empty(),
+                "{status}"
+            );
+            assert!(status["repos"].as_u64().unwrap() > 0, "{status}");
+            scan_and_wait(&app, &webview);
+            let status = invoke(&webview, "get_watch_status", json!({})).unwrap();
+            assert_eq!(status["error"], Value::Null, "{status}");
+        }
+    }
+
+    #[test]
+    fn a_busy_index_is_scanned_again_without_a_change_or_a_click() {
+        // T30, Iris's round: with a quiet workspace the busy message stayed for 45 s, because
+        // only a file change or rescan ran the next round. Now the busy round schedules one.
+        let (app, webview, _tmp) = app_on_fixtures("busy-retry");
+        scan_and_wait(&app, &webview);
+        let state = app.state::<state::AppState>();
+        state.live.fail_next_round(live::Fault::Busy);
+        scan_and_wait(&app, &webview);
+        let status = invoke(&webview, "get_watch_status", json!({})).unwrap();
+        assert_eq!(status["error"]["code"], "index_busy", "{status}");
+        assert_eq!(live::busy_streak(app.handle()), 1);
+        wait_for("the automatic retry", Duration::from_secs(5), || {
+            let status = invoke(&webview, "get_watch_status", json!({})).unwrap();
+            status["error"] == Value::Null
+        });
+        assert_eq!(
+            live::busy_streak(app.handle()),
+            0,
+            "a round that got through resets it"
+        );
+    }
+
+    #[test]
+    fn a_watcher_that_cannot_read_the_index_says_why_and_starts_on_the_retry() {
+        // Screenshot rigs saw "Watcher desligado" with no reason: a watcher that could not
+        // read the repositories from the index gave up silently until the next scan.
+        let (app, webview, _tmp) = app_on_fixtures("watcher-busy");
+        let state = app.state::<state::AppState>();
+        state.live.fail_next_watcher_read();
+        scan_and_wait(&app, &webview);
+        let status = invoke(&webview, "get_watch_status", json!({})).unwrap();
+        assert_eq!(status["repos"], 0, "{status}");
+        assert_eq!(status["error"]["code"], "index_busy", "{status}");
+        assert!(
+            status["error"]["message"]
+                .as_str()
+                .unwrap()
+                .contains("locked"),
+            "{status}"
+        );
+        assert_eq!(live::busy_streak(app.handle()), 1);
+        wait_for(
+            "the watcher to start on the retry",
+            Duration::from_secs(5),
+            || {
+                let status = invoke(&webview, "get_watch_status", json!({})).unwrap();
+                status["error"] == Value::Null && status["repos"].as_u64().unwrap() > 0
+            },
+        );
+        assert_eq!(live::busy_streak(app.handle()), 0);
     }
 
     #[test]
@@ -1589,6 +2611,10 @@ mod tests {
             },
             raw,
         );
+        // WAT-04: the queue's part, from the watcher's report to `spec://changed`.
+        let timings = live::timings(app.handle());
+        assert!(!timings.is_empty(), "no queue timing recorded{}", raw());
+        eprintln!("WAT-04: {}", timings.join("; "));
 
         // A spec folder created together with its file appears (the folder's content is rescanned).
         let new = gw.join("acme-300-new");
@@ -2012,6 +3038,97 @@ mod tests {
     }
 
     #[test]
+    fn resume_keeps_recents_by_identity_and_follows_the_scan_paths() {
+        // A2c over IPC: RES-01 (Continuar, count), RES-02 (preference), RES-03 (identity),
+        // RES-05 (root removed), RES-06 (forgotten: empty), RES-07 (a patch keeps the recents).
+        let config = "scan_paths = [\"ws/projects\", \"ws/lab\"]\n[projects.acme_gateway]\npreset = \"sdd\"\n[projects.acme_billing]\npreset = \"sdd\"\n[projects.acme_lab]\npreset = \"sdd\"\n";
+        let (app, webview, _tmp) = app_on_fixtures_with("resume", config);
+        scan_and_wait(&app, &webview);
+        let resume = || invoke(&webview, "get_resume", json!({})).unwrap();
+        // Nothing opened yet: "Ainda não há recentes".
+        assert_eq!(resume()["items"], json!([]));
+        assert_eq!(resume()["onOpen"], "home");
+
+        let list = invoke(&webview, "list_projects", json!({})).unwrap();
+        let lab = instance_at(&list, "lab/acme_lab/.specs/features/spec-11-defects");
+        let (gateway, _) = acme_142(&webview);
+        let visit = |id: &Value, file: Value| {
+            invoke(
+                &webview,
+                "record_visit",
+                json!({ "instanceId": id, "file": file }),
+            )
+            .unwrap();
+        };
+        visit(&json!(lab), json!("tasks.md"));
+        visit(&gateway, Value::Null);
+        visit(&json!(lab), json!("spec.md"));
+        let view = resume();
+        let items = view["items"].as_array().unwrap();
+        assert_eq!(items.len(), 2, "{view}");
+        let first = &items[0];
+        assert_eq!(first["spec"], "spec-11-defects");
+        assert_eq!(first["file"], "spec.md");
+        assert_eq!(first["projectName"], "acme_lab");
+        assert_eq!(first["target"]["state"], "available");
+        assert_eq!(first["target"]["found"]["copy"]["instanceId"], json!(lab));
+        // Kept by identity, not by row: the file holds paths and folders only.
+        let nav = invoke(&webview, "get_navigation", json!({})).unwrap();
+        let kept = &nav["recents"][0];
+        assert!(kept.get("instanceId").is_none() && kept.get("specId").is_none());
+        assert!(
+            kept["copy"]
+                .as_str()
+                .unwrap()
+                .replace('\\', "/")
+                .ends_with("spec-11-defects")
+        );
+
+        // A write of the layout or the filters never loses a recent.
+        invoke(
+            &webview,
+            "update_navigation",
+            json!({ "patch": { "layout": { "sidebarCollapsed": true, "rightCollapsed": false } } }),
+        )
+        .unwrap();
+        assert_eq!(resume()["items"].as_array().unwrap().len(), 2);
+
+        // A gone index row is ignored.
+        visit(&json!(999_999), Value::Null);
+        assert_eq!(resume()["items"].as_array().unwrap().len(), 2);
+
+        // Preferences: what opens and how many are shown.
+        let set = |extra: Value| {
+            let mut settings = json!({ "scanPaths": ["ws/projects"], "pollIntervalMs": 3000, "theme": null, "language": null, "projects": [] });
+            for (k, v) in extra.as_object().unwrap() {
+                settings[k] = v.clone();
+            }
+            invoke(&webview, "set_config", json!({ "settings": settings }))
+        };
+        assert_eq!(
+            set(json!({ "recents": 0 })).unwrap_err()["code"],
+            "recents_range"
+        );
+        let saved = set(json!({ "onOpen": "last-spec", "recents": 1 })).unwrap();
+        assert_eq!(
+            (saved["onOpen"].clone(), saved["recents"].clone()),
+            (json!("last-spec"), json!(1))
+        );
+        scan_and_wait(&app, &webview);
+        // RES-05: the lab root left the scan paths; its recent is gone from the list, and the
+        // gateway one shows within the count of 1.
+        let view = resume();
+        let items = view["items"].as_array().unwrap();
+        assert_eq!(items.len(), 1, "{view}");
+        assert_eq!(items[0]["spec"], "acme-142-service-tokens");
+        assert_eq!(view["onOpen"], "last-spec");
+
+        // RES-06: with the state forgotten, the recents start empty.
+        invoke(&webview, "forget_navigation", json!({})).unwrap();
+        assert_eq!(resume()["items"], json!([]));
+    }
+
+    #[test]
     fn preferences_are_saved_and_applied_without_restart() {
         let (app, webview, tmp) = app_on_fixtures("prefs");
         scan_and_wait(&app, &webview);
@@ -2026,7 +3143,7 @@ mod tests {
                 "pollIntervalMs": 2000,
                 "theme": "light",
                 "projects": [
-                    { "name": "acme_gateway", "preset": "exban", "alias": "gateway", "issueUrlBase": "https://tracker.example/browse/" },
+                    { "name": "acme_gateway", "preset": "sdd", "alias": "gateway", "issueUrlBase": "https://tracker.example/browse/" },
                     { "name": "acme_billing", "preset": "generic", "alias": null, "issueUrlBase": null }
                 ]
             }}),
@@ -2104,7 +3221,7 @@ mod tests {
             .collect();
         assert_eq!(names, ["acme_billing", "acme_gateway"]);
         let gateway = &list[1];
-        assert_eq!(gateway["preset"], "exban");
+        assert_eq!(gateway["preset"], "sdd");
         let s170 = gateway["specs"]
             .as_array()
             .unwrap()
@@ -2223,9 +3340,45 @@ mod tests {
         assert_eq!(gates["skipped"], 2);
         assert_eq!(
             gates["counts"],
-            json!({ "runs": 3, "passes": 2, "fails": 1 })
+            json!({ "runs": 3, "passed": 2, "failed": 1, "unknown": 0 })
         );
         assert_eq!(gates["runs"][0]["level"], "final", "newest first");
+        assert_eq!(gates["missing"], false);
+        assert_eq!(gates["runs"][0]["outcome"], "passed");
+
+        // The status strip (A4): the same R1 as the tasks panel, the same R2 as the gates tab.
+        let strip = invoke(
+            &webview,
+            "get_spec_status",
+            json!({ "instanceId": instance_id }),
+        )
+        .unwrap();
+        assert_eq!(strip["tasks"]["kind"], "read");
+        assert_eq!(
+            (
+                strip["tasks"]["done"].as_u64(),
+                strip["tasks"]["total"].as_u64()
+            ),
+            (Some(7), Some(8))
+        );
+        assert!(tasks["next"].is_string());
+        assert_eq!(strip["tasks"]["next"]["id"], tasks["next"]);
+        let bill_strip = invoke(
+            &webview,
+            "get_spec_status",
+            json!({ "instanceId": bill_instance }),
+        )
+        .unwrap();
+        assert_eq!(bill_strip["gate"]["kind"], "read");
+        assert_eq!(bill_strip["gate"]["runs"], 3);
+        assert_eq!(
+            bill_strip["gate"]["last"]["level"],
+            gates["runs"][0]["level"]
+        );
+        assert_eq!(
+            bill_strip["gate"]["last"]["outcome"],
+            gates["runs"][0]["outcome"]
+        );
         let lessons = invoke(
             &webview,
             "get_lessons",

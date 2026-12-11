@@ -16,6 +16,7 @@
   --color-panel: var(--panel);
   --color-raise: var(--raise);
   --color-line: var(--line);
+  --color-line-strong: var(--line-strong);
   --color-text: var(--text);
   --color-muted: var(--muted);
   --color-faint: var(--faint);
@@ -25,7 +26,10 @@
   --color-ok-bg: var(--ok-bg);
   --color-warn: var(--warn);
   --color-warn-bg: var(--warn-bg);
+  --color-err: var(--err);
+  --color-err-bg: var(--err-bg);
   --color-code: var(--code);
+  --color-scrim: var(--scrim);
   --font-sans: var(--font-ui);
   --font-code: var(--font-mono);
 }
@@ -61,6 +65,42 @@
   input::placeholder {
     color: var(--faint);
     opacity: 1;
+  }
+  /* Checkboxes and radios draw their own box so the edge uses --line-strong (3:1) in both themes
+     instead of the engine's default grey (VIS-02). The mark sits on --acc. */
+  input:where([type="checkbox"], [type="radio"]) {
+    appearance: none;
+    display: inline-block;
+    flex: none;
+    width: 16px;
+    height: 16px;
+    margin: 0;
+    border: 1px solid var(--line-strong);
+    border-radius: var(--radius-sm);
+    background: var(--bg) center / 12px no-repeat;
+    vertical-align: middle;
+  }
+  input:where([type="radio"]) {
+    border-radius: 50%;
+  }
+  input:where([type="checkbox"], [type="radio"]):checked {
+    border-color: var(--acc);
+    background-color: var(--acc);
+  }
+  input:where([type="radio"]):checked {
+    box-shadow: inset 0 0 0 3px var(--bg);
+  }
+  .qd input:where([type="checkbox"]):checked {
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M3.5 8.5l3 3 6-7' fill='none' stroke='%230e1013' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+  }
+  .ql input:where([type="checkbox"]):checked {
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M3.5 8.5l3 3 6-7' fill='none' stroke='%23ffffff' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+  }
+  input:where([type="checkbox"], [type="radio"]):not(:disabled) {
+    cursor: pointer;
+  }
+  input:where([type="checkbox"], [type="radio"]):disabled {
+    opacity: 0.6;
   }
   :where(button, a, input, [tabindex]):focus-visible {
     outline: 2px solid var(--acc);
@@ -261,6 +301,35 @@
   }
 }
 
+/* Selects draw their own box: the WebKitGTK default is a filled grey button that ignores the
+   border and background classes, so the edge never reached --line-strong (VIS-02). Unlayered so
+   the room for the arrow wins over the padding utilities. */
+select {
+  appearance: none;
+  padding-right: 28px;
+  background-position: right 9px center;
+  background-repeat: no-repeat;
+  background-size: 12px;
+}
+select:not(:disabled) {
+  cursor: pointer;
+}
+/* The same ring as buttons, checkboxes and links (RL-10). Unlayered as well, so an
+   `outline-none` utility on a select cannot take the keyboard focus away. */
+select:focus-visible {
+  outline: 2px solid var(--acc);
+  outline-offset: 1px;
+}
+select:disabled {
+  opacity: 0.6;
+}
+.qd select {
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12'%3E%3Cpath d='M3 4.5l3 3 3-3' fill='none' stroke='%23a0a8b2' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+}
+.ql select {
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12'%3E%3Cpath d='M3 4.5l3 3 3-3' fill='none' stroke='%234b535d' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+}
+
 /* Occurrences of the last search in the opened file (SRC-06). */
 ::highlight(quire-search) {
   background-color: var(--warn-bg);
@@ -310,12 +379,20 @@
   border: 1px solid var(--line);
   border-radius: var(--radius-sm);
   background: var(--raise);
+  position: relative;
   font-family: var(--font-mono);
   font-size: 11px;
+  font-weight: 500;
   line-height: 18px;
   color: var(--muted);
   vertical-align: 1px;
   cursor: pointer;
+}
+/* The chip stays 18 px tall in the line; the hit area reaches 24 px without moving the text (VIS-03). */
+.md .ref-def::after {
+  content: "";
+  position: absolute;
+  inset: -3px 0;
 }
 .md .ref-def:hover {
   color: var(--acc);

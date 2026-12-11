@@ -21,7 +21,7 @@ export const commands = {
 	 */
 	startScan: (options?: InvokeOptions) => __TAURI_INVOKE<null>("start_scan", undefined, options),
 	/**  What the file watcher is doing right now (also sent as `watch://status`). */
-	getWatchStatus: (options?: InvokeOptions) => __TAURI_INVOKE<WatchStatus>("get_watch_status", undefined, options),
+	getWatchStatus: (options?: InvokeOptions) => __TAURI_INVOKE<WatchStatus_Serialize>("get_watch_status", undefined, options),
 	/**
 	 *  Navigation asked on the command line that the UI has not handled yet (also sent as
 	 *  `cli://open`); taking it clears it.
@@ -38,11 +38,8 @@ export const commands = {
 	 *  (never the folder) for the message.
 	 */
 	exportSave: (html: string, suggestedName: string, options?: InvokeOptions) => __TAURI_INVOKE<string | null>("export_save", { html, suggestedName }, options),
-	/**
-	 *  An image of the spec folder as a `data:` URL, for the export (TD-33); `None` for anything
-	 *  that is not a known image of the folder or is larger than 2 MB.
-	 */
-	exportImage: (instanceId: number, name: string, options?: InvokeOptions) => __TAURI_INVOKE<string | null>("export_image", { instanceId, name }, options),
+	/**  An image of the spec folder, for the export (TD-33). */
+	exportImage: (instanceId: number, name: string, options?: InvokeOptions) => __TAURI_INVOKE<ExportImage>("export_image", { instanceId, name }, options),
 	/**
 	 *  Opens the system's print dialog for the page, whose print container holds the export
 	 *  (EXP-05, TD-34). The PDF is written by that dialog ("Imprimir em arquivo", "Salvar como
@@ -57,6 +54,12 @@ export const commands = {
 	/**  `tasks.md` by phase (TSK-01..04). */
 	getTasks: (instanceId: number, options?: InvokeOptions) => __TAURI_INVOKE<TasksView_Serialize>("get_tasks", { instanceId }, options),
 	getGates: (instanceId: number, options?: InvokeOptions) => __TAURI_INVOKE<GatesView_Serialize>("get_gates", { instanceId }, options),
+	/**
+	 *  The status strip of a copy (A4): progress and next task (R1), last gate (R2). Each part is
+	 *  read on its own, so a missing or unreadable file only changes its own item (BAR-04). The lint
+	 *  count is the one of `lint_spec`, which the problems panel already runs for the open copy.
+	 */
+	getSpecStatus: (instanceId: number, options?: InvokeOptions) => __TAURI_INVOKE<SpecStatus_Serialize>("get_spec_status", { instanceId }, options),
 	getLessons: (instanceId: number, options?: InvokeOptions) => __TAURI_INVOKE<LessonsView_Serialize>("get_lessons", { instanceId }, options),
 	/**  Opens an http(s) link in the system browser (VIW-07). Nothing else is accepted. */
 	openExternal: (url: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("open_external", { url }, options),
@@ -80,6 +83,19 @@ export const commands = {
 	toggleTask: (instanceId: number, taskId: string, line: number, done: boolean, base: string, options?: InvokeOptions) => __TAURI_INVOKE<TasksView_Serialize>("toggle_task", { instanceId, taskId, line, done, base }, options),
 	/**  Temporary files of the write pipeline left in the spec folder by a crash (SAV-10). */
 	orphanTemps: (instanceId: number, options?: InvokeOptions) => __TAURI_INVOKE<string[]>("orphan_temps", { instanceId }, options),
+	/**
+	 *  The link `name` of the spec folder that C4a left out: origin, written target, destination
+	 *  and what the session allows, without reading the destination (SCU-01, SCU-04).
+	 */
+	externalLink: (instanceId: number, name: string, options?: InvokeOptions) => __TAURI_INVOKE<ExternalLink_Serialize>("external_link", { instanceId, name }, options),
+	/**
+	 *  The user's choice for one link (SCU-01, SCU-02): open it for reading, or allow editing it
+	 *  (which includes reading). `token` is the destination the user was shown; when the link
+	 *  leads elsewhere now, the choice is refused with `external_changed`.
+	 */
+	allowExternal: (instanceId: number, name: string, access: Access, token: string, options?: InvokeOptions) => __TAURI_INVOKE<ExternalLink_Serialize>("allow_external", { instanceId, name, access, token }, options),
+	/**  Closes what was allowed for the link `name`; reading and editing need a new choice. */
+	revokeExternal: (instanceId: number, name: string, options?: InvokeOptions) => __TAURI_INVOKE<ExternalLink_Serialize>("revoke_external", { instanceId, name }, options),
 	/**  Removes one of them, on an explicit click (SAV-10). */
 	removeOrphanTemp: (instanceId: number, name: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("remove_orphan_temp", { instanceId, name }, options),
 	/**
@@ -129,6 +145,98 @@ export const commands = {
 	historyCommit: (instanceId: number, hash: string, callId: number, options?: InvokeOptions) => __TAURI_INVOKE<CommitDetail_Serialize>("history_commit", { instanceId, hash, callId }, options),
 	/**  Cancels a running call (HIS-06); unknown ids are ignored. */
 	historyCancel: (callId: number, options?: InvokeOptions) => __TAURI_INVOKE<null>("history_cancel", { callId }, options),
+	/**  Where the local state lives, what it holds and its limits (USR-06). */
+	userStateInfo: (options?: InvokeOptions) => __TAURI_INVOKE<UserStateInfo_Serialize>("user_state_info", undefined, options),
+	/**  "Esquecer o que vi": removes every mark and base text, journal included (USR-07). */
+	forgetSeen: (options?: InvokeOptions) => __TAURI_INVOKE<UserStateInfo_Serialize>("forget_seen", undefined, options),
+	/**  "Esquecer o estado": recents, last spec, filters and collapsed groups. */
+	forgetNavigation: (options?: InvokeOptions) => __TAURI_INVOKE<UserStateInfo_Serialize>("forget_navigation", undefined, options),
+	/**  The navigation kept between sessions. */
+	getNavigation: (options?: InvokeOptions) => __TAURI_INVOKE<Navigation_Serialize>("get_navigation", undefined, options),
+	/**
+	 *  Replaces what `patch` sets of the navigation kept between sessions (atomic write). The
+	 *  recents move only with a visit (`record_visit`), so a write of the layout never loses one.
+	 */
+	updateNavigation: (patch: NavigationPatch_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<null>("update_navigation", { patch }, options),
+	/**  "Continuar" and the recents (RES-01), found by identity in the index now (RES-03). */
+	getResume: (options?: InvokeOptions) => __TAURI_INVOKE<ResumeView_Serialize>("get_resume", undefined, options),
+	/**
+	 *  The reader is on `file` of the copy `instance_id`: it becomes the first recent, by identity
+	 *  (RES-03). Nothing is written when it already was. A copy the index no longer has is ignored.
+	 */
+	recordVisit: (instanceId: number, file: string | null, options?: InvokeOptions) => __TAURI_INVOKE<null>("record_visit", { instanceId, file }, options),
+	/**  "Remover dos recentes": the reader's choice for a recent that is no longer there (RES-04). */
+	forgetRecent: (project: string, spec: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("forget_recent", { project, spec }, options),
+	/**  The status bar part, for a window that opens after a warning was sent. */
+	getUserStateStatus: (options?: InvokeOptions) => __TAURI_INVOKE<UserStateStatus_Serialize>("get_user_state_status", undefined, options),
+	/**
+	 *  The file `name` of the instance finished being shown with the version `fingerprint` (the
+	 *  shell checks it was the visible, active file of a focused window, with no unsaved buffer,
+	 *  conflict or dialog over it). The mark moves to that version only when the disk still holds
+	 *  it (SEEN-03). A changed file keeps the pair V1→V2 before the mark moves (SEEN-01), whatever
+	 *  `origin` says, so "Ver o que mudou" still has both texts after the mark moved (A3c).
+	 */
+	markSeen: (instanceId: number, name: string, fingerprint: string, origin: OpenOrigin, options?: InvokeOptions) => __TAURI_INVOKE<SeenOutcome_Serialize>("mark_seen", { instanceId, name, fingerprint, origin }, options),
+	/**  The "seen" state of each Markdown file of the instance. Empty when "lembrar o que vi" is off. */
+	seenStates: (instanceId: number, options?: InvokeOptions) => __TAURI_INVOKE<FileSeen[]>("seen_states", { instanceId }, options),
+	/**
+	 *  "Ver o que mudou" for the file `name` of the instance: the text seen against the text now,
+	 *  from the pair V1→V2 when this reading kept one. Reads only (CHG-02); works for changes not
+	 *  committed (CHG-03); says why when there is no diff (CHG-04).
+	 */
+	seenDiff: (instanceId: number, name: string, options?: InvokeOptions) => __TAURI_INVOKE<SeenDiff_Serialize>("seen_diff", { instanceId, name }, options),
+	/**
+	 *  The copies with a Markdown file changed since it was seen (CHG-01): what the sidebar, the tabs
+	 *  and the queue mark "alterada". Files are hashed only when their size or modification time moved
+	 *  since the last call (CHG-07). Empty when "lembrar o que vi" is off.
+	 */
+	changedSummary: (options?: InvokeOptions) => __TAURI_INVOKE<CopyChanged_Serialize[]>("changed_summary", undefined, options),
+	/**
+	 *  "Marcar como não visto": the Markdown files of this copy of the spec lose their mark. Other
+	 *  copies keep theirs (SEEN-07). `None` when "lembrar o que vi" is off.
+	 */
+	markSpecUnseen: (instanceId: number, options?: InvokeOptions) => __TAURI_INVOKE<Bulk | null>("mark_spec_unseen", { instanceId }, options),
+	/**
+	 *  "Marcar tudo como visto": every Markdown file of every spec of the project in this copy is
+	 *  fixed at its version on disk. Other copies are left alone (SEEN-07); a file that cannot be
+	 *  read keeps its last mark (SEEN-04). `None` when "lembrar o que vi" is off.
+	 */
+	markProjectSeen: (instanceId: number, options?: InvokeOptions) => __TAURI_INVOKE<Bulk | null>("mark_project_seen", { instanceId }, options),
+	/**
+	 *  Undoes the last "Marcar como não visto", "Marcar tudo como visto" or queue "Marcar como
+	 *  visto" (`token` from its result). `false` when that action is no longer the last one.
+	 */
+	undoSeen: (token: number, options?: InvokeOptions) => __TAURI_INVOKE<boolean>("undo_seen", { token }, options),
+	/**
+	 *  "Marcar como visto" from the queue (T32): the files `names` of this copy, the ones its
+	 *  "alterada" reason lists, are fixed at their version on disk with the same mark and the same
+	 *  undo as "Marcar tudo como visto". Only Markdown files the index knows in this copy are touched
+	 *  (other copies and other specs keep their marks, SEEN-07). `None` when "lembrar o que vi" is
+	 *  off.
+	 */
+	markFilesSeen: (instanceId: number, names: string[], options?: InvokeOptions) => __TAURI_INVOKE<Bulk | null>("mark_files_seen", { instanceId, names }, options),
+	/**
+	 *  The queue narrowed to `filter`; `None` until the first triage after start or after a
+	 *  configuration change (QUE-04: loading).
+	 */
+	triageQueue: (filter: QueueFilter, options?: InvokeOptions) => __TAURI_INVOKE<QueueView_Serialize | null>("triage_queue", { filter }, options),
+	/**
+	 *  Acting on a reason (QUE-02, R4): reads its copy again and re-resolves the origin there.
+	 *  `found`/`moved` come with the copy to open; `gone`/`ambiguous` open nothing. Anything but
+	 *  `found` refreshes the queue (and emits): the reason is no longer where the queue says, so
+	 *  the next action needs the key of the read that was just made. Never another copy. The key
+	 *  of a task waiting for something else is resolved the same way: its task, by id, while it
+	 *  still waits.
+	 */
+	triageResolve: (target: ReasonTarget, options?: InvokeOptions) => __TAURI_INVOKE<ReasonResolution_Serialize>("triage_resolve", { target }, options),
+	/**
+	 *  Comparing two copies of a divergence (QUE-02, R4): reads both again, by identity, and
+	 *  checks that they are still copies of the spec and still differ. `diverged` comes with the
+	 *  pair to open; anything else opens nothing and refreshes the queue (and emits). When the
+	 *  disk is ahead of the index (a copy changed or went away since the last scan), a scan is
+	 *  requested so the queue follows. Never another copy.
+	 */
+	triageCompare: (target: PairTarget, options?: InvokeOptions) => __TAURI_INVOKE<PairResolutionView_Serialize>("triage_compare", { target }, options),
 };
 
 /** Events */
@@ -138,10 +246,54 @@ export const events = {
 	scanProgress: makeEvent<ScanProgress_Serialize, ScanProgress_Deserialize>("scan://progress"),
 	specChanged: makeEvent<SpecChanged, SpecChanged>("spec://changed"),
 	specsChanged: makeEvent<SpecsChanged, SpecsChanged>("specs://changed"),
-	watchStatus: makeEvent<WatchStatus, WatchStatus>("watch://status"),
+	triageChanged: makeEvent<TriageChanged, TriageChanged>("triage://changed"),
+	userStateStatus: makeEvent<UserStateStatus_Serialize, UserStateStatus_Deserialize>("user-state://status"),
+	watchStatus: makeEvent<WatchStatus_Serialize, WatchStatus_Deserialize>("watch://status"),
 };
 
 /* Types */
+/**  What the user allowed for one external destination. Editing includes reading. */
+export type Access = "read" | "edit";
+
+/**  The `Bloqueios` field of a spec (STA-14). */
+export type Blockers = Blockers_Serialize | Blockers_Deserialize;
+
+/**  The `Bloqueios` field of a spec (STA-14). */
+export type Blockers_Deserialize = 
+/**  `nenhum`, empty, `-`…; text after the word and a punctuation mark is a remark. */
+{ kind: "clear"; remark?: string | null } | 
+/**  Any other text: the blocker, as written. */
+{ kind: "blocked"; text: string } | 
+/**  No field, no `## Onde parou` or no `summary.md`: never read as "no blocker". */
+{ kind: "unknown" };
+
+/**  The `Bloqueios` field of a spec (STA-14). */
+export type Blockers_Serialize = 
+/**  `nenhum`, empty, `-`…; text after the word and a punctuation mark is a remark. */
+{ kind: "clear"; remark: string | null } | 
+/**  Any other text: the blocker, as written. */
+{ kind: "blocked"; text: string } | 
+/**  No field, no `## Onde parou` or no `summary.md`: never read as "no blocker". */
+{ kind: "unknown" };
+
+/**  The outcome of a bulk action. */
+export type Bulk = {
+	action: BulkAction,
+	/**  Hands the action back to `undo`; only the last action can be undone. */
+	token: number,
+	/**  Files whose mark changed. */
+	changed: number,
+	/**  Files that could not be read and kept their last mark (SEEN-04). */
+	unavailable: number,
+};
+
+/**  The two bulk actions, for the undo message. */
+export type BulkAction = 
+/**  "Marcar como não visto", one copy of one spec. */
+"unseen" | 
+/**  "Marcar tudo como visto", every spec of a project in one copy. */
+"allSeen";
+
 export type ChainGate = ChainGate_Serialize | ChainGate_Deserialize;
 
 export type ChainGate_Deserialize = {
@@ -283,6 +435,12 @@ export type ConfigView_Deserialize = {
 	scanPathStatus: ScanPathStatus_Deserialize[],
 	/**  Saving is possible: there is a config location and the current file is valid. */
 	editable: boolean,
+	/**  Keep what was seen between sessions (USR-06). */
+	rememberSeen: boolean,
+	/**  What opens with the app (RES-02). */
+	onOpen: OnOpenView,
+	/**  Recent specs shown on the home screen (RES-01). */
+	recents: number,
 };
 
 export type ConfigView_Serialize = {
@@ -301,12 +459,101 @@ export type ConfigView_Serialize = {
 	scanPathStatus: ScanPathStatus_Serialize[],
 	/**  Saving is possible: there is a config location and the current file is valid. */
 	editable: boolean,
+	/**  Keep what was seen between sessions (USR-06). */
+	rememberSeen: boolean,
+	/**  What opens with the app (RES-02). */
+	onOpen: OnOpenView,
+	/**  Recent specs shown on the home screen (RES-01). */
+	recents: number,
+};
+
+/**  A copy of a spec with Markdown files whose disk version is not the one seen (CHG-01). */
+export type CopyChanged = CopyChanged_Serialize | CopyChanged_Deserialize;
+
+/**  A copy of a spec with Markdown files whose disk version is not the one seen (CHG-01). */
+export type CopyChanged_Deserialize = {
+	instanceId: number,
+	specId: number,
+	files: FileChanged_Deserialize[],
+	/**  Latest modification of those files (ms since the Unix epoch): "alterada há…". */
+	changedAt?: number | null,
+	/**  Oldest of their marks: "visto em…". */
+	seenAt?: number | null,
+};
+
+/**  A copy of a spec with Markdown files whose disk version is not the one seen (CHG-01). */
+export type CopyChanged_Serialize = {
+	instanceId: number,
+	specId: number,
+	files: FileChanged_Serialize[],
+	/**  Latest modification of those files (ms since the Unix epoch): "alterada há…". */
+	changedAt: number | null,
+	/**  Oldest of their marks: "visto em…". */
+	seenAt: number | null,
+};
+
+/**
+ *  Identity of one copy (R3): the project key (git common dir), the spec folder and the copy's
+ *  folder. Same keys in different repositories are different projects (TRG-06).
+ */
+export type CopyIdentity = {
+	project: string,
+	spec: string,
+	copy: string,
+};
+
+/**  One copy as the queue shows it (QUE-01): where it is and what opens it. */
+export type CopyRef = CopyRef_Serialize | CopyRef_Deserialize;
+
+/**  One copy as the queue shows it (QUE-01): where it is and what opens it. */
+export type CopyRef_Deserialize = {
+	identity: CopyIdentity,
+	instanceId: number,
+	specId: number,
+	path: string,
+	repoRoot: string,
+	/**  `path` relative to its repository. */
+	relPath: string,
+	branch?: string | null,
+	kind: InstanceKind,
+};
+
+/**  One copy as the queue shows it (QUE-01): where it is and what opens it. */
+export type CopyRef_Serialize = {
+	identity: CopyIdentity,
+	instanceId: number,
+	specId: number,
+	path: string,
+	repoRoot: string,
+	/**  `path` relative to its repository. */
+	relPath: string,
+	branch: string | null,
+	kind: InstanceKind,
 };
 
 export type DetailField = {
 	name: string,
 	text: string,
 	items: string[],
+};
+
+/**  The divergence reason of a group: versions of the spec, each with its copies. */
+export type DivergenceView = DivergenceView_Serialize | DivergenceView_Deserialize;
+
+/**  The divergence reason of a group: versions of the spec, each with its copies. */
+export type DivergenceView_Deserialize = {
+	versions: CopyRef_Deserialize[][],
+	/**  Two versions: the pair "Comparar cópias" opens; three or more: the author picks. */
+	pair?: [CopyRef_Deserialize, CopyRef_Deserialize] | null,
+	at?: number | null,
+};
+
+/**  The divergence reason of a group: versions of the spec, each with its copies. */
+export type DivergenceView_Serialize = {
+	versions: CopyRef_Serialize[][],
+	/**  Two versions: the pair "Comparar cópias" opens; three or more: the author picks. */
+	pair: [CopyRef_Serialize, CopyRef_Serialize] | null,
+	at: number | null,
 };
 
 /**  A Markdown file opened for editing (EDT-01, EDT-08, CNF-01). */
@@ -380,6 +627,96 @@ export type EvidenceChain_Serialize = {
 	gap: string | null,
 };
 
+/**
+ *  A file of the spec folder left out of the spec, never read (C4a): a link out of the
+ *  worktree ("fora da worktree", SCP-02) or a broken link ("link quebrado", SCP-03).
+ */
+export type ExcludedFile = {
+	name: string,
+	reason: Exclusion,
+};
+
+/**  Why a file of a spec folder is left out of the spec (SCP-02, SCP-03). */
+export type Exclusion = 
+/**  "fora da worktree": the link leads out of the worktree. */
+"outside" | 
+/**  "link quebrado": the link points to nothing. */
+"broken";
+
+/**  An image of the spec folder for the export (TD-33). */
+export type ExportImage = 
+/**  The image as a `data:` URL. */
+{ kind: "embedded"; url: string } | 
+/**
+ *  A link out of the worktree, or a broken one: left out of the export without reading
+ *  its target, with the reason (C4b, SCU-03, SCU-04). A choice made to read it in the app
+ *  does not extend to the export.
+ */
+{ kind: "omitted"; reason: Exclusion } | 
+/**  Not a known image of the folder, unreadable, or larger than 2 MB. */
+{ kind: "unavailable" };
+
+/**  A link of the spec folder that C4a left out, as the UI shows it (SCU-01). */
+export type ExternalLink = ExternalLink_Serialize | ExternalLink_Deserialize;
+
+/**  A link of the spec folder that C4a left out, as the UI shows it (SCU-01). */
+export type ExternalLink_Deserialize = {
+	name: string,
+	/**  The link, relative to the worktree root. */
+	origin: string,
+	/**  The target as written in the link, if it can be read. */
+	written?: string | null,
+	state: LinkState,
+	/**  Resolved absolute path of the destination; only for `External`. */
+	destination?: string | null,
+	/**  Token of the destination shown, sent back with a choice; only for `External`. */
+	token?: string | null,
+	/**  What the session allows for this destination. */
+	access?: Access | null,
+	/**  A choice was made for another destination: the link was pointed elsewhere (SCU-02). */
+	changed: boolean,
+	/**  Markdown that the editor could open, once editing is allowed. */
+	editable: boolean,
+};
+
+/**  A link of the spec folder that C4a left out, as the UI shows it (SCU-01). */
+export type ExternalLink_Serialize = {
+	name: string,
+	/**  The link, relative to the worktree root. */
+	origin: string,
+	/**  The target as written in the link, if it can be read. */
+	written: string | null,
+	state: LinkState,
+	/**  Resolved absolute path of the destination; only for `External`. */
+	destination: string | null,
+	/**  Token of the destination shown, sent back with a choice; only for `External`. */
+	token: string | null,
+	/**  What the session allows for this destination. */
+	access: Access | null,
+	/**  A choice was made for another destination: the link was pointed elsewhere (SCU-02). */
+	changed: boolean,
+	/**  Markdown that the editor could open, once editing is allowed. */
+	editable: boolean,
+};
+
+export type FileChanged = FileChanged_Serialize | FileChanged_Deserialize;
+
+export type FileChanged_Deserialize = {
+	name: string,
+	seenAt: number | null,
+	changedAt?: number | null,
+	/**  Why "Ver o que mudou" will have no diff (the text seen was not kept); `None` when it will. */
+	missing?: NoBase | null,
+};
+
+export type FileChanged_Serialize = {
+	name: string,
+	seenAt: number | null,
+	changedAt: number | null,
+	/**  Why "Ver o que mudou" will have no diff (the text seen was not kept); `None` when it will. */
+	missing: NoBase | null,
+};
+
 export type FileContent = FileContent_Serialize | FileContent_Deserialize;
 
 export type FileContent_Deserialize = {
@@ -390,6 +727,8 @@ export type FileContent_Deserialize = {
 	text?: string | null,
 	/**  Above 2 MB: shown with a warning and without highlighting. */
 	large: boolean,
+	/**  Fingerprint token of the bytes read: the version shown, for the "seen" mark (A3b). */
+	fingerprint: string,
 };
 
 export type FileContent_Serialize = {
@@ -400,6 +739,8 @@ export type FileContent_Serialize = {
 	text: string | null,
 	/**  Above 2 MB: shown with a warning and without highlighting. */
 	large: boolean,
+	/**  Fingerprint token of the bytes read: the version shown, for the "seen" mark (A3b). */
+	fingerprint: string,
 };
 
 export type FileEntry = FileEntry_Serialize | FileEntry_Deserialize;
@@ -420,6 +761,12 @@ export type FileEntry_Serialize = {
 
 export type FileKind = "markdown" | "json" | "jsonl" | "text" | "binary";
 
+/**  The "seen" state of one Markdown file of a spec copy (for the badges of A3c). */
+export type FileSeen = {
+	name: string,
+	state: SeenState,
+};
+
 /**  A file of the spec folder before and after a change; `None` when absent or binary. */
 export type FileVersions = FileVersions_Serialize | FileVersions_Deserialize;
 
@@ -437,17 +784,27 @@ export type FileVersions_Serialize = {
 	after: string | null,
 };
 
-/**  Counts for the gates view header (LOG-01). */
+/**  Totals for the gates header and filters (GAT-03). Skipped lines are not runs (GAT-02). */
 export type GateCounts = {
 	runs: number,
-	passes: number,
-	fails: number,
+	passed: number,
+	failed: number,
+	unknown: number,
 };
 
-/**  One line of `gates.jsonl`. */
+/**  Result of one gate run. */
+export type GateOutcome = "passed" | "failed" | "unknown";
+
+/**
+ *  One line of `gates.jsonl`. The outcome is computed once, when the line is read, by the single
+ *  rule of [`crate::gate::outcome`] (GAT-01); no consumer decides pass or fail on its own.
+ */
 export type GateRun = GateRun_Serialize | GateRun_Deserialize;
 
-/**  One line of `gates.jsonl`. */
+/**
+ *  One line of `gates.jsonl`. The outcome is computed once, when the line is read, by the single
+ *  rule of [`crate::gate::outcome`] (GAT-01); no consumer decides pass or fail on its own.
+ */
 export type GateRun_Deserialize = {
 	ts?: string | null,
 	repo?: string | null,
@@ -462,10 +819,15 @@ export type GateRun_Deserialize = {
 	status?: string | null,
 	duration_s?: number | null,
 	/**  Last output lines, usually only on failures (LOG-02). */
-	tail?: string[],
+	tail: string[],
+	/**  Passed, failed or unknown, from `status` and `exit` (C2). */
+	outcome: GateOutcome,
 };
 
-/**  One line of `gates.jsonl`. */
+/**
+ *  One line of `gates.jsonl`. The outcome is computed once, when the line is read, by the single
+ *  rule of [`crate::gate::outcome`] (GAT-01); no consumer decides pass or fail on its own.
+ */
 export type GateRun_Serialize = {
 	ts: string | null,
 	repo: string | null,
@@ -481,12 +843,41 @@ export type GateRun_Serialize = {
 	duration_s: number | null,
 	/**  Last output lines, usually only on failures (LOG-02). */
 	tail: string[],
+	/**  Passed, failed or unknown, from `status` and `exit` (C2). */
+	outcome: GateOutcome,
 };
+
+export type GateStatus = GateStatus_Serialize | GateStatus_Deserialize;
+
+export type GateStatus_Deserialize = 
+/**  No `gates.jsonl`: "nenhum gate registrado" (GAT-05). */
+{ kind: "missing" } | 
+/**  `gates.jsonl` exists but could not be read: "gates ilegíveis". */
+{ kind: "unreadable"; reason: string } | 
+/**  The file has no readable record: also "nenhum gate registrado". */
+{ kind: "empty" } | 
+/**  The last run by R2 and the number of runs. */
+{ kind: "read"; runs: number; last: LastGate_Deserialize };
+
+export type GateStatus_Serialize = 
+/**  No `gates.jsonl`: "nenhum gate registrado" (GAT-05). */
+{ kind: "missing" } | 
+/**  `gates.jsonl` exists but could not be read: "gates ilegíveis". */
+{ kind: "unreadable"; reason: string } | 
+/**  The file has no readable record: also "nenhum gate registrado". */
+{ kind: "empty" } | 
+/**  The last run by R2 and the number of runs. */
+{ kind: "read"; runs: number; last: LastGate_Serialize };
 
 export type GatesView = GatesView_Serialize | GatesView_Deserialize;
 
 export type GatesView_Deserialize = {
-	/**  Most recent first (LOG-01). */
+	/**
+	 *  No `gates.jsonl` in this copy: "no gate recorded", not an error (GAT-05). A file that
+	 *  exists but cannot be read is a `CmdError` instead.
+	 */
+	missing: boolean,
+	/**  Most recent first by R2 (LOG-01), each with its outcome (C2). */
 	runs: GateRun_Deserialize[],
 	counts: GateCounts,
 	/**  Lines that could not be read (LOG-04). */
@@ -495,7 +886,12 @@ export type GatesView_Deserialize = {
 };
 
 export type GatesView_Serialize = {
-	/**  Most recent first (LOG-01). */
+	/**
+	 *  No `gates.jsonl` in this copy: "no gate recorded", not an error (GAT-05). A file that
+	 *  exists but cannot be read is a `CmdError` instead.
+	 */
+	missing: boolean,
+	/**  Most recent first by R2 (LOG-01), each with its outcome (C2). */
 	runs: GateRun_Serialize[],
 	counts: GateCounts,
 	/**  Lines that could not be read (LOG-04). */
@@ -566,6 +962,54 @@ export type InstanceSummary_Serialize = {
 	progress: [number, number] | null,
 };
 
+export type KindOption = {
+	kind: SignalKind,
+	/**  Rows of this kind, before filters. */
+	count: number,
+};
+
+/**  The last gate of a copy by R2, with the fields that identify the record (as in the triage). */
+export type LastGate = LastGate_Serialize | LastGate_Deserialize;
+
+/**  The last gate of a copy by R2, with the fields that identify the record (as in the triage). */
+export type LastGate_Deserialize = {
+	/**  1-based physical line in `gates.jsonl`. */
+	line: number,
+	outcome: GateOutcome,
+	ts?: string | null,
+	level?: string | null,
+	head?: string | null,
+	cmd?: string | null,
+	status?: string | null,
+};
+
+/**  The last gate of a copy by R2, with the fields that identify the record (as in the triage). */
+export type LastGate_Serialize = {
+	/**  1-based physical line in `gates.jsonl`. */
+	line: number,
+	outcome: GateOutcome,
+	ts: string | null,
+	level: string | null,
+	head: string | null,
+	cmd: string | null,
+	status: string | null,
+};
+
+/**  Which columns of the window the reader collapsed on purpose (LAY-05). */
+export type Layout = Layout_Serialize | Layout_Deserialize;
+
+/**  Which columns of the window the reader collapsed on purpose (LAY-05). */
+export type Layout_Deserialize = {
+	sidebarCollapsed?: boolean,
+	rightCollapsed?: boolean,
+};
+
+/**  Which columns of the window the reader collapsed on purpose (LAY-05). */
+export type Layout_Serialize = {
+	sidebarCollapsed: boolean,
+	rightCollapsed: boolean,
+};
+
 /**  One occurrence of a local path or of the user name in the HTML, with some text around it. */
 export type Leak = {
 	kind: LeakKind,
@@ -616,6 +1060,17 @@ export type LessonsView_Serialize = {
 	skippedLines: number[],
 };
 
+/**  What the link says and where it leads, without reading the destination. */
+export type LinkState = 
+/**  Leads to a regular file out of the worktree. */
+"external" | 
+/**  Points to nothing; the target is never touched (SCU-04). */
+"broken" | 
+/**  Leads out of the worktree to a folder or a special file: nothing to open. */
+"notAFile" | 
+/**  Leads inside the worktree now; the next scan lists it as a file of the spec. */
+"internal";
+
 /**  The lint of these copies changed; the UI asks again (LNT-05). */
 export type LintChanged = {
 	instanceIds: number[],
@@ -636,12 +1091,24 @@ export type LintReport = LintReport_Serialize | LintReport_Deserialize;
 export type LintReport_Deserialize = {
 	problems: Problem[],
 	warnings: LintWarning_Deserialize[],
+	/**
+	 *  Errors and warnings among `problems` (LNT-04), counted here so the status strip, the badge
+	 *  and the panel show the same number.
+	 */
+	errorCount: number,
+	warningCount: number,
 };
 
 /**  Problems of one copy, and the `config.toml` entries the lint ignored for it. */
 export type LintReport_Serialize = {
 	problems: Problem[],
 	warnings: LintWarning_Serialize[],
+	/**
+	 *  Errors and warnings among `problems` (LNT-04), counted here so the status strip, the badge
+	 *  and the panel show the same number.
+	 */
+	errorCount: number,
+	warningCount: number,
 };
 
 /**  A `config.toml` entry the lint ignored. */
@@ -652,7 +1119,13 @@ export type LintWarning_Deserialize = {
 	/**  Where, as written in TOML, e.g. `projects.acme_gateway.lint`. */
 	scope: string,
 	key: string,
-	/**  `unknown_rule` or `unknown_level`. */
+	/**
+	 *  `unknown_rule` or `unknown_level`; for the `state` tables, `unknown_state_key` or
+	 *  `invalid_phrase` (STA-15). For the old name of `sdd` (T33), which is read, not ignored:
+	 *  `legacy_preset_name` in a `preset` or `extends`, `legacy_preset_table` for a
+	 *  `[presets.<old name>]` table (scope `presets`, key `sdd`), `legacy_preset_table_ignored`
+	 *  when `[presets.sdd]` also exists. These carry no value: the old name is never repeated.
+	 */
 	code: string,
 	/**  The value, when it is text. */
 	value?: string | null,
@@ -663,7 +1136,13 @@ export type LintWarning_Serialize = {
 	/**  Where, as written in TOML, e.g. `projects.acme_gateway.lint`. */
 	scope: string,
 	key: string,
-	/**  `unknown_rule` or `unknown_level`. */
+	/**
+	 *  `unknown_rule` or `unknown_level`; for the `state` tables, `unknown_state_key` or
+	 *  `invalid_phrase` (STA-15). For the old name of `sdd` (T33), which is read, not ignored:
+	 *  `legacy_preset_name` in a `preset` or `extends`, `legacy_preset_table` for a
+	 *  `[presets.<old name>]` table (scope `presets`, key `sdd`), `legacy_preset_table_ignored`
+	 *  when `[presets.sdd]` also exists. These carry no value: the old name is never repeated.
+	 */
 	code: string,
 	/**  The value, when it is text. */
 	value: string | null,
@@ -689,6 +1168,236 @@ export type LogPage = {
 	partial: boolean,
 	/**  Shallow clone: history ends early (edge case). */
 	shallow: boolean,
+};
+
+/**  What `navigation.json` keeps. */
+export type Navigation = Navigation_Serialize | Navigation_Deserialize;
+
+/**
+ *  What the interface may replace in one write; `None` keeps the field. Recents are not here:
+ *  only a visit moves them (A2c), so a write of the layout never loses one.
+ */
+export type NavigationPatch = NavigationPatch_Serialize | NavigationPatch_Deserialize;
+
+/**
+ *  What the interface may replace in one write; `None` keeps the field. Recents are not here:
+ *  only a visit moves them (A2c), so a write of the layout never loses one.
+ */
+export type NavigationPatch_Deserialize = {
+	filters?: { [key in string]: string } | null,
+	collapsed?: string[] | null,
+	palette?: string[] | null,
+	layout?: Layout_Deserialize | null,
+	/**  Zoom in percent; a value the app does not offer is kept as 100% (ZOM-03). */
+	zoom?: number | null,
+};
+
+/**
+ *  What the interface may replace in one write; `None` keeps the field. Recents are not here:
+ *  only a visit moves them (A2c), so a write of the layout never loses one.
+ */
+export type NavigationPatch_Serialize = {
+	filters: { [key in string]: string } | null,
+	collapsed: string[] | null,
+	palette: string[] | null,
+	layout: Layout_Serialize | null,
+	/**  Zoom in percent; a value the app does not offer is kept as 100% (ZOM-03). */
+	zoom: number | null,
+};
+
+/**  What `navigation.json` keeps. */
+export type Navigation_Deserialize = {
+	/**  Specs opened, most recent first, one per spec (A2c). The first is "Continuar". */
+	recents?: Recent_Deserialize[],
+	/**  Filters of the interface by name (`sidebar.text`, `queue.kind`…), as the app writes them. */
+	filters?: { [key in string]: string },
+	/**  Keys of the projects collapsed in the sidebar (the project identity, not its row). */
+	collapsed?: string[],
+	/**  Recent items of the palette, most recent first, by ids that survive a rebuilt index. */
+	palette?: string[],
+	/**
+	 *  Columns collapsed by an explicit click (LAY-05). A narrow window shows them as panels
+	 *  without writing here. Absent in files written before it, read as both shown.
+	 */
+	layout?: Layout_Deserialize,
+	/**
+	 *  Zoom of the app in percent (ZOM-02, ZOM-03): [`ZOOM_MIN`] to [`ZOOM_MAX`] in steps of
+	 *  [`ZOOM_STEP`]. Absent, out of range or not a number, it reads as [`ZOOM_DEFAULT`].
+	 */
+	zoom?: number,
+};
+
+/**  What `navigation.json` keeps. */
+export type Navigation_Serialize = {
+	/**  Specs opened, most recent first, one per spec (A2c). The first is "Continuar". */
+	recents: Recent_Serialize[],
+	/**  Filters of the interface by name (`sidebar.text`, `queue.kind`…), as the app writes them. */
+	filters: { [key in string]: string },
+	/**  Keys of the projects collapsed in the sidebar (the project identity, not its row). */
+	collapsed: string[],
+	/**  Recent items of the palette, most recent first, by ids that survive a rebuilt index. */
+	palette: string[],
+	/**
+	 *  Columns collapsed by an explicit click (LAY-05). A narrow window shows them as panels
+	 *  without writing here. Absent in files written before it, read as both shown.
+	 */
+	layout: Layout_Serialize,
+	/**
+	 *  Zoom of the app in percent (ZOM-02, ZOM-03): [`ZOOM_MIN`] to [`ZOOM_MAX`] in steps of
+	 *  [`ZOOM_STEP`]. Absent, out of range or not a number, it reads as [`ZOOM_DEFAULT`].
+	 */
+	zoom: number,
+};
+
+/**  The next task by R1, with what is needed to open it. */
+export type NextTask = {
+	id: string,
+	title: string,
+	/**  1-based line of the task in `tasks.md`. */
+	line: number,
+};
+
+/**
+ *  Why a mark keeps only the fingerprint of the version seen: the "motivo" of "mudou, diff
+ *  indisponível" (CHG-04).
+ */
+export type NoBase = 
+/**  Marked without being shown: the first scan or "Marcar tudo como visto" ("nunca aberto"). */
+"unshown" | 
+/**  The version seen was over the per-file limit (SEEN-05). */
+"tooLarge" | 
+/**  The version seen was not UTF-8 text. */
+"notText" | 
+/**  Dropped, oldest first, to keep all texts under the budget ("base descartada"). */
+"evicted" | 
+/**  A mark from before the reason was recorded. */
+"unknown";
+
+/**  Why "Ver o que mudou" has no diff to show (CHG-04, CHG-05). */
+export type NoDiff = 
+/**  The file has no mark: never seen, or marked as not seen. */
+"unseen" | 
+/**  The version seen was never shown ("nunca aberto"): only its fingerprint is kept. */
+"unshown" | 
+/**  The version seen was over the per-file limit. */
+"tooLarge" | 
+/**  The version seen was not text. */
+"notText" | 
+/**  The text of the version seen was dropped to keep the budget ("base descartada"). */
+"evicted" | 
+/**  A mark from before the reason was recorded. */
+"unknown" | 
+/**  The version on disk is not text. */
+"currentNotText" | 
+/**  The file cannot be read now (SEEN-04). */
+"unreadable" | 
+/**  The file is gone. */
+"gone";
+
+/**  Category of a task note, in precedence order (the first one wins). */
+export type NoteCategory = 
+/**  Explicit block: the agent stopped. */
+"blocked" | 
+/**  Waits for a person. */
+"review" | 
+/**  Waits for a machine (CI, build, release). */
+"ci" | 
+/**  Anything else, shown as text only. */
+"other";
+
+/**  "Ao abrir" (RES-02): the home screen, the last spec, or nothing. */
+export type OnOpenView = "home" | "last-spec" | "empty";
+
+/**
+ *  How the file was opened: from the queue ("Precisa de mim") or any other way. Both keep the
+ *  pair V1→V2 of a changed file before the mark moves: SEEN-01 asks it of the queue, and A3c
+ *  shows "alterada" in the sidebar and on the tab too, whose "Ver o que mudou" must survive
+ *  the mark that moves once the file is read (CHG-02).
+ */
+export type OpenOrigin = "queue" | "direct";
+
+/**  What a reason opens, with the stable keys R4 re-resolves it by (TRG-07). */
+export type Origin = Origin_Serialize | Origin_Deserialize;
+
+/**  What a reason opens, with the stable keys R4 re-resolves it by (TRG-07). */
+export type Origin_Deserialize = 
+/**  A record of `gates.jsonl`: the physical line and the fields that identify it. */
+{ kind: "gate"; line: number; ts?: string | null; level?: string | null; cmd?: string | null; head?: string | null } | 
+/**  A file of the spec that could not be read, with the reason (TRG-08). */
+{ kind: "file"; file: string; reason: string } | 
+/**  A lint problem: file, rule (the code) and its parameters (the anchor). */
+{ kind: "lint"; file: string; line: number; rule: Rule; params: { [key in string]: string } } | 
+/**  The `Bloqueios` item of `summary.md`. */
+{ kind: "blockers"; line: number; text: string } | 
+/**  A task of `tasks.md`; `requirements` lead to its evidence chain. */
+{ kind: "task"; id: string; line: number; requirements: string[] } | 
+/**  "Comparar cópias": the other copies of the spec with different content. */
+{ kind: "compare"; with: CopyIdentity[] } | 
+/**  A file changed since last seen (A3c), opened with its diff. */
+{ kind: "changed"; file: string };
+
+/**  What a reason opens, with the stable keys R4 re-resolves it by (TRG-07). */
+export type Origin_Serialize = 
+/**  A record of `gates.jsonl`: the physical line and the fields that identify it. */
+{ kind: "gate"; line: number; ts: string | null; level: string | null; cmd: string | null; head: string | null } | 
+/**  A file of the spec that could not be read, with the reason (TRG-08). */
+{ kind: "file"; file: string; reason: string } | 
+/**  A lint problem: file, rule (the code) and its parameters (the anchor). */
+{ kind: "lint"; file: string; line: number; rule: Rule; params: { [key in string]: string } } | 
+/**  The `Bloqueios` item of `summary.md`. */
+{ kind: "blockers"; line: number; text: string } | 
+/**  A task of `tasks.md`; `requirements` lead to its evidence chain. */
+{ kind: "task"; id: string; line: number; requirements: string[] } | 
+/**  "Comparar cópias": the other copies of the spec with different content. */
+{ kind: "compare"; with: CopyIdentity[] } | 
+/**  A file changed since last seen (A3c), opened with its diff. */
+{ kind: "changed"; file: string };
+
+/**  What the interface needs of a pair, without its texts. */
+export type PairInfo = {
+	baseHash: string,
+	currentHash: string,
+	/**  The text of V1 is kept (a diff is possible). */
+	base: boolean,
+	/**  A later version reached the disk while the pair was open (SEEN-02). */
+	newer: boolean,
+};
+
+/**  Two copies picked to compare (the divergence of a spec, TRG-05), checked again. */
+export type PairResolution = 
+/**  Both copies are still there and their contents still differ: compare them. */
+{ kind: "diverged"; a: CopyIdentity; b: CopyIdentity } | 
+/**  Both are still there with the same content now: nothing to compare. */
+{ kind: "converged" } | 
+/**  One of them, or both, is no longer a copy of the spec. */
+{ kind: "gone" } | 
+/**  Not two different copies of one spec; nothing is opened. */
+{ kind: "otherSpec" };
+
+/**  Whether the two copies still differ (R4), and the pair to open when they do. */
+export type PairResolutionView = PairResolutionView_Serialize | PairResolutionView_Deserialize;
+
+/**  Whether the two copies still differ (R4), and the pair to open when they do. */
+export type PairResolutionView_Deserialize = {
+	resolution: PairResolution,
+	/**  The two copies as the index has them now; only with `diverged`. */
+	pair?: [CopyRef_Deserialize, CopyRef_Deserialize] | null,
+};
+
+/**  Whether the two copies still differ (R4), and the pair to open when they do. */
+export type PairResolutionView_Serialize = {
+	resolution: PairResolution,
+	/**  The two copies as the index has them now; only with `diverged`. */
+	pair: [CopyRef_Serialize, CopyRef_Serialize] | null,
+};
+
+/**  Two copies of a spec to compare, picked from its divergence (R3 identities). */
+export type PairTarget = {
+	project: string,
+	spec: string,
+	/**  Paths of the two copies (the copy part of the identity). */
+	a: string,
+	b: string,
 };
 
 export type Phase = Phase_Serialize | Phase_Deserialize;
@@ -762,6 +1471,13 @@ export type ProjectConfigView_Serialize = {
 	tasksCheckbox: boolean | null,
 };
 
+export type ProjectOption = {
+	key: string,
+	label: string,
+	/**  Groups of the project, before filters. */
+	count: number,
+};
+
 export type ProjectRef = ProjectRef_Serialize | ProjectRef_Deserialize;
 
 export type ProjectRef_Deserialize = {
@@ -806,6 +1522,195 @@ export type ProjectSummary_Serialize = {
 	gitWarning: string | null,
 	/**  Sorted by folder. */
 	specs: SpecSummary_Serialize[],
+};
+
+export type QueueCopy = QueueCopy_Serialize | QueueCopy_Deserialize;
+
+export type QueueCopy_Deserialize = {
+	copy: CopyRef_Deserialize,
+	reasons: QueueReason_Deserialize[],
+};
+
+export type QueueCopy_Serialize = {
+	copy: CopyRef_Serialize,
+	reasons: QueueReason_Serialize[],
+};
+
+/**
+ *  Filters of the queue; empty lists mean "all". Project and kind combine by intersection
+ *  (QUE-03).
+ */
+export type QueueFilter = {
+	projects: string[],
+	kinds: SignalKind[],
+};
+
+export type QueueGroupView = QueueGroupView_Serialize | QueueGroupView_Deserialize;
+
+export type QueueGroupView_Deserialize = {
+	/**  Project key (R3). */
+	project: string,
+	projectLabel: string,
+	projectId: number,
+	/**  Spec folder. */
+	spec: string,
+	specId: number,
+	issueKey?: string | null,
+	title?: string | null,
+	weight: number,
+	at?: number | null,
+	copies: QueueCopy_Deserialize[],
+	divergence?: DivergenceView_Deserialize | null,
+};
+
+export type QueueGroupView_Serialize = {
+	/**  Project key (R3). */
+	project: string,
+	projectLabel: string,
+	projectId: number,
+	/**  Spec folder. */
+	spec: string,
+	specId: number,
+	issueKey: string | null,
+	title: string | null,
+	weight: number,
+	at: number | null,
+	copies: QueueCopy_Serialize[],
+	divergence: DivergenceView_Serialize | null,
+};
+
+/**  One reason, with a stable key to act on it (R4). */
+export type QueueReason = QueueReason_Serialize | QueueReason_Deserialize;
+
+/**  One reason, with a stable key to act on it (R4). */
+export type QueueReason_Deserialize = {
+	key: string,
+	signal: Signal_Deserialize,
+	/**
+	 *  Whether "Marcar como visto" clears it (only "changed since seen"); every other reason
+	 *  can only be skipped from the queue (T32).
+	 */
+	clearedBySeen: boolean,
+};
+
+/**  One reason, with a stable key to act on it (R4). */
+export type QueueReason_Serialize = {
+	key: string,
+	signal: Signal_Serialize,
+	/**
+	 *  Whether "Marcar como visto" clears it (only "changed since seen"); every other reason
+	 *  can only be skipped from the queue (T32).
+	 */
+	clearedBySeen: boolean,
+};
+
+/**  Everything the "Precisa de mim" screen shows (QUE-01, QUE-04, QUE-06). */
+export type QueueView = QueueView_Serialize | QueueView_Deserialize;
+
+/**  Everything the "Precisa de mim" screen shows (QUE-01, QUE-04, QUE-06). */
+export type QueueView_Deserialize = {
+	/**  Bumped on each computation; a response of an older one is stale (QUE-05). */
+	generation: number,
+	computedAt: number | null,
+	/**  Specs and projects verified, for the empty state ("nada precisa de você"). */
+	specs: number,
+	projectsTotal: number,
+	projects: ProjectOption[],
+	kinds: KindOption[],
+	/**  The configured roots, checked now (QUE-04: inaccessible). */
+	roots: ScanPathStatus_Deserialize[],
+	/**  Folders the last scan could not read (QUE-04: partial). */
+	pathErrors: ScanPathError[],
+	/**  The last reconciliation failed: the queue is of the previous index. */
+	scanError?: CmdError | null,
+	/**  Groups before filters. */
+	total: number,
+	/**  The filter this answer was computed for (QUE-05). */
+	filter: QueueFilter,
+	groups: QueueGroupView_Deserialize[],
+	waiting: WaitingView_Deserialize[],
+	unrecognized: UnrecognizedView_Deserialize[],
+};
+
+/**  Everything the "Precisa de mim" screen shows (QUE-01, QUE-04, QUE-06). */
+export type QueueView_Serialize = {
+	/**  Bumped on each computation; a response of an older one is stale (QUE-05). */
+	generation: number,
+	computedAt: number | null,
+	/**  Specs and projects verified, for the empty state ("nada precisa de você"). */
+	specs: number,
+	projectsTotal: number,
+	projects: ProjectOption[],
+	kinds: KindOption[],
+	/**  The configured roots, checked now (QUE-04: inaccessible). */
+	roots: ScanPathStatus_Serialize[],
+	/**  Folders the last scan could not read (QUE-04: partial). */
+	pathErrors: ScanPathError[],
+	/**  The last reconciliation failed: the queue is of the previous index. */
+	scanError: CmdError | null,
+	/**  Groups before filters. */
+	total: number,
+	/**  The filter this answer was computed for (QUE-05). */
+	filter: QueueFilter,
+	groups: QueueGroupView_Serialize[],
+	waiting: WaitingView_Serialize[],
+	unrecognized: UnrecognizedView_Serialize[],
+};
+
+/**  Where the reason is now (R4), and the copy to open when found. */
+export type ReasonResolution = ReasonResolution_Serialize | ReasonResolution_Deserialize;
+
+/**  Where the reason is now (R4), and the copy to open when found. */
+export type ReasonResolution_Deserialize = {
+	resolution: Resolution_Deserialize,
+	specId?: number | null,
+	instanceId?: number | null,
+};
+
+/**  Where the reason is now (R4), and the copy to open when found. */
+export type ReasonResolution_Serialize = {
+	resolution: Resolution_Serialize,
+	specId: number | null,
+	instanceId: number | null,
+};
+
+/**  The reason to act on, or the waiting task to open: its copy (R3) and its key. */
+export type ReasonTarget = {
+	project: string,
+	spec: string,
+	copy: string,
+	key: string,
+};
+
+/**  A spec the reader opened, by identity (R3) and with the tab they were on (RES-01, RES-03). */
+export type Recent = Recent_Serialize | Recent_Deserialize;
+
+/**  A spec the reader opened, by identity (R3) and with the tab they were on (RES-01, RES-03). */
+export type Recent_Deserialize = {
+	/**  Project key (git common dir). */
+	project?: string,
+	/**  Spec folder. */
+	spec?: string,
+	/**  Path of the copy (instance) opened. */
+	copy?: string,
+	/**  File (tab) shown; none for the spec's first file. */
+	file?: string | null,
+	/**  When it was opened, in milliseconds since the Unix epoch. */
+	at?: number | null,
+};
+
+/**  A spec the reader opened, by identity (R3) and with the tab they were on (RES-01, RES-03). */
+export type Recent_Serialize = {
+	/**  Project key (git common dir). */
+	project: string,
+	/**  Spec folder. */
+	spec: string,
+	/**  Path of the copy (instance) opened. */
+	copy: string,
+	/**  File (tab) shown; none for the spec's first file. */
+	file: string | null,
+	/**  When it was opened, in milliseconds since the Unix epoch. */
+	at: number | null,
 };
 
 export type RefTarget = RefTarget_Serialize | RefTarget_Deserialize;
@@ -879,6 +1784,41 @@ export type ReferencedByInput = {
 	key: string,
 };
 
+/**  Where a reason's origin is now. */
+export type Resolution = Resolution_Serialize | Resolution_Deserialize;
+
+/**  Where a reason's origin is now. */
+export type Resolution_Deserialize = 
+/**  Still where it was. */
+{ kind: "found"; origin: Origin_Deserialize } | 
+/**  Found once, elsewhere in the same copy: open the new position. */
+{ kind: "moved"; from: Origin_Deserialize; to: Origin_Deserialize } | 
+/**
+ *  No longer there, no longer a reason there (a gate that passed, a task that stopped
+ *  waiting), or the copy is gone: warn and refresh the queue.
+ */
+{ kind: "gone" } | 
+/**  Several matches: warn and refresh the queue, open none. */
+{ kind: "ambiguous"; candidates: Origin_Deserialize[] } | 
+/**  The input read is of another copy; nothing is opened. */
+{ kind: "otherCopy" };
+
+/**  Where a reason's origin is now. */
+export type Resolution_Serialize = 
+/**  Still where it was. */
+{ kind: "found"; origin: Origin_Serialize } | 
+/**  Found once, elsewhere in the same copy: open the new position. */
+{ kind: "moved"; from: Origin_Serialize; to: Origin_Serialize } | 
+/**
+ *  No longer there, no longer a reason there (a gate that passed, a task that stopped
+ *  waiting), or the copy is gone: warn and refresh the queue.
+ */
+{ kind: "gone" } | 
+/**  Several matches: warn and refresh the queue, open none. */
+{ kind: "ambiguous"; candidates: Origin_Serialize[] } | 
+/**  The input read is of another copy; nothing is opened. */
+{ kind: "otherCopy" };
+
 /**  A reference of a file with its destination (REF-04, REF-08). */
 export type ResolvedRef = ResolvedRef_Serialize | ResolvedRef_Deserialize;
 
@@ -898,6 +1838,96 @@ export type ResolvedRef_Serialize = {
 	line: number,
 	col: number,
 	target: RefTarget_Serialize,
+};
+
+/**  A copy found in the index, with what the card shows of its spec. */
+export type ResumeCopy = ResumeCopy_Serialize | ResumeCopy_Deserialize;
+
+/**  A copy found in the index, with what the card shows of its spec. */
+export type ResumeCopy_Deserialize = {
+	copy: CopyRef_Deserialize,
+	title?: string | null,
+	issueKey?: string | null,
+};
+
+/**  A copy found in the index, with what the card shows of its spec. */
+export type ResumeCopy_Serialize = {
+	copy: CopyRef_Serialize,
+	title: string | null,
+	issueKey: string | null,
+};
+
+/**  One recent spec (RES-01). */
+export type ResumeItem = ResumeItem_Serialize | ResumeItem_Deserialize;
+
+/**  One recent spec (RES-01). */
+export type ResumeItem_Deserialize = {
+	/**  Project key (git common dir), spec folder and copy path: the identity kept (R3). */
+	project: string,
+	spec: string,
+	copy: string,
+	/**  Name shown for the project: its alias or name, or the folder of its key once gone. */
+	projectName: string,
+	/**  Tab last shown; none for the first file. */
+	file?: string | null,
+	at: number | null,
+	target: ResumeTarget_Deserialize,
+};
+
+/**  One recent spec (RES-01). */
+export type ResumeItem_Serialize = {
+	/**  Project key (git common dir), spec folder and copy path: the identity kept (R3). */
+	project: string,
+	spec: string,
+	copy: string,
+	/**  Name shown for the project: its alias or name, or the folder of its key once gone. */
+	projectName: string,
+	/**  Tab last shown; none for the first file. */
+	file: string | null,
+	at: number | null,
+	target: ResumeTarget_Serialize,
+};
+
+/**  Where a recent is now. */
+export type ResumeTarget = ResumeTarget_Serialize | ResumeTarget_Deserialize;
+
+/**  Where a recent is now. */
+export type ResumeTarget_Deserialize = { state: "available"; found: ResumeCopy_Deserialize } | 
+/**
+ *  "Não está mais disponível" (RES-04): only copies of the same spec in the same project,
+ *  for the reader to choose.
+ */
+{ state: "gone"; alternatives: ResumeCopy_Deserialize[] };
+
+/**  Where a recent is now. */
+export type ResumeTarget_Serialize = { state: "available"; found: ResumeCopy_Serialize } | 
+/**
+ *  "Não está mais disponível" (RES-04): only copies of the same spec in the same project,
+ *  for the reader to choose.
+ */
+{ state: "gone"; alternatives: ResumeCopy_Serialize[] };
+
+/**  The home screen's "Continuar" (RES-01) and what opens with the app (RES-02). */
+export type ResumeView = ResumeView_Serialize | ResumeView_Deserialize;
+
+/**  The home screen's "Continuar" (RES-01) and what opens with the app (RES-02). */
+export type ResumeView_Deserialize = {
+	/**
+	 *  Most recent first, at most `config.recents`; recents outside the scan paths are left out
+	 *  (RES-05). Empty after the state is forgotten (RES-06).
+	 */
+	items: ResumeItem_Deserialize[],
+	onOpen: OnOpenView,
+};
+
+/**  The home screen's "Continuar" (RES-01) and what opens with the app (RES-02). */
+export type ResumeView_Serialize = {
+	/**
+	 *  Most recent first, at most `config.recents`; recents outside the scan paths are left out
+	 *  (RES-05). Empty after the state is forgotten (RES-06).
+	 */
+	items: ResumeItem_Serialize[],
+	onOpen: OnOpenView,
 };
 
 /**  The rules of LNT-02, with stable names. */
@@ -978,6 +2008,11 @@ export type ScanProgress_Deserialize = {
 	errors: ScanPathError[],
 	/**  Set when `phase` is `failed`. */
 	message?: string | null,
+	/**
+	 *  Set when `phase` is `failed`: `scan_failed`, or `index_busy` when another connection
+	 *  held the index past the busy timeout (T30), so the UI can name it in its language.
+	 */
+	code?: string | null,
 };
 
 /**  Progress of a scan (DSC-04): spec folders found, folders indexed, and per-path errors (DSC-05). */
@@ -989,6 +2024,11 @@ export type ScanProgress_Serialize = {
 	errors: ScanPathError[],
 	/**  Set when `phase` is `failed`. */
 	message: string | null,
+	/**
+	 *  Set when `phase` is `failed`: `scan_failed`, or `index_busy` when another connection
+	 *  held the index past the busy timeout (T30), so the UI can name it in its language.
+	 */
+	code: string | null,
 };
 
 export type SearchGroup = SearchGroup_Serialize | SearchGroup_Deserialize;
@@ -1091,6 +2131,74 @@ export type SearchResults_Serialize = {
 	terms: string[],
 };
 
+/**  What "Ver o que mudou" shows for one file (CHG-02..CHG-05). Times in ms since the Unix epoch. */
+export type SeenDiff = SeenDiff_Serialize | SeenDiff_Deserialize;
+
+/**  What "Ver o que mudou" shows for one file (CHG-02..CHG-05). Times in ms since the Unix epoch. */
+export type SeenDiff_Deserialize = 
+/**  The text seen (`before`) and the text now (`after`). */
+{ kind: "ready"; before: string; after: string; seenAt: number | null; 
+/**  The mark already moved to `after` while this spec copy is read (the pair V1→V2). */
+fromPair: boolean; 
+/**  A later version reached the disk after `after` ("nova versão"). */
+newer: boolean } | 
+/**  The disk holds the version seen: "nada mudou". */
+{ kind: "same"; seenAt: number | null } | 
+/**  "Mudou, diff indisponível", and why (CHG-04). */
+{ kind: "unavailable"; reason: NoDiff; seenAt?: number | null } | 
+/**  "Lembrar o que vi" is off: nothing is compared. */
+{ kind: "off" };
+
+/**  What "Ver o que mudou" shows for one file (CHG-02..CHG-05). Times in ms since the Unix epoch. */
+export type SeenDiff_Serialize = 
+/**  The text seen (`before`) and the text now (`after`). */
+{ kind: "ready"; before: string; after: string; seenAt: number | null; 
+/**  The mark already moved to `after` while this spec copy is read (the pair V1→V2). */
+fromPair: boolean; 
+/**  A later version reached the disk after `after` ("nova versão"). */
+newer: boolean } | 
+/**  The disk holds the version seen: "nada mudou". */
+{ kind: "same"; seenAt: number | null } | 
+/**  "Mudou, diff indisponível", and why (CHG-04). */
+{ kind: "unavailable"; reason: NoDiff; seenAt: number | null } | 
+/**  "Lembrar o que vi" is off: nothing is compared. */
+{ kind: "off" };
+
+/**  What happened when the interface reported a file shown. */
+export type SeenOutcome = SeenOutcome_Serialize | SeenOutcome_Deserialize;
+
+/**  What happened when the interface reported a file shown. */
+export type SeenOutcome_Deserialize = {
+	/**  `None` when "lembrar o que vi" is off: nothing was read or written. */
+	shown?: Shown | null,
+	/**  The pair V1→V2 of this file while its spec copy is read (SEEN-01, SEEN-02). */
+	pair?: PairInfo | null,
+};
+
+/**  What happened when the interface reported a file shown. */
+export type SeenOutcome_Serialize = {
+	/**  `None` when "lembrar o que vi" is off: nothing was read or written. */
+	shown: Shown | null,
+	/**  The pair V1→V2 of this file while its spec copy is read (SEEN-01, SEEN-02). */
+	pair: PairInfo | null,
+};
+
+/**  State of a file against its mark, for the badges of A3c. */
+export type SeenState = 
+/**  The version on disk is the one seen. */
+{ kind: "seen" } | 
+/**
+ *  Changed since it was seen; `base` says whether the text seen is kept for a diff
+ *  ("diff indisponível" when not: over the limit, out of the budget or never shown).
+ */
+{ kind: "changed"; base: boolean } | 
+/**  No mark: never seen, or marked as not seen. */
+{ kind: "unseen" } | 
+/**  The file could not be read: the last fingerprint stays and nothing is claimed (SEEN-04). */
+{ kind: "unavailable" } | 
+/**  The file is gone. */
+{ kind: "gone" };
+
 /**  What the preferences screen saves (T23). */
 export type SettingsInput = SettingsInput_Serialize | SettingsInput_Deserialize;
 
@@ -1101,6 +2209,12 @@ export type SettingsInput_Deserialize = {
 	theme?: string | null,
 	language?: string | null,
 	projects: ProjectConfigView_Deserialize[],
+	/**  Absent keeps what `config.toml` has. */
+	rememberSeen?: boolean | null,
+	/**  Absent keeps what `config.toml` has. */
+	onOpen?: OnOpenView | null,
+	/**  1 to 20; absent keeps what `config.toml` has. */
+	recents?: number | null,
 };
 
 /**  What the preferences screen saves (T23). */
@@ -1110,10 +2224,68 @@ export type SettingsInput_Serialize = {
 	theme: string | null,
 	language: string | null,
 	projects: ProjectConfigView_Serialize[],
+	/**  Absent keeps what `config.toml` has. */
+	rememberSeen: boolean | null,
+	/**  Absent keeps what `config.toml` has. */
+	onOpen: OnOpenView | null,
+	/**  1 to 20; absent keeps what `config.toml` has. */
+	recents: number | null,
 };
 
 /**  How much a problem matters (LNT-03). `Off` silences a rule. */
 export type Severity = "error" | "warning" | "info" | "off";
+
+/**  What happened when a shown file was reported. */
+export type Shown = 
+/**
+ *  The mark moved to the version shown. `base` says whether its text was kept: a file
+ *  over the limit, or not UTF-8, keeps only the fingerprint (SEEN-05).
+ */
+{ kind: "marked"; base: boolean } | 
+/**  The mark already pointed at this version and its text. */
+{ kind: "alreadySeen" } | 
+/**
+ *  The disk no longer holds the version shown (a newer one arrived, or what was shown was
+ *  not the disk's): nothing was written (SEEN-03).
+ */
+{ kind: "stale" } | 
+/**  Reading failed: the last fingerprint stays and the state is "indisponível" (SEEN-04). */
+{ kind: "unavailable" } | { kind: "gone" } | 
+/**  Not a Markdown file of the spec: never marked (SEEN-06). */
+{ kind: "notEligible" };
+
+/**  One reason a copy needs the author. */
+export type Signal = Signal_Serialize | Signal_Deserialize;
+
+/**
+ *  The eight signals, in weight order (the lower, the more urgent). Also read back from the UI,
+ *  as the type filter of the queue (QUE-03).
+ */
+export type SignalKind = "gate-failed" | "unreadable" | "lint-error" | "blocked" | "awaiting-review" | "diverged" | "done-without-gate" | 
+/**  Changed since last seen: fed by A3c ([`ChangedInput`]). */
+"changed";
+
+/**  One reason a copy needs the author. */
+export type Signal_Deserialize = {
+	kind: SignalKind,
+	copy: CopyIdentity,
+	origin: Origin_Deserialize,
+	/**  Short text as written (blocker text, note, gate level); the UI adds the words. */
+	detail?: string | null,
+	/**  When the reason happened, in ms since the epoch: the gate date, else the file's mtime. */
+	at?: number | null,
+};
+
+/**  One reason a copy needs the author. */
+export type Signal_Serialize = {
+	kind: SignalKind,
+	copy: CopyIdentity,
+	origin: Origin_Serialize,
+	/**  Short text as written (blocker text, note, gate level); the UI adds the words. */
+	detail: string | null,
+	/**  When the reason happened, in ms since the epoch: the gate date, else the file's mtime. */
+	at: number | null,
+};
 
 /**  Files of these spec folders changed on disk (WAT-01); the index is already updated. */
 export type SpecChanged = {
@@ -1132,6 +2304,8 @@ export type SpecDetail_Deserialize = {
 	tabs: string[],
 	/**  Every other file of the folder, for the "outros" tab. */
 	others: string[],
+	/**  Entries of the folder that are not files of the spec, with the reason (C4a). */
+	excluded: ExcludedFile[],
 	/**  `**Chave:** valor` lines of the preset's header files (VIW-07). */
 	header: HeaderField_Deserialize[],
 	/**  Files whose header block is shown as metadata instead of body text. */
@@ -1141,6 +2315,13 @@ export type SpecDetail_Deserialize = {
 	 *  preset's template (NEW-01).
 	 */
 	missingFiles: string[],
+	/**
+	 *  Tone of the first segment of `**Status:**`, from the preset's vocabulary (STA-16);
+	 *  `None` without a status field.
+	 */
+	statusTone?: StatusTone | null,
+	/**  `Bloqueios` of `## Onde parou` in `summary.md` (STA-14). */
+	blockers: Blockers_Deserialize,
 };
 
 export type SpecDetail_Serialize = {
@@ -1153,6 +2334,8 @@ export type SpecDetail_Serialize = {
 	tabs: string[],
 	/**  Every other file of the folder, for the "outros" tab. */
 	others: string[],
+	/**  Entries of the folder that are not files of the spec, with the reason (C4a). */
+	excluded: ExcludedFile[],
 	/**  `**Chave:** valor` lines of the preset's header files (VIW-07). */
 	header: HeaderField_Serialize[],
 	/**  Files whose header block is shown as metadata instead of body text. */
@@ -1162,6 +2345,13 @@ export type SpecDetail_Serialize = {
 	 *  preset's template (NEW-01).
 	 */
 	missingFiles: string[],
+	/**
+	 *  Tone of the first segment of `**Status:**`, from the preset's vocabulary (STA-16);
+	 *  `None` without a status field.
+	 */
+	statusTone: StatusTone | null,
+	/**  `Bloqueios` of `## Onde parou` in `summary.md` (STA-14). */
+	blockers: Blockers_Serialize,
 };
 
 /**  A spec an issue key leads to. */
@@ -1193,6 +2383,30 @@ export type SpecLink_Serialize = {
 	otherProject: boolean,
 };
 
+/**
+ *  Tasks and gate of one copy. The lint count comes from the lint itself (LNT-04), which the
+ *  problems panel runs anyway when the copy opens.
+ */
+export type SpecStatus = SpecStatus_Serialize | SpecStatus_Deserialize;
+
+/**
+ *  Tasks and gate of one copy. The lint count comes from the lint itself (LNT-04), which the
+ *  problems panel runs anyway when the copy opens.
+ */
+export type SpecStatus_Deserialize = {
+	tasks: TasksStatus_Deserialize,
+	gate: GateStatus_Deserialize,
+};
+
+/**
+ *  Tasks and gate of one copy. The lint count comes from the lint itself (LNT-04), which the
+ *  problems panel runs anyway when the copy opens.
+ */
+export type SpecStatus_Serialize = {
+	tasks: TasksStatus_Serialize,
+	gate: GateStatus_Serialize,
+};
+
 export type SpecSummary = SpecSummary_Serialize | SpecSummary_Deserialize;
 
 export type SpecSummary_Deserialize = {
@@ -1221,6 +2435,30 @@ export type SpecSummary_Serialize = {
 
 /**  The list in the index changed; the sidebar should call `list_projects` again. */
 export type SpecsChanged = null;
+
+/**
+ *  A failure shown in the status bar. `code` is one of `scan_failed`, `index_busy` (another
+ *  connection kept the index locked, for the scan or for the watcher's read of the
+ *  repositories; the next scan tries again), `scan_panicked` or `watch_start` (the watcher did
+ *  not start, or could not read the index); `message` is the reason as the system gave it.
+ */
+export type StatusError = {
+	code: string,
+	message: string,
+};
+
+/**  Tone of the `**Status:**` chip, in precedence order (the first one wins). */
+export type StatusTone = 
+/**  Stopped: blocked, `agente-parou`. */
+"stopped" | 
+/**  Waits for a person. */
+"review" | 
+/**  Done, approved, published. */
+"done" | 
+/**  In progress or paused. */
+"active" | 
+/**  No phrase of the vocabulary matched: neutral, labelled "not recognized". */
+"unrecognized";
 
 /**  What a reference leads to (REF-04, REF-08). */
 export type TargetKind = 
@@ -1260,6 +2498,13 @@ export type Task_Deserialize = {
 	 *  and the parenthesized text after the hashes (`(a1b2c3d) (aguardando revisão)`).
 	 */
 	note?: string | null,
+	/**  The same annotations, one per group as written, so precedence applies per segment. */
+	notes: string[],
+	/**
+	 *  Category of the notes (STA-12): set by [`TasksDoc::classify`] with the project's
+	 *  vocabulary; `None` when there is no note or before classifying.
+	 */
+	category?: NoteCategory | null,
 	/**  Requirement ids from the task's detail section (TSK-03). */
 	requirements: string[],
 	line: number,
@@ -1276,10 +2521,46 @@ export type Task_Serialize = {
 	 *  and the parenthesized text after the hashes (`(a1b2c3d) (aguardando revisão)`).
 	 */
 	note: string | null,
+	/**  The same annotations, one per group as written, so precedence applies per segment. */
+	notes: string[],
+	/**
+	 *  Category of the notes (STA-12): set by [`TasksDoc::classify`] with the project's
+	 *  vocabulary; `None` when there is no note or before classifying.
+	 */
+	category: NoteCategory | null,
 	/**  Requirement ids from the task's detail section (TSK-03). */
 	requirements: string[],
 	line: number,
 };
+
+/**  Progress and the next task of a copy. */
+export type TasksStatus = TasksStatus_Serialize | TasksStatus_Deserialize;
+
+/**  Progress and the next task of a copy. */
+export type TasksStatus_Deserialize = 
+/**  No `tasks.md` in this copy: "sem tasks". */
+{ kind: "missing" } | 
+/**  The project's preset reads no phases: `tasks.md` is plain markdown. */
+{ kind: "notApplicable" } | 
+/**  `tasks.md` exists but could not be read. */
+{ kind: "unreadable"; reason: string } | 
+/**  `tasks.md` has no task line: also "sem tasks". */
+{ kind: "empty" } | 
+/**  `next` is R1; `None` means every task is done ("concluído"). */
+{ kind: "read"; done: number; total: number; next?: NextTask | null };
+
+/**  Progress and the next task of a copy. */
+export type TasksStatus_Serialize = 
+/**  No `tasks.md` in this copy: "sem tasks". */
+{ kind: "missing" } | 
+/**  The project's preset reads no phases: `tasks.md` is plain markdown. */
+{ kind: "notApplicable" } | 
+/**  `tasks.md` exists but could not be read. */
+{ kind: "unreadable"; reason: string } | 
+/**  `tasks.md` has no task line: also "sem tasks". */
+{ kind: "empty" } | 
+/**  `next` is R1; `None` means every task is done ("concluído"). */
+{ kind: "read"; done: number; total: number; next: NextTask | null };
 
 export type TasksView = TasksView_Serialize | TasksView_Deserialize;
 
@@ -1290,6 +2571,8 @@ export type TasksView_Deserialize = {
 	details: TaskDetail[],
 	done: number,
 	total: number,
+	/**  R1, the next task (`TasksDoc::next_task`): the same rule as the status strip (A4, B3). */
+	next?: string | null,
 	/**
 	 *  Fingerprint token of the `tasks.md` this view was built from: the base of a checkbox
 	 *  write (CHK-03).
@@ -1308,6 +2591,8 @@ export type TasksView_Serialize = {
 	details: TaskDetail[],
 	done: number,
 	total: number,
+	/**  R1, the next task (`TasksDoc::next_task`): the same rule as the status strip (A4, B3). */
+	next: string | null,
 	/**
 	 *  Fingerprint token of the `tasks.md` this view was built from: the base of a checkbox
 	 *  write (CHK-03).
@@ -1334,6 +2619,64 @@ export type TextFormat = {
 	finalNewline: boolean,
 };
 
+/**  The queue changed; the UI asks again. */
+export type TriageChanged = {
+	generation: number,
+};
+
+/**  Why a result could not be computed (TRG-02). Never a queue item. */
+export type UnknownCause = 
+/**  No `gates.jsonl` in the copy. */
+"no-gates" | 
+/**  `gates.jsonl` exists but could not be read (the `unreadable` reason says why). */
+"gates-unreadable" | 
+/**  No `tasks.md` in the copy. */
+"no-tasks" | "tasks-unreadable" | 
+/**  The preset has no task grammar (`generic`). */
+"no-task-grammar" | 
+/**  No `summary.md`. */
+"no-summary" | "summary-unreadable" | 
+/**  `summary.md` has no `Bloqueios` item. */
+"no-blockers-field" | 
+/**  The project is not in a git repository (or git is missing). */
+"no-git" | 
+/**  The matching gate runs have no readable outcome (C2 `unknown`). */
+"gate-outcome-unknown" | 
+/**  Change detection (A3c) did not feed this copy. */
+"not-tracked";
+
+/**
+ *  A copy whose state could not be recognised: neither its tasks nor its summary were read
+ *  (QUE-06). Only a summary, never a queue row.
+ */
+export type UnrecognizedView = UnrecognizedView_Serialize | UnrecognizedView_Deserialize;
+
+/**
+ *  A copy whose state could not be recognised: neither its tasks nor its summary were read
+ *  (QUE-06). Only a summary, never a queue row.
+ */
+export type UnrecognizedView_Deserialize = {
+	project: string,
+	projectLabel: string,
+	spec: string,
+	title?: string | null,
+	copy: CopyRef_Deserialize,
+	causes: UnknownCause[],
+};
+
+/**
+ *  A copy whose state could not be recognised: neither its tasks nor its summary were read
+ *  (QUE-06). Only a summary, never a queue row.
+ */
+export type UnrecognizedView_Serialize = {
+	project: string,
+	projectLabel: string,
+	spec: string,
+	title: string | null,
+	copy: CopyRef_Serialize,
+	causes: UnknownCause[],
+};
+
 /**  What "Referenciado em" is asked for (REF-05). */
 export type UsedKind = 
 /**  A requirement id of the instance's spec. */
@@ -1343,8 +2686,103 @@ export type UsedKind =
 /**  The issue key of a spec: the other specs that cite it. */
 "issueKey";
 
+export type UserStateFile = {
+	name: string,
+	bytes: number,
+};
+
+/**  What the preferences show (USR-06). */
+export type UserStateInfo = UserStateInfo_Serialize | UserStateInfo_Deserialize;
+
+/**  What the preferences show (USR-06). */
+export type UserStateInfo_Deserialize = {
+	/**  Folder of the files. */
+	dir: string,
+	files: UserStateFile[],
+	/**  Files with a "seen" mark. */
+	marks: number,
+	/**  Of those, how many keep the text of the version seen. */
+	bases: number,
+	baseBytes: number,
+	maxFileBytes: number,
+	budgetBytes: number,
+	rememberSeen: boolean,
+	warning?: StatusError | null,
+};
+
+/**  What the preferences show (USR-06). */
+export type UserStateInfo_Serialize = {
+	/**  Folder of the files. */
+	dir: string,
+	files: UserStateFile[],
+	/**  Files with a "seen" mark. */
+	marks: number,
+	/**  Of those, how many keep the text of the version seen. */
+	bases: number,
+	baseBytes: number,
+	maxFileBytes: number,
+	budgetBytes: number,
+	rememberSeen: boolean,
+	warning: StatusError | null,
+};
+
+/**  The status bar part of the local state (USR-08). */
+export type UserStateStatus = UserStateStatus_Serialize | UserStateStatus_Deserialize;
+
+/**  The status bar part of the local state (USR-08). */
+export type UserStateStatus_Deserialize = {
+	/**
+	 *  `code` is `user_state_full`, `user_state_denied` or `user_state_failed`; `message`
+	 *  names the file (and the spec file of a mark), never its text.
+	 */
+	warning?: StatusError | null,
+};
+
+/**  The status bar part of the local state (USR-08). */
+export type UserStateStatus_Serialize = {
+	/**
+	 *  `code` is `user_state_full`, `user_state_denied` or `user_state_failed`; `message`
+	 *  names the file (and the spec file of a mark), never its text.
+	 */
+	warning: StatusError | null,
+};
+
+/**  A `ci` note: waiting for something else (A2a), with a stable key to open it (R4). */
+export type WaitingView = WaitingView_Serialize | WaitingView_Deserialize;
+
+/**  A `ci` note: waiting for something else (A2a), with a stable key to open it (R4). */
+export type WaitingView_Deserialize = {
+	/**  Opened through `triage_resolve`, as the key of a reason. */
+	key: string,
+	project: string,
+	projectLabel: string,
+	spec: string,
+	title?: string | null,
+	copy: CopyRef_Deserialize,
+	task: string,
+	line: number,
+	note?: string | null,
+};
+
+/**  A `ci` note: waiting for something else (A2a), with a stable key to open it (R4). */
+export type WaitingView_Serialize = {
+	/**  Opened through `triage_resolve`, as the key of a reason. */
+	key: string,
+	project: string,
+	projectLabel: string,
+	spec: string,
+	title: string | null,
+	copy: CopyRef_Serialize,
+	task: string,
+	line: number,
+	note: string | null,
+};
+
 /**  What the file watcher is doing (status bar; WAT-03). */
-export type WatchStatus = {
+export type WatchStatus = WatchStatus_Serialize | WatchStatus_Deserialize;
+
+/**  What the file watcher is doing (status bar; WAT-03). */
+export type WatchStatus_Deserialize = {
 	/**  Repository roots watched. */
 	repos: number,
 	native: number,
@@ -1352,6 +2790,27 @@ export type WatchStatus = {
 	pollIntervalMs: number,
 	/**  Paths whose native watch failed and fell back to polling. */
 	fallbacks: ScanPathError[],
+	/**
+	 *  Why the last scan round or watcher start failed; the next round that succeeds clears
+	 *  it (WAT-03).
+	 */
+	error?: StatusError | null,
+};
+
+/**  What the file watcher is doing (status bar; WAT-03). */
+export type WatchStatus_Serialize = {
+	/**  Repository roots watched. */
+	repos: number,
+	native: number,
+	polled: number,
+	pollIntervalMs: number,
+	/**  Paths whose native watch failed and fell back to polling. */
+	fallbacks: ScanPathError[],
+	/**
+	 *  Why the last scan round or watcher start failed; the next round that succeeds clears
+	 *  it (WAT-03).
+	 */
+	error: StatusError | null,
 };
 
 /* Tauri Specta runtime */

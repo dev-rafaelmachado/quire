@@ -30,14 +30,14 @@ fn extract_file(root: &Path, rel: &str, preset: &Preset) -> Vec<Occurrence> {
 fn decision_references_match_the_expected_list() {
     let f = Fixtures::new();
     let gw = f.path("projects/acme_gateway");
-    let exban = Preset::exban();
+    let sdd = Preset::sdd();
     let expected: serde_json::Value = serde_json::from_str(&read(
         &Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("../../fixtures/templates/acme_gateway/expected-refs.json"),
     ))
     .unwrap();
     let state_rel = expected["state"].as_str().unwrap();
-    let state = extract_file(&gw, state_rel, &exban);
+    let state = extract_file(&gw, state_rel, &sdd);
     let defs: Vec<(String, usize)> = state
         .iter()
         .filter(|o| o.kind == RefKind::Decision && o.role == Role::Definition)
@@ -65,7 +65,7 @@ fn decision_references_match_the_expected_list() {
         .map(|u| u["file"].as_str().unwrap())
         .collect();
     for file in &files {
-        for o in extract_file(&gw, file, &exban) {
+        for o in extract_file(&gw, file, &sdd) {
             if o.kind == RefKind::Decision && o.role == Role::Use {
                 uses.insert((o.key, (*file).to_owned(), o.line));
             }
@@ -116,10 +116,10 @@ fn decision_references_match_the_expected_list() {
 fn the_same_id_resolves_in_its_own_spec() {
     let f = Fixtures::new();
     let lab = f.lab();
-    let exban = Preset::exban();
+    let sdd = Preset::sdd();
     for spec in ["spec-10-clean", "spec-12-collide"] {
         let rel = format!(".specs/features/{spec}/spec.md");
-        let occ = extract_file(&lab, &rel, &exban);
+        let occ = extract_file(&lab, &rel, &sdd);
         let defs = definitions(&occ, RefKind::Requirement);
         let lines = refs::resolve_requirement(&defs, "TOK-01").unwrap();
         // Each spec has its own TOK-01, on its own line; none sees the other's.
@@ -138,9 +138,9 @@ fn the_same_id_resolves_in_its_own_spec() {
 fn prose_tokens_are_requirements_keys_or_text() {
     let f = Fixtures::new();
     let lab = f.lab();
-    let exban = Preset::exban();
+    let sdd = Preset::sdd();
     let rel = ".specs/features/spec-10-clean/spec.md";
-    let occ = extract_file(&lab, rel, &exban);
+    let occ = extract_file(&lab, rel, &sdd);
     let defs = definitions(&occ, RefKind::Requirement);
     // Issue keys of the lab and of the projects workspace.
     let keys = [
@@ -173,8 +173,8 @@ fn prose_tokens_are_requirements_keys_or_text() {
 #[test]
 fn an_issue_key_in_two_projects_has_two_destinations() {
     let f = Fixtures::new();
-    let exban = Preset::exban();
-    let re = exban.issue_key_pattern.as_ref().unwrap();
+    let sdd = Preset::sdd();
+    let re = sdd.issue_key_pattern.as_ref().unwrap();
     let mut owners = Vec::new();
     for project in ["acme_gateway", "acme_billing"] {
         let features = f
@@ -199,8 +199,8 @@ fn an_issue_key_in_two_projects_has_two_destinations() {
 fn paths_of_the_lab_resolve_or_say_why_not() {
     let f = Fixtures::new();
     let lab = f.lab();
-    let exban = Preset::exban();
-    let occ = extract_file(&lab, ".specs/features/spec-11-defects/spec.md", &exban);
+    let sdd = Preset::sdd();
+    let occ = extract_file(&lab, ".specs/features/spec-11-defects/spec.md", &sdd);
     let paths: Vec<&Occurrence> = occ.iter().filter(|o| o.kind == RefKind::FileLine).collect();
     assert_eq!(paths.len(), 1);
     assert_eq!(
@@ -233,11 +233,11 @@ fn paths_of_the_lab_resolve_or_say_why_not() {
 #[test]
 fn an_invalid_decision_pattern_is_a_config_error() {
     let err = quire_core::Config::parse(
-        "[presets.team]\nextends = \"exban\"\ndecision_pattern = \"AD-(\"\n",
+        "[presets.team]\nextends = \"sdd\"\ndecision_pattern = \"AD-(\"\n",
     )
     .unwrap_err();
     assert!(err.to_string().contains("decision_pattern"), "{err}");
-    let ok = quire_core::Config::parse("[presets.team]\nextends = \"exban\"\ndecision_pattern = \"DEC-\\\\d{2}\"\nfile_line = false\n").unwrap();
+    let ok = quire_core::Config::parse("[presets.team]\nextends = \"sdd\"\ndecision_pattern = \"DEC-\\\\d{2}\"\nfile_line = false\n").unwrap();
     let p = ok.preset("team").unwrap();
     assert!(p.decision_pattern.as_ref().unwrap().is_match("DEC-07"));
     assert!(!p.file_line);

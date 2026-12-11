@@ -8,11 +8,18 @@ import { guard } from "../unsaved/store";
 import { specTitle } from "../workspace/model";
 import { useWorkspace } from "../workspace/store";
 import { remember } from "../navigation/store";
+import { goHome, HOME_SHORTCUT } from "../queue/home";
+import { keysText } from "../shortcuts/catalog";
+import { openSheet } from "../shortcuts/store";
+import { paletteOpener } from "./store";
 
 export interface PaletteItem {
   id: string;
   label: string;
+  /** A shortcut shown at the end of a command. */
   hint?: string;
+  /** The project of a spec, shown after its title and cut first when room is short (RL-17). */
+  place?: string;
   group: "spec" | "command";
   fields: ReadonlyArray<{ text: string; weight: number }>;
   run: () => void;
@@ -28,9 +35,10 @@ export function paletteItems(): PaletteItem[] {
       const title = s.issueKey ? specTitle(s) : null;
       const key = s.issueKey ?? s.folder;
       items.push({
-        id: `spec:${s.id}`,
+        // Ids by identity (project key and folder): the recents survive a rebuilt index (RES-07).
+        id: `spec:${p.key}::${s.folder}`,
         label: title ? `${key} ${title}` : key,
-        hint: p.alias ?? p.name,
+        place: p.alias ?? p.name,
         group: "spec",
         fields: [
           { text: key, weight: 2 },
@@ -68,7 +76,7 @@ export function paletteItems(): PaletteItem[] {
     for (const i of detail.spec.instances) {
       if (i.id === shown?.id) continue;
       const branch = i.branch ?? t("specView.detached");
-      items.push(command(`instance:${i.id}`, t("palette.instance", { branch, worktree: worktreeName(i) }), () => guard(() => view.switchInstance(i.id))));
+      items.push(command(`instance:${i.path}`, t("palette.instance", { branch, worktree: worktreeName(i) }), () => guard(() => view.switchInstance(i.id))));
     }
   }
   const editor = useEditor.getState();
@@ -76,9 +84,14 @@ export function paletteItems(): PaletteItem[] {
     items.push(command("mode:read", t("palette.mode", { mode: t("editor.read") }), () => guard(() => useEditor.getState().setMode("read"))));
     items.push(command("mode:edit", t("palette.mode", { mode: t("editor.edit") }), () => useEditor.getState().setMode("edit")));
     items.push(command("mode:split", t("palette.mode", { mode: t("editor.split") }), () => useEditor.getState().setMode("split")));
-    if (editor.mode !== "read") items.push(command("save", t("palette.save"), () => void useEditor.getState().save(), "Ctrl+S"));
+    if (editor.mode !== "read") items.push(command("save", t("palette.save"), () => void useEditor.getState().save(), keysText("save")));
   }
-  items.push(command("search", t("palette.searchContent"), () => undefined, "/"));
+  items.push(command("home", t("palette.home"), goHome, HOME_SHORTCUT.keys));
+  items.push(command("search", t("palette.searchContent"), () => undefined, keysText("paletteContent")));
+  // The top bar has one search (B2): the full-screen one is reached from here and Ctrl+Shift+F.
+  items.push(command("fullsearch", t("palette.fullSearch"), () => guard(() => useSearch.getState().setOpen(true)), keysText("fullSearch")));
+  // The shortcut sheet (KTS-03): the focus goes back to what had it before the palette.
+  items.push(command("shortcuts", t("shortcuts.sheet.open"), () => openSheet(paletteOpener()), keysText("sheet")));
   items.push(command("theme", t("palette.theme"), () => useTheme.getState().toggle()));
   items.push(
     command("prefs", t("palette.preferences"), () =>

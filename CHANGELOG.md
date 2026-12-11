@@ -4,6 +4,94 @@ All notable changes to Quire. Versions follow [Semantic Versioning](https://semv
 Release candidates are tagged `vX.Y.Z-rc.N` and built from the same `X.Y.Z` version: the
 Windows installer accepts only numeric versions.
 
+## v0.4.0
+
+What needs you, what changed since you saw it, the keyboard and the zoom.
+
+- **"Precisa de mim":** the home screen lists what waits for you, by project and spec: a failed
+  gate, an unreadable file, a structure error, a blocker, a task awaiting you, copies that
+  diverge, a task done without a gate and a file changed since you saw it. Each row says why
+  and when, opens on the spot (a gate on its line, a change on its diff) and leaves the queue
+  only when its cause goes away. Filters by project and kind, arrows, Enter and Alt+Home. A row
+  is checked again when you open it, a task under "Esperando outra coisa" too (it opens on the
+  line where the task is now): if its cause went away, a copy is gone or the copies are the
+  same again, nothing opens, the queue is refreshed and you stay in it. With three or more
+  versions, you pick the two to compare.
+- **Seen and skip from the queue:** V marks a changed file as seen and P skips a row for now,
+  also by button, with undo and the focus kept on the list. A row that seeing does not clear
+  says what clears it. Skipped rows sit in "Pulados (N)" and come back when something new
+  happens in them or when Quire opens again; nothing about them is saved.
+- **What changed since you saw it:** Quire keeps the version of each file you saw and marks
+  the specs and files changed since then, with the line diff against that version, no commit
+  needed. The "Visto" menu marks a spec as not seen or a project as seen, with undo. The first
+  scan counts what it finds as seen (fingerprint only, no text), so a new install does not call
+  everything new; files that show up later start unseen.
+- **Pick up where you left off:** "Continuar" and the recent specs above the queue, with copy
+  and tab. Preferences → "Ao abrir" chooses the home screen, the last spec or nothing, and how
+  many recents to show; `quire open` still comes first and a copy that is gone is never opened
+  on its own.
+- **Status strip:** under the spec header, the progress, the next task, the last gate and the
+  problem count, each one a link, with history, export and "seen" in a "···" menu. "No gate
+  recorded" and "unreadable gates" are told apart.
+- **Tasks:** "Ir para a próxima", phases found and complete phases collapsed, a skeleton and a
+  retry while the tasks or the gates load, and the tasks still shown when `gates.jsonl` cannot
+  be read.
+- **Keyboard:** the sidebar is one tab stop with arrows, Home/End and Enter; the queue and the
+  tasks too (Space checks a task when checking is on, N goes to the next one); spec tabs and
+  segmented controls use roving focus with Ctrl+1…5 and Ctrl+[ / Ctrl+]. `?` (or the palette)
+  opens a sheet with every shortcut by area, from one catalog. AltGr characters are left to the
+  page.
+- **One search field:** the field at the top opens the palette, which shows content snippets
+  grouped by spec from the third letter. A result is checked again in its copy before opening.
+- **Zoom:** 80% to 200% with Ctrl+=, Ctrl+- and Ctrl+0 or in Preferences, kept between
+  sessions. Below 1100 CSS px of window width the right column becomes a panel
+  (Ctrl+Shift+B), and below 800 the sidebar becomes a drawer (Ctrl+B); both keep the focus
+  inside and close with Esc.
+- **Links out of the worktree:** a symbolic link that leads outside the worktree shows where it
+  goes and is not read until you open its destination for reading or allow editing (Markdown
+  only), one link at a time and only while it points to the same file. Search, the queue,
+  "seen" and the export leave these files out; a broken link is never followed. A link
+  pointed elsewhere while a file is being read is not read, also when copies are indexed or
+  compared. The evidence chain, the lines under "Referenciado em", the lint and the history
+  comparison with the disk read these files the same way. Named pipes, sockets and devices
+  are never read and never make a read wait, and the history lists new files as the scan does.
+  A save checks the file it is about to replace by the same reading, so a link swapped during
+  the save is refused, not compared.
+- **Local state:** a `user-state/` folder next to the index cache keeps the recents, filters,
+  collapsed groups and columns, the zoom and what you saw, with sizes, limits and "Esquecer" in
+  Preferences → "Estado local". Quire does not send your local state over the network. Keep the
+  cache on a private, unsynced local drive if the copies of your specs must stay on this device:
+  a folder synced by OneDrive or a redirected `%APPDATA%` is not detected.
+  - On Windows the folder and its files, including ones already there and SQLite's journal,
+    get an access list for your user alone instead of the permissions of the folder above; if
+    that cannot be set, the state is not written and the status bar says so.
+  - On Windows a location other accounts control is refused, with nothing written and a
+    warning in the status bar: the folder of the cache (or an existing `user-state` folder) owned
+    by another account or letting one create, delete or rename what is in it or change its
+    permissions, or a file of the state owned by another account. An existing `seen.sqlite`
+    that cannot be made private is left untouched (not opened, upgraded or started over). The
+    check is strict: a managed profile, a group that can change the folder or a delegated owner
+    can make it refuse a folder that is in fact safe, and then no copies of the text are kept.
+- **Custom cache location:** a `QUIRE_INDEX` whose real location (links followed) is inside a git
+  repository or worktree is refused at startup, so the local copies of the specs you read cannot
+  be committed by accident. On Windows a custom cache must also be inside your user profile,
+  like the default location.
+- **Watcher at start:** the status bar no longer shows "Watcher desligado" when the first scan
+  ends after the watcher started, and says why when the watcher cannot read the index.
+- **Preset name:** the structured built-in preset is now called `sdd`. A `config.toml` that
+  still uses the old name keeps working (it is accepted as an alias), and saving from
+  Preferences writes `sdd`. The problems panel and `quire lint` point to the entry to change
+  without repeating the old name.
+- **Preset inheritance:** a preset is built after the preset it extends, whatever their names or
+  order in the file, so a derived preset gets the configured base (under either name of `sdd`)
+  instead of the built-in one; a cycle of `extends` is reported with its line.
+- **Visual:** stronger control edges, 24 px targets, an error color always paired with an icon
+  and a word, and the app's own tooltips.
+
+Known limits: skipped rows and link choices last only while the app runs; a file that only
+loses its read permission (no other change) keeps its last reading until it changes again; the
+Windows installer is still unsigned and WSL support is still not verified.
+
 ## v0.3.0
 
 References, structure lint, history and export.

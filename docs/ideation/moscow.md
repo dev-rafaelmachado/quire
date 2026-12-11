@@ -6,7 +6,7 @@ Resumo das decisões da fase de ideação. A v0.1 está especificada em `.specs/
 
 - **Unidade do app = pasta da spec**, não o arquivo `.md`: status, progresso e vínculo com a issue vivem na spec inteira.
 - **Descoberta automática:** o app varre pastas configuradas atrás de `.specs` em qualquer profundidade e lista as specs deduplicadas, agrupadas por projeto (repositório git).
-- **Núcleo agnóstico + preset:** o núcleo lê qualquer `.md` e `.jsonl`; o preset `exban` (spec, design, tasks, summary, validation, gates, lessons) vem no MVP como opção por projeto.
+- **Núcleo agnóstico + preset:** o núcleo lê qualquer `.md` e `.jsonl`; o preset `sdd` (spec, design, tasks, summary, validation, gates, lessons) vem no MVP como opção por projeto.
 - **Checkbox do `tasks.md`:** opt-in, desligado por padrão e configurável por projeto. No fluxo de origem quem marca é o agente, depois dos gates, com o hash do commit.
 - **`gates.jsonl` e `lessons.jsonl` são somente leitura:** são escritos por agente.
 - **Plataforma:** Tauri 2. Linux é o alvo principal e Windows nativo o segundo, com CI nos dois. No interim o app pode rodar dentro do WSL (WSLg).
@@ -44,7 +44,7 @@ Hierarquia: **Projeto → Spec → Instâncias (worktrees/branches) → Arquivos
 - CLI sensível ao diretório atual: `quire .`, `quire open <chave|path>`, single-instance, picker em ambiguidade.
 - Cache de índice (SQLite) com scan incremental.
 - Progresso x/y do `tasks.md`, com checkbox clicável opt-in por projeto.
-- Núcleo genérico + preset `exban` selecionável por projeto.
+- Núcleo genérico + preset `sdd` selecionável por projeto.
 - Linux como alvo principal, Windows nativo como segundo, CI nos dois.
 - Licença, README, CONTRIBUTING e fixtures sintéticas desde o dia 1.
 

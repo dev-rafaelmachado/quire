@@ -104,7 +104,7 @@ pub enum FileRole {
 }
 
 impl FileRole {
-    /// The role of a spec file by name (the `exban` names; other presets read them the same way).
+    /// The role of a spec file by name (the `sdd` names; other presets read them the same way).
     pub fn of(name: &str) -> Self {
         match name {
             "spec.md" => Self::Spec,
@@ -560,15 +560,12 @@ fn under_root(root: &Path, rel: &str) -> Result<PathBuf, Broken> {
     Ok(out)
 }
 
-/// Rejects a path that leaves `root` through a symbolic link.
+/// Rejects a path that leaves `root` through a symbolic link or a junction (C4a, SCP-05).
 fn inside(root: &Path, path: &Path) -> Result<(), Broken> {
-    let (Ok(r), Ok(p)) = (root.canonicalize(), path.canonicalize()) else {
-        return Err(Broken::MissingFile);
-    };
-    if p.starts_with(&r) {
-        Ok(())
-    } else {
-        Err(Broken::OutsideRepo)
+    match crate::scope::check(root, path) {
+        crate::scope::Scope::Inside(_) => Ok(()),
+        crate::scope::Scope::Outside => Err(Broken::OutsideRepo),
+        crate::scope::Scope::Broken | crate::scope::Scope::Missing => Err(Broken::MissingFile),
     }
 }
 
@@ -594,9 +591,12 @@ pub fn resolve_file_line(repo_root: &Path, key: &str) -> Result<(PathBuf, usize)
         return Err(Broken::MissingFile);
     }
     inside(repo_root, &file)?;
-    let lines = std::fs::read(&file)
+    let lines = crate::scope::read(repo_root, &file)
         .map(|b| String::from_utf8_lossy(&b).lines().count())
-        .map_err(|_| Broken::MissingFile)?;
+        .map_err(|e| match e {
+            crate::scope::ScopeError::Outside => Broken::OutsideRepo,
+            _ => Broken::MissingFile,
+        })?;
     if line == 0 || line > lines {
         return Err(Broken::LineOutOfRange { lines });
     }
@@ -655,7 +655,7 @@ pub fn resolve_link(
             .extension()
             .is_some_and(|e| e.eq_ignore_ascii_case("md"));
         if is_md {
-            let text = std::fs::read_to_string(&file).map_err(|_| Broken::MissingFile)?;
+            let text = crate::scope::read_to_string(repo_root, &file).ok_or(Broken::MissingFile)?;
             if !heading_anchors(&text).iter().any(|h| *h == slug(a)) {
                 return Err(Broken::MissingAnchor);
             }
@@ -741,8 +741,8 @@ pub fn heading_anchors(md: &str) -> Vec<String> {
 mod tests {
     use super::*;
 
-    fn exban() -> Preset {
-        Preset::exban()
+    fn sdd() -> Preset {
+        Preset::sdd()
     }
 
     fn keys(o: &[Occurrence], kind: RefKind, role: Role) -> Vec<(String, usize)> {
@@ -754,7 +754,7 @@ mod tests {
 
     #[test]
     fn requirement_ids_by_place() {
-        let p = exban();
+        let p = sdd();
         let g = p.references();
         let spec = "# X\n\n1. QUANDO a ENTÃO b. <!-- TOK-01 -->\nO TOK-01 e o TD-12 em texto.\n";
         let o = extract(spec, FileRole::Spec, &g);
@@ -792,7 +792,7 @@ mod tests {
 
     #[test]
     fn nothing_inside_code_except_paths() {
-        let g_owner = exban();
+        let g_owner = sdd();
         let g = g_owner.references();
         let md = "```\nTOK-01 AD-001 [x](a.md) src/b.rs:9\n```\nInline `TOK-02 AD-002` and `src/c.rs:4`.\n~~~\nTOK-03\n~~~\n";
         let o = extract(md, FileRole::Other, &g);
@@ -805,7 +805,7 @@ mod tests {
 
     #[test]
     fn paths_are_normalized_and_urls_skipped() {
-        let p = exban();
+        let p = sdd();
         let g = p.references();
         let o = extract(
             "Ver src/main.ts:12, src\\main.ts:12 e https://example.com:443/x.md:1.\n",
@@ -865,7 +865,7 @@ mod tests {
 
     #[test]
     fn links_are_relative_only() {
-        let p = exban();
+        let p = sdd();
         let g = p.references();
         let o = extract(
             "[a](design.md#arquitetura) [b](https://x.example/a.md) [c](<notas com espaço.md>) [d](mailto:a@b) ![img](fig.png \"t\")\n",
@@ -884,7 +884,7 @@ mod tests {
 
     #[test]
     fn decisions_in_the_state_file() {
-        let p = exban();
+        let p = sdd();
         let g = p.references();
         let state = "# Estado\n\n## AD-001: título\n\n- **AD-002:** lista\n- usa a AD-002\n1. AD-005: lista numerada\n\n| ID | Decisão |\n| --- | --- |\n| AD-003 | tabela |\n| Revisão | ajusta a AD-002 |\n\n## Notas sobre AD-001\n\nConforme AD-004.\n";
         let o = extract(state, FileRole::State, &g);
@@ -928,7 +928,7 @@ mod tests {
 
     #[test]
     fn lesson_sources() {
-        let p = exban();
+        let p = sdd();
         let g = p.references();
         let jsonl = "{\"source\":\"TOK-02\"}\n{\"source\":\"spec.md:233\"}\nnot json\n{\"source\":\"ver o agente\"}\n";
         let o = extract_lessons(jsonl, &g);
@@ -1044,7 +1044,7 @@ mod tests {
 
     #[test]
     fn decisions_and_requirements_resolve_by_scope() {
-        let p = exban();
+        let p = sdd();
         let g = p.references();
         let state = extract("## AD-001: a\n\n## AD-001: repetida\n", FileRole::State, &g);
         let defs = definitions(&state, RefKind::Decision);

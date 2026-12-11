@@ -1,6 +1,7 @@
 import { useEffect } from "react";
-import { EmptyView } from "./app/EmptyView";
 import { Shell } from "./app/Shell";
+import { useColumns } from "./app/columns";
+import { installZoomKeys } from "./app/zoom";
 import { TopBar } from "./app/TopBar";
 import { InstanceBadge } from "./features/spec-view/InstanceBadge";
 import { useLiveUpdates } from "./features/spec-view/live";
@@ -22,11 +23,21 @@ import { UnsavedDialog } from "./features/unsaved/UnsavedDialog";
 import { ConflictDialog } from "./features/conflict/ConflictDialog";
 import { SearchPanel } from "./features/search/SearchPanel";
 import { Palette, usePaletteShortcut } from "./features/palette/Palette";
+import { usePalette } from "./features/palette/store";
 import { useSearch } from "./features/search/store";
 import { installNavigationKeys, useNavigation } from "./features/navigation/store";
 import { useProblemUpdates } from "./features/problems/store";
 import { ExportDialog } from "./features/export/ExportDialog";
 import { pinDocument } from "./features/spec-view/scrollWithin";
+import { useChangedUpdates } from "./features/seen/changes";
+import { QueueView } from "./features/queue/QueueView";
+import { installHomeKey } from "./features/queue/home";
+import { ShortcutSheet } from "./features/shortcuts/ShortcutSheet";
+import { installSheetKey } from "./features/shortcuts/store";
+import { OpenEmpty, ResumeCard, Starting } from "./features/resume/ResumeCard";
+import { keepNavigation, recordVisits } from "./features/resume/persist";
+import { cancelRestore, RESTORE_WAIT, restoreOnOpen, useResume } from "./features/resume/store";
+import { devParam } from "./lib/devParams";
 
 export function App() {
   // Subscribing here re-renders the whole tree when the language changes (no restart).
@@ -43,9 +54,30 @@ export function App() {
   const searchOpen = useSearch((s) => s.open);
   const selected = findSelected(projects, selectedSpecId);
 
+  const blank = useResume((s) => s.blank);
+  const starting = useResume((s) => s.starting);
+
   useEffect(() => {
-    void init();
+    // `?open=` is a request like the command line's: it comes before "Ao abrir" (RES-02).
+    if (devParam("open") !== null) cancelRestore();
+    // Until "Ao abrir" is known the center column is empty; an answer that never comes ends that.
+    const giveUp = setTimeout(cancelRestore, RESTORE_WAIT);
+    void init()
+      .catch(() => undefined)
+      .then(() => restoreOnOpen())
+      .finally(() => clearTimeout(giveUp));
+    return () => clearTimeout(giveUp);
   }, [init]);
+  // Filters, collapsed projects and palette recents as they were left; each visit is recorded
+  // (RES-01, RES-07).
+  useEffect(() => {
+    void keepNavigation();
+    return recordVisits();
+  }, []);
+  // "Ao abrir: Vazio" lasts until the reader goes somewhere.
+  useEffect(() => {
+    if ((selectedSpecId !== null || prefsOpen || searchOpen) && useResume.getState().blank) useResume.setState({ blank: false });
+  }, [selectedSpecId, prefsOpen, searchOpen]);
   // The window never scrolls as a whole, whatever asked it to (RL-08).
   useEffect(() => pinDocument(), []);
   useLiveUpdates();
@@ -80,14 +112,25 @@ export function App() {
   useCliNavigation();
   // Lint counts and the open copy's problems (LNT-04, LNT-05).
   useProblemUpdates();
+  useChangedUpdates();
   // Alt+←/→ and the mouse side buttons (REF-07).
   useEffect(() => installNavigationKeys(window), []);
+  // Alt+Home: back to "Precisa de mim" from anywhere (A2b).
+  useEffect(() => installHomeKey(window), []);
+  // Ctrl+=, Ctrl+-, Ctrl+0: the zoom of the app (ZOM-01).
+  useEffect(() => installZoomKeys(window), []);
+  // `?` opens the shortcut sheet (B4c, KTS-03).
+  useEffect(() => installSheetKey(window), []);
   const canBack = useNavigation((s) => s.back.length > 0);
   const canForward = useNavigation((s) => s.forward.length > 0);
 
   useEffect(() => {
     void open(selectedSpecId);
   }, [open, selectedSpecId]);
+  // A spec picked in the sidebar drawer of a narrow window closes the drawer (B7).
+  useEffect(() => {
+    if (useColumns.getState().open === "side") useColumns.getState().setOpen(null);
+  }, [selectedSpecId]);
 
   return (
     <Shell
@@ -96,7 +139,7 @@ export function App() {
           crumbs={selected ? { project: selected.project.alias ?? selected.project.name, spec: selected.spec.folder } : undefined}
           actions={selected && !showPrefs && !searchOpen ? <InstanceBadge /> : null}
           onPreferences={() => guard(() => setPrefsOpen(!prefsOpen))}
-          onSearch={() => (searchOpen ? useSearch.getState().setOpen(false) : guard(() => useSearch.getState().setOpen(true)))}
+          onFind={() => usePalette.getState().setOpen(true)}
           navigation={{
             canBack,
             canForward,
@@ -108,18 +151,24 @@ export function App() {
       side={<Sidebar />}
       main={
         <>
-          <Palette />
-          <UnsavedDialog />
-          <ConflictDialog />
-          <ExportDialog />
           <Notice />
-          <CliPicker />
-          {searchOpen ? <SearchPanel /> : showPrefs ? <Preferences config={config} /> : selected ? <SpecView /> : <EmptyView />}
+          {searchOpen ? <SearchPanel /> : showPrefs ? <Preferences config={config} /> : selected ? <SpecView /> : starting ? <Starting /> : blank ? <OpenEmpty /> : <QueueView before={<ResumeCard />} />}
         </>
       }
       right={selected && right.kind && !showPrefs && !searchOpen ? <SpecRight /> : undefined}
       rightWidth={right.width}
       status={<WorkspaceStatus />}
+      overlays={
+        <>
+          {/* Under the palette: Ctrl+K over the sheet stacks the palette on top. */}
+          <ShortcutSheet />
+          <Palette />
+          <UnsavedDialog />
+          <ConflictDialog />
+          <ExportDialog />
+          <CliPicker />
+        </>
+      }
     />
   );
 }

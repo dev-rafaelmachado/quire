@@ -32,6 +32,10 @@ pub struct LintCount {
 pub struct LintReport {
     pub problems: Vec<Problem>,
     pub warnings: Vec<LintWarning>,
+    /// Errors and warnings among `problems` (LNT-04), counted here so the status strip, the badge
+    /// and the panel show the same number.
+    pub error_count: u32,
+    pub warning_count: u32,
 }
 
 /// The lint of these copies changed; the UI asks again (LNT-05).
@@ -76,7 +80,13 @@ fn lint_target(state: &AppState, t: &Target) -> LintReport {
     let preset = config.preset_for(&t.project);
     let (levels, warnings) = Levels::resolve(&config, &t.project, &preset.name, &t.folder);
     let problems = lint::lint(&SpecInput::read(&t.path, &t.repo_root), preset, &levels);
-    LintReport { problems, warnings }
+    let c = count(t, &problems);
+    LintReport {
+        problems,
+        warnings,
+        error_count: c.errors,
+        warning_count: c.warnings,
+    }
 }
 
 fn count(t: &Target, problems: &[Problem]) -> LintCount {

@@ -1,7 +1,6 @@
 //! Shared state of the shell: configuration and the index cache.
 
-use std::path::PathBuf;
-use std::sync::atomic::AtomicBool;
+use std::path::{Path, PathBuf};
 use std::sync::{Mutex, RwLock};
 
 use quire_core::{Config, Index};
@@ -16,15 +15,20 @@ pub struct AppState {
     pub index_path: PathBuf,
     /// Connection used by queries; reconciliation opens its own (WAL allows both).
     pub index: Mutex<Index>,
-    pub scanning: AtomicBool,
     /// Scan queue and file watcher (T21).
     pub live: crate::live::Live,
     /// Command-line navigation waiting for the index (T22).
     pub cli: crate::cli_delivery::CliState,
     /// Lint counts per copy (LNT-04, LNT-05).
     pub lint: crate::lint_view::LintCache,
+    /// Triage of the workspace and the last queue (A2a, A2b).
+    pub triage: crate::triage_view::TriageState,
     /// History calls that can be cancelled (HIS-06).
     pub history: crate::history_view::HistoryCalls,
+    /// Navigation and "seen" kept between sessions, next to the index (A3a).
+    pub user_state: crate::user_state::UserState,
+    /// Choices for links out of the worktree, for this session only (C4b).
+    pub external: crate::external::Grants,
 }
 
 impl AppState {
@@ -77,23 +81,35 @@ impl AppState {
         index_path: PathBuf,
     ) -> Result<Self, String> {
         let index = Index::open(&index_path).map_err(|e| e.to_string())?;
+        let user_state =
+            crate::user_state::UserState::open(&quire_core::userstate::dir_for(&index_path));
         Ok(Self {
             config: RwLock::new(config),
             config_path,
             config_error,
             index_path,
             index: Mutex::new(index),
-            scanning: AtomicBool::new(false),
             live: crate::live::Live::default(),
             cli: crate::cli_delivery::CliState::default(),
             lint: crate::lint_view::LintCache::default(),
+            triage: crate::triage_view::TriageState::default(),
             history: crate::history_view::HistoryCalls::default(),
+            user_state,
+            external: crate::external::Grants::default(),
         })
     }
 }
 
 /// Refuses an index path that is relative or inside a `.specs` folder (TD-21): writing the
 /// cache there would make the watcher report the app's own writes.
+///
+/// The local state goes next to the index and keeps the text of seen versions, so the index,
+/// its `user-state` folder and whatever that folder already holds are also checked where they
+/// really lead (links followed): none may be inside a git worktree, where a commit could take
+/// them along (USR-01). On Windows they must also be inside the user's profile, like the
+/// default location; the `user-state` folder and its files then get an access list for the
+/// user alone, wherever they are (USR-04, `userstate::ensure_dir`). Nothing is created before
+/// these checks.
 pub fn check_index_path(path: PathBuf) -> Result<PathBuf, String> {
     if !path.is_absolute() {
         return Err(format!(
@@ -107,5 +123,404 @@ pub fn check_index_path(path: PathBuf) -> Result<PathBuf, String> {
             path.display()
         ));
     }
+    let state_dir = quire_core::userstate::dir_for(&path);
+    let mut targets = vec![path.clone(), state_dir.clone()];
+    if let Ok(entries) = std::fs::read_dir(&state_dir) {
+        targets.extend(entries.flatten().map(|e| e.path()));
+    }
+    for target in &targets {
+        let real = resolve(target)
+            .map_err(|e| format!("QUIRE_INDEX cannot be resolved: {}: {e}", target.display()))?;
+        if real.components().any(|c| c.as_os_str() == ".specs") {
+            return Err(format!(
+                "QUIRE_INDEX must not be inside a .specs folder: {} leads to {}",
+                path.display(),
+                real.display()
+            ));
+        }
+        if let Some(repo) = git_worktree_of(&real) {
+            return Err(format!(
+                "QUIRE_INDEX must not be inside a git repository, where a commit could take \
+                 the local state (copies of the specs you read) along: {} is inside {}",
+                real.display(),
+                repo.display()
+            ));
+        }
+        #[cfg(windows)]
+        if !inside_profile(&real) {
+            return Err(format!(
+                "QUIRE_INDEX must be inside your user profile folder, whose permissions keep \
+                 the local state private: {}",
+                real.display()
+            ));
+        }
+    }
     Ok(path)
+}
+
+/// Where `path` really leads: the deepest part that exists, with every link followed, plus the
+/// names still to be created. A link that leads nowhere, or a `..` after a missing folder, is an
+/// error, since the place where files would land cannot be told.
+fn resolve(path: &Path) -> std::io::Result<PathBuf> {
+    let mut missing = Vec::new();
+    let mut current = path;
+    loop {
+        match std::fs::canonicalize(current) {
+            Ok(mut real) => {
+                real.extend(missing.iter().rev());
+                return Ok(real);
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                if std::fs::symlink_metadata(current).is_ok() {
+                    return Err(std::io::Error::new(
+                        std::io::ErrorKind::NotFound,
+                        "a link that leads nowhere",
+                    ));
+                }
+                let (Some(name), Some(parent)) = (current.file_name(), current.parent()) else {
+                    return Err(std::io::Error::new(
+                        std::io::ErrorKind::InvalidInput,
+                        "`..` after a folder that does not exist",
+                    ));
+                };
+                missing.push(name);
+                current = parent;
+            }
+            Err(e) => return Err(e),
+        }
+    }
+}
+
+/// The nearest folder above or at `real` with a `.git` folder or file (a repository or a linked
+/// worktree).
+fn git_worktree_of(real: &Path) -> Option<&Path> {
+    real.ancestors()
+        .find(|a| std::fs::symlink_metadata(a.join(".git")).is_ok())
+}
+
+/// Whether `real` is inside the user's profile folder (resolved too), as the default location
+/// is. The local state does not rely on it: its folder and files get their own access list.
+#[cfg(windows)]
+fn inside_profile(real: &Path) -> bool {
+    dirs::home_dir()
+        .and_then(|home| std::fs::canonicalize(home).ok())
+        .is_some_and(|home| real.starts_with(home))
+}
+
+#[cfg(test)]
+mod tests {
+    use std::fs;
+    use std::path::Path;
+
+    use super::AppState;
+
+    /// Starts the shell on a config in `tmp` and the custom index `index`.
+    fn start(tmp: &Path, index: &Path) -> Result<AppState, String> {
+        let cfg = tmp.join("quire.toml");
+        fs::write(&cfg, "scan_paths = []\n").unwrap();
+        AppState::from_env(
+            Some(cfg.into_os_string()),
+            Some(index.as_os_str().to_owned()),
+        )
+    }
+
+    /// A folder with a `.git` folder, as `git init` leaves it.
+    fn repo(at: &Path) -> std::path::PathBuf {
+        fs::create_dir_all(at.join(".git")).unwrap();
+        at.to_path_buf()
+    }
+
+    #[test]
+    fn a_custom_index_inside_a_git_worktree_is_refused_and_nothing_is_created() {
+        // USR-01: a `.git` folder (a repository) and a `.git` file (a linked worktree).
+        let tmp = tempfile::tempdir().unwrap();
+        let checkout = repo(&tmp.path().join("checkout"));
+        let linked = tmp.path().join("linked");
+        fs::create_dir_all(&linked).unwrap();
+        fs::write(
+            linked.join(".git"),
+            "gitdir: /elsewhere/.git/worktrees/linked\n",
+        )
+        .unwrap();
+        for root in [&checkout, &linked] {
+            let cache = root.join(".cache");
+            let err = start(tmp.path(), &cache.join("index.sqlite"))
+                .err()
+                .unwrap();
+            assert!(err.contains("git repository"), "{err}");
+            assert!(
+                !cache.exists(),
+                "nothing may be created in {}",
+                root.display()
+            );
+        }
+    }
+
+    #[test]
+    fn a_custom_index_outside_repositories_works() {
+        let tmp = tempfile::tempdir().unwrap();
+        let index = tmp.path().join("cache").join("index.sqlite");
+        let state = start(tmp.path(), &index).unwrap();
+        assert_eq!(state.index_path, index);
+        assert!(index.exists());
+        assert!(tmp.path().join("cache").join("user-state").is_dir());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_link_into_a_repository_is_followed_and_refused() {
+        // USR-01 on the resolved paths: the index's folder, the state folder or a file of the
+        // state leading into a worktree, and a link that leads nowhere.
+        use std::os::unix::fs::symlink;
+        let tmp = tempfile::tempdir().unwrap();
+        let checkout = repo(&tmp.path().join("checkout"));
+
+        let via_folder = tmp.path().join("via-folder");
+        symlink(&checkout, &via_folder).unwrap();
+        let err = start(tmp.path(), &via_folder.join("cache").join("index.sqlite"))
+            .err()
+            .unwrap();
+        assert!(err.contains("git repository"), "{err}");
+        assert!(!checkout.join("cache").exists());
+
+        let via_state = tmp.path().join("via-state");
+        fs::create_dir_all(&via_state).unwrap();
+        fs::create_dir_all(checkout.join("state")).unwrap();
+        symlink(checkout.join("state"), via_state.join("user-state")).unwrap();
+        let err = start(tmp.path(), &via_state.join("index.sqlite"))
+            .err()
+            .unwrap();
+        assert!(err.contains("git repository"), "{err}");
+        assert!(!via_state.join("index.sqlite").exists());
+        assert_eq!(fs::read_dir(checkout.join("state")).unwrap().count(), 0);
+
+        let via_file = tmp.path().join("via-file");
+        fs::create_dir_all(via_file.join("user-state")).unwrap();
+        fs::write(checkout.join("seen.sqlite"), "").unwrap();
+        symlink(
+            checkout.join("seen.sqlite"),
+            via_file.join("user-state").join("seen.sqlite"),
+        )
+        .unwrap();
+        let err = start(tmp.path(), &via_file.join("index.sqlite"))
+            .err()
+            .unwrap();
+        assert!(err.contains("git repository"), "{err}");
+        assert!(!via_file.join("index.sqlite").exists());
+
+        let dangling = tmp.path().join("dangling");
+        fs::create_dir_all(&dangling).unwrap();
+        symlink(checkout.join("gone.sqlite"), dangling.join("index.sqlite")).unwrap();
+        let err = start(tmp.path(), &dangling.join("index.sqlite"))
+            .err()
+            .unwrap();
+        assert!(err.contains("cannot be resolved"), "{err}");
+        assert!(!checkout.join("gone.sqlite").exists());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_custom_location_is_as_private_as_the_default_one() {
+        // USR-04: `0700` folder and `0600` files at a custom index, even in a folder left open.
+        use std::os::unix::fs::PermissionsExt;
+        let mode = |p: &Path| fs::metadata(p).unwrap().permissions().mode() & 0o777;
+        let tmp = tempfile::tempdir().unwrap();
+        let cache = tmp.path().join("cache");
+        let dir = cache.join("user-state");
+        fs::create_dir_all(&dir).unwrap();
+        fs::set_permissions(&cache, fs::Permissions::from_mode(0o755)).unwrap();
+        fs::set_permissions(&dir, fs::Permissions::from_mode(0o777)).unwrap();
+        let state = start(tmp.path(), &cache.join("index.sqlite")).unwrap();
+        state
+            .user_state
+            .change_navigation(|nav| {
+                nav.zoom = 150;
+                true
+            })
+            .unwrap();
+        assert_eq!(mode(&dir), 0o700);
+        let files: Vec<_> = fs::read_dir(&dir)
+            .unwrap()
+            .flatten()
+            .map(|e| e.path())
+            .collect();
+        assert!(
+            files.iter().any(|f| f.ends_with("seen.sqlite")),
+            "{files:?}"
+        );
+        assert!(
+            files.iter().any(|f| f.ends_with("navigation.json")),
+            "{files:?}"
+        );
+        for file in &files {
+            assert_eq!(mode(file), 0o600, "{}", file.display());
+        }
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_custom_location_is_as_private_as_the_default_one_on_windows() {
+        // USR-04: a folder of the profile readable by other users, with a state folder and a
+        // file of it already there and open to them too. After the start, the folder and every
+        // file (old, new and SQLite's) let in only the user running the app.
+        use quire_core::userstate::acl::access_of;
+        let grant = |p: &Path, rights: &str| {
+            // SIDs (Everyone, Users), so the test does not depend on the system's language.
+            let out = std::process::Command::new("icacls")
+                .arg(p)
+                .args(["/grant", &format!("*S-1-1-0{rights}")])
+                .args(["/grant", &format!("*S-1-5-32-545{rights}")])
+                .output()
+                .unwrap();
+            assert!(out.status.success(), "icacls failed: {out:?}");
+            assert!(!access_of(p).unwrap().owner_only, "{}", p.display());
+        };
+        let tmp = tempfile::tempdir().unwrap();
+        let cache = tmp.path().join("cache");
+        let dir = cache.join("user-state");
+        fs::create_dir_all(&dir).unwrap();
+        grant(&cache, ":(OI)(CI)R");
+        fs::write(dir.join("notes.txt"), "left by hand").unwrap();
+        grant(&dir.join("notes.txt"), ":R");
+        let state = start(tmp.path(), &cache.join("index.sqlite")).unwrap();
+        state
+            .user_state
+            .change_navigation(|nav| {
+                nav.zoom = 150;
+                true
+            })
+            .unwrap();
+        let dir_access = access_of(&dir).unwrap();
+        assert!(
+            dir_access.protected && dir_access.owner_only && dir_access.entries == 1,
+            "{dir_access:?}"
+        );
+        let files: Vec<_> = fs::read_dir(&dir)
+            .unwrap()
+            .flatten()
+            .map(|e| e.path())
+            .collect();
+        for name in ["seen.sqlite", "navigation.json", "notes.txt"] {
+            assert!(files.iter().any(|f| f.ends_with(name)), "{files:?}");
+        }
+        for file in &files {
+            let access = access_of(file).unwrap();
+            assert!(
+                access.protected && access.owner_only && access.entries == 1,
+                "{}: {access:?}",
+                file.display()
+            );
+        }
+    }
+
+    /// Users (`S-1-5-32-545`), the group of every ordinary account, as an `icacls` SID.
+    #[cfg(windows)]
+    const USERS: &str = "*S-1-5-32-545";
+
+    #[cfg(windows)]
+    fn icacls(path: &Path, args: &[&str]) -> std::process::Output {
+        std::process::Command::new("icacls")
+            .arg(path)
+            .args(args)
+            .output()
+            .unwrap()
+    }
+
+    #[cfg(windows)]
+    fn assert_shared(state: &AppState) {
+        let warning = state.user_state.warning().unwrap();
+        assert_eq!(warning.code, "user_state_denied");
+        assert!(
+            warning.message.ends_with(": shared with other users"),
+            "{}",
+            warning.message
+        );
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_custom_location_others_may_change_is_refused_with_a_warning() {
+        // A3a: Users may modify the folder of the index, so they could rename or replace
+        // `user-state`. The app starts, the state stays off with a warning for the status bar,
+        // and nothing of it is written.
+        let tmp = tempfile::tempdir().unwrap();
+        let cache = tmp.path().join("cache");
+        fs::create_dir_all(&cache).unwrap();
+        let out = icacls(&cache, &["/grant", &format!("{USERS}:(OI)(CI)M")]);
+        assert!(out.status.success(), "icacls /grant: {out:?}");
+        let state = start(tmp.path(), &cache.join("index.sqlite")).unwrap();
+        assert_shared(&state);
+        assert!(!cache.join("user-state").exists());
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn an_existing_database_owned_by_another_account_is_left_with_a_warning() {
+        // The database made by an earlier start, now owned by Users: refused at the next
+        // start, before it is opened; its bytes stay as they were.
+        let tmp = tempfile::tempdir().unwrap();
+        let cache = tmp.path().join("cache");
+        fs::create_dir_all(&cache).unwrap();
+        let index = cache.join("index.sqlite");
+        drop(start(tmp.path(), &index).unwrap());
+        let db = cache.join("user-state").join("seen.sqlite");
+        assert!(db.exists());
+        let out = icacls(&db, &["/setowner", USERS]);
+        if !out.status.success() {
+            // Naming Users as owner needs the restore privilege of an elevated token (the CI).
+            let groups = std::process::Command::new("whoami")
+                .arg("/groups")
+                .output()
+                .unwrap();
+            let elevated = String::from_utf8_lossy(&groups.stdout).contains("S-1-16-12288");
+            assert!(!elevated, "icacls /setowner: {out:?}");
+            // The CI never skips it: a pass there means the case ran.
+            assert!(
+                std::env::var_os("CI").is_none(),
+                "the CI must run this case: {out:?}"
+            );
+            eprintln!("skipped: icacls /setowner needs an elevated token");
+            return;
+        }
+        let before = fs::read(&db).unwrap();
+        let state = start(tmp.path(), &index).unwrap();
+        assert_shared(&state);
+        assert_eq!(fs::read(&db).unwrap(), before);
+    }
+
+    /// A junction needs no privilege on Windows, unlike a symbolic link (SCP-06).
+    #[cfg(windows)]
+    fn junction(target: &Path, at: &Path) {
+        // `cmd` reads a `/` in a path as a switch ("Invalid switch - features").
+        let win = |p: &Path| p.to_string_lossy().replace('/', "\\");
+        let out = std::process::Command::new("cmd")
+            .args(["/C", "mklink", "/J"])
+            .arg(win(at))
+            .arg(win(target))
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "mklink /J failed: {out:?}");
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_junction_into_a_repository_or_a_folder_out_of_the_profile_is_refused() {
+        // USR-01 on the resolved path; a custom index must be in the user's profile, like the
+        // default one.
+        let tmp = tempfile::tempdir().unwrap();
+        let checkout = repo(&tmp.path().join("checkout"));
+        let via = tmp.path().join("via");
+        junction(&checkout, &via);
+        let err = start(tmp.path(), &via.join("cache").join("index.sqlite"))
+            .err()
+            .unwrap();
+        assert!(err.contains("git repository"), "{err}");
+        assert!(!checkout.join("cache").exists());
+
+        let drive = tmp.path().ancestors().last().unwrap();
+        let away = drive.join(format!("quire-a3a-{}", std::process::id()));
+        let err = start(tmp.path(), &away.join("index.sqlite")).err().unwrap();
+        assert!(err.contains("user profile"), "{err}");
+        assert!(!away.exists());
+    }
 }

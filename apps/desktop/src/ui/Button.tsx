@@ -1,5 +1,6 @@
 import type { ButtonHTMLAttributes, ReactNode, Ref } from "react";
 import { cx } from "./cx";
+import { tooltipProps } from "./Tooltip";
 
 type Variant = "outline" | "ghost";
 
@@ -32,20 +33,25 @@ interface IconButtonProps extends Omit<ButtonHTMLAttributes<HTMLButtonElement>, 
   /** Required: icon-only buttons are named for assistive technology. */
   label: string;
   icon: ReactNode;
+  ref?: Ref<HTMLButtonElement>;
+  /** Tooltip text when it should say more than `label` (a shortcut, say). Always the app's own
+   *  tooltip (`Tooltip.tsx`), never the native `title`: in WebKitGTK that one outlived the click
+   *  that opened something on top (T29). */
+  tip?: string;
 }
 
 /** 28 px icon-only button; `label` becomes its `aria-label` and tooltip. */
-export function IconButton({ label, icon, className, type = "button", ...rest }: IconButtonProps) {
+export function IconButton({ label, icon, className, type = "button", tip, ...rest }: IconButtonProps) {
   return (
     <button
       type={type}
       aria-label={label}
-      title={label}
       className={cx(
         "inline-flex size-7 flex-none items-center justify-center rounded-[var(--radius-md)] text-muted hover:bg-raise hover:text-text",
         className,
       )}
       {...rest}
+      {...tooltipProps(tip ?? label, rest)}
     >
       {icon}
     </button>

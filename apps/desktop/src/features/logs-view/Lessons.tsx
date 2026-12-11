@@ -1,7 +1,8 @@
+import { X } from "lucide-react";
 import type { Lesson, LessonsView } from "../../lib/ipc";
 import { commands, type RefTarget } from "../../lib/ipc";
 import { t } from "../../lib/i18n";
-import { Chip, type Tone } from "../../ui";
+import { Chip, type Tone, tooltipProps } from "../../ui";
 import { SkippedNotice } from "./GatesPanel";
 import { useReferences } from "../references/store";
 import { useSpecView } from "../spec-view/store";
@@ -12,7 +13,7 @@ import { useEffect, useState } from "react";
 
 function signalTone(signal: string | null): Tone {
   if (!signal) return "neutral";
-  if (/fail/.test(signal)) return "warn";
+  if (/fail/.test(signal)) return "err";
   if (/gap/.test(signal) && signal.startsWith("ac")) return "acc";
   return "neutral";
 }
@@ -24,12 +25,12 @@ function LessonCard({ lesson }: { lesson: Lesson }) {
       <div className="flex flex-wrap items-center gap-2">
         {lesson.signal ? (
           <span aria-label={t("logs.signal", { signal: lesson.signal })}>
-            <Chip mono tone={signalTone(lesson.signal)}>
+            <Chip mono tone={signalTone(lesson.signal)} icon={signalTone(lesson.signal) === "err" ? <X aria-hidden="true" className="size-3" /> : undefined}>
               {lesson.signal}
             </Chip>
           </span>
         ) : null}
-        {lesson.scope ? <span className="min-w-0 font-code text-[11px] [overflow-wrap:anywhere] text-faint">{lesson.scope}</span> : null}
+        {lesson.scope ? <span className="min-w-0 font-code text-xs [overflow-wrap:anywhere] text-faint">{lesson.scope}</span> : null}
       </div>
       {lesson.text ? <p className="m-0 text-[13px] leading-relaxed [overflow-wrap:anywhere]">{lesson.text}</p> : null}
       {lesson.source && /^[A-Z]{2,5}-\d{2}$/.test(lesson.source.trim()) ? (
@@ -38,7 +39,7 @@ function LessonCard({ lesson }: { lesson: Lesson }) {
           type="button"
           className="self-start text-left font-code text-xs break-all text-acc underline"
           aria-label={t("references.follow", { key: lesson.source.trim() })}
-          title={t("logs.source", { source: lesson.source })}
+          {...tooltipProps(t("logs.source", { source: lesson.source }))}
           onClick={() => void useReferences.getState().followRequirement(lesson.source?.trim() ?? "")}
         >
           {lesson.source}
@@ -123,7 +124,7 @@ function LessonPath({ source }: { source: string }) {
       <button
         type="button"
         className="self-start text-left font-code text-xs break-all text-acc underline"
-        title={t("logs.source", { source })}
+        {...tooltipProps(t("logs.source", { source }))}
         onClick={() => useNavigation.getState().goTo({ specId, instanceId: instanceId ?? null, file, line: target.lines[0] ?? null, anchor: null })}
       >
         {source}

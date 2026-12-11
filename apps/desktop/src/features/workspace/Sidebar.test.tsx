@@ -1,8 +1,11 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { InstanceSummary, ProjectSummary, SpecSummary } from "../../lib/ipc";
+import { tipOf } from "../../ui/tooltip.testing";
+import { QUEUE_LOCATION, useNavigation } from "../navigation/store";
 import { Sidebar } from "./Sidebar";
+import { WorkspaceStatus } from "./WorkspaceStatus";
 import { useWorkspace } from "./store";
 
 function instance(id: number, over: Partial<InstanceSummary> = {}): InstanceSummary {
@@ -43,7 +46,7 @@ const s170: SpecSummary = {
   versionsBadge: null,
 };
 const projects: ProjectSummary[] = [
-  { id: 1, key: "/ws/p/.git", name: "acme_gateway", alias: null, preset: "exban", suggestedPreset: null, gitWarning: null, specs: [s142, s170] },
+  { id: 1, key: "/ws/p/.git", name: "acme_gateway", alias: null, preset: "sdd", suggestedPreset: null, gitWarning: null, specs: [s142, s170] },
 ];
 
 beforeEach(() => {
@@ -55,18 +58,30 @@ beforeEach(() => {
     status: "all",
     collapsed: {},
     selectedSpecId: null,
-    config: { path: null, error: null, scanPaths: ["/ws"], pollIntervalMs: 3000, projects: [], presets: [], theme: null, language: null, scanPathStatus: [], editable: true },
-    scan: { phase: "done", found: 2, processed: 2, total: 2, errors: [{ path: "/missing", code: "path_not_found", message: "path does not exist: /missing" }], message: null },
+    config: { path: null, error: null, scanPaths: ["/ws"], pollIntervalMs: 3000, projects: [], presets: [], theme: null, language: null, scanPathStatus: [], editable: true, rememberSeen: true, onOpen: "home", recents: 8 },
+    scan: { phase: "done", found: 2, processed: 2, total: 2, errors: [{ path: "/missing", code: "path_not_found", message: "path does not exist: /missing" }], message: null, code: null },
   });
 });
 afterEach(cleanup);
 
 describe("Sidebar", () => {
+  it("names a busy index in the footer with the status bar's typed reason, short (T30)", () => {
+    useWorkspace.setState({
+      scan: { phase: "failed", found: 0, processed: 0, total: 0, errors: [], message: "index busy: database is locked", code: "index_busy" },
+    });
+    render(<Sidebar />);
+    const label = screen.getByText("Índice ocupado");
+    expect(label.getAttribute("title")).toBe("Índice ocupado por outra operação; nova tentativa automática em instantes");
+    expect(screen.queryByText(/erro no cache/)).toBeNull();
+    expect(screen.queryByText(/database is locked/)).toBeNull();
+  });
+
   it("lists projects and specs with state, progress and the versions badge", () => {
     render(<Sidebar />);
     const group = screen.getByRole("group", { name: "acme_gateway" });
     expect(within(group).getByText("Tokens de serviço")).toBeTruthy();
-    expect(within(group).getByLabelText("2 versões")).toBeTruthy();
+    expect(within(group).getByRole("button", { name: "ACME-142 Tokens de serviço, Em andamento" }).getAttribute("aria-describedby")).toBeTruthy();
+    expect(within(group).getByText("Progresso: 7 de 8 tarefas, 2 versões")).toBeTruthy();
     expect(within(group).getByText("Em andamento")).toBeTruthy();
     expect(within(group).getByRole("progressbar", { name: "Progresso: 7 de 8 tarefas" })).toBeTruthy();
     expect(within(group).getByText("Concluído")).toBeTruthy();
@@ -78,7 +93,20 @@ describe("Sidebar", () => {
     const warning = screen.getByRole("img", {
       name: "Sem identidade git, projeto agrupado pelo nome da pasta: folder is not inside a git repository",
     });
-    expect(warning.getAttribute("title")).toBe(warning.getAttribute("aria-label"));
+    expect(tipOf(warning)).toBe(warning.getAttribute("aria-label"));
+  });
+
+  it("uses the app tooltip, never a native title, on the suggestion and the highlight bar", () => {
+    useWorkspace.setState({
+      projects: [{ ...projects[0]!, suggestedPreset: "acme_preset", gitWarning: "folder is not inside a git repository" }],
+      highlight: { specIds: [142], query: "acme_branch" },
+    });
+    render(<Sidebar />);
+    expect(tipOf(screen.getByRole("img", { name: /Sem identidade git/ }))).toMatch(/folder is not inside a git repository/);
+    expect(tipOf(screen.getByRole("button", { name: "Dispensar sugestão" }))).toBe("Dispensar sugestão");
+    expect(tipOf(screen.getByRole("button", { name: "Limpar destaque" }))).toBe("Limpar destaque");
+    expect(tipOf(screen.getByRole("button", { name: "Limpar destaque" }).closest("[role=status]") as HTMLElement)).toBe("acme_branch");
+    useWorkspace.setState({ highlight: null });
   });
 
   it("filters by text and by status", () => {
@@ -87,7 +115,7 @@ describe("Sidebar", () => {
     expect(screen.queryByText("Tokens de serviço")).toBeNull();
     expect(screen.getByText("Limite de taxa")).toBeTruthy();
     fireEvent.change(screen.getByLabelText("Filtrar specs"), { target: { value: "" } });
-    fireEvent.click(screen.getByRole("button", { name: "Em andamento" }));
+    fireEvent.click(screen.getByRole("radio", { name: "Em andamento" }));
     expect(screen.getByText("Tokens de serviço")).toBeTruthy();
     expect(screen.queryByText("Limite de taxa")).toBeNull();
   });
@@ -95,7 +123,20 @@ describe("Sidebar", () => {
   it("shows scan path errors with the reason (DSC-05)", () => {
     render(<Sidebar />);
     expect(screen.getByText("/missing: a pasta não existe")).toBeTruthy();
-    expect(screen.getByText("1 projeto · 1 worktree extra · 2 specs")).toBeTruthy();
+  });
+
+  it("leaves the counts to the status bar: each count is said once in the window (RL-16)", () => {
+    const { container } = render(
+      <>
+        <Sidebar />
+        <WorkspaceStatus />
+      </>,
+    );
+    const counts = container.querySelector("[data-workspace-counts]") as HTMLElement;
+    expect(counts.textContent).toContain("2 specs · 1 projeto · 1 worktree extra");
+    for (const text of ["2 specs", "1 projeto", "1 worktree extra"]) {
+      expect(container.textContent?.split(text)).toHaveLength(2);
+    }
   });
 
   it("selects a spec and collapses a project", () => {
@@ -104,5 +145,30 @@ describe("Sidebar", () => {
     expect(useWorkspace.getState().selectedSpecId).toBe(2);
     fireEvent.click(screen.getByRole("button", { name: "Recolher acme_gateway" }));
     expect(screen.queryByText("Limite de taxa")).toBeNull();
+  });
+
+  it("starts with 'Precisa de mim', selected while the queue shows, and a spec opened from it is a step back (A2b)", () => {
+    useNavigation.setState({ back: [], forward: [] });
+    render(<Sidebar />);
+    const entry = screen.getByRole("button", { name: "Precisa de mim" });
+    // First stop of the keyboard in the sidebar, a real button with its shortcut.
+    const first = [...document.querySelectorAll<HTMLElement>("button, input")][0];
+    expect(first).toBe(entry);
+    expect(entry.getAttribute("aria-current")).toBe("page");
+    expect(entry.getAttribute("aria-keyshortcuts")).toBe("Alt+Home");
+    expect(tipOf(entry)).toBe("Precisa de mim (Alt+Home)");
+    fireEvent.click(screen.getByText("Limite de taxa"));
+    expect(useWorkspace.getState().selectedSpecId).toBe(2);
+    expect(entry.getAttribute("aria-current")).toBeNull();
+    // The queue it left is where Alt+← and the back arrow go.
+    expect(useNavigation.getState().back).toEqual([QUEUE_LOCATION]);
+    fireEvent.click(entry);
+    expect(useWorkspace.getState().selectedSpecId).toBeNull();
+    expect(entry.getAttribute("aria-current")).toBe("page");
+    // Neither the preferences nor the search count as the queue.
+    act(() => useWorkspace.setState({ prefsOpen: true }));
+    expect(screen.getByRole("button", { name: "Precisa de mim" }).getAttribute("aria-current")).toBeNull();
+    fireEvent.click(entry);
+    expect(useWorkspace.getState().prefsOpen).toBe(false);
   });
 });

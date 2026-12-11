@@ -62,7 +62,7 @@ export function ConflictDialog() {
         ) : null}
         {showDiff && disk && disk.text !== null && getText ? (
           <div className="flex flex-col gap-1.5">
-            <p className="m-0 flex flex-wrap gap-3 text-[11.5px] text-muted">
+            <p className="m-0 flex flex-wrap gap-3 text-xs text-muted">
               <span className="flex items-center gap-1.5">
                 <span aria-hidden="true" className="size-2.5 rounded-sm bg-warn-bg ring-1 ring-warn" />
                 {t("conflict.legendDisk")}

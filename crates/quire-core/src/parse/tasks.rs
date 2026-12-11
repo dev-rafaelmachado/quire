@@ -19,6 +19,7 @@ use std::sync::OnceLock;
 use regex::Regex;
 
 use super::{Fence, bold_field};
+use crate::state::{NoteCategory, StateVocabulary};
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
 #[cfg_attr(feature = "specta", derive(specta::Type))]
@@ -31,6 +32,11 @@ pub struct Task {
     /// Annotation of the task: the text between the id and the colon (`T4 (aguardando CI):`)
     /// and the parenthesized text after the hashes (`(a1b2c3d) (aguardando revisão)`).
     pub note: Option<String>,
+    /// The same annotations, one per group as written, so precedence applies per segment.
+    pub notes: Vec<String>,
+    /// Category of the notes (STA-12): set by [`TasksDoc::classify`] with the project's
+    /// vocabulary; `None` when there is no note or before classifying.
+    pub category: Option<NoteCategory>,
     /// Requirement ids from the task's detail section (TSK-03).
     pub requirements: Vec<String>,
     #[cfg_attr(feature = "specta", specta(type = u32))]
@@ -121,6 +127,13 @@ pub struct TasksDoc {
 }
 
 impl TasksDoc {
+    /// Sets the note category of every task with `vocab` (STA-12, STA-13).
+    pub fn classify(&mut self, vocab: &StateVocabulary) {
+        for task in self.phases.iter_mut().flat_map(|p| p.tasks.iter_mut()) {
+            task.category = vocab.note_category(&task.notes);
+        }
+    }
+
     /// (done, total) over every checkbox line.
     pub fn progress(&self) -> (usize, usize) {
         self.phases
@@ -141,6 +154,14 @@ impl TasksDoc {
 
     pub fn is_empty(&self) -> bool {
         self.phases.is_empty() && self.details.is_empty()
+    }
+
+    /// R1, the next task: the first pending task in the order the file documents (phases in file
+    /// order, tasks listed before any phase first). `None` when every task is done or there is
+    /// none. The status strip, the tasks panel and every "next task" action use this one rule
+    /// (A4, B3).
+    pub fn next_task(&self) -> Option<&Task> {
+        self.phases.iter().flat_map(|p| &p.tasks).find(|t| !t.done)
     }
 }
 
@@ -354,6 +375,8 @@ pub fn tasks(md: &str, id_pattern: Option<&Regex>) -> TasksDoc {
                 done: &c[1] != " ",
                 commits,
                 note: (!notes.is_empty()).then(|| notes.join(" · ")),
+                notes,
+                category: None,
                 requirements: vec![],
                 line: line_no,
             };
@@ -496,6 +519,30 @@ T1 → T2 → T3
         assert_eq!(f2.tasks[2].commits, ["cfd7d06"]);
         assert_eq!(doc.progress(), (4, 6));
         assert!(doc.task("T99").is_none());
+    }
+
+    #[test]
+    fn next_task_is_the_first_pending_in_file_order() {
+        // R1: file order, not id order (T3 comes before T4 here, T7 before T4 is done).
+        let doc = tasks(DOC, Some(&re()));
+        assert_eq!(doc.next_task().map(|t| t.id.as_str()), Some("T3"));
+        // A task listed before any phase (implicit phase) comes first.
+        let early = format!("- [ ] T50: Antes das fases\n\n{DOC}");
+        let doc = tasks(&early, None);
+        assert_eq!(doc.next_task().map(|t| t.id.as_str()), Some("T50"));
+        // Later phases are reached when the earlier ones are complete, even with a lower id.
+        let md = "### Fase 1: A\n\n- [x] T5: Um (a1b2c3d)\n\n### Fase 2: B\n\n- [x] T1: Dois\n- [ ] T2: Três\n";
+        assert_eq!(
+            tasks(md, None).next_task().map(|t| t.id.as_str()),
+            Some("T2")
+        );
+        // Every task done, or none at all: no next task ("concluído" is decided by the caller).
+        assert!(
+            tasks("### Fase 1: A\n\n- [x] T1: Um\n", None)
+                .next_task()
+                .is_none()
+        );
+        assert!(tasks("# Nada\n", None).next_task().is_none());
     }
 
     #[test]

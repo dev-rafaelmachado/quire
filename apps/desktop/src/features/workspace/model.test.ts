@@ -25,7 +25,7 @@ function spec(folder: string, over: Partial<InstanceSummary> = {}, key: string |
 }
 
 function project(name: string, specs: SpecSummary[]): ProjectSummary {
-  return { id: 1, key: `/ws/${name}/.git`, name, alias: null, preset: "exban", suggestedPreset: null, gitWarning: null, specs };
+  return { id: 1, key: `/ws/${name}/.git`, name, alias: null, preset: "sdd", suggestedPreset: null, gitWarning: null, specs };
 }
 
 describe("workspace model", () => {

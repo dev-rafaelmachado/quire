@@ -4,14 +4,16 @@ import { t } from "../../lib/i18n";
 import { ErrorText, IconButton } from "../../ui";
 import { useSpecView } from "../spec-view/store";
 import { useWorkspace } from "../workspace/store";
+import type { SearchGroup, SearchHit } from "../../lib/ipc";
+import { HitNotice } from "./HitNotice";
 import { Snippet } from "./Snippet";
 import { useSearch } from "./store";
 
 /** Files offered in the file filter (SRC-05). */
 export const SEARCH_FILES = ["spec.md", "design.md", "tasks.md", "summary.md", "validation.md"] as const;
 
-const control =
-  "h-[30px] min-w-0 rounded-[var(--radius-md)] border border-line bg-bg px-2.5 text-[12.5px] text-text outline-none focus-visible:border-acc";
+/** The filter selects; their arrow, focus ring and disabled look come from index.css (RL-10). */
+const control = "h-[30px] min-w-0 rounded-[var(--radius-md)] border border-line-strong bg-bg px-2.5 text-[12.5px] text-text";
 
 /** Search in every spec, or in the open one (SRC-03..06), in the center column. */
 export function SearchPanel() {
@@ -22,7 +24,8 @@ export function SearchPanel() {
   const results = useSearch((s) => s.results);
   const loading = useSearch((s) => s.loading);
   const error = useSearch((s) => s.error);
-  const { setText, setFilters, setOpen, openHit } = useSearch.getState();
+  const notice = useSearch((s) => s.notice);
+  const { setText, setFilters, setOpen } = useSearch.getState();
   const projects = useWorkspace((s) => s.projects);
   const specOpen = useSpecView((s) => s.specId !== null);
   const input = useRef<HTMLInputElement>(null);
@@ -37,15 +40,23 @@ export function SearchPanel() {
     if (useSearch.getState().text.trim() !== "") void useSearch.getState().run();
   }, [projects]);
 
+  // R4: a result that moved away or became ambiguous is not opened; the list is refreshed.
+  const choose = async (g: SearchGroup, h: SearchHit) => {
+    const check = await useSearch.getState().openHit(g, h);
+    if (check.kind === "found") return;
+    useSearch.setState({ notice: check });
+    if (check.kind !== "failed") void useSearch.getState().run();
+  };
+
   const hits = results ? results.groups.reduce((n, g) => n + g.hits.length, 0) : 0;
   return (
     <div className="min-h-0 flex-1 overflow-y-auto">
-      <div className="flex max-w-[880px] flex-col gap-4 px-10 pt-8 pb-24">
+      <div className="mx-auto flex w-full max-w-[880px] flex-col gap-4 px-10 pt-8 pb-24">
         <div className="flex items-center gap-3">
           <h1 className="m-0 flex-1 text-[22px] font-semibold tracking-tight">{t("search.title")}</h1>
           <IconButton label={t("search.close")} icon={<X className="size-4" />} onClick={() => setOpen(false)} />
         </div>
-        <label className="flex items-center gap-2 rounded-[var(--radius-md)] border border-line bg-panel px-3 focus-within:border-acc">
+        <label className="flex items-center gap-2 rounded-[var(--radius-md)] border border-line-strong bg-panel px-3 focus-within:border-acc">
           <Search aria-hidden="true" className="size-4 text-faint" />
           <input
             ref={input}
@@ -85,6 +96,7 @@ export function SearchPanel() {
             <ErrorText error={error} />
           </p>
         ) : null}
+        {notice ? <HitNotice notice={notice} /> : null}
         <p role="status" className="m-0 text-[12.5px] text-muted">
           {results === null
             ? t("search.hint")
@@ -97,21 +109,21 @@ export function SearchPanel() {
             <h2 className="m-0 flex items-baseline gap-2 text-[13px]">
               <span className="font-code text-acc">{g.issueKey ?? g.folder}</span>
               <span className="min-w-0 truncate font-semibold">{g.title ?? g.folder}</span>
-              <span className="text-[11.5px] text-faint">{g.project}</span>
+              <span className="text-xs text-faint">{g.project}</span>
             </h2>
             <ul className="m-0 flex list-none flex-col gap-0.5 p-0">
               {g.hits.map((h) => (
                 <li key={`${h.instanceId}-${h.file}-${h.line}`}>
                   <button
                     type="button"
-                    onClick={() => openHit(g, h)}
+                    onClick={() => void choose(g, h)}
                     className="flex w-full flex-col gap-0.5 rounded-[var(--radius-md)] px-3 py-2 text-left hover:bg-raise focus-visible:bg-raise"
                   >
                     <span className="flex items-center gap-2 text-[12px] text-muted">
                       <FileText aria-hidden="true" className="size-3.5" />
                       <span className="font-code">{h.file}</span>
                       {h.heading ? <span className="min-w-0 truncate">{h.heading}</span> : null}
-                      {h.branch ? <span className="ml-auto flex-none font-code text-[11px] text-faint">{h.branch}</span> : null}
+                      {h.branch ? <span className="ml-auto flex-none font-code text-xs text-faint">{h.branch}</span> : null}
                     </span>
                     <span className="text-[13px] leading-relaxed">
                       <Snippet snippet={h.snippet} />

@@ -5,11 +5,11 @@
 scan_paths = ["workspace/projects", "workspace/lab"]
 
 [projects.acme_gateway]
-preset = "exban"
+preset = "sdd"
 issue_url_base = "https://tracker.example/browse/"
 
 [projects.acme_billing]
-preset = "exban"
+preset = "sdd"
 
 [projects.acme_lab]
-preset = "exban"
+preset = "sdd"

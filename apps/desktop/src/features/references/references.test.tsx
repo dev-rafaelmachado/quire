@@ -28,22 +28,25 @@ const projects: ProjectSummary[] = [
     key: "k",
     name: "acme_gateway",
     alias: null,
-    preset: "exban",
+    preset: "sdd",
     suggestedPreset: null,
     gitWarning: null,
     specs: [{ id: 5, folder: "acme-142-service-tokens", issueKey: "ACME-142", instances: [instance], defaultIndex: 0, versionsBadge: null }],
   },
 ];
 const detail: SpecDetail = {
-  project: { id: 1, name: "acme_gateway", displayName: "acme_gateway", preset: "exban", issueUrlBase: null },
+  project: { id: 1, name: "acme_gateway", displayName: "acme_gateway", preset: "sdd", issueUrlBase: null },
   spec: projects[0]!.specs[0]!,
   instanceIndex: 0,
   files: [],
   tabs: ["spec.md", "tasks.md"],
   others: [],
+  excluded: [],
   header: [],
   headerFiles: [],
   missingFiles: [],
+  statusTone: null,
+  blockers: { kind: "unknown" },
 };
 const config: ConfigView = {
   path: "/cfg/config.toml",
@@ -51,11 +54,14 @@ const config: ConfigView = {
   scanPaths: ["/ws"],
   pollIntervalMs: 3000,
   projects: [],
-  presets: ["exban"],
+  presets: ["sdd"],
   theme: null,
   language: null,
   scanPathStatus: [],
   editable: true,
+  rememberSeen: true,
+  onOpen: "home",
+  recents: 8,
 };
 
 function target(kind: RefTarget["kind"], extra: Partial<RefTarget> = {}): RefTarget {
@@ -80,7 +86,7 @@ const uses: RefUse[] = [
 const opened = vi.fn();
 const handlers: Record<string, (...a: unknown[]) => unknown> = {
   getConfig: () => config,
-  getWatchStatus: () => ({ repos: 1, native: 1, polled: 0, pollIntervalMs: 3000, fallbacks: [] }),
+  getWatchStatus: () => ({ repos: 1, native: 1, polled: 0, pollIntervalMs: 3000, fallbacks: [], error: null }),
   listProjects: () => projects,
   getSpec: () => detail,
   readFile: (_id, file) => {
@@ -93,7 +99,7 @@ const handlers: Record<string, (...a: unknown[]) => unknown> = {
     id: "TOK-01",
     tasks: [{ id: "T1", title: "Listar tokens", done: true, commits: ["abc1234"], line: 3 }],
     validation: [{ line: 5, result: "lista", evidence: "`src/a.rs:3`", status: "PASS" }],
-    gates: [{ line: 1, commit: "abc1234", run: { ts: null, repo: null, level: "fase", cmd: null, cwd: null, head: "abc1234ff", exit: 0, status: "pass", duration_s: null, tail: [] } }],
+    gates: [{ line: 1, commit: "abc1234", run: { ts: null, repo: null, level: "fase", cmd: null, cwd: null, head: "abc1234ff", exit: 0, status: "pass", duration_s: null, tail: [], outcome: "passed" } }],
     gap: null,
   }),
   openInDefaultApp: (...a) => opened(...a),

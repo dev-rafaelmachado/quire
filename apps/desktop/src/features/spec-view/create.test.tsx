@@ -20,24 +20,29 @@ const instance = {
   progress: null,
 };
 const spec = { id: 5, folder: "acme-142-service-tokens", issueKey: "ACME-142", instances: [instance], defaultIndex: 0, versionsBadge: null };
-const projects: ProjectSummary[] = [{ id: 1, key: "k", name: "acme_gateway", alias: null, preset: "exban", suggestedPreset: null, gitWarning: null, specs: [spec] }];
+const projects: ProjectSummary[] = [{ id: 1, key: "k", name: "acme_gateway", alias: null, preset: "sdd", suggestedPreset: null, gitWarning: null, specs: [spec] }];
 const file = (name: string) => ({ name, size: 1, mtimeMs: 1, primary: true });
 const before: SpecDetail = {
-  project: { id: 1, name: "acme_gateway", displayName: "acme_gateway", preset: "exban", issueUrlBase: null },
+  project: { id: 1, name: "acme_gateway", displayName: "acme_gateway", preset: "sdd", issueUrlBase: null },
   spec,
   instanceIndex: 0,
   files: ["spec.md", "tasks.md"].map(file),
   tabs: ["spec.md", "tasks.md"],
   others: [],
+  excluded: [],
   header: [],
   headerFiles: ["spec.md", "summary.md"],
   missingFiles: ["design.md", "validation.md"],
+  statusTone: null,
+  blockers: { kind: "unknown" },
 };
 const after: SpecDetail = {
   ...before,
   files: ["spec.md", "tasks.md", "validation.md"].map(file),
   tabs: ["spec.md", "tasks.md", "validation.md"],
   missingFiles: ["design.md"],
+  statusTone: null,
+  blockers: { kind: "unknown" },
 };
 const config: ConfigView = {
   path: "/cfg/config.toml",
@@ -45,11 +50,14 @@ const config: ConfigView = {
   scanPaths: ["/ws"],
   pollIntervalMs: 3000,
   projects: [],
-  presets: ["exban"],
+  presets: ["sdd"],
   theme: null,
   language: null,
   scanPathStatus: [],
   editable: true,
+  rememberSeen: true,
+  onOpen: "home",
+  recents: 8,
 };
 const TEMPLATE = "# ACME-142 — Tokens de serviço\n\n## Validação\n";
 const created: EditableFile = {
@@ -67,7 +75,7 @@ const createSpecFile = vi.fn(async (_id: number, _name: string) => createResult(
 const openForEdit = vi.fn(async () => created);
 const handlers: Record<string, (...a: unknown[]) => unknown> = {
   getConfig: () => config,
-  getWatchStatus: () => ({ repos: 1, native: 1, polled: 0, pollIntervalMs: 3000, fallbacks: [] }),
+  getWatchStatus: () => ({ repos: 1, native: 1, polled: 0, pollIntervalMs: 3000, fallbacks: [], error: null }),
   listProjects: () => projects,
   getSpec: () => detail,
   readFile: (_id, name) => ({ name, kind: "markdown", size: 1, text: name === "validation.md" ? "# Escrito por fora\n" : "# x\n", large: false }),

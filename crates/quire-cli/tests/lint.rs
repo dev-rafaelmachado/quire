@@ -97,7 +97,11 @@ fn snapshot(root: &Path) -> BTreeMap<PathBuf, Vec<u8>> {
     while let Some(d) = stack.pop() {
         for e in fs::read_dir(&d).unwrap().flatten() {
             let p = e.path();
-            if p.is_dir() {
+            if p.is_symlink() {
+                // A link keeps its target as written: some point to names that do not exist.
+                let target = fs::read_link(&p).unwrap();
+                out.insert(p, target.to_string_lossy().as_bytes().to_vec());
+            } else if p.is_dir() {
                 stack.push(p);
             } else {
                 out.insert(p.clone(), fs::read(&p).unwrap());
@@ -118,7 +122,7 @@ fn a_clean_spec_exits_0_without_problems_and_writes_nothing() {
     assert_eq!(o.status.code(), Some(0), "{}", stderr(&o));
     assert_eq!(stdout(&o), "");
     assert!(
-        stderr(&o).contains("preset exban (detected)"),
+        stderr(&o).contains("preset sdd (detected)"),
         "{}",
         stderr(&o)
     );
@@ -212,15 +216,42 @@ fn the_preset_and_the_levels_come_from_the_config() {
     let config = lab.home.join("quire.toml");
     fs::write(
         &config,
-        "[projects.acme_lab]\npreset = \"exban\"\n\n[projects.acme_lab.lint]\nduplicate-id = \"off\"\nunknown-id = \"warning\"\nunknown-dependency = \"warning\"\nno-such-rule = \"error\"\n",
+        "[projects.acme_lab]\npreset = \"sdd\"\n\n[projects.acme_lab.lint]\nduplicate-id = \"off\"\nunknown-id = \"warning\"\nunknown-dependency = \"warning\"\nno-such-rule = \"error\"\n",
     )
     .unwrap();
     let o = lab.lint(&lab.lab(), &["--config", config.to_str().unwrap(), DEFECTS]);
     let err = stderr(&o);
-    assert!(err.contains("preset exban (config.toml)"), "{err}");
+    assert!(err.contains("preset sdd (config.toml)"), "{err}");
     assert!(err.contains("unknown rule no-such-rule"), "{err}");
     assert_eq!(o.status.code(), Some(0), "{err}");
     assert!(!stdout(&o).contains("duplicate-id"));
+    // T33: the old name of `sdd` still works, read as `sdd`, with a one-line hint.
+    fs::write(
+        &config,
+        "[projects.acme_lab]\npreset = \"exban\"\n\n[presets.exban.lint]\nduplicate-id = \"off\"\nunknown-id = \"warning\"\nunknown-dependency = \"warning\"\n",
+    )
+    .unwrap();
+    let o = lab.lint(&lab.lab(), &["--config", config.to_str().unwrap(), DEFECTS]);
+    let err = stderr(&o);
+    assert!(err.contains("preset sdd (config.toml)"), "{err}");
+    // The hints name the entries to update, never the old name itself.
+    assert!(
+        err.contains("quire: config: projects.acme_lab.preset: old preset name; use \"sdd\""),
+        "{err}"
+    );
+    assert!(
+        err.contains("quire: config: a preset table uses the old name; rename it to [presets.sdd]"),
+        "{err}"
+    );
+    assert!(!err.contains("exban"), "{err}");
+    assert_eq!(o.status.code(), Some(0), "{err}");
+    assert!(!stdout(&o).contains("duplicate-id"));
+    let o = lab.lint(&lab.lab(), &["--preset", "exban", DEFECTS]);
+    assert!(
+        stderr(&o).contains("preset sdd (--preset)"),
+        "{}",
+        stderr(&o)
+    );
     // `--preset generic` keeps only the file rules.
     let o = lab.lint(&lab.lab(), &["--preset", "generic", DEFECTS]);
     assert!(stderr(&o).contains("preset generic (--preset)"));
@@ -232,6 +263,56 @@ fn the_preset_and_the_levels_come_from_the_config() {
             .all(|r| *r == "dead-link" || *r == "broken-reference"),
         "{rules:?}"
     );
+}
+
+/// T33: a preset named before `sdd` that extends it inherits the configured `sdd` table, the
+/// same whichever name of `sdd` the file uses (the audit's case: 7 problems with the old name,
+/// 12 with `sdd`, as `mid` then built on the built-in preset).
+#[test]
+fn a_derived_preset_inherits_the_same_sdd_table_under_either_name() {
+    let lab = Lab::new();
+    let config = lab.home.join("quire.toml");
+    let mut counts = Vec::new();
+    for (table, base) in [
+        ("exban", "exban"),
+        ("sdd", "sdd"),
+        ("exban", "sdd"),
+        ("sdd", "exban"),
+    ] {
+        fs::write(
+            &config,
+            format!("[presets.{table}]\ntasks = \"none\"\n\n[presets.mid]\nextends = \"{base}\"\n"),
+        )
+        .unwrap();
+        let o = lab.lint(
+            &lab.lab(),
+            &[
+                "--config",
+                config.to_str().unwrap(),
+                "--preset",
+                "mid",
+                "--format",
+                "json",
+                DEFECTS,
+            ],
+        );
+        let err = stderr(&o);
+        assert!(err.contains("preset mid (--preset)"), "{err}");
+        assert!(!err.contains("exban"), "{err}");
+        let parsed: serde_json::Value = serde_json::from_str(&stdout(&o)).unwrap();
+        let problems = parsed["problems"].as_array().unwrap();
+        // `tasks = "none"` is inherited: no rule that reads the tasks grammar fires.
+        assert!(
+            problems.iter().all(|p| p["rule"] != "unknown-dependency"),
+            "{table}/{base}: {problems:?}"
+        );
+        counts.push((
+            problems.len(),
+            parsed["errors"].clone(),
+            parsed["warnings"].clone(),
+        ));
+    }
+    assert!(counts.windows(2).all(|w| w[0] == w[1]), "{counts:?}");
 }
 
 #[test]

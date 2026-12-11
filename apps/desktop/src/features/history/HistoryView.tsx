@@ -58,7 +58,7 @@ function CommitList() {
       {partial ? (
         <div role="status" className="flex items-center gap-2 px-3 py-2 text-[12px] text-warn">
           {t("history.partial")}
-          <Button onClick={() => void retryList()} className="h-6 px-2 text-[11px]">
+          <Button onClick={() => void retryList()} className="h-6 px-2 text-xs">
             {t("history.retry")}
           </Button>
         </div>
@@ -78,7 +78,7 @@ function CommitList() {
               />
               <button type="button" className="min-w-0 flex-1 text-left" onClick={() => instanceId !== null && void openCommit(instanceId, c.hash)}>
                 <span className="block truncate text-[13px]">{c.subject}</span>
-                <span className="block font-code text-[11px] text-muted">
+                <span className="block font-code text-xs text-muted">
                   <span className="text-acc">{c.short}</span> · {when(c)} · {c.author}
                 </span>
               </button>
@@ -108,7 +108,7 @@ function Diffs({ files }: { files: FileDiff[] }) {
         <section key={f.name} aria-label={f.name}>
           <h3 className="m-0 mb-1.5 flex items-center gap-2 font-code text-[12.5px]">
             {f.name}
-            <span className="font-sans text-[11px] text-muted">{t(`history.status.${f.status}` as "history.status.modified")}</span>
+            <span className="font-sans text-xs text-muted">{t(`history.status.${f.status}` as "history.status.modified")}</span>
           </h3>
           <DiffView after={f.after ?? ""} before={f.before ?? ""} label={t("history.diffLabel", { file: f.name })} />
         </section>
@@ -156,7 +156,7 @@ function Pane() {
             <ul className="m-0 list-none p-0 font-code text-[12px]">
               {d.files.map((f) => (
                 <li key={f.path}>
-                  <span className="inline-block w-24 font-sans text-[11px] text-muted">{t(`history.status.${f.status}` as "history.status.modified")}</span>
+                  <span className="inline-block w-24 font-sans text-xs text-muted">{t(`history.status.${f.status}` as "history.status.modified")}</span>
                   {f.oldPath ? `${f.oldPath} → ` : ""}
                   {f.path}
                 </li>

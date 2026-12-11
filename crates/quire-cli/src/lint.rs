@@ -362,10 +362,34 @@ fn lint_all(
                     .as_deref()
                     .map(|v| format!(" ({v})"))
                     .unwrap_or_default();
-                let what = if w.code == "unknown_rule" {
-                    "unknown rule"
-                } else {
-                    "unknown level for"
+                // The old name of `sdd` (T33): the entry to update, never the old name itself.
+                let legacy = match w.code.as_str() {
+                    "legacy_preset_name" => Some(format!(
+                        "{}.{}: old preset name; use \"{}\"",
+                        w.scope,
+                        w.key,
+                        preset::SDD
+                    )),
+                    "legacy_preset_table" => Some(format!(
+                        "a preset table uses the old name; rename it to [{}.{}]",
+                        w.scope, w.key
+                    )),
+                    "legacy_preset_table_ignored" => Some(format!(
+                        "a preset table with the old name is ignored because [{0}.{1}] exists; \
+                         move what you still need to [{0}.{1}] and delete it",
+                        w.scope, w.key
+                    )),
+                    _ => None,
+                };
+                if let Some(text) = legacy {
+                    let _ = writeln!(err, "quire: config: {text}");
+                    continue;
+                }
+                let what = match w.code.as_str() {
+                    "unknown_rule" => "unknown rule",
+                    "unknown_state_key" => "unknown state key",
+                    "invalid_phrase" => "invalid phrase for",
+                    _ => "unknown level for",
                 };
                 let _ = writeln!(
                     err,

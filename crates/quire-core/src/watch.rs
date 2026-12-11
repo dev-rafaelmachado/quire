@@ -498,12 +498,240 @@ fn debounce_loop(
     }
 }
 
+// ------------------------------------------------------------------ scan queue (C1)
+
+/// Work for one scan round: the spec folders reported changed since the previous round and
+/// when the oldest of those reports arrived (WAT-04 measures from there).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ScanBatch {
+    pub dirs: BTreeSet<PathBuf>,
+    pub since: Option<Instant>,
+}
+
+/// Answer to [`ScanQueue::request`].
+#[derive(Debug, PartialEq, Eq)]
+pub enum Requested {
+    /// No scan was running: the caller starts a worker with this batch.
+    Start(ScanBatch),
+    /// A scan is running; it picks the request up when it finishes its round.
+    Queued,
+}
+
+/// Answer to [`ScanQueue::finish`].
+#[derive(Debug, PartialEq, Eq)]
+pub enum Finished {
+    /// Requests arrived during the round: run again with them.
+    Again(ScanBatch),
+    /// Nothing is pending; the queue is idle and the worker must stop.
+    Idle,
+}
+
+#[derive(Debug, Default)]
+struct QueueState {
+    running: bool,
+    rerun: bool,
+    batch: ScanBatch,
+}
+
+/// One scan at a time, with requests made meanwhile merged into a single next round.
+///
+/// The decision "run again or go idle" and the end of `running` happen in one critical
+/// section ([`ScanQueue::finish`]), so a request can never land between them and be lost
+/// (WAT-01, WAT-02). Before C1 the worker read `rerun` under one lock and cleared `running`
+/// under another; a request in between saw `running` and only set `rerun`, which nobody read.
+#[derive(Debug, Default)]
+pub struct ScanQueue {
+    state: Mutex<QueueState>,
+}
+
+impl ScanQueue {
+    fn lock(&self) -> std::sync::MutexGuard<'_, QueueState> {
+        self.state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    /// Adds `dirs` (reported at `at`, if they come from the watcher) to the pending work.
+    pub fn request(
+        &self,
+        dirs: impl IntoIterator<Item = PathBuf>,
+        at: Option<Instant>,
+    ) -> Requested {
+        let mut q = self.lock();
+        q.batch.dirs.extend(dirs);
+        q.batch.since = match (q.batch.since, at) {
+            (Some(a), Some(b)) => Some(a.min(b)),
+            (a, b) => a.or(b),
+        };
+        if q.running {
+            q.rerun = true;
+            return Requested::Queued;
+        }
+        q.running = true;
+        q.rerun = false;
+        Requested::Start(std::mem::take(&mut q.batch))
+    }
+
+    /// Ends a round: either hands over the work that arrived meanwhile or goes idle.
+    pub fn finish(&self) -> Finished {
+        let mut q = self.lock();
+        if q.rerun {
+            q.rerun = false;
+            Finished::Again(std::mem::take(&mut q.batch))
+        } else {
+            q.running = false;
+            Finished::Idle
+        }
+    }
+
+    /// The worker stopped without [`ScanQueue::finish`] (a panic, or it could not start).
+    /// Pending work stays for the next request.
+    pub fn abort(&self) {
+        let mut q = self.lock();
+        q.running = false;
+        q.rerun = false;
+    }
+
+    /// A worker is running.
+    pub fn busy(&self) -> bool {
+        self.lock().running
+    }
+
+    /// Runs rounds until the queue is idle: `scan` gets each batch, from `first` on.
+    pub fn drain(&self, first: ScanBatch, scan: impl FnMut(ScanBatch)) {
+        self.drain_with(first, scan, |_| {});
+    }
+
+    /// [`ScanQueue::drain`] with a hook right after each [`ScanQueue::finish`], so a test can
+    /// place a request on the other side of the decision.
+    pub fn drain_with(
+        &self,
+        first: ScanBatch,
+        mut scan: impl FnMut(ScanBatch),
+        mut after_finish: impl FnMut(&Finished),
+    ) {
+        let mut batch = first;
+        loop {
+            scan(batch);
+            let next = self.finish();
+            after_finish(&next);
+            match next {
+                Finished::Again(b) => batch = b,
+                Finished::Idle => return,
+            }
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
     fn p(s: &str) -> PathBuf {
         PathBuf::from(s)
+    }
+
+    fn batch(dirs: &[&str]) -> ScanBatch {
+        ScanBatch {
+            dirs: dirs.iter().map(|d| p(d)).collect(),
+            since: None,
+        }
+    }
+
+    /// WAT-01: the worker has just decided to stop (no request pending) when a request
+    /// arrives. The request must be served: it gets `Start`, because the decision and the
+    /// end of `running` are one step. With the pre-C1 worker (decision under one lock,
+    /// `running` cleared later under another) this request got `Queued` and was lost.
+    #[test]
+    fn a_request_right_after_the_worker_decides_to_stop_is_served() {
+        let queue = Arc::new(ScanQueue::default());
+        let gate = Arc::new(std::sync::Barrier::new(2));
+        let Requested::Start(first) = queue.request([p("/r/.specs/features/a")], None) else {
+            panic!("an idle queue starts a worker");
+        };
+        let worker = {
+            let (queue, gate) = (Arc::clone(&queue), Arc::clone(&gate));
+            std::thread::spawn(move || {
+                let mut scanned = Vec::new();
+                queue.drain_with(
+                    first,
+                    |b| scanned.push(b),
+                    |next| {
+                        if *next == Finished::Idle {
+                            gate.wait(); // decided to stop
+                            gate.wait(); // the request below is in
+                        }
+                    },
+                );
+                scanned
+            })
+        };
+        gate.wait();
+        let answer = queue.request([p("/r/.specs/features/b")], None);
+        gate.wait();
+        let scanned = worker.join().unwrap();
+        assert_eq!(scanned, vec![batch(&["/r/.specs/features/a"])]);
+        assert_eq!(
+            answer,
+            Requested::Start(batch(&["/r/.specs/features/b"])),
+            "the request must start a new round, not wait for a worker that is leaving"
+        );
+        assert!(queue.busy(), "the caller now owns the round it was given");
+    }
+
+    /// WAT-01: a request made while a round runs is picked up by that worker, merged with
+    /// every other request of the same round.
+    #[test]
+    fn requests_during_a_round_run_once_more_together() {
+        let queue = Arc::new(ScanQueue::default());
+        let gate = Arc::new(std::sync::Barrier::new(2));
+        let Requested::Start(first) = queue.request([], None) else {
+            panic!("an idle queue starts a worker");
+        };
+        let worker = {
+            let (queue, gate) = (Arc::clone(&queue), Arc::clone(&gate));
+            std::thread::spawn(move || {
+                let mut scanned = Vec::new();
+                queue.drain(first, |b| {
+                    if scanned.is_empty() {
+                        gate.wait(); // the round started
+                        gate.wait(); // the requests below are in
+                    }
+                    scanned.push(b);
+                });
+                scanned
+            })
+        };
+        gate.wait();
+        assert_eq!(queue.request([p("/r/a")], None), Requested::Queued);
+        assert_eq!(
+            queue.request([p("/r/b"), p("/r/a")], None),
+            Requested::Queued
+        );
+        gate.wait();
+        let scanned = worker.join().unwrap();
+        assert_eq!(scanned, vec![batch(&[]), batch(&["/r/a", "/r/b"])]);
+        assert!(!queue.busy());
+    }
+
+    #[test]
+    fn the_oldest_event_time_is_kept_and_abort_keeps_pending_work() {
+        let queue = ScanQueue::default();
+        let t0 = Instant::now();
+        let t1 = t0 + Duration::from_millis(5);
+        assert!(matches!(queue.request([], None), Requested::Start(_)));
+        assert_eq!(queue.request([p("/r/a")], Some(t1)), Requested::Queued);
+        assert_eq!(queue.request([], Some(t0)), Requested::Queued);
+        queue.abort();
+        assert!(!queue.busy());
+        assert_eq!(
+            queue.request([], None),
+            Requested::Start(ScanBatch {
+                dirs: [p("/r/a")].into(),
+                since: Some(t0),
+            })
+        );
+        assert_eq!(queue.finish(), Finished::Idle);
     }
 
     #[test]
@@ -595,6 +823,84 @@ mod tests {
         assert!(windows_path_needs_polling(r"\\?\UNC\server\share"));
         assert!(!windows_path_needs_polling(r"\\?\C:\repos"));
         assert!(!windows_path_needs_polling(r"C:\repos"));
+    }
+
+    /// WAT-04: time from a write to the debounced callback, measured apart for native events
+    /// and for polling. Polling must answer within one interval plus the debounce (no
+    /// regression); native events within the debounce plus scheduling.
+    #[test]
+    fn native_and_polled_latencies_are_measured_apart() {
+        let tmp = tempfile::tempdir().unwrap();
+        let debounce = Duration::from_millis(150);
+        let interval = Duration::from_millis(400);
+        // notify's PollWatcher compares write times in whole seconds: each version gets its
+        // own second, so an edit is newer than the last one polled even within one second.
+        let base = SystemTime::now() + Duration::from_secs(60);
+        let save = |path: &Path, text: &str, second: u64| {
+            write(path, text);
+            std::fs::File::options()
+                .write(true)
+                .open(path)
+                .and_then(|f| f.set_modified(base + Duration::from_secs(second)))
+                .unwrap();
+        };
+        let measure = |name: &str, poll: bool| -> Vec<Duration> {
+            let root = tmp.path().join(name);
+            let spec = root.join(".specs/features/x/spec.md");
+            save(&spec, "# x\n", 0);
+            let targets = [
+                WatchTarget {
+                    path: root.clone(),
+                    recursive: false,
+                    poll,
+                    reason: None,
+                },
+                WatchTarget {
+                    path: root.join(".specs"),
+                    recursive: true,
+                    poll,
+                    reason: None,
+                },
+            ];
+            let (tx, rx) = mpsc::channel();
+            let watcher = SpecWatcher::start(&targets, interval, debounce, move |events| {
+                let _ = tx.send((Instant::now(), events));
+            })
+            .unwrap();
+            assert_eq!(watcher.status.polled > 0, poll);
+            // Each edit is made right after the previous callback, so the edits land at
+            // different points of the polling cycle.
+            (1..=4)
+                .map(|n| {
+                    let wrote = Instant::now();
+                    save(&spec, &format!("# x\n\nedit {n}\n"), n);
+                    let (at, events) =
+                        rx.recv_timeout(Duration::from_secs(5)).unwrap_or_else(|_| {
+                            panic!("no event ({name}):\n{}", watcher.raw_events().join("\n"))
+                        });
+                    assert_eq!(
+                        events,
+                        [WatchEvent::SpecChanged(root.join(".specs/features/x"))]
+                    );
+                    at - wrote
+                })
+                .collect()
+        };
+        let native = measure("native", false);
+        let polled = measure("polled", true);
+        eprintln!(
+            "WAT-04: write -> watcher callback: native {native:?}; polling {polled:?} \
+             (interval {interval:?}, debounce {debounce:?})"
+        );
+        for d in &native {
+            assert!(*d < Duration::from_secs(1), "native {native:?}");
+        }
+        for d in &polled {
+            assert!(
+                *d < interval + debounce + Duration::from_secs(1),
+                "polled {polled:?}"
+            );
+        }
     }
 
     #[test]

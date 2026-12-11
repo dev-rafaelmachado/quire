@@ -35,6 +35,9 @@ pub struct ScanProgress {
     pub errors: Vec<ScanPathError>,
     /// Set when `phase` is `failed`.
     pub message: Option<String>,
+    /// Set when `phase` is `failed`: `scan_failed`, or `index_busy` when another connection
+    /// held the index past the busy timeout (T30), so the UI can name it in its language.
+    pub code: Option<String>,
 }
 
 /// The list in the index changed; the sidebar should call `list_projects` again.
@@ -62,6 +65,20 @@ pub struct WatchStatus {
     pub poll_interval_ms: u32,
     /// Paths whose native watch failed and fell back to polling.
     pub fallbacks: Vec<ScanPathError>,
+    /// Why the last scan round or watcher start failed; the next round that succeeds clears
+    /// it (WAT-03).
+    pub error: Option<StatusError>,
+}
+
+/// A failure shown in the status bar. `code` is one of `scan_failed`, `index_busy` (another
+/// connection kept the index locked, for the scan or for the watcher's read of the
+/// repositories; the next scan tries again), `scan_panicked` or `watch_start` (the watcher did
+/// not start, or could not read the index); `message` is the reason as the system gave it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct StatusError {
+    pub code: String,
+    pub message: String,
 }
 
 /// Navigation asked on the command line (CLI-01..04).

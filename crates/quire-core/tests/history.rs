@@ -17,8 +17,24 @@ use quire_core::history::{Cancel, ChangeStatus, History, HistoryError, PAGE};
 
 const FOLDER: &str = ".specs/features/spec-10-clean";
 
+/// `git` with a fixed identity. Without one, a command that writes a reflog (clone,
+/// fast-import) builds a default e-mail from the host name, and on a host missing from
+/// `/etc/hosts` that is a DNS query, which the no-network check counts.
+fn git_command() -> Command {
+    let mut cmd = Command::new("git");
+    for (key, value) in [
+        ("GIT_AUTHOR_NAME", "Fixture"),
+        ("GIT_AUTHOR_EMAIL", "fixture@example.invalid"),
+        ("GIT_COMMITTER_NAME", "Fixture"),
+        ("GIT_COMMITTER_EMAIL", "fixture@example.invalid"),
+    ] {
+        cmd.env(key, value);
+    }
+    cmd
+}
+
 fn git(repo: &Path, args: &[&str]) -> String {
-    let out = Command::new("git")
+    let out = git_command()
         .arg("-C")
         .arg(repo)
         .args(args)
@@ -155,6 +171,97 @@ fn a_commit_against_the_disk_is_compared_by_the_app() {
     assert_eq!(snapshot(&lab.join(".git")), before);
 }
 
+/// C4a (SCP-02, SCP-05): a tracked file replaced on disk by a link out of the worktree is never
+/// read for the comparison. The outside file has the committed text, so reading it would hide
+/// the change; it is listed as gone instead.
+#[cfg(unix)]
+#[test]
+fn a_commit_against_the_disk_never_reads_a_link_out_of_the_worktree() {
+    let f = Fixtures::new();
+    let lab = f.lab();
+    let h = History::new();
+    let c = Cancel::default();
+    let head = git(&lab, &["rev-parse", "HEAD"]);
+    let away = tempfile::tempdir().unwrap();
+    let file = lab
+        .join(".specs")
+        .join("features")
+        .join("spec-10-clean")
+        .join("summary.md");
+    let outside = away.path().join("summary.md");
+    fs::copy(&file, &outside).unwrap();
+    fs::remove_file(&file).unwrap();
+    std::os::unix::fs::symlink(&outside, &file).unwrap();
+    let got: Vec<(ChangeStatus, String)> = h
+        .changes(&lab, &head, None, FOLDER, &c)
+        .unwrap()
+        .into_iter()
+        .map(|x| (x.status, x.path))
+        .collect();
+    assert_eq!(
+        got,
+        [(ChangeStatus::Deleted, format!("{FOLDER}/summary.md"))]
+    );
+}
+
+/// C4a (SCP-02): the spec folder on disk replaced by a link to a folder out of the worktree. Its
+/// committed files count as gone and no name from the outside folder is listed as added.
+#[cfg(unix)]
+#[test]
+fn a_commit_against_the_disk_lists_no_names_from_a_folder_out_of_the_worktree() {
+    let f = Fixtures::new();
+    let lab = f.lab();
+    let h = History::new();
+    let c = Cancel::default();
+    let head = git(&lab, &["rev-parse", "HEAD"]);
+    let away = tempfile::tempdir().unwrap();
+    fs::write(away.path().join("x.md"), "fora\n").unwrap();
+    let dir = lab.join(FOLDER);
+    let committed: Vec<String> = fs::read_dir(&dir)
+        .unwrap()
+        .map(|e| format!("{FOLDER}/{}", e.unwrap().file_name().to_string_lossy()))
+        .collect();
+    fs::remove_dir_all(&dir).unwrap();
+    std::os::unix::fs::symlink(away.path(), &dir).unwrap();
+    let changes = h.changes(&lab, &head, None, FOLDER, &c).unwrap();
+    assert!(
+        changes.iter().all(|x| !x.path.ends_with("x.md")),
+        "{changes:?}"
+    );
+    assert!(
+        changes.iter().all(|x| x.status == ChangeStatus::Deleted),
+        "{changes:?}"
+    );
+    assert_eq!(changes.len(), committed.len(), "{changes:?}");
+}
+
+/// C4a (SCP-02): a new link to a file out of the worktree is not listed as added; a new link to
+/// a file inside is, as the scan lists it.
+#[cfg(unix)]
+#[test]
+fn a_commit_against_the_disk_does_not_add_a_link_out_of_the_worktree() {
+    let f = Fixtures::new();
+    let lab = f.lab();
+    let h = History::new();
+    let c = Cancel::default();
+    let head = git(&lab, &["rev-parse", "HEAD"]);
+    let away = tempfile::tempdir().unwrap();
+    fs::write(away.path().join("new.md"), "fora\n").unwrap();
+    let dir = lab.join(FOLDER);
+    std::os::unix::fs::symlink(away.path().join("new.md"), dir.join("new.md")).unwrap();
+    std::os::unix::fs::symlink(dir.join("design.md"), dir.join("internal.md")).unwrap();
+    let got: Vec<(ChangeStatus, String)> = h
+        .changes(&lab, &head, None, FOLDER, &c)
+        .unwrap()
+        .into_iter()
+        .map(|x| (x.status, x.path))
+        .collect();
+    assert_eq!(
+        got,
+        [(ChangeStatus::Added, format!("{FOLDER}/internal.md"))]
+    );
+}
+
 /// Retries while the kernel says "Text file busy": a script written by this test can still be
 /// open in a child that another test thread is forking at that moment (ETXTBSY). Test-only: the
 /// app never writes executables.
@@ -202,7 +309,7 @@ fn a_hostile_repository_config_runs_nothing() {
     {
         // Retried: the hook can hit "Text file busy" while another test thread forks.
         for _ in 0..50 {
-            let _ = Command::new("git")
+            let _ = git_command()
                 .arg("-C")
                 .arg(&lab)
                 .args(["diff", "HEAD~1", "HEAD"])
@@ -324,7 +431,7 @@ fn a_shallow_clone_ends_early() {
     } else {
         format!("file:///{src}")
     };
-    let status = Command::new("git")
+    let status = git_command()
         .args(["clone", "-q", "--depth", "1", &url])
         .arg(&dest)
         .env("GIT_CONFIG_NOSYSTEM", "1")
@@ -359,7 +466,7 @@ fn an_ambiguous_prefix_lists_the_commits() {
             .as_bytes(),
         );
     }
-    let mut child = Command::new("git")
+    let mut child = git_command()
         .arg("-C")
         .arg(&repo)
         .args(["fast-import", "--quiet"])

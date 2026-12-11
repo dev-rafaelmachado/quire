@@ -62,7 +62,7 @@ The MSI installs `quire-cli.exe` next to `quire.exe` and `bin\quire.cmd`, and ad
 - **Presets, not hard-coding.** Nothing team-specific in the core; conventions live in presets.
 - **Strings in the catalog.** Every visible string is in `apps/desktop/src/lib/i18n/pt-BR.ts`; a test fails on literal text in components.
 - **Accessibility.** Interactive elements are real `button`, `a` or `input`; icon-only buttons have a label (`IconButton` requires it). Text contrast is at least 4.5:1 in both themes (tested).
-- **Rust:** typed errors (`thiserror`), no `unwrap()` outside tests, no `unsafe`.
+- **Rust:** typed errors (`thiserror`), no `unwrap()` outside tests, no `unsafe` (one exception, accepted by Rafael on 2026-12-11: the Win32 calls that make the local state private on Windows, in the `crates/quire-win-acl` crate, recorded in [TD-07](.specs/features/quire-v0-4/design.md#tech-decisions); the workspace lints `forbid` it in every other crate, so the compiler rejects it anywhere else; every `unsafe` block there holds one operation and has a `SAFETY:` comment; `scripts/check-unsafe.sh` is a backstop in CI; a new exception needs a new TD).
 - **TypeScript:** strict, no `any`.
 
 ## Commits and branches

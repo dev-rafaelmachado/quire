@@ -7,7 +7,7 @@ export function tabLabel(file: string): string {
 }
 
 /** Worktree name shown next to the branch: `parent/repo` for worktrees, `repo` for checkouts. */
-export function worktreeName(instance: InstanceSummary): string {
+export function worktreeName(instance: Pick<InstanceSummary, "repoRoot" | "kind">): string {
   const parts = instance.repoRoot.split(/[\\/]/).filter(Boolean);
   const last = parts.at(-1) ?? instance.repoRoot;
   return instance.kind === "worktree" && parts.length > 1 ? `${parts.at(-2) ?? ""}/${last}` : last;

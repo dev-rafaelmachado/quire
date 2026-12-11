@@ -3,7 +3,7 @@ import { GitBranch, Layers } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { t } from "../../lib/i18n";
 import type { InstanceSummary, SpecDetail } from "../../lib/ipc";
-import { Button, Chip, cx } from "../../ui";
+import { Button, Chip, cx, tooltipProps } from "../../ui";
 import { ago, displayed, shortInstancePath, worktreeName } from "./labels";
 import { guard } from "../unsaved/store";
 import { useSpecView } from "./store";
@@ -31,7 +31,7 @@ function InstanceOption({ instance, shown, checked, onCheck }: { instance: Insta
           {state === "diverges" ? <Chip tone="warn">{t("instances.stateDiverges")}</Chip> : null}
           {state === "identical" ? <Chip>{t("instances.stateIdentical")}</Chip> : null}
         </span>
-        <span className="truncate font-code text-[11px] text-faint" title={instance.path}>
+        <span className="truncate font-code text-xs text-faint" {...tooltipProps(instance.path)}>
           {shortInstancePath(instance.repoRoot)}
         </span>
         <span className="text-xs text-muted">{t("instances.modified", { ago: ago(instance.mtimeMs, Date.now(), t) })}</span>
@@ -123,11 +123,14 @@ export function InstanceBadge() {
     <>
       {/* One line whatever the branch length: long names are cut (the full name and the path are in
           the tooltip), the worktree name goes first and, on a narrow window with "N versões",
-          the branch too (RL-06). */}
+          the branch too. Its room goes to the spec name (RL-06, T23): the header is the container
+          (its content box, the window minus 28 px), and the branch takes 34ch from 1200 px, 20ch
+          from 1100 px, 12ch below, so that at 960 px and 100% a name like
+          "acme-142-service-tokens" shows whole, and 10ch below L2. */}
       <GitBranch aria-hidden="true" className="size-3.5 flex-none text-muted" />
       <span
         className={cx(
-          "max-w-[20ch] truncate font-code text-xs whitespace-nowrap @[1200px]:max-w-[34ch]",
+          "max-w-[20ch] truncate font-code text-xs whitespace-nowrap @max-[1100px]:max-w-[12ch] @max-[800px]:max-w-[10ch] @[1200px]:max-w-[34ch]",
           detail.spec.versionsBadge ? "hidden @[1040px]:inline" : "inline",
         )}
       >
@@ -144,7 +147,13 @@ export function InstanceBadge() {
   const box = "flex h-[30px] flex-none items-center gap-2 rounded-[var(--radius-md)] border bg-panel px-2.5 whitespace-nowrap";
   if (!many) {
     return (
-      <div role="group" aria-label={t("specView.instance")} title={t("specView.instanceTitle", { branch, path: instance.path })} className={cx(box, "border-line")}>
+      <div
+        role="group"
+        aria-label={t("specView.instance")}
+        aria-description={t("specView.instanceTitle", { branch, path: instance.path })}
+        {...tooltipProps(t("specView.instanceTitle", { branch, path: instance.path }))}
+        className={cx(box, "border-line")}
+      >
         {content}
       </div>
     );
@@ -157,7 +166,10 @@ export function InstanceBadge() {
         aria-haspopup="dialog"
         aria-expanded={open}
         aria-label={t("instances.open", { n: detail.spec.instances.length })}
-        title={t("specView.instanceTitle", { branch, path: instance.path })}
+        aria-description={t("specView.instanceTitle", { branch, path: instance.path })}
+        // The app's tooltip, like the rest of the header: the native one outlived the click
+        // that opens the popover (T29).
+        {...tooltipProps(t("specView.instanceTitle", { branch, path: instance.path }))}
         onClick={() => setOpen((v) => !v)}
         className={cx(box, open ? "border-acc" : "border-line hover:bg-raise")}
       >

@@ -8,11 +8,14 @@
 //!
 //! The database runs in WAL mode, so a second connection can [`Index::list`] while a reconcile
 //! writes; writes are committed in batches so the list fills in progressively (DSC-04).
+//! Every connection waits up to [`BUSY_TIMEOUT`] for a lock held by another one, and a
+//! reconcile takes the write lock before it reads (`BEGIN IMMEDIATE`), so two writers on the
+//! same file wait for each other instead of failing with "database is locked" (T30).
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::time::UNIX_EPOCH;
+use std::time::{Duration, UNIX_EPOCH};
 
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::Serialize;
@@ -25,9 +28,13 @@ use crate::parse;
 use crate::preset::{self, Preset, TasksGrammar};
 use crate::scan::{Discovery, ScanEvent, scan_with_worktrees};
 
-/// 2: full-text search tables (v0.2, TD-15). A cache with another version is rebuilt.
-const SCHEMA_VERSION: i64 = 3;
+/// 2: full-text search tables (v0.2, TD-15). 3: references. 4: `instances.unreadable`. A cache
+/// with another version is rebuilt.
+const SCHEMA_VERSION: i64 = 4;
 const BATCH: usize = 50;
+/// How long a statement waits for a lock held by another connection before it is
+/// [`IndexError::Busy`]. A reconcile batch holds the write lock for far less.
+pub const BUSY_TIMEOUT: Duration = Duration::from_secs(5);
 
 const SCHEMA: &str = "
 CREATE TABLE projects (
@@ -54,7 +61,10 @@ CREATE TABLE instances (
   branch TEXT,
   kind TEXT NOT NULL CHECK(kind IN ('worktree', 'checkout')),
   mtime INTEGER,
-  content_hash TEXT NOT NULL
+  content_hash TEXT NOT NULL,
+  -- A primary file could not be read when content_hash was taken: a permission change moves
+  -- neither size nor mtime, so such an instance is hashed again on every reconcile.
+  unreadable INTEGER NOT NULL DEFAULT 0
 );
 CREATE TABLE files (
   id INTEGER PRIMARY KEY,
@@ -206,7 +216,7 @@ impl std::fmt::Debug for Index {
 }
 
 fn sql(e: rusqlite::Error) -> IndexError {
-    IndexError::Sqlite(e.to_string())
+    IndexError::from_sqlite(&e)
 }
 
 impl Index {
@@ -216,24 +226,33 @@ impl Index {
     }
 
     /// Opens or creates the cache. An unreadable database or another schema version is
-    /// deleted and rebuilt.
+    /// deleted and rebuilt. A cache locked by another connection for longer than
+    /// [`BUSY_TIMEOUT`] is [`IndexError::Busy`] and is left alone.
     pub fn open(path: &Path) -> Result<Self, IndexError> {
+        Self::open_with_timeout(path, BUSY_TIMEOUT)
+    }
+
+    /// [`Index::open`] waiting at most `busy` for a lock held by another connection, on open
+    /// and on every later statement.
+    pub fn open_with_timeout(path: &Path, busy: Duration) -> Result<Self, IndexError> {
         if let Some(dir) = path.parent() {
             fs::create_dir_all(dir).map_err(|e| IndexError::Io {
                 path: dir.to_path_buf(),
                 message: e.to_string(),
             })?;
         }
-        match Self::try_open(path) {
-            Ok(index) => Ok(index),
+        match Self::try_open(path, busy) {
+            // Someone else is using it: deleting it would pull it from under them.
+            Err(e @ IndexError::Busy(_)) => Err(e),
             Err(_) => {
                 for suffix in ["", "-wal", "-shm"] {
                     let mut p = path.as_os_str().to_owned();
                     p.push(suffix);
                     let _ = fs::remove_file(PathBuf::from(p));
                 }
-                Self::try_open(path)
+                Self::try_open(path, busy)
             }
+            ok => ok,
         }
     }
 
@@ -242,8 +261,10 @@ impl Index {
         Self::init(conn)
     }
 
-    fn try_open(path: &Path) -> Result<Self, IndexError> {
+    fn try_open(path: &Path, busy: Duration) -> Result<Self, IndexError> {
         let conn = Connection::open(path).map_err(sql)?;
+        // Before the first statement that reads the file.
+        conn.busy_timeout(busy).map_err(sql)?;
         conn.pragma_update(None, "journal_mode", "WAL")
             .map_err(sql)?;
         Self::init(conn)
@@ -253,8 +274,6 @@ impl Index {
         conn.pragma_update(None, "foreign_keys", "ON")
             .map_err(sql)?;
         conn.pragma_update(None, "synchronous", "NORMAL")
-            .map_err(sql)?;
-        conn.busy_timeout(std::time::Duration::from_secs(5))
             .map_err(sql)?;
         let version: i64 = conn
             .pragma_query_value(None, "user_version", |r| r.get(0))
@@ -319,8 +338,11 @@ impl Index {
                     key: PathBuf::from(r.get::<_, String>(1).map_err(sql)?),
                     name: r.get(2).map_err(sql)?,
                     alias: r.get(3).map_err(sql)?,
-                    preset: r.get(4).map_err(sql)?,
-                    suggested_preset: r.get(5).map_err(sql)?,
+                    preset: stored_preset(r.get(4).map_err(sql)?),
+                    suggested_preset: r
+                        .get::<_, Option<String>>(5)
+                        .map_err(sql)?
+                        .map(stored_preset),
                     git_warning: r.get(6).map_err(sql)?,
                     specs: vec![],
                 });
@@ -423,7 +445,7 @@ impl Index {
             path: PathBuf::from(path),
             repo_root: PathBuf::from(repo_root),
             project_name,
-            preset,
+            preset: stored_preset(preset),
             files: self.files(instance_id)?,
         }))
     }
@@ -469,29 +491,54 @@ impl Index {
         });
         report.found = discoveries.len();
 
+        let written = self.write(&discoveries, config, git, &mut report, &mut on_event);
+        if written.is_err() {
+            // Whatever step failed, no transaction stays open on this connection.
+            let _ = self.conn.execute_batch("ROLLBACK");
+        }
+        written?;
+        on_event(IndexEvent::Progress {
+            processed: discoveries.len(),
+            total: discoveries.len(),
+        });
+        Ok(report)
+    }
+
+    /// Writes what the scan found, in transactions of [`BATCH`] folders.
+    ///
+    /// Each one starts with `BEGIN IMMEDIATE`, which takes the write lock up front, where the
+    /// busy timeout applies: another writer on the same file (a second Quire process, an
+    /// external tool) is waited for. A plain `BEGIN` reads first and asks for the lock at the
+    /// first write; SQLite then reports `SQLITE_BUSY` ("database is locked") at once, without
+    /// waiting, because the read snapshot it holds could deadlock or be stale (T30).
+    fn write(
+        &self,
+        discoveries: &[Discovery],
+        config: &Config,
+        git: &mut GitResolver,
+        report: &mut ReconcileReport,
+        on_event: &mut impl FnMut(IndexEvent),
+    ) -> Result<(), IndexError> {
         let mut projects: BTreeMap<PathBuf, ProjectState> = BTreeMap::new();
         let mut seen: HashSet<i64> = HashSet::new();
         let mut states: HashSet<PathBuf> = HashSet::new();
-        self.conn.execute_batch("BEGIN").map_err(sql)?;
+        self.conn.execute_batch("BEGIN IMMEDIATE").map_err(sql)?;
         for (n, d) in discoveries.iter().enumerate() {
-            match self.process(d, config, git, &mut projects, &mut states, &mut report) {
-                Ok(Some((id, reprocessed, sections))) => {
-                    seen.insert(id);
-                    report.fts_sections += sections;
-                    if reprocessed {
-                        report.reprocessed += 1;
-                    } else {
-                        report.unchanged += 1;
-                    }
-                }
-                Ok(None) => {}
-                Err(e) => {
-                    let _ = self.conn.execute_batch("ROLLBACK");
-                    return Err(e);
+            if let Some((id, reprocessed, sections)) =
+                self.process(d, config, git, &mut projects, &mut states, report)?
+            {
+                seen.insert(id);
+                report.fts_sections += sections;
+                if reprocessed {
+                    report.reprocessed += 1;
+                } else {
+                    report.unchanged += 1;
                 }
             }
             if (n + 1) % BATCH == 0 {
-                self.conn.execute_batch("COMMIT; BEGIN").map_err(sql)?;
+                self.conn
+                    .execute_batch("COMMIT; BEGIN IMMEDIATE")
+                    .map_err(sql)?;
                 on_event(IndexEvent::Progress {
                     processed: n + 1,
                     total: discoveries.len(),
@@ -507,12 +554,7 @@ impl Index {
             )
             .map_err(sql)?;
         crate::search::gc(&self.conn)?;
-        self.conn.execute_batch("COMMIT").map_err(sql)?;
-        on_event(IndexEvent::Progress {
-            processed: discoveries.len(),
-            total: discoveries.len(),
-        });
-        Ok(report)
+        self.conn.execute_batch("COMMIT").map_err(sql)
     }
 
     /// Upserts one folder. Returns the instance id, whether it was re-read and how many search
@@ -567,7 +609,7 @@ impl Index {
                     preset: preset.name.clone(),
                     explicit_preset: config.has_explicit_preset(&identity.name),
                     // A different preset changes primary files and parsing: re-read everything.
-                    force: previous.is_some_and(|(_, p)| p != preset.name),
+                    force: previous.is_some_and(|(_, p)| stored_preset(p) != preset.name),
                     git_warning: identity.git_error.as_ref().map(ToString::to_string),
                     folders: vec![],
                 };
@@ -595,17 +637,17 @@ impl Index {
         let path = d.spec_dir.to_string_lossy().into_owned();
         let stats = stat_files(&d.spec_dir, &d.files);
 
-        let existing: Option<(i64, i64)> = self
+        let existing: Option<(i64, i64, bool)> = self
             .conn
             .query_row(
-                "SELECT id, spec_id FROM instances WHERE path = ?1",
+                "SELECT id, spec_id, unreadable FROM instances WHERE path = ?1",
                 [&path],
-                |r| Ok((r.get(0)?, r.get(1)?)),
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
             )
             .optional()
             .map_err(sql)?;
         let unchanged = match existing {
-            Some((id, old_spec)) if old_spec == spec_id && !state.force => {
+            Some((id, old_spec, false)) if old_spec == spec_id && !state.force => {
                 self.files_match(id, &stats)?.then_some(id)
             }
             _ => None,
@@ -621,19 +663,21 @@ impl Index {
             return Ok(Some((id, false, 0)));
         }
 
-        let (content_hash, mtime) =
-            model::fingerprint(&d.spec_dir, &d.files, &|f| preset.is_primary(f));
-        let meta = derive_meta(&d.spec_dir, &d.files, preset);
+        let (content_hash, mtime, unreadable) =
+            model::fingerprint_checked(&d.repo_root, &d.spec_dir, &d.files, &|f| {
+                preset.is_primary(f)
+            });
+        let meta = derive_meta(&d.repo_root, &d.spec_dir, &d.files, preset);
         let id: i64 = self
             .conn
             .query_row(
-                "INSERT INTO instances (spec_id, path, repo_root, branch, kind, mtime, content_hash)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
+                "INSERT INTO instances (spec_id, path, repo_root, branch, kind, mtime, content_hash, unreadable)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
                  ON CONFLICT(path) DO UPDATE SET spec_id = excluded.spec_id, repo_root = excluded.repo_root,
                    branch = excluded.branch, kind = excluded.kind, mtime = excluded.mtime,
-                   content_hash = excluded.content_hash
+                   content_hash = excluded.content_hash, unreadable = excluded.unreadable
                  RETURNING id",
-                params![spec_id, path, d.repo_root.to_string_lossy(), facts.branch, kind, mtime, content_hash],
+                params![spec_id, path, d.repo_root.to_string_lossy(), facts.branch, kind, mtime, content_hash, unreadable],
                 |r| r.get(0),
             )
             .map_err(sql)?;
@@ -682,7 +726,7 @@ impl Index {
             if *size > crate::search::MAX_INDEXED_BYTES {
                 continue;
             }
-            let Ok(bytes) = fs::read(d.spec_dir.join(name)) else {
+            let Ok(bytes) = crate::scope::read(&d.repo_root, &d.spec_dir.join(name)) else {
                 continue;
             };
             let Ok(text) = String::from_utf8(bytes) else {
@@ -711,7 +755,7 @@ impl Index {
         let text = fs::metadata(&path)
             .ok()
             .filter(|m| m.is_file() && m.len() <= crate::search::MAX_INDEXED_BYTES)
-            .and_then(|_| fs::read(&path).ok())
+            .and_then(|_| crate::scope::read(repo_root, &path).ok())
             .and_then(|b| String::from_utf8(b).ok());
         let Some(text) = text else {
             self.conn
@@ -812,6 +856,16 @@ impl Index {
     }
 }
 
+/// A preset name read from the index: an index written before T33 may hold the old name of
+/// `sdd`, which is read as `sdd` until the next scan writes it again.
+fn stored_preset(name: String) -> String {
+    if preset::is_legacy_name(&name) {
+        preset::SDD.to_owned()
+    } else {
+        name
+    }
+}
+
 /// An instance with what is needed to read its files.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct InstanceInfo {
@@ -863,9 +917,10 @@ pub struct InstanceMeta {
 }
 
 /// Reads the files that feed the list: title (first `# ` of the first tab), header `Status`
-/// and `Issue` link, and task progress when the preset has a tasks grammar.
-pub fn derive_meta(dir: &Path, files: &[String], preset: &Preset) -> InstanceMeta {
-    let read = |name: &str| fs::read_to_string(dir.join(name)).ok();
+/// and `Issue` link, and task progress when the preset has a tasks grammar. Each file is read
+/// through the scope reader of `worktree`: one that leads out of it is not read (SCP-05).
+pub fn derive_meta(worktree: &Path, dir: &Path, files: &[String], preset: &Preset) -> InstanceMeta {
+    let read = |name: &str| crate::scope::read_to_string(worktree, &dir.join(name));
     let mut meta = InstanceMeta::default();
     let tabs = preset.tabs(files);
     if let Some(text) = tabs
@@ -906,7 +961,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn meta_from_exban_files() {
+    fn meta_from_sdd_files() {
         let tmp = tempfile::tempdir().unwrap();
         fs::write(tmp.path().join("spec.md"), "# ACME-1 — Título\n\n**Status:** Em andamento\n**Issue:** [ACME-1](https://t.example/ACME-1)\n").unwrap();
         fs::write(
@@ -915,12 +970,12 @@ mod tests {
         )
         .unwrap();
         let files = vec!["spec.md".to_owned(), "tasks.md".to_owned()];
-        let meta = derive_meta(tmp.path(), &files, &Preset::exban());
+        let meta = derive_meta(tmp.path(), tmp.path(), &files, &Preset::sdd());
         assert_eq!(meta.title.as_deref(), Some("ACME-1 — Título"));
         assert_eq!(meta.status.as_deref(), Some("Em andamento"));
         assert_eq!(meta.issue_url.as_deref(), Some("https://t.example/ACME-1"));
         assert_eq!(meta.progress, Some((1, 2)));
-        let generic = derive_meta(tmp.path(), &files, &Preset::generic());
+        let generic = derive_meta(tmp.path(), tmp.path(), &files, &Preset::generic());
         assert_eq!(generic.status, None);
         assert_eq!(generic.progress, None);
         assert_eq!(generic.title.as_deref(), Some("ACME-1 — Título"));
@@ -966,5 +1021,74 @@ mod tests {
             )
             .unwrap();
         assert_eq!(tables, 2);
+    }
+
+    /// C4a (SCP-02, SCP-05): `spec.md` is a link inside the worktree when the scan lists it and
+    /// is pointed out of the worktree between the open and the second check of its read. The
+    /// index never hashes the outside content (the copy is fingerprinted as unreadable) and
+    /// never takes its title.
+    #[cfg(unix)]
+    #[test]
+    fn a_primary_file_swapped_out_of_the_worktree_is_not_indexed() {
+        use std::os::unix::fs::symlink;
+        let tmp = tempfile::tempdir().unwrap();
+        let work = tmp.path().join("work");
+        let away = tmp.path().join("away");
+        let dir = work.join(".specs/features/acme-1");
+        fs::create_dir_all(&dir).unwrap();
+        fs::create_dir_all(work.join("notes")).unwrap();
+        fs::create_dir_all(&away).unwrap();
+        fs::write(work.join("notes/real.md"), "# Inside\n").unwrap();
+        fs::write(away.join("secret.md"), "# Secret\n").unwrap();
+        let link = dir.join("spec.md");
+        symlink(work.join("notes/real.md"), &link).unwrap();
+
+        let (l, secret) = (link.clone(), away.join("secret.md"));
+        let mut swapped = false;
+        let hook = crate::scope::swap_hook::install(move |path, _| {
+            if !swapped && path.ends_with("spec.md") {
+                swapped = true;
+                fs::remove_file(&l).unwrap();
+                symlink(&secret, &l).unwrap();
+            }
+        });
+        let mut index = Index::open_in_memory().unwrap();
+        let config = Config::default();
+        index
+            .reconcile(
+                std::slice::from_ref(&work),
+                &config,
+                &mut GitResolver::new(),
+                |_| {},
+            )
+            .unwrap();
+        drop(hook);
+        assert_eq!(
+            fs::read_link(&link).unwrap(),
+            away.join("secret.md"),
+            "the hook ran"
+        );
+
+        let (hash, unreadable): (String, bool) = index
+            .conn
+            .query_row("SELECT content_hash, unreadable FROM instances", [], |r| {
+                Ok((r.get(0)?, r.get(1)?))
+            })
+            .unwrap();
+        assert!(unreadable);
+        let files = ["spec.md".to_owned()];
+        let md = |f: &str| f.ends_with(".md");
+        // What the outside content would hash to, from a plain copy of it inside a worktree.
+        let probe = tmp.path().join("probe");
+        fs::create_dir_all(&probe).unwrap();
+        fs::write(probe.join("spec.md"), "# Secret\n").unwrap();
+        assert_ne!(hash, model::fingerprint(&probe, &probe, &files, &md).0);
+        // The marker of a file that is not read.
+        assert_eq!(hash, model::fingerprint(&work, &dir, &files, &md).0);
+        let title: Option<String> = index
+            .conn
+            .query_row("SELECT title FROM spec_meta", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(title, None);
     }
 }

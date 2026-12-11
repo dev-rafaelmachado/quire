@@ -1,7 +1,9 @@
 // Back and forward (REF-07, TD-28): positions of the center column kept in memory only, at most
 // 100 each way. A navigation by reference pushes where the reader was; going back restores the
 // spec, the copy, the file and the scroll position. Every move passes the unsaved-changes guard
-// (SAV-06), and a position whose spec or copy is gone is skipped with a notice.
+// (SAV-06), and a position whose spec or copy is gone is skipped with a notice. The home screen
+// with the queue ("Precisa de mim", A2b) is a position too: no spec, so going back from a spec
+// opened from the queue returns to it (QUE-02).
 import { create } from "zustand";
 import { t } from "../../lib/i18n";
 import { displayed } from "../spec-view/labels";
@@ -10,7 +12,8 @@ import { guard } from "../unsaved/store";
 import { useWorkspace } from "../workspace/store";
 
 export interface Location {
-  specId: number;
+  /** `null`: the home screen with the queue. */
+  specId: number | null;
   instanceId: number | null;
   file: string | null;
   /** Line to highlight (a followed reference). */
@@ -32,15 +35,23 @@ interface NavigationState {
   clear: () => void;
 }
 
-/** Where the center column is now, or `null` with no spec open. */
+/** The home screen with the queue; its filters, focus and scroll live in the queue store. */
+export const QUEUE_LOCATION: Location = { specId: null, instanceId: null, file: null, line: null, anchor: null, scrollTop: null };
+
+/** Where the center column is now: the queue with nothing open, `null` while a spec loads or
+ *  with the preferences open. */
 export function here(): Location | null {
   const v = useSpecView.getState();
-  if (v.specId === null || !v.detail) return null;
+  if (v.specId === null || !v.detail) {
+    const ws = useWorkspace.getState();
+    return ws.selectedSpecId === null && !ws.prefsOpen ? QUEUE_LOCATION : null;
+  }
   const instance = displayed(v.detail);
   return { specId: v.specId, instanceId: instance?.id ?? null, file: v.file, line: null, anchor: null, scrollTop: currentScrollTop() };
 }
 
 function exists(l: Location): boolean {
+  if (l.specId === null) return true;
   const spec = useWorkspace.getState().projects.flatMap((p) => p.specs).find((s) => s.id === l.specId);
   if (!spec) return false;
   return l.instanceId === null || spec.instances.some((i) => i.id === l.instanceId);
@@ -50,9 +61,14 @@ function exists(l: Location): boolean {
 async function show(l: Location): Promise<void> {
   const ws = useWorkspace.getState();
   ws.setPrefsOpen(false);
+  const specId = l.specId;
+  if (specId === null) {
+    ws.select(null);
+    return;
+  }
   const view = useSpecView.getState();
   view.requestPosition({ line: l.line, anchor: l.anchor, scrollTop: l.scrollTop });
-  if (ws.selectedSpecId === l.specId && view.detail) {
+  if (ws.selectedSpecId === specId && view.detail) {
     const current = view.detail.spec.instances[view.detail.instanceIndex]?.id;
     if (l.instanceId !== null && current !== l.instanceId) await view.switchInstance(l.instanceId);
     if (l.file !== null && l.file !== useSpecView.getState().file) await useSpecView.getState().showFile(l.file);
@@ -62,10 +78,10 @@ async function show(l: Location): Promise<void> {
     }
   } else {
     useSpecView.setState(({ chosen }) => ({
-      chosen: l.instanceId !== null ? { ...chosen, [l.specId]: l.instanceId } : chosen,
+      chosen: l.instanceId !== null ? { ...chosen, [specId]: l.instanceId } : chosen,
       requestedTab: l.file === OTHERS ? null : l.file,
     }));
-    ws.select(l.specId);
+    ws.select(specId);
   }
 }
 

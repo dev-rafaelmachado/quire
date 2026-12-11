@@ -5,6 +5,7 @@
 use std::fs;
 use std::path::Path;
 
+use quire_core::gate;
 use quire_core::parse::{self, PhaseState};
 use quire_core::preset::Preset;
 
@@ -22,8 +23,8 @@ const SPEC_DIR: &str = "fixtures/templates/acme_gateway/.specs/features/acme-142
 #[test]
 fn fixture_tasks_counts_match_checkboxes() {
     let md = read(&format!("{SPEC_DIR}/tasks.md"));
-    let exban = Preset::exban();
-    let doc = parse::tasks(&md, exban.id_pattern.as_ref());
+    let sdd = Preset::sdd();
+    let doc = parse::tasks(&md, sdd.id_pattern.as_ref());
     let checked = md.lines().filter(|l| l.starts_with("- [x] T")).count();
     let all = md
         .lines()
@@ -68,7 +69,7 @@ fn fixture_header_ids_and_progress() {
         h[1].url.as_deref(),
         Some("https://tracker.example/browse/ACME-142")
     );
-    let ids: Vec<String> = parse::ids(&spec, Preset::exban().id_pattern.as_ref().unwrap())
+    let ids: Vec<String> = parse::ids(&spec, Preset::sdd().id_pattern.as_ref().unwrap())
         .into_iter()
         .map(|r| r.id)
         .collect();
@@ -88,7 +89,7 @@ fn fixture_header_ids_and_progress() {
 #[test]
 fn quire_own_tasks_file_parses() {
     let md = read(".specs/features/quire-v0-1/tasks.md");
-    let doc = parse::tasks(&md, Preset::exban().id_pattern.as_ref());
+    let doc = parse::tasks(&md, Preset::sdd().id_pattern.as_ref());
     assert_eq!(doc.phases.len(), 6);
     assert_eq!(doc.progress().1, 24);
     let all = md
@@ -143,9 +144,16 @@ fn fixture_jsonl_with_invalid_and_truncated_lines() {
     assert_eq!(gates.items.len(), 3);
     assert_eq!(gates.skipped, 2);
     assert_eq!(gates.skipped_lines, [2, 5]);
-    let counts = parse::gate_counts(&gates.items);
-    assert_eq!((counts.runs, counts.passes, counts.fails), (3, 2, 1));
-    let fail = gates.items.iter().find(|g| g.failed()).unwrap();
+    let counts = gate::gate_counts(&gates.items);
+    assert_eq!(
+        (counts.runs, counts.passed, counts.failed, counts.unknown),
+        (3, 2, 1, 0)
+    );
+    let fail = gates
+        .items
+        .iter()
+        .find(|g| g.outcome == gate::GateOutcome::Failed)
+        .unwrap();
     assert_eq!(fail.exit, Some(101));
     assert_eq!(fail.tail.len(), 2);
     assert_eq!(fail.cwd.as_deref(), Some("/home/dev/acme/acme_billing"));
@@ -159,6 +167,6 @@ fn fixture_jsonl_with_invalid_and_truncated_lines() {
     let ok: parse::Jsonl<parse::GateRun> = parse::jsonl(&read(&format!("{SPEC_DIR}/gates.jsonl")));
     assert_eq!((ok.items.len(), ok.skipped), (5, 0));
     let mut runs = ok.items;
-    parse::newest_first(&mut runs);
+    gate::newest_first(&mut runs);
     assert_eq!(runs[0].level.as_deref(), Some("final"));
 }

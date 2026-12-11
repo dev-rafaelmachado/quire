@@ -17,14 +17,17 @@ const config: ConfigView = {
   error: null,
   scanPaths: ["/ws"],
   pollIntervalMs: 3000,
-  projects: [{ name: "acme_gateway", preset: "exban", alias: "gw", issueUrlBase: null, tasksCheckbox: false }],
-  presets: ["exban", "generic"],
+  projects: [{ name: "acme_gateway", preset: "sdd", alias: "gw", issueUrlBase: null, tasksCheckbox: false }],
+  presets: ["sdd", "generic"],
   theme: "light",
   language: null,
   scanPathStatus: [],
   editable: true,
+  rememberSeen: true,
+  onOpen: "home",
+  recents: 8,
 };
-const billing: ProjectSummary = { id: 7, key: "/ws/b/.git", name: "acme_billing", alias: null, preset: "generic", suggestedPreset: "exban", gitWarning: null, specs: [] };
+const billing: ProjectSummary = { id: 7, key: "/ws/b/.git", name: "acme_billing", alias: null, preset: "generic", suggestedPreset: "sdd", gitWarning: null, specs: [] };
 
 beforeEach(() => {
   setConfig.mockReset();
@@ -34,38 +37,41 @@ afterEach(cleanup);
 
 describe("preset suggestion (DEB-03)", () => {
   it("only changes the preset of that project", () => {
-    expect(settingsWithPreset(config, "acme_billing", "exban")).toEqual({
+    expect(settingsWithPreset(config, "acme_billing", "sdd")).toEqual({
       scanPaths: ["/ws"],
       pollIntervalMs: 3000,
       theme: "light",
       language: null,
       projects: [
-        { name: "acme_gateway", preset: "exban", alias: "gw", issueUrlBase: null, tasksCheckbox: false },
-        { name: "acme_billing", preset: "exban", alias: null, issueUrlBase: null },
+        { name: "acme_gateway", preset: "sdd", alias: "gw", issueUrlBase: null, tasksCheckbox: false },
+        { name: "acme_billing", preset: "sdd", alias: null, issueUrlBase: null },
       ],
+      rememberSeen: true,
+      onOpen: "home",
+      recents: 8,
     });
   });
 
   it("shows the suggestion and writes nothing until the click", async () => {
     setConfig.mockImplementation(async (s: ConfigView) => ({ ...config, projects: s.projects }));
     render(<Sidebar />);
-    expect(screen.getByRole("status").textContent).toContain("Estrutura do preset exban detectada");
+    expect(screen.getByRole("status").textContent).toContain("Estrutura do preset sdd detectada");
     expect(setConfig).not.toHaveBeenCalled();
-    fireEvent.click(screen.getByRole("button", { name: "Usar exban" }));
+    fireEvent.click(screen.getByRole("button", { name: "Usar sdd" }));
     await waitFor(() => expect(setConfig).toHaveBeenCalledTimes(1));
-    expect(setConfig.mock.calls[0]?.[0]).toMatchObject({ projects: expect.arrayContaining([expect.objectContaining({ name: "acme_billing", preset: "exban" })]) });
+    expect(setConfig.mock.calls[0]?.[0]).toMatchObject({ projects: expect.arrayContaining([expect.objectContaining({ name: "acme_billing", preset: "sdd" })]) });
   });
 
   it("dismissing hides it for the session without writing", () => {
     render(<Sidebar />);
     fireEvent.click(screen.getByRole("button", { name: "Dispensar sugestão" }));
-    expect(screen.queryByText("Estrutura do preset exban detectada")).toBeNull();
+    expect(screen.queryByText("Estrutura do preset sdd detectada")).toBeNull();
     expect(setConfig).not.toHaveBeenCalled();
   });
 
   it("cannot be applied when config.toml is not editable", () => {
     useWorkspace.setState({ config: { ...config, editable: false } });
     render(<Sidebar />);
-    expect((screen.getByRole("button", { name: "Usar exban" }) as HTMLButtonElement).disabled).toBe(true);
+    expect((screen.getByRole("button", { name: "Usar sdd" }) as HTMLButtonElement).disabled).toBe(true);
   });
 });

@@ -24,22 +24,25 @@ const projects: ProjectSummary[] = [
     key: "k",
     name: "acme_lab",
     alias: null,
-    preset: "exban",
+    preset: "sdd",
     suggestedPreset: null,
     gitWarning: null,
     specs: [{ id: 5, folder: "spec-10-clean", issueKey: "SPEC-10", instances: [instance], defaultIndex: 0, versionsBadge: null }],
   },
 ];
 const detail: SpecDetail = {
-  project: { id: 1, name: "acme_lab", displayName: "acme_lab", preset: "exban", issueUrlBase: null },
+  project: { id: 1, name: "acme_lab", displayName: "acme_lab", preset: "sdd", issueUrlBase: null },
   spec: projects[0]!.specs[0]!,
   instanceIndex: 0,
   files: [],
   tabs: ["spec.md", "tasks.md"],
   others: [],
+  excluded: [],
   header: [],
   headerFiles: [],
   missingFiles: [],
+  statusTone: null,
+  blockers: { kind: "unknown" },
 };
 const config: ConfigView = {
   path: "/cfg/config.toml",
@@ -47,11 +50,14 @@ const config: ConfigView = {
   scanPaths: ["/ws"],
   pollIntervalMs: 3000,
   projects: [],
-  presets: ["exban"],
+  presets: ["sdd"],
   theme: null,
   language: null,
   scanPathStatus: [],
   editable: true,
+  rememberSeen: true,
+  onOpen: "home",
+  recents: 8,
 };
 const SPEC_NOW = "# SPEC-10 — Catálogo\n\nTexto de hoje.\n";
 const commit = (n: number): Commit => ({
@@ -70,7 +76,7 @@ const cancelled: number[] = [];
 let pendingCommit: ((v: unknown) => void) | null = null;
 const handlers: Record<string, (...a: unknown[]) => unknown> = {
   getConfig: () => config,
-  getWatchStatus: () => ({ repos: 1, native: 1, polled: 0, pollIntervalMs: 3000, fallbacks: [] }),
+  getWatchStatus: () => ({ repos: 1, native: 1, polled: 0, pollIntervalMs: 3000, fallbacks: [], error: null }),
   listProjects: () => projects,
   getSpec: () => detail,
   readFile: (_id, file) => ({ name: file, kind: "markdown", size: SPEC_NOW.length, text: SPEC_NOW, large: false }),
@@ -138,7 +144,9 @@ const { CommitChip } = await import("../tasks-view/TasksPanel");
 async function openHistory() {
   useWorkspace.setState({ selectedSpecId: 5 });
   render(<App />);
-  fireEvent.click(await screen.findByRole("button", { name: "Ver o histórico da spec" }, { timeout: 5000 }));
+  // Histórico is in the "···" menu of the status strip (BAR-05).
+  fireEvent.click(await screen.findByRole("button", { name: "Mais ações" }, { timeout: 5000 }));
+  fireEvent.click(await screen.findByRole("menuitem", { name: "Ver o histórico da spec" }));
   return screen.findByRole("region", { name: "Histórico da spec" });
 }
 
@@ -234,7 +242,7 @@ describe("history of a spec", () => {
   it("a task hash opens its commit (HIS-04)", async () => {
     useWorkspace.setState({ selectedSpecId: 5 });
     render(<App />);
-    await screen.findByRole("button", { name: "Ver o histórico da spec" }, { timeout: 5000 });
+    await screen.findByRole("button", { name: "Mais ações" }, { timeout: 5000 });
     render(<CommitChip hash="0058aaa" open />);
     fireEvent.click(screen.getByRole("button", { name: "Abrir o commit 0058aaa" }));
     expect(await screen.findByText("Corpo da mensagem.")).toBeTruthy();

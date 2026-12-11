@@ -13,6 +13,7 @@ use std::sync::mpsc;
 use ignore::{DirEntry, WalkBuilder, WalkState};
 
 use crate::error::ScanError;
+use crate::scope::{self, Exclusion, Scope};
 
 /// Directory names that are never walked, with or without a `.gitignore`.
 pub const IGNORED_DIRS: [&str; 4] = ["node_modules", "target", "dist", ".git"];
@@ -211,7 +212,7 @@ fn specs_in(specs_dir: &Path, filter: &SpecFilter<'_>) -> Vec<Discovery> {
         let Ok(folder) = entry.file_name().into_string() else {
             continue;
         };
-        let files = list_files(&entry.path());
+        let files = list_files(&repo_root, &entry.path());
         if !filter(&files) {
             continue;
         }
@@ -228,25 +229,57 @@ fn specs_in(specs_dir: &Path, filter: &SpecFilter<'_>) -> Vec<Discovery> {
     out
 }
 
-/// Names of the regular files directly inside `dir`, sorted.
-pub fn list_files(dir: &Path) -> Vec<String> {
-    let mut files: Vec<String> = fs::read_dir(dir)
-        .into_iter()
-        .flatten()
-        .flatten()
-        // Files, and links to files (a save writes the target and keeps the link, SAV-05);
-        // a broken link is not a file of the spec.
-        .filter(|e| {
-            e.file_type().is_ok_and(|t| t.is_file())
-                || (e.file_type().is_ok_and(|t| t.is_symlink())
-                    && fs::metadata(e.path()).is_ok_and(|m| m.is_file()))
-        })
-        .filter_map(|e| e.file_name().into_string().ok())
+/// The files of one spec folder, split by where they lead (C4a).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Listing {
+    /// Files inside the worktree, and links to them, sorted: the files of the spec.
+    pub files: Vec<String>,
+    /// Entries left out, sorted by name: links out of the worktree (SCP-02) and broken links
+    /// (SCP-03). Their targets are never read.
+    pub excluded: Vec<(String, Exclusion)>,
+}
+
+/// Lists `dir`, a spec folder of the worktree `worktree`.
+pub fn list(worktree: &Path, dir: &Path) -> Listing {
+    let mut out = Listing::default();
+    // A plain file takes the scope of its folder; only links need their own check.
+    let folder = scope::check(worktree, dir);
+    for e in fs::read_dir(dir).into_iter().flatten().flatten() {
+        let Ok(name) = e.file_name().into_string() else {
+            continue;
+        };
         // Temporary files of the write pipeline are not files of the spec (SAV-10).
-        .filter(|n| !crate::write::is_quire_temp(n))
-        .collect();
-    files.sort();
-    files
+        if crate::write::is_quire_temp(&name) {
+            continue;
+        }
+        let Ok(kind) = e.file_type() else { continue };
+        if kind.is_dir() {
+            continue;
+        }
+        // Files, and links to files (a save writes the target and keeps the link, SAV-05).
+        let at = if kind.is_file() {
+            match &folder {
+                Scope::Inside(d) => Scope::Inside(d.join(&name)),
+                other => other.clone(),
+            }
+        } else {
+            scope::check(worktree, &e.path())
+        };
+        match at {
+            Scope::Inside(real) if real.is_file() => out.files.push(name),
+            Scope::Inside(_) | Scope::Missing => {}
+            Scope::Outside => out.excluded.push((name, Exclusion::Outside)),
+            Scope::Broken => out.excluded.push((name, Exclusion::Broken)),
+        }
+    }
+    out.files.sort();
+    out.excluded.sort();
+    out
+}
+
+/// Names of the files of the spec folder `dir` that lead inside `worktree`, sorted.
+pub fn list_files(worktree: &Path, dir: &Path) -> Vec<String> {
+    list(worktree, dir).files
 }
 
 #[cfg(test)]
@@ -383,5 +416,37 @@ mod tests {
                 vec![(locked.clone(), ScanError::PermissionDenied(locked))]
             );
         }
+    }
+
+    /// C4a: a link out of the worktree and a broken link are listed apart, never as files of
+    /// the spec; a link that stays inside is a file as today (SCP-01 to SCP-03).
+    #[cfg(unix)]
+    #[test]
+    fn links_out_of_the_worktree_and_broken_links_are_left_out_with_a_reason() {
+        use std::os::unix::fs::symlink;
+        let tmp = tempfile::tempdir().unwrap();
+        let repo = tmp.path().join("repo");
+        let dir = repo.join(".specs/features/a-1");
+        touch(&dir.join("spec.md"));
+        touch(&repo.join("docs/shared.md"));
+        touch(&tmp.path().join("away/secret.md"));
+        touch(&tmp.path().join("away/shot.png"));
+        symlink(repo.join("docs/shared.md"), dir.join("shared.md")).unwrap();
+        symlink(tmp.path().join("away/secret.md"), dir.join("design.md")).unwrap();
+        symlink(tmp.path().join("away/shot.png"), dir.join("shot.png")).unwrap();
+        symlink(dir.join("gone.md"), dir.join("tasks.md")).unwrap();
+
+        let l = list(&repo, &dir);
+        assert_eq!(l.files, vec!["shared.md", "spec.md"]);
+        assert_eq!(
+            l.excluded,
+            vec![
+                ("design.md".to_owned(), Exclusion::Outside),
+                ("shot.png".to_owned(), Exclusion::Outside),
+                ("tasks.md".to_owned(), Exclusion::Broken),
+            ]
+        );
+        let (found, _) = run(std::slice::from_ref(&repo));
+        assert_eq!(found[0].files, vec!["shared.md", "spec.md"]);
     }
 }

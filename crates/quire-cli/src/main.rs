@@ -1,6 +1,8 @@
 //! `quire-cli`: see the library docs. Installed on Windows as `quire-cli.exe` next to
 //! `quire.exe`, and called by `bin\quire.cmd`, which is what the `PATH` points to.
 
+#![forbid(unsafe_code)]
+
 use std::ffi::OsString;
 use std::path::Path;
 use std::process::{Command, Stdio};

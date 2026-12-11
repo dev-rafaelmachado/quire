@@ -1,14 +1,23 @@
 [workspace]
 resolver = "3"
-members = ["crates/quire-core", "crates/quire-cli", "apps/desktop/src-tauri"]
+members = [
+  "crates/quire-core",
+  "crates/quire-cli",
+  "crates/quire-win-acl",
+  "apps/desktop/src-tauri",
+]
 
 [workspace.package]
-version = "0.3.0"
+version = "0.4.0"
 edition = "2024"
 license = "MIT"
 repository = "https://github.com/dev-rafaelmachado/quire"
 
 [workspace.lints.rust]
+# No `unsafe` in any crate that takes these lints (every one but crates/quire-win-acl, the Win32
+# calls that make the local state private on Windows; USR-04, TD-07 of
+# .specs/features/quire-v0-4/design.md). `forbid` cannot be lowered by any module, so the
+# compiler is the guarantee; scripts/check-unsafe.sh is a backstop.
 unsafe_code = "forbid"
 
 [workspace.lints.clippy]

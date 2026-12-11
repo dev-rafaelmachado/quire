@@ -29,7 +29,8 @@ deterministic.
 │  │  └─ dist/…/.specs/              # decoy (gitignored)
 │  └─ .worktrees/acme-142/acme_gateway/   # worktree, branch feat/acme-142-service-tokens, identical content
 ├─ external/acme-170/acme_gateway/   # worktree OUTSIDE the scan path, branch feat/acme-170-rate-limit, divergent
-└─ lab/acme_lab/                     # v0.3 lab (references, lint, history): a second scan path, outside projects/
+├─ lab/acme_lab/                     # v0.3 lab (references, lint, history): a second scan path, outside projects/
+└─ shared/acme_shared/               # plain folder outside every repo: targets of the links of bill-40-refunds (Unix only)
 ```
 
 `lab/` is kept out of `projects/` so the counts of the v0.1 and v0.2 tests stay the same. To see it in
@@ -47,6 +48,7 @@ the app, add `<out>/lab` to `scan_paths`.
 | JSONL with an invalid line and a truncated last line | `acme_billing/.specs/features/bill-31-invoice-export/gates.jsonl` |
 | JSONL with unknown extra fields | `bill-31-invoice-export` (`gates.jsonl`, `lessons.jsonl`) |
 | Repo without `origin` | `acme_billing` |
+| Links out of the worktree and broken links (C4b, T22; Unix only) | `bill-40-refunds`: `notas-externas.md` and `diagrama-externo.png` lead to `shared/acme_shared/`; `link-quebrado.md` and `imagem-quebrada.png` point to names that do not exist; `anexos.md` shows both images (export leaves them out) |
 | Same issue key in two projects (CLI-02) | `acme-200-shared-auth` in both repos |
 | `.specs` inside `node_modules`, `target`, `dist` (must be ignored) | decoys created by the script |
 | Project decisions file | `acme_gateway/.specs/STATE.md` (v0.3: `AD-xxx` defined in a heading, at the start of a list item and in the first cell of a table row; uses, a repeated definition and one in a code block; `expected-refs.json` lists them), `acme_lab/.specs/STATE.md`; `acme_billing` has none |
@@ -57,3 +59,5 @@ the app, add `<out>/lab` to `scan_paths`.
 | Prose tokens shaped like ids that are not requirements (v0.3, TD-39) | `TD-12`, `PRG-02`, `BILL-31` in `spec-10-clean/spec.md`; `TD-07`, `DEF-99` in `spec-11-defects/spec.md` |
 | Task hashes and gate heads of real commits (v0.3) | `spec-10-clean/tasks.md` and `gates.jsonl`, written by the script after the `(T1)` and `(T2)` commits |
 | Tasks with out-of-order ids, phase without diagram, task without hash | `acme-142-service-tokens/tasks.md` (Fase 3) |
+| "Precisa de mim" queue on a fresh start (v0.4) | gate failed in `bill-31-invoice-export` (`gates.jsonl` line 3), done without gate in `bill-31-invoice-export` and `acme-142-service-tokens`, structure error in `spec-11-defects`, diverged copies of `acme-170-rate-limit`; none of these can be marked seen |
+| Queue row that can be marked seen, and an unreadable gates file (v0.4) | made during the run, not by the script: open a file, then append to it (`docs/e2e.md`, step 110); `chmod 000` on `bill-31-invoice-export/gates.jsonl` (step 119) |

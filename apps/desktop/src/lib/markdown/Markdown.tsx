@@ -6,6 +6,7 @@ import { Fragment, jsx, jsxs } from "react/jsx-runtime";
 import { t, useLocale } from "../i18n";
 import { commands } from "../ipc";
 import { DefChip, RefAnchor, RefSpan } from "../../features/references/RefLink";
+import { tooltipProps } from "../../ui/Tooltip";
 import { CodeBlock, MermaidBlock } from "./CodeBlock";
 import { codeOf, type Doc, type Section } from "./pipeline";
 
@@ -38,7 +39,7 @@ function makeComponents(plain: boolean): Partial<Components> {
         <a
           href={href}
           onClick={(e) => openLink(e, href)}
-          title={external ? t("markdown.externalLink", { href }) : href}
+          {...tooltipProps(external ? t("markdown.externalLink", { href }) : href)}
         >
           {children}
         </a>

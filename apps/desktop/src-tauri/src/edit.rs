@@ -13,6 +13,7 @@ use specta::Type;
 use tauri::{AppHandle, Runtime, State};
 
 use crate::commands::{CmdError, TasksView, err, instance, tasks_view_of};
+use crate::external::{self, Access};
 use crate::state::AppState;
 
 fn write_err(e: &WriteError) -> CmdError {
@@ -79,15 +80,24 @@ pub async fn open_for_edit(
     name: String,
 ) -> Result<EditableFile, CmdError> {
     let info = instance(&state, instance_id)?;
-    let bytes = crate::commands::read_known(&info, &name)?
-        .ok_or_else(|| err("gone", format!("{name} was removed")))?;
+    // C4b: a link out of the worktree opens only through the user's choice; with reading
+    // allowed but not editing, it opens locked with the reason.
+    let (bytes, not_allowed) =
+        match external::read_spec_file(&state.external, &info, &name, Access::Edit) {
+            Err(e) if e.code == "edit_external" => (
+                external::read_spec_file(&state.external, &info, &name, Access::Read)?,
+                Some(e),
+            ),
+            r => (r?, None),
+        };
+    let bytes = bytes.ok_or_else(|| err("gone", format!("{name} was removed")))?;
     let path = info.path.join(&name);
     let mut out = EditableFile {
         name: name.clone(),
         text: None,
         format: None,
         fingerprint: Some(Fingerprint::of_bytes(&bytes).token()),
-        locked: locked_by_name(&name),
+        locked: not_allowed.or_else(|| locked_by_name(&name)),
         read_only: std::fs::metadata(&path).is_ok_and(|m| m.permissions().readonly()),
     };
     if out.locked.is_some() {
@@ -122,7 +132,10 @@ pub async fn file_fingerprint(
     name: String,
 ) -> Result<Option<String>, CmdError> {
     let info = instance(&state, instance_id)?;
-    Ok(crate::commands::read_known(&info, &name)?.map(|b| Fingerprint::of_bytes(&b).token()))
+    Ok(
+        external::read_spec_file(&state.external, &info, &name, Access::Read)?
+            .map(|b| Fingerprint::of_bytes(&b).token()),
+    )
 }
 
 #[derive(Debug, Clone, Deserialize, Type)]
@@ -166,11 +179,22 @@ pub async fn save_file<R: Runtime>(
     }
     let bytes = write::encode(&input.text, &input.format);
     let written = match &input.base {
+        Some(base) if external::is_excluded(&info, &input.name) => {
+            // C4b: only the destination the user allowed editing for, while the link still
+            // leads to it (SCU-02); without the choice the backend refuses (SCU-05).
+            let base = fingerprint_arg(base)?;
+            let (origin, chosen) = external::chosen_for_edit(&state.external, &info, &input.name)?;
+            let written = write::save_over_chosen(&info.repo_root, &origin, &bytes, &base, &chosen);
+            if written.is_ok() {
+                external::after_external_save(&state.external, &info, &origin, &chosen);
+            }
+            written
+        }
         Some(base) => {
             let base = fingerprint_arg(base)?;
             let path = write::editable_path(&info.path, &input.name, &listed(&info))
                 .map_err(|e| write_err(&e))?;
-            write::save_over(&path, &bytes, &base)
+            write::save_over(&info.repo_root, &path, &bytes, &base)
         }
         None => {
             // The file is gone from disk and maybe from the index: the name only has to be a
@@ -178,7 +202,7 @@ pub async fn save_file<R: Runtime>(
             let path =
                 write::editable_path(&info.path, &input.name, std::slice::from_ref(&input.name))
                     .map_err(|e| write_err(&e))?;
-            write::save_new(&path, &bytes)
+            write::save_new(&info.repo_root, &path, &bytes)
         }
     }
     .map_err(|e| write_err(&e))?;
@@ -222,8 +246,8 @@ pub async fn save_copy<R: Runtime>(
             ..format
         },
     );
-    let (copy, fp) =
-        write::save_conflict_copy(&info.path, &name, &bytes, &stamp).map_err(|e| write_err(&e))?;
+    let (copy, fp) = write::save_conflict_copy(&info.repo_root, &info.path, &name, &bytes, &stamp)
+        .map_err(|e| write_err(&e))?;
     after_write(&app, &info);
     Ok(SavedCopy {
         name: copy,
@@ -261,8 +285,9 @@ pub async fn toggle_task<R: Runtime>(
     let path =
         write::editable_path(&info.path, "tasks.md", &listed(&info)).map_err(|e| write_err(&e))?;
     let base = fingerprint_arg(&base)?;
-    let (bytes, _) = tasks_edit::toggle_file(&path, line as usize, &task_id, done, &base)
-        .map_err(|e| err(e.code(), &e))?;
+    let (bytes, _) =
+        tasks_edit::toggle_file(&info.repo_root, &path, line as usize, &task_id, done, &base)
+            .map_err(|e| err(e.code(), &e))?;
     after_write(&app, &info);
     Ok(tasks_view_of(&state, &info, Some(&bytes)))
 }
@@ -329,9 +354,11 @@ pub async fn create_spec_file<R: Runtime>(
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         let preset = config.preset_for(&info.project_name);
         let key = preset.issue_key(&folder);
-        let spec_md = std::fs::read_to_string(info.path.join("spec.md")).ok();
+        let spec_md =
+            quire_core::scope::read_to_string(&info.repo_root, &info.path.join("spec.md"));
         let title = quire_core::template::spec_title(spec_md.as_deref(), &folder, key.as_deref());
         quire_core::template::create_missing(
+            &info.repo_root,
             &info.path,
             preset,
             &name,

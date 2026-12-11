@@ -5,9 +5,12 @@ import { useSpecView } from "../spec-view/store";
 import { guard } from "../unsaved/store";
 import { useWorkspace } from "./store";
 import { remember } from "../navigation/store";
+import { cancelRestore } from "../resume/store";
 
 /** Applies navigation asked on the command line (CLI-01..04). */
 export function applyCliOpen(open: CliOpen): void {
+  // The command line comes first: "Ao abrir" no longer applies (RES-02).
+  cancelRestore();
   const ws = useWorkspace.getState();
   const view = useSpecView.getState();
   // A new command-line request replaces a picker that is still open.

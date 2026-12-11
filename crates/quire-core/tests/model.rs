@@ -139,12 +139,12 @@ fn overlapping_scan_paths_do_not_duplicate_instances() {
 }
 
 #[test]
-fn without_preset_projects_are_generic_and_exban_is_suggested() {
+fn without_preset_projects_are_generic_and_sdd_is_suggested() {
     let fx = common::Fixtures::new();
     let projects = projects_from(&[fx.projects()]);
     for p in &projects {
         assert_eq!(p.preset, "generic");
-        assert_eq!(p.suggested_preset.as_deref(), Some("exban"), "{}", p.name);
+        assert_eq!(p.suggested_preset.as_deref(), Some("sdd"), "{}", p.name);
     }
     assert_eq!(
         spec(&projects, "acme_gateway", "acme-142-service-tokens").issue_key,
@@ -156,16 +156,15 @@ fn without_preset_projects_are_generic_and_exban_is_suggested() {
 fn configured_preset_alias_and_issue_keys() {
     let fx = common::Fixtures::new();
     let config =
-        Config::parse("[projects.acme_gateway]\npreset = \"exban\"\nalias = \"gateway\"\n")
-            .unwrap();
+        Config::parse("[projects.acme_gateway]\npreset = \"sdd\"\nalias = \"gateway\"\n").unwrap();
     let projects = projects_with(&[fx.projects()], &config);
     let gw = projects.iter().find(|p| p.name == "acme_gateway").unwrap();
     assert_eq!(gw.display_name(), "gateway");
-    assert_eq!(gw.preset, "exban");
+    assert_eq!(gw.preset, "sdd");
     assert_eq!(gw.suggested_preset, None);
     let s = spec(&projects, "acme_gateway", "acme-142-service-tokens");
     assert_eq!(s.issue_key.as_deref(), Some("ACME-142"));
-    // exban hashes only its own files: notes.md and payload.json do not count.
+    // sdd hashes only its own files: notes.md and payload.json do not count.
     let generic = projects_from(&[fx.projects()]);
     let g = spec(&generic, "acme_gateway", "acme-142-service-tokens");
     assert_ne!(s.instances[0].content_hash, g.instances[0].content_hash);

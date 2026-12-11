@@ -1,6 +1,6 @@
 import { useEffect, useRef } from "react";
 import { t } from "../../lib/i18n";
-import { Button, ErrorText } from "../../ui";
+import { Button, SaveFailure } from "../../ui";
 import { useEditor } from "../editor/store";
 import { useUnsaved } from "./store";
 
@@ -44,9 +44,7 @@ export function UnsavedDialog() {
           {needsMixed ? t("unsaved.mixed") : t("unsaved.body")}
         </p>
         {error ? (
-          <p role="alert" className="m-0 rounded-[var(--radius-md)] bg-warn-bg px-3 py-2 text-[12.5px] text-warn">
-            <ErrorText error={error} />
-          </p>
+          <SaveFailure error={error} className="rounded-[var(--radius-md)] px-3 py-2" />
         ) : null}
         <div className="flex flex-wrap justify-end gap-2">
           <Button ref={first} variant="ghost" onClick={() => void choose("cancel")} disabled={busy}>

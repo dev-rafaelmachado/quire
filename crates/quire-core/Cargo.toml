@@ -20,9 +20,19 @@ serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.154"
 thiserror = "2"
 toml = "1.2.1"
+same-file = "1.0.6"
 xxhash-rust = { version = "0.8.19", features = ["xxh3"] }
 notify = "8.2.2"
 toml_edit = "0.25"
+
+# The scope reader opens spec files with `O_NONBLOCK`, so a named pipe never blocks it (C4a).
+[target.'cfg(unix)'.dependencies]
+libc = "0.2.191"
+
+# USR-04: the owner-only access list of the local state on Windows, and the refusal of a
+# location other accounts control. The Win32 calls (`unsafe`) live in that crate alone (TD-07).
+[target.'cfg(windows)'.dependencies]
+quire-win-acl = { path = "../quire-win-acl" }
 
 [lints]
 workspace = true

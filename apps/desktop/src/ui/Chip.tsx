@@ -1,13 +1,14 @@
 import type { ReactNode } from "react";
 import { cx } from "./cx";
 
-export type Tone = "neutral" | "acc" | "ok" | "warn";
+export type Tone = "neutral" | "acc" | "ok" | "warn" | "err";
 
 const TONES: Record<Tone, string> = {
   neutral: "bg-raise text-muted",
   acc: "bg-acc-bg text-acc",
   ok: "bg-ok-bg text-ok",
   warn: "bg-warn-bg text-warn",
+  err: "bg-err-bg text-err",
 };
 
 interface ChipProps {

@@ -18,7 +18,31 @@ export interface ExportMeta {
   /** Already formatted for the reader (local date). */
   date: string;
   lang: string;
-  labels: { exportedOn: string; contents: string; image: string; diagramError: string };
+  labels: {
+    exportedOn: string;
+    contents: string;
+    image: string;
+    diagramError: string;
+    /** "imagem omitida" and the reasons of C4b (SCU-03, SCU-04). */
+    imageOmitted: string;
+    reason: Record<OmitReason, string>;
+  };
+}
+
+/** Why an image of the spec folder is left out of the export (C4b, SCU-03). */
+export type OmitReason = "outside" | "broken";
+
+/** An image the backend left out without reading its target, with the reason. */
+export interface Omitted {
+  omitted: OmitReason;
+}
+
+/** An image left out of the export, for the notice of the export (SCU-03). */
+export interface OmittedImage {
+  /** The exported Markdown file that references it. */
+  file: string;
+  image: string;
+  reason: OmitReason;
 }
 
 /** What the builder needs from outside; injected so tests run without Shiki or Mermaid. */
@@ -27,8 +51,8 @@ export interface ExportDeps {
   mermaid: (code: string) => Promise<string>;
   /** A code block with inline styles, or null to keep it plain. */
   highlight: (code: string, lang: string) => Promise<Element | null>;
-  /** An image of the spec folder as a `data:` URL, or null. */
-  image: (name: string) => Promise<string | null>;
+  /** An image of the spec folder as a `data:` URL, left out with the reason, or null. */
+  image: (name: string) => Promise<string | Omitted | null>;
 }
 
 /** The font stacks of the app; the export embeds no font file. */
@@ -126,7 +150,8 @@ function headingIds(root: Root, prefix: string): void {
 /** EXP-03: links to an exported file become internal anchors; to another file, text with the
  *  file name only; http(s) stays a link; anything else becomes text. Remote images become
  *  text; images of the spec folder are embedded. */
-async function rewrite(parent: Root | Element, prefix: string, exported: ReadonlySet<string>, meta: ExportMeta, deps: ExportDeps): Promise<void> {
+async function rewrite(parent: Root | Element, at: Place, exported: ReadonlySet<string>, meta: ExportMeta, deps: ExportDeps): Promise<void> {
+  const { prefix } = at;
   for (let i = 0; i < parent.children.length; i++) {
     const node = parent.children[i] as RootContent | ElementContent;
     if (node.type !== "element") continue;
@@ -156,11 +181,17 @@ async function rewrite(parent: Root | Element, prefix: string, exported: Readonl
       const alt = String(node.properties?.alt ?? "");
       const local = src.replace(/^\.\//, "");
       const data = !/^[a-z][a-z0-9+.-]*:/i.test(src) && local && !local.includes("/") && !local.includes("\\") ? await deps.image(decodeURIComponent(local)) : null;
-      if (data) {
+      const name = src.split(/[\\/]/).pop() ?? "";
+      const what = `${alt || name}${alt && name ? ` (${name})` : ""}`;
+      if (typeof data === "string") {
         node.properties = { src: data, alt };
+      } else if (data) {
+        // SCU-03: a link out of the worktree (or a broken one) is left out, with the reason.
+        const image = decodeURIComponent(local);
+        if (!at.omitted.some((o) => o.file === at.file && o.image === image)) at.omitted.push({ file: at.file, image, reason: data.omitted });
+        parent.children[i] = el("span", { className: ["file-ref"] }, [text(`[${meta.labels.imageOmitted}: ${what} — ${meta.labels.reason[data.omitted]}]`)]);
       } else {
-        const name = src.split(/[\\/]/).pop() ?? "";
-        parent.children[i] = el("span", { className: ["file-ref"] }, [text(`[${meta.labels.image}: ${alt || name}${alt && name ? ` (${name})` : ""}]`)]);
+        parent.children[i] = el("span", { className: ["file-ref"] }, [text(`[${meta.labels.image}: ${what}]`)]);
       }
       continue;
     } else if (node.tagName === "pre") {
@@ -183,8 +214,15 @@ async function rewrite(parent: Root | Element, prefix: string, exported: Readonl
         continue;
       }
     }
-    await rewrite(node, prefix, exported, meta, deps);
+    await rewrite(node, at, exported, meta, deps);
   }
+}
+
+/** Where `rewrite` is: the file and its anchor prefix, and the images left out so far. */
+interface Place {
+  file: string;
+  prefix: string;
+  omitted: OmittedImage[];
 }
 
 /** Mermaid's SVG with anything that could run or reach out removed (strict mode already does
@@ -242,8 +280,9 @@ function keepHeadings(parent: Root | Element): void {
   parent.children = out as never;
 }
 
-/** The whole export as one HTML document. */
-export async function buildExport(files: readonly ExportFile[], meta: ExportMeta, deps: ExportDeps): Promise<string> {
+/** The whole export as one HTML document. Images left out of it are added to `omitted`, for
+ *  the notice of the export (SCU-03). */
+export async function buildExport(files: readonly ExportFile[], meta: ExportMeta, deps: ExportDeps, omitted: OmittedImage[] = []): Promise<string> {
   const exported = new Set(files.map((f) => f.name));
   const sections: ElementContent[] = [];
   for (const f of files) {
@@ -251,7 +290,7 @@ export async function buildExport(files: readonly ExportFile[], meta: ExportMeta
     const tree = toHast(f.text);
     clean(tree);
     headingIds(tree, prefix);
-    await rewrite(tree, prefix, exported, meta, deps);
+    await rewrite(tree, { file: f.name, prefix, omitted }, exported, meta, deps);
     keepHeadings(tree);
     sections.push(
       el("section", { className: ["file"], id: prefix }, [el("p", { className: ["file-name"] }, [text(f.name)]), ...(tree.children as ElementContent[])]),

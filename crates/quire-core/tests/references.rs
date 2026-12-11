@@ -18,7 +18,7 @@ use quire_core::refs::{self, FileRole};
 
 fn config() -> Config {
     Config::parse(
-        "[projects.acme_gateway]\npreset = \"exban\"\n[projects.acme_billing]\npreset = \"exban\"\n[projects.acme_lab]\npreset = \"exban\"\n",
+        "[projects.acme_gateway]\npreset = \"sdd\"\n[projects.acme_billing]\npreset = \"sdd\"\n[projects.acme_lab]\npreset = \"sdd\"\n",
     )
     .unwrap()
 }
@@ -56,17 +56,18 @@ fn identical_content_is_read_once_and_one_change_adds_only_its_references() {
 
     // Expected: one document per distinct (file role, content) in the instances seen, plus the
     // STATE.md files; three copies of acme-142 count once.
-    let exban = Preset::exban();
-    let grammar = exban.references();
+    let sdd = Preset::sdd();
+    let grammar = sdd.references();
     let mut distinct: BTreeMap<(String, String), usize> = BTreeMap::new();
     let mut roots: BTreeSet<PathBuf> = BTreeSet::new();
     for p in index.list().unwrap() {
         for s in &p.specs {
             for i in &s.instances {
                 roots.insert(i.repo_root.canonicalize().unwrap());
-                for e in fs::read_dir(&i.path).unwrap().flatten() {
-                    let name = e.file_name().to_string_lossy().into_owned();
-                    let Ok(text) = fs::read_to_string(e.path()) else {
+                // The files of the spec as the scan lists them: links out of the worktree and
+                // broken links are never read (C4a), so their text adds no reference.
+                for name in quire_core::scan::list_files(&i.repo_root, &i.path) {
+                    let Ok(text) = fs::read_to_string(i.path.join(&name)) else {
                         continue;
                     };
                     let n = if name.ends_with(".md") {
@@ -378,7 +379,7 @@ fn referenced_by_stays_within_budget_on_300_specs() {
     let mut index = Index::open(&db).unwrap();
     let t = Instant::now();
     let config: String = (0..10)
-        .map(|r| format!("[projects.repo{r}]\npreset = \"exban\"\n"))
+        .map(|r| format!("[projects.repo{r}]\npreset = \"sdd\"\n"))
         .collect();
     let config = Config::parse(&config).unwrap();
     let report = index
@@ -414,4 +415,94 @@ fn referenced_by_stays_within_budget_on_300_specs() {
         report.references
     );
     assert!(p95 <= 50.0, "p95 {p95} ms");
+}
+
+/// C4a (SCP-02, SCP-05): the line shown under "Referenciado em" is read from disk when asked.
+/// A spec file or `STATE.md` pointed out of the worktree after indexing gives an empty line,
+/// never the line of the outside file.
+#[cfg(unix)]
+#[test]
+fn referenced_by_never_shows_a_line_of_a_file_pointed_out_of_the_worktree() {
+    use std::os::unix::fs::symlink;
+    let tmp = tempfile::tempdir().unwrap();
+    let (repo, away) = (tmp.path().join("acme_lab"), tmp.path().join("away"));
+    let dir = repo.join(".specs").join("features").join("lab-1-links");
+    fs::create_dir_all(&dir).unwrap();
+    fs::create_dir_all(&away).unwrap();
+    git_init(&repo);
+    let state = repo.join(".specs").join("STATE.md");
+    fs::write(&state, "# Decisões\n\n## AD-001: dentro\n").unwrap();
+    let spec = dir.join("spec.md");
+    fs::write(
+        &spec,
+        "# LAB-1\n\n1. QUANDO a ENTÃO b, ver AD-001. <!-- TOK-01 -->\n",
+    )
+    .unwrap();
+    let mut index = Index::open_in_memory().unwrap();
+    reconcile(&mut index, std::slice::from_ref(&repo));
+    let id = instance(&index, &dir);
+    let texts = |index: &Index, kind: UsedKind, key: &str| -> Vec<(String, String)> {
+        index
+            .referenced_by(id, kind, key)
+            .unwrap()
+            .into_iter()
+            .map(|u| (u.file, u.text))
+            .collect()
+    };
+    let before = texts(&index, UsedKind::Requirement, "TOK-01");
+    assert!(
+        before
+            .iter()
+            .any(|(f, t)| f == "spec.md" && t.contains("QUANDO a")),
+        "{before:?}"
+    );
+    let before = texts(&index, UsedKind::Decision, "AD-001");
+    assert!(
+        before
+            .iter()
+            .any(|(f, t)| f == ".specs/STATE.md" && t.contains("dentro")),
+        "{before:?}"
+    );
+
+    // Same lines, now in files outside the worktree that the spec's files link to.
+    fs::write(
+        away.join("spec.md"),
+        "# OUTSIDE-MARKER\n\n1. OUTSIDE-MARKER AD-001. <!-- TOK-01 -->\n",
+    )
+    .unwrap();
+    fs::write(
+        away.join("STATE.md"),
+        "# OUTSIDE-MARKER\n\n## AD-001: OUTSIDE-MARKER\n",
+    )
+    .unwrap();
+    for (link, target) in [
+        (&spec, away.join("spec.md")),
+        (&state, away.join("STATE.md")),
+    ] {
+        fs::remove_file(link).unwrap();
+        symlink(target, link).unwrap();
+    }
+    for (kind, key) in [
+        (UsedKind::Requirement, "TOK-01"),
+        (UsedKind::Decision, "AD-001"),
+    ] {
+        let after = texts(&index, kind, key);
+        assert!(!after.is_empty());
+        assert!(
+            after.iter().all(|(_, t)| !t.contains("OUTSIDE-MARKER")),
+            "{after:?}"
+        );
+    }
+}
+
+#[cfg(unix)]
+fn git_init(repo: &Path) {
+    assert!(
+        std::process::Command::new("git")
+            .args(["init", "-q"])
+            .current_dir(repo)
+            .status()
+            .unwrap()
+            .success()
+    );
 }

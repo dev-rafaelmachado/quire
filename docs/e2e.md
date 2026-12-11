@@ -35,7 +35,7 @@ Para o CLI, use o binário gerado pelo `tauri dev` (`target/debug/quire`) com as
 | 10 | DUP-06 | Ver o topo com uma spec aberta | Branch e worktree da cópia exibida | sim |
 | 11 | IDX-01 | Fechar o app, apagar `/tmp/quire-e2e.sqlite*`, abrir de novo | Mesma lista depois da varredura | sim |
 | 12 | IDX-02, IDX-03 | Abrir o app de novo sem mudar nada | A lista aparece imediatamente, a partir do cache (medido: 300 specs em ~2 ms) | sim |
-| 13 | PST-01 | Abrir Preferências com o `config.toml` sem preset para um projeto | O projeto usa `generic`; o índice registra a sugestão do `exban` | sim |
+| 13 | PST-01 | Abrir Preferências com o `config.toml` sem preset para um projeto | O projeto usa `generic`; o índice registra a sugestão do `sdd` | sim |
 | 14 | PST-02 | Trocar o preset de `acme_billing` para `generic` e salvar | Sem reiniciar, as abas e o progresso passam a seguir o `generic` | sim |
 | 15 | PST-03 | Abrir `design.md` (não é tasks) e `payload.json` | Nenhum erro; markdown e JSON exibidos normalmente | sim |
 
@@ -60,7 +60,7 @@ Para o CLI, use o binário gerado pelo `tauri dev` (`target/debug/quire`) com as
 | 25 | TSK-03 | Ver as linhas | Estado, id, título, IDs de requisito e hash curto | sim |
 | 26 | TSK-04 | Clicar em T6 | Painel com onde, depende de, requirement, pronto quando, testes e gate | sim |
 | 27 | TSK-05 | Tentar marcar um checkbox | Não marca; aviso "Quem marca é o agente" | sim |
-| 28 | LOG-01 | Aba gates de `BILL-31` | Tabela da mais recente para a mais antiga; filtros de nível e status; "3 execuções · 2 pass · 1 fail" | sim |
+| 28 | LOG-01 | Aba gates de `BILL-31` | Tabela da mais recente para a mais antiga; filtros de nível e status; "3 execuções · 2 aprovados · 1 falhos · 0 desconhecidos" | sim |
 | 29 | LOG-02 | Ver a execução com falha | `tail`, exit 101 e cwd | sim |
 | 30 | LOG-03 | Aba lessons de `ACME-142` | Sinal, escopo, texto e fonte | sim |
 | 31 | LOG-04 | Aba gates de `BILL-31` | Aviso de 2 linhas ignoradas (linhas 2 e 5) | sim |
@@ -125,9 +125,11 @@ Os arquivos de formato ficam em `acme_billing/.specs/features/bill-40-refunds/` 
 | 57 | CNF-03 | Salvar enquanto um laço escreve no arquivo (`while :; do printf x >> spec.md; sleep 0.01; done`) | O save vira conflito; nenhuma escrita do laço some sem "Sobrescrever" | sim (`an_outside_write_between_the_temp_and_the_rename_is_caught`) |
 | 58 | CNF-07 | Com alteração não salva, `rm` do arquivo | Aviso "foi apagado no disco"; o buffer continua; "Recriar o arquivo" só por escolha | parcial (`conflict.test`) |
 | 59 | CNF-06 | Salvar várias vezes seguidas | Nenhum aviso de conflito, nenhuma recarga, nenhuma reconciliação em laço | sim (`a_save_settles_without_a_reload_cycle`) |
-| 60 | SAV-08 | Windows: abrir o arquivo em outro programa que trava a exclusão e salvar | Tenta por ~1 s e mostra "o arquivo está em uso"; o original fica | sim, só no CI do Windows |
+| 60 | SAV-08, RTY-01..04 | Windows: abrir o arquivo em outro programa que trava a exclusão e salvar; repetir alterando o arquivo nesse programa e soltando-o antes de ~1 s | Tenta por ~1 s e mostra "o arquivo está em uso"; o original fica. Alterado e solto durante a espera: o save vira conflito, o texto do outro programa fica no disco e o seu continua no editor; solto sem alteração: grava uma vez, sem conflito | sim (`rty01_…` a `rty04_…` em todos os sistemas; bloqueio nativo em `rty05_a_native_lock_released_during_the_wait` e `a_file_held_without_delete_sharing_is_reported_in_use_after_a_second`, só no CI do Windows) |
 | 61 | SAV-01, SAV-10 | Crash: matar o app com `kill -9` durante um save grande (ou rodar `cargo test -p quire-core --test crash`) | O original fica inteiro; se sobrar `.<nome>.quire-…tmp`, a spec mostra o aviso com Remover e o `git status` o mostra como não rastreado | sim (`a_crash_before_the_rename_keeps_the_original`) |
 | 62 | SAV-11 | Abrir uma spec em `/mnt/c` (WSL) ou `\\wsl$` (Windows) | Editar e Dividir desabilitados com "escrita desativada neste sistema de arquivos"; checkbox desligado | parcial (`fs_kind`), sem máquina aqui |
+
+**Janela que sobra (RTY-05).** O save confere a impressão digital do disco (tamanho e hash dos bytes) antes do arquivo temporário e de novo imediatamente antes de **cada** tentativa de substituição, inclusive as repetidas enquanto outro programa segura o arquivo (`quire_core::write`). Isso estreita a corrida, mas não a fecha: entre a última conferência que passou e a substituição logo depois (uma leitura do arquivo mais uma chamada de `rename`) outro escritor ainda pode gravar, e essa gravação é substituída. O sistema de arquivos não oferece "substituir só se o conteúdo ainda for X", então o Quire não promete proteção absoluta contra qualquer escritor.
 
 ### Várias cópias
 
@@ -224,3 +226,109 @@ target/release/quire
 | --- | --- | --- | --- | --- |
 | 105 | DEB-12 | Windows: baixar o `.msi` da página de releases e executá-lo | SmartScreen: "O Windows protegeu o computador" com editor desconhecido; "Mais informações" → "Executar assim mesmo" segue para o instalador, como o README descreve | não (exige Windows e um download real) |
 | 106 | DEB-13 | Abrir o app com `FONTCONFIG_FILE` apontando para uma configuração sem fontes | Inter e JetBrains Mono nos dois temas e na impressão, sem rede | parcial (`fonts.test`) |
+
+## v0.4
+
+Roteiro da v0.4 (`.specs/features/quire-v0-4/spec.md`): a fila "Precisa de mim" com marcar como visto e pular, o que mudou desde o visto, a faixa de estado, as tasks e o teclado, a busca única, os links para fora da worktree, o retomar, o zoom do app com o painel e a gaveta, e o watcher na abertura. Ficam de fora o lote 4 (T24, T25 e T26), adiado para a v0.5. **Sempre sobre um workspace gerado** e com o binário de produção, sem ganchos de desenvolvimento (a única exceção está marcada no passo 122):
+
+```bash
+scripts/make-fixtures.sh
+pnpm --filter desktop tauri build --bundles deb   # ou instale o .deb de target/release/bundle/deb/ e rode `quire`
+export QUIRE_CONFIG="$PWD/fixtures/quire.toml" QUIRE_INDEX="$(mktemp -d)/index.sqlite"
+W="$PWD/fixtures/workspace"
+BILL="$W/projects/acme_billing/.specs/features" GW="$W/projects/acme_gateway/.specs/features" LAB="$W/lab/acme_lab/.specs/features"
+target/release/quire
+```
+
+O estado local (o que você viu, os recentes, o zoom) fica em `user-state/`, ao lado do `QUIRE_INDEX`: um `QUIRE_INDEX` novo começa sem nada visto e sem recentes. Os passos que fecham e reabrem o app usam o mesmo shell, com o mesmo `QUIRE_INDEX`. Os passos que alteram o workspace (`printf`, `chmod`, `mv`, `ln`) são desfeitos no próprio passo ou com um novo `scripts/make-fixtures.sh`. "Orca" é o leitor de tela do GNOME (Super+Alt+S liga e desliga). **Auto:** como na v0.2.
+
+Os três pacotes da mesma candidata (`.deb`, AppImage e MSI, o C6 do nível B do §7.2 das stories) são exercitados pelo autor na T28, que registra versão, sistema, artefato, fixture, cópia e export offline; este roteiro não repete esse passo. O cenário integrado de triagem e a verificação de rede no CI são o nível A, e a semana de uso real do autor é o nível C.
+
+### Precisa de mim e o que mudou
+
+| # | Critério | Ação | Esperado | Auto |
+| --- | --- | --- | --- | --- |
+| 107 | QUE-01, TRG-01 | Abrir o app (estado local vazio) | Tela inicial "Precisa de mim", agrupada por projeto e spec: "Gate falhou" em `BILL-31` (fase, linha 3 de `gates.jsonl`), "Concluída sem gate" em `BILL-31` e `ACME-142`, "Erro de estrutura" em `SPEC-11` e "Cópias divergem" em `ACME-170`; cada linha com ícone, motivo, caminho, branch·worktree e há quanto tempo; nenhuma "Mudou desde o visto" (nada foi visto ainda) | sim (`triage_queue_filters_by_intersection_and_resolves_in_the_same_copy`, `queue.test`) |
+| 108 | QUE-02, QUE-03, QUE-07 | Na fila: ↓/↑, Home/End; filtrar por projeto `acme_billing` (`/`) e por tipo "Gate falhou"; Enter na linha; Alt+← | Os filtros viram chips com "limpar" e combinam por interseção; Enter abre `BILL-31` no `gates.jsonl`, na linha 3; Alt+← volta à fila com os filtros, o foco e a posição | sim (`queue.test`) |
+| 109 | QAC-04 | Limpar os filtros; passar o mouse e focar a linha "Gate falhou" de `BILL-31`; apertar V; o mesmo numa "Concluída sem gate" | O botão "Marcar como visto" fica desabilitado (olho cortado) ao lado do de pular, com o motivo "Sai quando um gate passar." (na "Concluída sem gate": "Sai quando um gate aprovado citar a tarefa."), com a dica do app "Não sai da fila ao ser visto: …"; V avisa "Não dá para marcar como visto: … Sai quando um gate passar." e a linha fica | parcial (`queue-actions.test`, `only_changed_is_cleared_by_seeing`) |
+| 110 | CHG-01, SEEN-03 | Abrir `BILL-31` pela barra lateral, na aba spec (o `spec.md` fica visto); Alt+Home; `printf '\nLinha nova do agente.\n' >> $BILL/bill-31-invoice-export/spec.md` | Em ~1 s, linha "Mudou desde o visto" em `BILL-31` (`spec.md`, "alterada há …"), a única da fila que pode ser marcada como vista; marca "alterada" na barra lateral | sim (`the_queue_lists_a_copy_changed_since_seen_until_it_is_seen_again`) |
+| 111 | QAC-01, QAC-05 | Focar essa linha pelo teclado e apertar V (com Orca ligado) | A linha sai na hora; aviso "Marcada como vista: … em BILL-31." com "Desfazer"; o foco vai à linha seguinte, visível; o Orca lê o aviso | parcial (`queue-actions.test`, `the_queue_marks_a_changed_row_seen_with_the_seen_undo`) |
+| 112 | QAC-01, SEEN-07 | "Desfazer"; depois, com o mouse, o botão do olho da mesma linha (dica "Marcar como visto (V)") e "Desfazer" de novo | "Desfeito: … voltou à fila." e a linha volta; o botão faz o mesmo que o V | parcial (idem) |
+| 113 | QAC-02, QAC-03 | Na mesma linha, P; abrir o grupo "Pulados (1)" | Aviso "Pulada: … Volta à fila quando algo mudar nela ou quando o Quire abrir de novo." com "Desfazer"; o foco vai à linha seguinte; o grupo recolhido "Pulados (1)" diz "Fora da fila até algo mudar neles ou até o Quire abrir de novo. Nada disso é salvo." | parcial (`queue-actions.test`) |
+| 114 | QAC-03 | No grupo, P na linha pulada; pular de novo pelo botão (dica "Pular por agora (P)") | P ou o botão "Voltar à fila (P)" devolve a linha ("Voltou à fila: …."); o botão de pular faz o mesmo que o P | parcial (idem) |
+| 115 | QAC-02 | Com a linha pulada, `printf '\nOutra linha do agente.\n' >> $BILL/bill-31-invoice-export/spec.md` | Em ~1 s a linha volta à fila (algo novo nela) e "Pulados" some | parcial (idem) |
+| 116 | QAC-02 | Pular a linha "Gate falhou" de `BILL-31`; fechar e reabrir o app | A linha está de volta na fila e não há "Pulados": pular não é salvo | parcial (idem) |
+| 117 | SEEN-01, CHG-02, CHG-03 | Enter na linha "Mudou desde o visto" de `BILL-31` | Abre direto "O que mudou em spec.md", comparando com a versão vista: só as duas linhas dos `printf`, sem commit; "Fechar o que mudou" (✕) volta ao arquivo; de volta à fila (Alt+←), a linha sumiu | sim (`changed.test`, `crates/quire-core/tests/changes.rs`) |
+| 118 | SEEN-07 | Em `BILL-31`, menu "Visto" → "Marcar como não visto"; depois "Marcar tudo como visto" (projeto `acme_billing`); "Desfazer" | "N arquivos marcados como não vistos." e depois "N arquivos marcados como vistos." (todas as specs de `acme_billing`, nesta cópia); "Desfazer" diz "Desfeito: as marcas voltaram a ser o que eram." | parcial (`seen.test`) |
+| 119 | TRG-03, TRG-08, QAC-04, TSK-06 | `chmod 000 $BILL/bill-31-invoice-export/gates.jsonl`; ver a fila e abrir `BILL-31` (aba tasks e aba `gates.jsonl`); depois `chmod 644` no mesmo arquivo e "Tentar de novo" | Fila: "Gate falhou" e "Concluída sem gate" de `BILL-31` saem e entra "Ilegível" (`gates.jsonl`: "Permission denied (os error 13)"), sem "Marcar como visto" e com "Sai quando o arquivo puder ser lido."; aba tasks: "Gates ilegíveis: Permission denied (os error 13). As tarefas continuam aqui, sem o resultado do gate."; aba `gates.jsonl`: o erro com "Tentar de novo"; com a permissão de volta, tudo volta | parcial (`TasksPanel.test`, `states.test`, `GatesPanel.test`) |
+| 119a | TRG-07, QUE-02 | `printf '\nNota local.\n' >> $W/projects/.worktrees/acme-142/acme_gateway/.specs/features/acme-170-rate-limit/tasks.md` (as fixtures dão 3 cópias e só 2 versões de `ACME-170`; isso cria a terceira); depois, Enter na linha "Cópias divergem" de `ACME-170` | Abre o painel "Versões para comparar" sob a linha, com uma caixa por versão (3) e "Comparar as duas" desabilitado; marcar uma terceira desmarca a mais antiga; com duas marcadas, "Comparar as duas" abre a comparação dessas duas versões | sim (`queue.test`: "with three versions or more, two are picked…") |
+| 119b | TRG-07, QUE-02 | Com a linha "Cópias divergem" de `ACME-170` na tela, `git -C $W/projects/acme_gateway worktree remove --force $W/external/acme-170/acme_gateway`; antes da fila mudar, marcar duas versões e "Comparar as duas" | Nada abre; aviso "Uma dessas cópias não está mais lá. A fila foi atualizada; nada foi aberto."; o foco fica na fila (na linha ou na mais próxima); recriar o workspace depois | sim (`comparing_two_versions_checks_them_again_first`, `queue.test`) |
+| 119c | TRG-07 | Com a linha "Gate falhou" de `BILL-31` na tela, reescrever a linha 3 do `gates.jsonl` como aprovada e apertar Enter nela antes da fila mudar | Nada abre; a fila é atualizada e o foco fica nela | sim (`a_reason_whose_cause_went_away_opens_nothing`, `r4_a_reason_that_stopped_holding_is_gone`) |
+| 119d | TRG-07, QUE-02 | `sed -i 's/^- \[ \] T6: /- [ ] T6 (aguardando CI): /' $GW/acme-142-service-tokens/tasks.md`; abrir "Esperando outra coisa (1)"; com a linha da T6 na tela, `sed -i '3a <!-- nota -->' $GW/acme-142-service-tokens/tasks.md` e Enter nela antes da fila mudar; Alt+←; depois `sed -i 's/T6 (aguardando CI)/T6/' $GW/acme-142-service-tokens/tasks.md` e Enter na linha da T6 antes da fila mudar | A primeira abre `ACME-142` no `tasks.md` na linha 25, onde a T6 está agora, e não na 24 que a fila listava; a segunda não abre nada: aviso "Esse motivo não está mais lá. A fila foi atualizada; nada foi aberto.", "Esperando outra coisa" some e o foco fica na fila; recriar o workspace depois | sim (`a_waiting_task_opens_its_line_now_or_nothing`, `r4_a_waiting_task_is_found_again_while_it_waits`, `queue.test`) |
+
+### Faixa de estado, tasks e teclado
+
+| # | Critério | Ação | Esperado | Auto |
+| --- | --- | --- | --- | --- |
+| 120 | BAR-01, BAR-05 | Abrir `ACME-142` e clicar em cada item da faixa de estado; abrir o "···" pelo teclado | Progresso, "Próxima T6", "Último gate" com ícone e palavra e a contagem de problemas; cada um leva ao `tasks.md` (na T6), ao gate ou ao painel de problemas; Histórico, Exportar e "Citado por" no "···", operável por setas e Esc | sim (`strip.test`, `crates/quire-core/tests/status.rs`) |
+| 121 | BAR-04, GAT-05 | Abrir `SPEC-12` e `ACME-170`; repetir o `chmod 000` do passo 119 e abrir `BILL-31` | "sem tasks" em `SPEC-12`, "nenhum gate registrado" em `ACME-170` e "gates ilegíveis" em `BILL-31`; os outros itens da faixa seguem normais; restaurar com `chmod 644` | sim (`strip.test`) |
+| 122 | BAR-04 | **Build de desenvolvimento** (único passo com gancho): `pnpm --filter desktop tauri dev --config '{"build":{"devUrl":"http://localhost:1420/?demo=statuserror"}}'` e abrir qualquer spec | O estado de erro da faixa: "estado indisponível" nas tarefas e no gate, com o motivo na dica, a contagem de problemas ainda visível e a faixa na mesma altura | parcial (`strip.test`); o erro da chamada inteira (índice ocupado) não se reproduz no binário de produção |
+| 123 | TSK-04 | `BILL-31` → aba tasks; passar o mouse e focar "Ir para a próxima"; Enter; depois o mesmo em `ACME-142` | Em `BILL-31`, o botão esmaecido continua na ordem do Tab, com a dica do app "Todas as tarefas estão concluídas: não há próxima."; Enter não faz nada; em `ACME-142`, "Ir para a próxima (T6)" seleciona a T6 e rola até ela | parcial (`TasksPanel.test`) |
+| 124 | KTS-01, KTS-02 | Preferências → Projetos → ligar "Marcar tarefas" de `acme_gateway` e salvar; `ACME-142` → aba tasks; clicar na T5, ↓ até a T6, Espaço; `git status` da cópia aberta; Espaço de novo; repetir com "Marcar tarefas" desligado | Espaço marca a T6 como o clique (só `[ ]` → `[x]` muda no `tasks.md`) e desmarca de novo; o progresso acompanha; desligado, Espaço não muda o arquivo e a folha avisa | sim (`keyboard.test` das tasks, com hash do arquivo) |
+| 125 | KTS-03 | Com Orca: `?` fora de campo de texto; Tab até o fim; Esc; depois Ctrl+K → "Atalhos de teclado" | A folha abre, anunciada pelo título "Atalhos de teclado", com Geral, Zoom, Barra lateral, Precisa de mim (V e P), Tasks (Espaço), Abas da spec, Editor e Paleta; o foco fica preso nela; Esc fecha e devolve o foco onde estava; a paleta abre a mesma folha | parcial (`ShortcutSheet.test`, `catalog.test`) |
+| 126 | KTS-04, KBD-04 | Teclado ABNT2 com AltGr de verdade: em Editar no `spec.md` de `ACME-142` e no campo da paleta, digitar AltGr+Q, AltGr+W, AltGr+E, AltGr+[ e AltGr+] | `/`, `?`, `°`, `ª` e `º` entram no texto; nenhum atalho dispara (nem zoom, nem a folha, nem a coluna da direita); o editor desfaz como sempre | parcial (`zoom.test`: "a key typed with AltGr is left to the page"; `layout.test`: Ctrl+Alt+B) |
+| 127 | KTS-03 | Com o mouse, passar nas setas de voltar e avançar do topo | Dicas do app "Voltar (Alt+←)" e "Avançar (Alt+→)" | parcial (`catalog.test`) |
+
+### Busca
+
+| # | Critério | Ação | Esperado | Auto |
+| --- | --- | --- | --- | --- |
+| 128 | FND-02 | Ctrl+Shift+F na fila e numa spec; depois com uma alteração não salva em Editar | Abre a busca em tela cheia; com alteração não salva, pergunta Salvar / Descartar / Cancelar antes, e Cancelar mantém o editor | sim (`App.regression.test`) |
+| 129 | FND-03, FND-02 | Clicar em "Buscar spec ou texto… Ctrl K"; digitar depressa `revogacao`, apagar tudo e digitar `faturas` sem pausa | A lista só mostra o termo atual (trechos de `BILL-31` para `faturas`), sem piscar resultados de `revogacao`; os trechos de conteúdo aparecem a partir da 3ª letra | parcial (`find.test`) |
+
+### Barra lateral com leitor de tela
+
+| # | Critério | Ação | Esperado | Auto |
+| --- | --- | --- | --- | --- |
+| 130 | KSB-01, KSB-04 | Com Orca: Tab até a lista da barra lateral; ↑/↓, ←/→, Home/End e Enter | Uma só parada de Tab; o Orca lê cada spec com chave, título e estado e cada projeto como expandido ou recolhido; o item atual é anunciado como atual; Enter abre a spec | parcial (`SidebarKeyboard.test`) |
+| 131 | KSB-02 | Com o foco em `SPEC-12`: `mv $LAB/spec-12-collide /tmp/`; depois `mv /tmp/spec-12-collide $LAB/` | Quando a spec some, o foco vai à spec vizinha visível e o Orca a anuncia; nada fica sem foco | parcial (`keyboard.test`: `focusAfterRemoval`) |
+
+### Links para fora da worktree
+
+| # | Critério | Ação | Esperado | Auto |
+| --- | --- | --- | --- | --- |
+| 132 | SCU-01 | `BILL-40` → aba "outros" → `notas-externas.md`; passar o mouse em Editar e Dividir | Painel "Link para fora da worktree" com Origem e Destino (`shared/acme_shared/notas-compartilhadas.md`), "Acesso: Fechado" e "Nada deste arquivo foi lido."; Editar e Dividir desabilitados com cadeado e a dica do app com o motivo | parcial (`external.test`) |
+| 133 | SCU-05, SCU-03, SCP-02 | Com o link fechado: Ctrl+K e `/fictício fora`; "Exportar" de `BILL-40` com `anexos.md` | Nenhum trecho do destino na busca; a fila não tem linha de arquivo de fora; o export omite as duas imagens de `anexos.md`, com o motivo, e lista o item no aviso: mesma regra no backend e na interface | sim (`external_links_open_only_by_a_choice_for_their_destination`, `build.test`) |
+| 134 | SCU-02 | "Abrir para leitura"; ler a barra do editor e a dica de Editar; "Permitir edição"; acrescentar uma linha e salvar; `cat $W/shared/acme_shared/notas-compartilhadas.md` e `ls -l $BILL/bill-40-refunds/notas-externas.md` | Leitura: o texto aparece, "Acesso: Aberto para leitura", e a barra e a dica dizem "a edição deste arquivo fora da worktree ainda não foi permitida" (não "não foi aberto"); edição: Editar libera e o save grava no destino, e o link continua link | sim (`writes_to_a_chosen_destination_need_the_same_destination`, `external.test`) |
+| 135 | SCU-02, SCP-04 | Com a edição permitida: `printf '# Outra\n' > $W/shared/acme_shared/outra.md && ln -sfn ../../../../../shared/acme_shared/outra.md $BILL/bill-40-refunds/notas-externas.md` e salvar | "O link passou a apontar para outro arquivo. A escolha que você fez valia para o destino anterior e não vale para este." uma só vez; nada é gravado; a escolha recomeça em "Fechado" | sim (`a_choice_does_not_follow_a_repointed_link`) |
+| 136 | SCU-04 | Abrir `link-quebrado.md`; depois `diagrama-externo.png` e "Abrir para leitura" | Link quebrado: "O link aponta para um arquivo que não existe. O Quire não lê, não grava e não cria nada no destino." e `ls $W/shared/acme_shared` sem arquivo novo; na imagem, sem "Permitir edição" e com "Só arquivos Markdown (.md) podem ter a edição permitida." | parcial (`external.test`) |
+
+### Retomar
+
+| # | Critério | Ação | Esperado | Auto |
+| --- | --- | --- | --- | --- |
+| 137 | RES-06, RES-01 | Com um `QUIRE_INDEX` novo, abrir o app; depois abrir `BILL-31`, `ACME-142` (aba tasks) e `SPEC-10`; Alt+Home | Primeiro "Ainda não há recentes"; depois "Continuar" com `SPEC-10` e os recentes acima da fila, cada um com cópia, aba e há quanto tempo | sim (`resume.test`, `crates/quire-core/tests/resume.rs`) |
+| 138 | RES-02 | Preferências → "Ao abrir" → "Reabrir a última spec"; fechar e reabrir; fechar e rodar `target/release/quire open ACME-170` | Reabre `SPEC-10`; com `quire open`, abre `ACME-170`, que tem prioridade | sim (idem) |
+| 139 | RES-04 | Abrir `ACME-170` na cópia `feat/acme-170-rate-limit` (seletor de cópias); fechar; `git -C $W/projects/acme_gateway worktree remove --force $W/external/acme-170/acme_gateway`; reabrir | Nada abre sozinho; o cartão "Continuar" diz "Não está mais disponível" e oferece só as outras cópias de `ACME-170` do mesmo projeto, por escolha | sim (idem); recriar o workspace depois |
+
+### Zoom, painel e gaveta
+
+Janela com 960 px de largura (o mínimo: arrastar a borda até parar) e `ACME-142` aberta. O zoom é o do app (Ctrl+=, Ctrl+-, Ctrl+0), nenhum parâmetro de URL.
+
+| # | Critério | Ação | Esperado | Auto |
+| --- | --- | --- | --- | --- |
+| 140 | ZOM-01, ZOM-02, ZOM-05 | Ctrl+= até 200% e mais uma vez; Ctrl+- até 80% e mais uma vez; Ctrl+0 | Passos de 10%, cada um com o aviso breve "Zoom N%" na barra de status; nos limites nada muda; Ctrl+0 volta a 100% | sim (`zoom.test`) |
+| 141 | LAY-02, ZOM-06, BAR-06 | 150% (Ctrl+= cinco vezes, ~640 px CSS); Ctrl+Shift+B; Tab até o último controle do painel; Esc | A coluna da direita abre como painel sobreposto; o fundo escurece e fica inativo; Tab chega ao último controle sem sair do painel; Esc fecha e devolve o foco ao botão, sem dica presa; a trilha mostra o nome da spec (o projeto cede antes); a faixa de estado passa para a 2ª linha ou o "···", sem corte; a busca do topo vira só o ícone | parcial (`layout.test`) |
+| 142 | LAY-01, LAY-03, LAY-07 | Ainda a 150%: Ctrl+B, depois o botão da barra lateral no cabeçalho; Esc | A barra lateral abre como gaveta sobre o conteúdo; o botão diz "Ocultar barra lateral" com a gaveta aberta (e "Mostrar" fechada), com `aria-expanded` e a dica com Ctrl+B; o fundo fica inativo; Esc fecha e devolve o foco | parcial (`layout.test`) |
+| 143 | LAY-01, ZOM-06 | 130% (Ctrl+0 e Ctrl+= três vezes, ~738 px CSS): repetir os passos 141 e 142 | Painel e gaveta como a 150% | parcial (`layout.test`) |
+| 144 | LAY-01 | 120% (800 px CSS, exatamente o limite) | A barra lateral fica encaixada, sem gaveta; a coluna da direita continua como painel | sim (`layout.test`, limite e vizinhos) |
+| 145 | ZOM-03, ZOM-04 | Preferências → Zoom, só pelo teclado: Diminuir, Aumentar, Redefinir; deixar em 130%; fechar e reabrir o app | O controle anda com Tab e Enter e mostra o valor; o app reabre a 130%; `"zoom": 130` em `user-state/navigation.json` | sim (`Preferences.test`, `zom_02_…`, `zom_03_…`) |
+| 146 | VIS (T29) | 30 s com um mouse de verdade, a 100%: passar sobre o ✕ "Fechar o que mudou" (passo 117), uma aba da spec, um botão de ícone do cabeçalho e uma linha da fila (os ícones de ação); a 150%, abrir o painel pelo botão e apertar Esc | Cada dica é a do app (não a do sistema, nem as duas) e some ao tirar o mouse; depois do Esc o foco volta ao botão sem que a dica reapareça ou fique presa | não (precisa de ponteiro real; a revisão só viu pelo código) |
+
+### Watcher, estado local e rede
+
+| # | Critério | Ação | Esperado | Auto |
+| --- | --- | --- | --- | --- |
+| 147 | WAT-03 | Com o mesmo `QUIRE_INDEX`: `target/release/quire open BILL-31`, esperar a varredura terminar, olhar a barra de status e fechar a janela; repetir umas 20 vezes, contando as aberturas com "Watcher desligado" | Zero aberturas com "Watcher desligado": sempre "Watcher ativo" (ou "Watcher ativo, com avisos", com o motivo nos detalhes) | parcial (`store.test`: "keeps the watcher event over an older answer when a scan ends (WAT-03)") |
+| 148 | USR-06, USR-04 | Preferências → Estado local; "Esquecer o que vi"; "Esquecer o estado"; desligar "Lembrar o que vi" e abrir um arquivo; `ls -la "$(dirname "$QUIRE_INDEX")/user-state"` | A pasta, os arquivos vistos, o tamanho do texto guardado e os limites; depois de esquecer, nenhuma linha "Mudou desde o visto" e "Ainda não há recentes"; desligado, nada novo é marcado; pasta `drwx------` e arquivos `-rw-------` | parcial (`Preferences.test`, `forget_leaves_an_empty_file`) |
+| 149 | USR-09 | Durante o roteiro: `lsof -nP -i -a -c quire; lsof -nP -i -a -c WebKit` (ignore outros apps WebKit abertos) | Nenhuma conexão de rede do Quire | parcial (`scripts/check-no-network.sh` no CI do Linux e `csp.test.ts`; a janela real só aqui) |

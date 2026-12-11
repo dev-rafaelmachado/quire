@@ -1,7 +1,8 @@
 //! From a criterion to its evidence (REF-06): the tasks that cite the id in `**Requirement**`,
 //! with their state and commits; the row of `validation.md`; and the runs of `gates.jsonl` whose
 //! `head` starts with one of those commits. Read from the instance folder on disk, like the
-//! other views of a spec; nothing is written.
+//! other views of a spec, and only through the scope reader: a file that leads out of the
+//! worktree is read as missing (C4a, SCP-02, SCP-05). Nothing is written.
 
 use std::path::Path;
 
@@ -63,8 +64,8 @@ pub struct EvidenceChain {
     pub gap: Option<String>,
 }
 
-fn read(dir: &Path, name: &str) -> Option<String> {
-    std::fs::read(dir.join(name)).ok().map(|b| {
+fn read(worktree: &Path, dir: &Path, name: &str) -> Option<String> {
+    crate::scope::read(worktree, &dir.join(name)).ok().map(|b| {
         String::from_utf8_lossy(&b)
             .trim_start_matches('\u{feff}')
             .to_owned()
@@ -96,8 +97,9 @@ fn validation_rows(text: &str, id: &str) -> Vec<ChainValidation> {
     out
 }
 
-/// The evidence chain of requirement `id` in the spec folder `dir` (REF-06).
-pub fn evidence_chain(dir: &Path, preset: &Preset, id: &str) -> EvidenceChain {
+/// The evidence chain of requirement `id` in the spec folder `dir` of the worktree `worktree`
+/// (REF-06).
+pub fn evidence_chain(worktree: &Path, dir: &Path, preset: &Preset, id: &str) -> EvidenceChain {
     let mut chain = EvidenceChain {
         id: id.to_owned(),
         tasks: vec![],
@@ -105,10 +107,10 @@ pub fn evidence_chain(dir: &Path, preset: &Preset, id: &str) -> EvidenceChain {
         gates: vec![],
         gap: None,
     };
-    if let Some(v) = read(dir, "validation.md") {
+    if let Some(v) = read(worktree, dir, "validation.md") {
         chain.validation = validation_rows(&v, id);
     }
-    let Some(tasks_md) = read(dir, "tasks.md") else {
+    let Some(tasks_md) = read(worktree, dir, "tasks.md") else {
         chain.gap = Some("no_tasks_file".into());
         return chain;
     };
@@ -138,7 +140,7 @@ pub fn evidence_chain(dir: &Path, preset: &Preset, id: &str) -> EvidenceChain {
         chain.gap = Some("no_commit".into());
         return chain;
     }
-    if let Some(gates) = read(dir, "gates.jsonl") {
+    if let Some(gates) = read(worktree, dir, "gates.jsonl") {
         for (i, line) in gates.lines().enumerate() {
             let Ok(run) = serde_json::from_str::<GateRun>(line) else {
                 continue;
@@ -191,7 +193,7 @@ mod tests {
                 "{\"head\":\"abc1234ffff\",\"status\":\"pass\",\"level\":\"fase\"}\n{\"head\":\"0000000\",\"status\":\"fail\"}\nnot json\n",
             ),
         ]);
-        let chain = evidence_chain(dir.path(), &Preset::exban(), "TOK-01");
+        let chain = evidence_chain(dir.path(), dir.path(), &Preset::sdd(), "TOK-01");
         assert_eq!(chain.tasks.len(), 1);
         assert_eq!(
             (
@@ -215,29 +217,70 @@ mod tests {
     fn the_chain_says_where_it_stops() {
         let dir = spec(&[("tasks.md", TASKS)]);
         assert_eq!(
-            evidence_chain(dir.path(), &Preset::exban(), "TOK-09")
+            evidence_chain(dir.path(), dir.path(), &Preset::sdd(), "TOK-09")
                 .gap
                 .as_deref(),
             Some("no_task")
         );
         assert_eq!(
-            evidence_chain(dir.path(), &Preset::exban(), "TOK-02")
+            evidence_chain(dir.path(), dir.path(), &Preset::sdd(), "TOK-02")
                 .gap
                 .as_deref(),
             Some("no_commit")
         );
         assert_eq!(
-            evidence_chain(dir.path(), &Preset::exban(), "TOK-01")
+            evidence_chain(dir.path(), dir.path(), &Preset::sdd(), "TOK-01")
                 .gap
                 .as_deref(),
             Some("no_gate")
         );
         let empty = spec(&[]);
         assert_eq!(
-            evidence_chain(empty.path(), &Preset::exban(), "TOK-01")
+            evidence_chain(empty.path(), empty.path(), &Preset::sdd(), "TOK-01")
                 .gap
                 .as_deref(),
             Some("no_tasks_file")
         );
+    }
+
+    /// C4a (SCP-02, SCP-05): `validation.md`, `tasks.md` and `gates.jsonl` that link out of the
+    /// worktree are read as missing; nothing of the outside files reaches the chain.
+    #[cfg(unix)]
+    #[test]
+    fn files_that_link_out_of_the_worktree_are_not_read() {
+        use std::os::unix::fs::symlink;
+        let tmp = tempfile::tempdir().unwrap();
+        let (work, away) = (tmp.path().join("work"), tmp.path().join("away"));
+        let dir = work.join(".specs/features/acme-1");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::create_dir_all(&away).unwrap();
+        let outside = [
+            ("tasks.md", TASKS.replace("Primeira", "OUTSIDE-MARKER")),
+            (
+                "validation.md",
+                "| TOK-01 | OUTSIDE-MARKER | `x` | PASS |\n".to_owned(),
+            ),
+            (
+                "gates.jsonl",
+                "{\"head\":\"abc1234ffff\",\"status\":\"pass\",\"level\":\"OUTSIDE-MARKER\"}\n"
+                    .to_owned(),
+            ),
+        ];
+        for (name, text) in &outside {
+            std::fs::write(away.join(name), text).unwrap();
+            symlink(away.join(name), dir.join(name)).unwrap();
+        }
+        let chain = evidence_chain(&work, &dir, &Preset::sdd(), "TOK-01");
+        assert!(chain.tasks.is_empty() && chain.validation.is_empty() && chain.gates.is_empty());
+        assert_eq!(chain.gap.as_deref(), Some("no_tasks_file"));
+        assert!(!format!("{chain:?}").contains("OUTSIDE-MARKER"));
+
+        // The same files inside the worktree are read: the links are what keeps them out.
+        for (name, _) in &outside {
+            std::fs::remove_file(dir.join(name)).unwrap();
+            std::fs::copy(away.join(name), dir.join(name)).unwrap();
+        }
+        let chain = evidence_chain(&work, &dir, &Preset::sdd(), "TOK-01");
+        assert!(format!("{chain:?}").contains("OUTSIDE-MARKER"));
     }
 }

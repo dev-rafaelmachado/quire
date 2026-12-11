@@ -24,5 +24,17 @@ export const usePalette = create<PaletteState>((set, get) => ({
   remember: (id) => set({ recent: [id, ...get().recent.filter((r) => r !== id)].slice(0, RECENT_MAX) }),
 }));
 
+let opener: HTMLElement | null = null;
+
+/** What had the focus when the palette opened, for a command that opens another dialog and
+ *  must give the focus back there (the shortcut sheet). */
+export function paletteOpener(): HTMLElement | null {
+  return opener !== null && opener.isConnected ? opener : null;
+}
+
+export function setPaletteOpener(el: HTMLElement | null): void {
+  opener = el;
+}
+
 /** Text after which the palette searches the content of the specs (CMD-03). */
 export const SEARCH_PREFIX = "/";

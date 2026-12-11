@@ -1,0 +1,33 @@
+[package]
+name = "quire-win-acl"
+description = "Owner-only access lists for Quire's local state on Windows: the workspace's one unsafe exception (TD-07)."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+
+# USR-04: the Win32 security API, through `windows-sys`. Nothing on other systems.
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61.2", features = [
+  "Win32_Foundation",
+  "Win32_Security",
+  "Win32_Security_Authorization",
+  "Win32_Storage_FileSystem",
+  "Win32_System_SystemServices",
+  "Win32_System_Threading",
+] }
+
+[dev-dependencies]
+tempfile = "3.27.0"
+
+# Not the workspace lints: those forbid `unsafe`, and a `forbid` cannot be lowered. Here the crate
+# denies it and only the `win` module (Windows only) allows it back (TD-07); the rest of the
+# workspace lints are repeated.
+[lints.rust]
+unsafe_code = "deny"
+
+[lints.clippy]
+unwrap_used = "warn"
+undocumented_unsafe_blocks = "deny"
+multiple_unsafe_ops_per_block = "deny"

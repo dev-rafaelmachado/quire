@@ -25,7 +25,10 @@ fn q(text: &str) -> SearchQuery {
 }
 
 fn config() -> Config {
-    Config::parse("[projects.acme_gateway]\npreset = \"exban\"\n[projects.acme_billing]\npreset = \"exban\"\n").unwrap()
+    Config::parse(
+        "[projects.acme_gateway]\npreset = \"sdd\"\n[projects.acme_billing]\npreset = \"sdd\"\n",
+    )
+    .unwrap()
 }
 
 #[test]
@@ -48,7 +51,7 @@ fn a_version_1_cache_is_rebuilt_as_version_2() {
         .unwrap()
         .pragma_query_value(None, "user_version", |r| r.get(0))
         .unwrap();
-    assert_eq!(version, 3);
+    assert_eq!(version, 4);
 }
 
 #[test]

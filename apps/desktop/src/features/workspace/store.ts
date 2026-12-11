@@ -2,7 +2,7 @@ import { devParam } from "../../lib/devParams";
 import { create } from "zustand";
 import { applyConfiguredTheme } from "../../app/theme";
 import { applyConfiguredLanguage } from "../../lib/i18n/locale";
-import { asCmdError, type CmdError, commands, events, type ConfigView, type ProjectSummary, type ScanProgress, type SettingsInput, type WatchStatus } from "../../lib/ipc";
+import { asCmdError, type CmdError, commands, events, type ConfigView, type ProjectSummary, type ScanProgress, type SettingsInput, type StatusError, type WatchStatus } from "../../lib/ipc";
 import type { StatusFilter } from "./model";
 
 interface WorkspaceState {
@@ -14,9 +14,12 @@ interface WorkspaceState {
   scan: ScanProgress | null;
   /** File watcher state for the status bar (WAT-03). */
   watch: WatchStatus | null;
+  /** Last failed write of the local state, until one succeeds (USR-08). */
+  storage: StatusError | null;
   text: string;
   status: StatusFilter;
-  collapsed: Readonly<Record<number, true>>;
+  /** Projects collapsed in the sidebar, by key (the identity that survives a rebuilt index). */
+  collapsed: Readonly<Record<string, true>>;
   selectedSpecId: number | null;
   /** The preferences screen is open in the center column (T23). */
   prefsOpen: boolean;
@@ -30,7 +33,7 @@ interface WorkspaceState {
   setPick: (pick: { query: string; specIds: number[] } | null) => void;
   setText: (text: string) => void;
   setStatus: (status: StatusFilter) => void;
-  toggleProject: (id: number) => void;
+  toggleProject: (key: string) => void;
   select: (specId: number | null) => void;
   /** Lists from the cache (fast, IDX-03), then scans in the background (DSC-04). */
   init: () => Promise<void>;
@@ -49,6 +52,12 @@ let initRun: Promise<void> | null = null;
 let pendingOpen: string | null =
   devParam("open");
 let reloadTimer: ReturnType<typeof setTimeout> | null = null;
+/** `watch://status` events received so far: an answer of `getWatchStatus` asked before the
+ *  last of them may be older than it. */
+let watchEvents = 0;
+/** `?sidebarFilter=<text>` starts with that text filter, over the one kept (screenshots of the
+ *  filtered and empty sidebar, KSB-03). */
+export const URL_SIDEBAR_FILTER = devParam("sidebarFilter");
 
 /** The settings to save so that only the preset of `projectName` changes. */
 export function settingsWithPreset(config: ConfigView, projectName: string, preset: string): SettingsInput {
@@ -61,6 +70,9 @@ export function settingsWithPreset(config: ConfigView, projectName: string, pres
     theme: config.theme,
     language: config.language,
     projects,
+    rememberSeen: config.rememberSeen,
+    onOpen: config.onOpen,
+    recents: config.recents,
   };
 }
 
@@ -71,7 +83,8 @@ export const useWorkspace = create<WorkspaceState>((set, get) => ({
   config: null,
   scan: null,
   watch: null,
-  text: "",
+  storage: null,
+  text: URL_SIDEBAR_FILTER ?? "",
   status: "all",
   collapsed: {},
   selectedSpecId: null,
@@ -99,11 +112,11 @@ export const useWorkspace = create<WorkspaceState>((set, get) => ({
   setPick: (pick) => set({ pick }),
   setText: (text) => set({ text }),
   setStatus: (status) => set({ status }),
-  toggleProject: (id) =>
+  toggleProject: (key) =>
     set(({ collapsed }) => {
       const next = { ...collapsed };
-      if (next[id]) delete next[id];
-      else next[id] = true;
+      if (next[key]) delete next[key];
+      else next[key] = true;
       return { collapsed: next };
     }),
   select: (selectedSpecId) => set({ selectedSpecId, prefsOpen: false }),
@@ -131,12 +144,16 @@ export const useWorkspace = create<WorkspaceState>((set, get) => ({
   },
   init: () => {
     initRun ??= (async () => {
-      await events.scanProgress.listen((e) => {
-        set({ scan: e.payload });
-        // The watcher follows the index; its status changes when a scan ends.
-        if (e.payload.phase === "done") void commands.getWatchStatus().then((watch) => set({ watch }));
+      // The watcher's state comes from `watch://status`, sent after each scan round once the
+      // watcher follows the index. Asking for it when the scan reports "done" read it before
+      // that round had restarted the watcher, and the answer could arrive after the event and
+      // put "Watcher desligado" back for good.
+      await events.scanProgress.listen((e) => set({ scan: e.payload }));
+      await events.watchStatus.listen((e) => {
+        watchEvents += 1;
+        set({ watch: e.payload });
       });
-      await events.watchStatus.listen((e) => set({ watch: e.payload }));
+      await events.userStateStatus.listen((e) => set({ storage: e.payload.warning }));
       // Batches of the reconciliation arrive quickly; reload at most every 150 ms.
       await events.specsChanged.listen(() => {
         if (reloadTimer) return;
@@ -149,7 +166,10 @@ export const useWorkspace = create<WorkspaceState>((set, get) => ({
         const config = await commands.getConfig();
         applyConfiguredTheme(config.theme);
         applyConfiguredLanguage(config.language);
-        set({ config, watch: await commands.getWatchStatus() });
+        // An answer read before an event that arrived since is older than it: keep the event.
+        const seen = watchEvents;
+        const watch = await commands.getWatchStatus();
+        set({ config, storage: (await commands.getUserStateStatus()).warning, ...(watchEvents === seen ? { watch } : {}) });
       } catch (e) {
         set({ error: asCmdError(e) });
       }

@@ -51,7 +51,7 @@ fn shape(list: &[ProjectSummary]) -> Vec<String> {
 fn deleting_the_cache_rebuilds_the_same_result() {
     let fx = common::Fixtures::new();
     let tmp = tempfile::tempdir().unwrap();
-    let config = Config::parse("[projects.acme_gateway]\npreset = \"exban\"\n").unwrap();
+    let config = Config::parse("[projects.acme_gateway]\npreset = \"sdd\"\n").unwrap();
     let paths = [fx.projects()];
     let db = tmp.path().join("index.sqlite");
     let mut a = Index::open(&db).unwrap();
@@ -72,12 +72,56 @@ fn deleting_the_cache_rebuilds_the_same_result() {
 }
 
 #[test]
+fn an_index_holding_the_old_name_of_sdd_shows_sdd_and_is_not_reread() {
+    // T33: an index written before the rename keeps "exban" until the next scan.
+    let fx = common::Fixtures::new();
+    let tmp = tempfile::tempdir().unwrap();
+    let db = tmp.path().join("index.sqlite");
+    let config = Config::parse("[projects.acme_gateway]\npreset = \"sdd\"\n").unwrap();
+    let paths = [fx.projects()];
+    let mut index = Index::open(&db).unwrap();
+    reconcile(&mut index, &paths, &config);
+    drop(index);
+    let conn = rusqlite::Connection::open(&db).unwrap();
+    conn.execute_batch(
+        "UPDATE projects SET preset = 'exban' WHERE preset = 'sdd';
+         UPDATE projects SET suggested_preset = 'exban' WHERE suggested_preset = 'sdd';",
+    )
+    .unwrap();
+    drop(conn);
+    let mut index = Index::open(&db).unwrap();
+    let list = index.list().unwrap();
+    let shown: Vec<(&str, Option<&str>)> = list
+        .iter()
+        .map(|p| (p.preset.as_str(), p.suggested_preset.as_deref()))
+        .collect();
+    assert_eq!(shown, [("generic", Some("sdd")), ("sdd", None)]);
+    let instance = list[1].specs[0].instances[0].id;
+    assert_eq!(
+        index.instance_info(instance).unwrap().unwrap().preset,
+        "sdd"
+    );
+    let report = reconcile(&mut index, &paths, &config);
+    assert_eq!(report.reprocessed, 0, "same preset: nothing to re-read");
+    let conn = rusqlite::Connection::open(&db).unwrap();
+    let stored: Vec<String> = conn
+        .prepare(
+            "SELECT preset || '/' || coalesce(suggested_preset, '') FROM projects ORDER BY name",
+        )
+        .unwrap()
+        .query_map([], |r| r.get(0))
+        .unwrap()
+        .collect::<Result<_, _>>()
+        .unwrap();
+    assert_eq!(stored, ["generic/sdd", "sdd/"]);
+}
+
+#[test]
 fn cache_holds_what_the_list_needs() {
     let fx = common::Fixtures::new();
     let mut index = Index::open_in_memory().unwrap();
     let config =
-        Config::parse("[projects.acme_gateway]\npreset = \"exban\"\nalias = \"gateway\"\n")
-            .unwrap();
+        Config::parse("[projects.acme_gateway]\npreset = \"sdd\"\nalias = \"gateway\"\n").unwrap();
     reconcile(&mut index, &[fx.projects()], &config);
     let list = index.list().unwrap();
     let names: Vec<&str> = list.iter().map(ProjectSummary::display_name).collect();
@@ -85,9 +129,9 @@ fn cache_holds_what_the_list_needs() {
     let gw = &list[1];
     assert_eq!(
         (gw.preset.as_str(), gw.suggested_preset.as_deref()),
-        ("exban", None)
+        ("sdd", None)
     );
-    assert_eq!(list[0].suggested_preset.as_deref(), Some("exban"));
+    assert_eq!(list[0].suggested_preset.as_deref(), Some("sdd"));
     let s142 = gw
         .specs
         .iter()
@@ -122,7 +166,7 @@ fn second_scan_without_changes_rereads_nothing_and_changes_are_picked_up() {
     let fx = common::Fixtures::new();
     let ws = fx.root().to_path_buf();
     let paths = [ws.join("projects")];
-    let config = Config::parse("[projects.acme_gateway]\npreset = \"exban\"\n").unwrap();
+    let config = Config::parse("[projects.acme_gateway]\npreset = \"sdd\"\n").unwrap();
     let mut index = Index::open_in_memory().unwrap();
     let first = reconcile(&mut index, &paths, &config);
     assert_eq!(first.reprocessed, 12);
@@ -267,7 +311,7 @@ fn compare_folders(left: &Path, right: &Path) -> Vec<String> {
 fn the_copies_of_a_spec_compare_from_the_disk() {
     let fx = common::Fixtures::new();
     let tmp = tempfile::tempdir().unwrap();
-    let config = Config::parse("[projects.acme_gateway]\npreset = \"exban\"\n").unwrap();
+    let config = Config::parse("[projects.acme_gateway]\npreset = \"sdd\"\n").unwrap();
     let copies = |git: &mut GitResolver, db: &str, key: &str| -> Vec<Vec<PathBuf>> {
         let mut index = Index::open(&tmp.path().join(db)).unwrap();
         index

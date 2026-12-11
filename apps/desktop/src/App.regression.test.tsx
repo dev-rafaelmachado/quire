@@ -30,22 +30,25 @@ const projects: ProjectSummary[] = [
     key: "k",
     name: "acme_gateway",
     alias: null,
-    preset: "exban",
+    preset: "sdd",
     suggestedPreset: null,
     gitWarning: null,
     specs: [{ id: 5, folder: "acme-142-service-tokens", issueKey: "ACME-142", instances: [instance], defaultIndex: 0, versionsBadge: null }],
   },
 ];
 const detail: SpecDetail = {
-  project: { id: 1, name: "acme_gateway", displayName: "acme_gateway", preset: "exban", issueUrlBase: null },
+  project: { id: 1, name: "acme_gateway", displayName: "acme_gateway", preset: "sdd", issueUrlBase: null },
   spec: projects[0]!.specs[0]!,
   instanceIndex: 0,
   files: [],
   tabs: ["spec.md"],
   others: [],
+  excluded: [],
   header: [],
   headerFiles: [],
   missingFiles: [],
+  statusTone: null,
+  blockers: { kind: "unknown" },
 };
 const config: ConfigView = {
   path: "/cfg/config.toml",
@@ -53,18 +56,21 @@ const config: ConfigView = {
   scanPaths: ["/ws"],
   pollIntervalMs: 3000,
   projects: [],
-  presets: ["exban", "generic"],
+  presets: ["sdd", "generic"],
   theme: null,
   language: null,
   scanPathStatus: [],
   editable: true,
+  rememberSeen: true,
+  onOpen: "home",
+  recents: 8,
 };
 const editable: EditableFile = { name: "spec.md", text: TEXT, format: LF, fingerprint: "40-aa", locked: null, readOnly: false };
 
 const saveFile = vi.fn();
 const handlers: Record<string, (...a: unknown[]) => unknown> = {
   getConfig: () => config,
-  getWatchStatus: () => ({ repos: 1, native: 1, polled: 0, pollIntervalMs: 3000, fallbacks: [] }),
+  getWatchStatus: () => ({ repos: 1, native: 1, polled: 0, pollIntervalMs: 3000, fallbacks: [], error: null }),
   listProjects: () => projects,
   startScan: () => null,
   takeCliOpen: () => null,
@@ -103,7 +109,7 @@ async function editWithoutSaving() {
 }
 
 function modeButton(name: "Ler" | "Editar" | "Dividir") {
-  return within(screen.getByRole("group", { name: "Modo do arquivo" })).getByRole("button", { name });
+  return within(screen.getByRole("radiogroup", { name: "Modo do arquivo" })).getByRole("radio", { name });
 }
 
 beforeEach(() => {
@@ -138,11 +144,17 @@ describe("unsaved text survives (regressions)", () => {
     expect(saveFile).not.toHaveBeenCalled();
   });
 
-  it("opening the search by Ctrl+Shift+F or the magnifier asks first; Cancelar keeps the editor", async () => {
+  it("opening the full-screen search by Ctrl+Shift+F or from the top bar's search asks first; Cancelar keeps the editor (FND-02)", async () => {
     const first = await editWithoutSaving();
     for (const open of [
       () => fireEvent.keyDown(window, { key: "F", ctrlKey: true, shiftKey: true }),
-      () => fireEvent.click(screen.getByRole("button", { name: "Buscar nas specs (Ctrl+Shift+F)" })),
+      () => {
+        // The top bar has one search field (B2); the full-screen search is a command of it.
+        fireEvent.click(screen.getByRole("button", { name: "Buscar spec ou texto" }));
+        const input = screen.getByRole("combobox", { name: "Comando, spec ou / para buscar no conteúdo" });
+        fireEvent.change(input, { target: { value: "tela cheia" } });
+        fireEvent.keyDown(input, { key: "Enter" });
+      },
     ]) {
       open();
       expect(screen.getByRole("alertdialog", { name: "Salvar as alterações em spec.md?" })).toBeTruthy();

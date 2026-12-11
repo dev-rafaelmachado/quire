@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it } from "vitest";
 import { formatWhen } from "../../features/logs-view/format";
-import { errorText } from "./errors";
+import { errorCause, errorDetail, errorText } from "./errors";
 import { en } from "./en";
 import { formatNumber, setLocale, t } from "./index";
 import { ptBR } from "./pt-BR";
@@ -32,7 +32,23 @@ describe("t()", () => {
     expect(t("sidebar.versions", { n: 1 })).toBe("1 versão");
     expect(t("sidebar.versions", { n: 3 })).toBe("3 versões");
     expect(t("scan.scanning", { path: "~/projects" })).toBe("Varrendo ~/projects");
-    expect(t("progress.label", { done: 2, total: 5 })).toBe("Progresso: 2 de 5 tarefas");
+    expect(t("progress.label", { n: 5, done: 2, total: 5 })).toBe("Progresso: 2 de 5 tarefas");
+    expect(t("progress.label", { n: 1, done: 0, total: 1 })).toBe("Progresso: 0 de 1 tarefa");
+  });
+
+  it("agrees every count with its number, one and many (gate summary, progress, copies)", () => {
+    const counts = (runs: number, passed: number, failed: number, unknown: number) =>
+      t("logs.counts", {
+        runs: t("logs.runs", { n: runs }),
+        passed: t("logs.passed", { n: passed }),
+        failed: t("logs.failed", { n: failed }),
+        unknown: t("logs.unknown", { n: unknown }),
+      });
+    expect(counts(3, 1, 1, 1)).toBe("3 execuções · 1 aprovado · 1 falho · 1 desconhecido");
+    expect(counts(1, 0, 0, 0)).toBe("1 execução · 0 aprovados · 0 falhos · 0 desconhecidos");
+    expect(counts(5, 2, 2, 2)).toBe("5 execuções · 2 aprovados · 2 falhos · 2 desconhecidos");
+    expect(t("references.broken.line_out_of_range", { n: 1 })).toBe("a linha passa do fim do arquivo (1 linha)");
+    expect(t("instances.open", { n: 3 })).toBe("Trocar instância da spec (3 cópias)");
   });
 
   it("leaves unknown placeholders visible", () => {
@@ -48,7 +64,7 @@ describe("t()", () => {
     expect(document.documentElement.lang).toBe("en");
     setLocale("pt-BR");
     expect(formatNumber(1.5, 1)).toBe("1,5");
-    expect(t("sidebar.versions", { n: 0 })).toBe("0 versão");
+    expect(t("sidebar.versions", { n: 0 })).toBe("0 versões");
   });
 
   it("formats dates with the month names of the language in use", () => {
@@ -89,5 +105,37 @@ describe("backend errors (DEB-02)", () => {
 
   it("unknown codes fall back to a generic message", () => {
     expect(errorText({ code: "weird" })).toBe("Erro inesperado");
+  });
+
+  it("a local state failure is one sentence in the app's language: its verb, the state by what it keeps, the file by its spec path (T14, T15)", () => {
+    const denied = {
+      code: "user_state_denied",
+      message: "local state: cannot write seen.sqlite for /tmp/ws/external/acme-170/acme_gateway::.specs/features/acme-142-service-tokens/notes.md: no permission",
+    };
+    expect(errorDetail(denied)).toBe(
+      "O Quire não conseguiu gravar o histórico do que você viu de .specs/features/acme-142-service-tokens/notes.md (sem permissão).",
+    );
+    expect(errorDetail(denied)).not.toContain("/tmp/");
+    expect(errorDetail(denied)).not.toContain("seen.sqlite");
+    expect(errorDetail({ code: "user_state_full", message: "local state: cannot write navigation.json: disk full" })).toBe(
+      "O Quire não conseguiu gravar os recentes e a navegação (disco cheio).",
+    );
+    const read = { code: "user_state_failed", message: "local state: cannot read seen.sqlite: read failed" };
+    expect(errorCause(read)).toBe("o Quire não conseguiu ler o histórico do que você viu (falha na leitura)");
+    expect(errorDetail(read)).not.toContain("gravad");
+    // Windows: the folder could not be made private to the user, so nothing was written (USR-04).
+    const notPrivate = { code: "user_state_denied", message: "local state: cannot write user-state: not private" };
+    expect(errorDetail(notPrivate)).toBe("O Quire não conseguiu gravar a pasta do estado local (não deu para limitar o acesso ao seu usuário).");
+    // Windows: other accounts may change the location, so Quire refuses it (USR-04).
+    const shared = { code: "user_state_denied", message: "local state: cannot write seen.sqlite: shared with other users" };
+    expect(errorDetail(shared)).toBe("O Quire não conseguiu gravar o histórico do que você viu (outros usuários têm controle sobre o local).");
+    setLocale("en");
+    expect(errorDetail(denied)).toBe("Quire could not save the history of what you saw of .specs/features/acme-142-service-tokens/notes.md (no permission).");
+    expect(errorDetail(read)).toBe("Quire could not read the history of what you saw (read failed).");
+    expect(errorDetail(notPrivate)).toBe("Quire could not save the local state folder (could not limit access to your user).");
+    expect(errorDetail(shared)).toBe("Quire could not save the history of what you saw (other users control the location).");
+    expect(errorCause({ code: "io", message: "x" })).toBeNull();
+    // Any other detail stays the backend text.
+    expect(errorDetail({ code: "path_not_found", message: "path does not exist: /x" })).toBe("path does not exist: /x");
   });
 });

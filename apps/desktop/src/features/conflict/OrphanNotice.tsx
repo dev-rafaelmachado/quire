@@ -37,7 +37,7 @@ export function OrphanNotice({ instanceId, version }: { instanceId: number; vers
       </span>
       {names.map((name) => (
         <span key={name} className="flex items-center gap-2 pl-6">
-          <code className="min-w-0 flex-1 truncate font-code text-[11.5px]">{name}</code>
+          <code className="min-w-0 flex-1 truncate font-code text-xs">{name}</code>
           <Button onClick={() => void remove(name)}>{t("conflict.removeOrphan", { name })}</Button>
         </span>
       ))}

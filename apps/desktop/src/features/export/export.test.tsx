@@ -19,18 +19,21 @@ const instance = {
   progress: null,
 };
 const spec = { id: 5, folder: "acme-142-service-tokens", issueKey: "ACME-142", instances: [instance], defaultIndex: 0, versionsBadge: null };
-const projects: ProjectSummary[] = [{ id: 1, key: "k", name: "acme_gateway", alias: null, preset: "exban", suggestedPreset: null, gitWarning: null, specs: [spec] }];
+const projects: ProjectSummary[] = [{ id: 1, key: "k", name: "acme_gateway", alias: null, preset: "sdd", suggestedPreset: null, gitWarning: null, specs: [spec] }];
 const file = (name: string) => ({ name, size: 1, mtimeMs: 1, primary: true });
 const detail: SpecDetail = {
-  project: { id: 1, name: "acme_gateway", displayName: "acme_gateway", preset: "exban", issueUrlBase: null },
+  project: { id: 1, name: "acme_gateway", displayName: "acme_gateway", preset: "sdd", issueUrlBase: null },
   spec,
   instanceIndex: 0,
   files: ["spec.md", "tasks.md", "gates.jsonl", "lessons.jsonl", "notes.md", "payload.json", "README.MD"].map(file),
   tabs: ["spec.md", "tasks.md", "gates.jsonl", "lessons.jsonl"],
   others: ["notes.md", "payload.json", "README.MD"],
+  excluded: [],
   header: [],
   headerFiles: [],
   missingFiles: [],
+  statusTone: null,
+  blockers: { kind: "unknown" },
 };
 const config: ConfigView = {
   path: "/cfg/config.toml",
@@ -38,11 +41,14 @@ const config: ConfigView = {
   scanPaths: ["/ws"],
   pollIntervalMs: 3000,
   projects: [],
-  presets: ["exban"],
+  presets: ["sdd"],
   theme: null,
   language: null,
   scanPathStatus: [],
   editable: true,
+  rememberSeen: true,
+  onOpen: "home",
+  recents: 8,
 };
 const TEXT: Record<string, string> = { "spec.md": "# ACME-142 — Tokens de serviço\n\nCorpo da spec.\n", "tasks.md": "# Tarefas\n\n- [ ] T1\n" };
 let leaks: unknown[] = [];
@@ -52,7 +58,7 @@ const exportCheck = vi.fn(async () => leaks);
 const exportPrint = vi.fn(async () => null);
 const handlers: Record<string, (...a: unknown[]) => unknown> = {
   getConfig: () => config,
-  getWatchStatus: () => ({ repos: 1, native: 1, polled: 0, pollIntervalMs: 3000, fallbacks: [] }),
+  getWatchStatus: () => ({ repos: 1, native: 1, polled: 0, pollIntervalMs: 3000, fallbacks: [], error: null }),
   listProjects: () => projects,
   getSpec: () => detail,
   readFile: (_id, name) => ({ name, kind: "markdown", size: 1, text: TEXT[name as string] ?? "# x\n", large: false }),
@@ -68,7 +74,8 @@ vi.mock("../../lib/ipc", () => ({
   events: new Proxy({}, { get: () => ({ listen: async () => () => undefined }) }),
 }));
 vi.mock("../../lib/markdown/highlight", () => ({ highlight: async () => null, cachedHighlight: () => undefined, canHighlight: () => false, highlightLight: async () => null }));
-vi.mock("./deps", () => ({ appDeps: () => ({ mermaid: async () => "<svg></svg>", highlight: async () => null, image: async () => null }) }));
+let images: Record<string, { omitted: "outside" | "broken" }> = {};
+vi.mock("./deps", () => ({ appDeps: () => ({ mermaid: async () => "<svg></svg>", highlight: async () => null, image: async (name: string) => images[name] ?? null }) }));
 
 const { App } = await import("../../App");
 const { useWorkspace } = await import("../workspace/store");
@@ -77,11 +84,14 @@ const { useExport } = await import("./store");
 async function openDialog() {
   useWorkspace.setState({ selectedSpecId: 5 });
   render(<App />);
-  fireEvent.click(await screen.findByRole("button", { name: "Exportar a spec" }, { timeout: 5000 }));
+  // Exportar is in the "···" menu of the status strip (BAR-05).
+  fireEvent.click(await screen.findByRole("button", { name: "Mais ações" }, { timeout: 5000 }));
+  fireEvent.click(await screen.findByRole("menuitem", { name: "Exportar a spec" }));
   return screen.findByRole("dialog", { name: "Exportar a spec" });
 }
 
 beforeEach(() => {
+  images = {};
   leaks = [];
   savedAs = "ACME-142-tokens-de-servico.html";
   exportSave.mockClear();
@@ -94,6 +104,25 @@ afterEach(() => {
 });
 
 describe("export dialog", () => {
+  it("lists the images left out, with the reason in words, after saving (SCU-03, SCU-04)", async () => {
+    const before = TEXT["tasks.md"] ?? "";
+    TEXT["tasks.md"] = "# Tarefas\n\n![Fluxo](diagrama-externo.png)\n\n![](imagem-quebrada.png)\n";
+    images = { "diagrama-externo.png": { omitted: "outside" }, "imagem-quebrada.png": { omitted: "broken" } };
+    try {
+      const dialog = await openDialog();
+      fireEvent.click(within(dialog).getByRole("button", { name: "Exportar HTML" }));
+      const list = await within(dialog).findByRole("list", { name: "Imagens omitidas" });
+      const items = within(list).getAllByRole("listitem").map((li) => li.textContent);
+      expect(items).toEqual(["↗diagrama-externo.png em tasks.mdfora da worktree", "⛓imagem-quebrada.png em tasks.mdlink quebrado"]);
+      expect(within(dialog).getByText("2 imagens ficaram fora da exportação:")).toBeTruthy();
+      const [html] = exportSave.mock.calls[0] as unknown as [string];
+      expect(html).toContain("[imagem omitida: Fluxo (diagrama-externo.png) — fora da worktree]");
+      expect(html).toContain("[imagem omitida: imagem-quebrada.png — link quebrado]");
+    } finally {
+      TEXT["tasks.md"] = before;
+    }
+  });
+
   it("offers only Markdown files, the tabs checked (EXP-08), and saves through the backend", async () => {
     const dialog = await openDialog();
     const boxes = within(dialog).getAllByRole("checkbox") as HTMLInputElement[];
@@ -126,7 +155,8 @@ describe("export dialog", () => {
     expect(screen.queryByRole("dialog")).toBeNull();
     expect(exportSave).not.toHaveBeenCalled();
 
-    fireEvent.click(screen.getByRole("button", { name: "Exportar a spec" }));
+    fireEvent.click(screen.getByRole("button", { name: "Mais ações" }));
+    fireEvent.click(await screen.findByRole("menuitem", { name: "Exportar a spec" }));
     dialog = await screen.findByRole("dialog", { name: "Exportar a spec" });
     fireEvent.click(within(dialog).getByRole("button", { name: "Exportar HTML" }));
     fireEvent.click(await within(dialog).findByRole("button", { name: "Exportar mesmo assim" }));

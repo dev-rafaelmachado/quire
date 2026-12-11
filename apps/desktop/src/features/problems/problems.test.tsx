@@ -24,22 +24,25 @@ const projects: ProjectSummary[] = [
     key: "k",
     name: "acme_lab",
     alias: null,
-    preset: "exban",
+    preset: "sdd",
     suggestedPreset: null,
     gitWarning: null,
     specs: [{ id: 5, folder: "spec-11-defects", issueKey: "SPEC-11", instances: [instance], defaultIndex: 0, versionsBadge: null }],
   },
 ];
 const detail: SpecDetail = {
-  project: { id: 1, name: "acme_lab", displayName: "acme_lab", preset: "exban", issueUrlBase: null },
+  project: { id: 1, name: "acme_lab", displayName: "acme_lab", preset: "sdd", issueUrlBase: null },
   spec: projects[0]!.specs[0]!,
   instanceIndex: 0,
   files: [],
   tabs: ["spec.md", "tasks.md"],
   others: [],
+  excluded: [],
   header: [],
   headerFiles: [],
   missingFiles: [],
+  statusTone: null,
+  blockers: { kind: "unknown" },
 };
 const config: ConfigView = {
   path: "/cfg/config.toml",
@@ -47,11 +50,14 @@ const config: ConfigView = {
   scanPaths: ["/ws"],
   pollIntervalMs: 3000,
   projects: [],
-  presets: ["exban"],
+  presets: ["sdd"],
   theme: null,
   language: null,
   scanPathStatus: [],
   editable: true,
+  rememberSeen: true,
+  onOpen: "home",
+  recents: 8,
 };
 let report: LintReport = {
   problems: [
@@ -59,12 +65,22 @@ let report: LintReport = {
     { rule: "task-without-requirement", severity: "warning", file: "tasks.md", line: 3, params: { task: "T3" } },
     { rule: "criterion-without-evidence", severity: "info", file: "spec.md", line: 9, params: { id: "DEF-02" } },
   ],
-  warnings: [{ scope: "projects.acme_lab.lint", key: "unknwon-id", code: "unknown_rule", value: "off" }],
+  warnings: [
+    { scope: "projects.acme_lab.lint", key: "unknwon-id", code: "unknown_rule", value: "off" },
+    { scope: "presets.sdd.state.note", key: "ci", code: "invalid_phrase", value: " … " },
+    // T33: the old name of the sdd preset, read as sdd and said once, without the old name. The core sends no
+    // value; one is given here to show the panel would not print it anyway.
+    { scope: "projects.acme_lab", key: "preset", code: "legacy_preset_name", value: "exban" },
+    { scope: "presets.mid", key: "extends", code: "legacy_preset_name", value: null },
+    { scope: "presets", key: "sdd", code: "legacy_preset_table", value: null },
+  ],
+  errorCount: 1,
+  warningCount: 1,
 };
 const TEXT = "# SPEC-11\n\nlinha\n";
 const handlers: Record<string, (...a: unknown[]) => unknown> = {
   getConfig: () => config,
-  getWatchStatus: () => ({ repos: 1, native: 1, polled: 0, pollIntervalMs: 3000, fallbacks: [] }),
+  getWatchStatus: () => ({ repos: 1, native: 1, polled: 0, pollIntervalMs: 3000, fallbacks: [], error: null }),
   listProjects: () => projects,
   getSpec: () => detail,
   readFile: (_id, file) => ({ name: file, kind: "markdown", size: TEXT.length, text: TEXT, large: false }),
@@ -101,20 +117,27 @@ describe("structure problems", () => {
   it("count errors and warnings only, open at the line, and follow lint://changed", async () => {
     useWorkspace.setState({ selectedSpecId: 5 });
     render(<App />);
-    // Header (a button) and sidebar (an image) show 1 error and 1 warning; information does not count.
-    await waitFor(() => expect(screen.getAllByLabelText("1 erro(s) e 1 aviso(s) de estrutura")).toHaveLength(2));
-    fireEvent.click(screen.getByRole("button", { name: "1 erro(s) e 1 aviso(s) de estrutura" }));
+    // The status strip (a button) and the sidebar (an image) show 1 error and 1 warning;
+    // information does not count.
+    await waitFor(() => expect(screen.getAllByLabelText("1 erro e 1 aviso de estrutura")).toHaveLength(1));
+    fireEvent.click(await screen.findByRole("button", { name: "1 erro e 1 aviso de estrutura. Abrir o painel de problemas" }));
     const panel = await screen.findByRole("region", { name: "Problemas de estrutura" });
     expect(panel.textContent).toContain("DEF-01 está definido mais de uma vez (a primeira na linha 8)");
     expect(panel.textContent).toContain("informação · criterion-without-evidence · spec.md:9");
     expect(panel.textContent).toContain('regra desconhecida "unknwon-id"');
+    expect(panel.textContent).toContain('presets.sdd.state.note: frase inválida em ci (" … ")');
+    expect(panel.textContent).toContain('projects.acme_lab.preset: nome de preset antigo; troque por "sdd"');
+    expect(panel.textContent).toContain('presets.mid.extends: nome de preset antigo; troque por "sdd"');
+    expect(panel.textContent).toContain("Uma tabela de preset usa o nome antigo; renomeie para [presets.sdd], junto com as subtabelas .lint e .state");
+    expect(panel.textContent).not.toContain("exban");
     fireEvent.click(screen.getByRole("button", { name: /T3 não tem o campo Requirement/ }));
     await waitFor(() => expect(useSpecView.getState().file).toBe("tasks.md"));
 
     // The scan thread linted again after a change: the panel and the counts follow.
-    report = { problems: report.problems.filter((p) => p.rule !== "duplicate-id"), warnings: [] };
+    report = { problems: report.problems.filter((p) => p.rule !== "duplicate-id"), warnings: [], errorCount: 0, warningCount: 1 };
     await act(async () => lintChanged?.({ payload: { instanceIds: [10] } }));
     await waitFor(() => expect(screen.queryByText(/DEF-01 está definido/)).toBeNull());
-    await waitFor(() => expect(screen.getAllByLabelText("0 erro(s) e 1 aviso(s) de estrutura")).toHaveLength(2));
+    await waitFor(() => expect(screen.getAllByLabelText("0 erros e 1 aviso de estrutura")).toHaveLength(1));
+    expect(screen.getByRole("button", { name: "0 erros e 1 aviso de estrutura. Abrir o painel de problemas" })).toBeTruthy();
   });
 });

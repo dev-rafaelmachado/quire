@@ -66,7 +66,10 @@ pub async fn evidence_chain(
         .unwrap_or_else(std::sync::PoisonError::into_inner);
     let preset = config.preset_for(&info.project_name);
     Ok(quire_core::evidence::evidence_chain(
-        &info.path, preset, &id,
+        &info.repo_root,
+        &info.path,
+        preset,
+        &id,
     ))
 }
 

@@ -23,7 +23,7 @@ const wt = inst(11, "/ws/projects/.worktrees/acme-142/acme_gateway", "feat/acme-
 const ext = inst(12, "/ws/external/acme-170/acme_gateway", "feat/acme-170-rate-limit", "worktree", "h2");
 const spec = { id: 5, folder: "acme-170-rate-limit", issueKey: "ACME-170", instances: [main, wt, ext], defaultIndex: 0, versionsBadge: 3 };
 const projects: ProjectSummary[] = [
-  { id: 1, key: "k", name: "acme_gateway", alias: null, preset: "exban", suggestedPreset: null, gitWarning: null, specs: [spec] },
+  { id: 1, key: "k", name: "acme_gateway", alias: null, preset: "sdd", suggestedPreset: null, gitWarning: null, specs: [spec] },
 ];
 const files: Record<number, Record<string, string | null>> = {
   10: { "spec.md": "# ACME-170\n", "tasks.md": "- [x] T1: Contador\n- [ ] T2: Resposta 429 com Retry-After\n", "design.md": "# Design\n" },
@@ -35,15 +35,18 @@ const files: Record<number, Record<string, string | null>> = {
   },
 };
 const detailOf = (id: number): SpecDetail => ({
-  project: { id: 1, name: "acme_gateway", displayName: "acme_gateway", preset: "exban", issueUrlBase: null },
+  project: { id: 1, name: "acme_gateway", displayName: "acme_gateway", preset: "sdd", issueUrlBase: null },
   spec,
   instanceIndex: spec.instances.findIndex((i) => i.id === id),
   files: Object.keys(files[id] ?? files[10]!).map((name) => ({ name, size: 1, mtimeMs: 1, primary: true })),
   tabs: ["spec.md", "design.md", "tasks.md"],
   others: [],
+  excluded: [],
   header: [],
   headerFiles: [],
   missingFiles: [],
+  statusTone: null,
+  blockers: { kind: "unknown" },
 });
 const config: ConfigView = {
   path: "/cfg/config.toml",
@@ -51,16 +54,19 @@ const config: ConfigView = {
   scanPaths: ["/ws"],
   pollIntervalMs: 3000,
   projects: [],
-  presets: ["exban"],
+  presets: ["sdd"],
   theme: null,
   language: null,
   scanPathStatus: [],
   editable: true,
+  rememberSeen: true,
+  onOpen: "home",
+  recents: 8,
 };
 const called: string[] = [];
 const handlers: Record<string, (...a: unknown[]) => unknown> = {
   getConfig: () => config,
-  getWatchStatus: () => ({ repos: 1, native: 1, polled: 0, pollIntervalMs: 3000, fallbacks: [] }),
+  getWatchStatus: () => ({ repos: 1, native: 1, polled: 0, pollIntervalMs: 3000, fallbacks: [], error: null }),
   listProjects: () => projects,
   getSpec: (_spec, id) => detailOf((id as number | null) ?? 10),
   readFile: (id, name) => {
@@ -117,7 +123,7 @@ describe("compare copies", () => {
     const list = within(view).getByRole("list", { name: "Arquivos das duas cópias" });
     await waitFor(() => expect(within(list).getAllByRole("button")).toHaveLength(4));
     expect(within(list).getAllByRole("button").map((b) => b.textContent)).toEqual(["tasks.md±2", "notes.mdsó na escolhida", "design.md=", "spec.md="]);
-    expect(within(view).getByRole("status").textContent).toBe("1 arquivo(s) divergem, 2 idêntico(s), 1 só numa cópia.");
+    expect(within(view).getByRole("status").textContent).toBe("1 arquivo diverge, 2 idênticos, 1 só numa cópia.");
     // Before and after name their copies in full: they wrap, never end cut (T18).
     for (const label of view.querySelectorAll("dd")) {
       expect(label.className).not.toContain("truncate");
@@ -134,7 +140,9 @@ describe("compare copies", () => {
     expect(await screen.findByText(/notes\.md só existe em feat\/acme-170-rate-limit/)).toBeTruthy();
     // Only disk reads: no history call, so no git.
     expect(called.filter((c) => c.startsWith("history"))).toEqual([]);
-    expect(new Set(called)).toEqual(new Set(["getSpec", "readFile"]));
+    // `recordVisit` is the resume bookkeeping (T13): it fires 600 ms after an open, so a slow
+    // run sees it and a fast one does not. It writes navigation.json and never touches git.
+    expect(new Set(called.filter((c) => c !== "recordVisit"))).toEqual(new Set(["getSpec", "readFile"]));
   });
 
   it("warns that unsaved changes are not in the comparison", async () => {

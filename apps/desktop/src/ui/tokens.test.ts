@@ -29,15 +29,24 @@ export function contrast(a: string, b: string): number {
 }
 
 // Text/background pairs used by the UI (wireframes 1-4).
-const TEXTS = ["text", "muted", "faint", "acc", "ok", "warn"] as const;
+const TEXTS = ["text", "muted", "faint", "acc", "ok", "warn", "err"] as const;
 const SURFACES = ["bg", "side", "panel", "raise"] as const;
 const TINTED: ReadonlyArray<readonly [string, string]> = [
   ["acc", "acc-bg"],
   ["ok", "ok-bg"],
   ["warn", "warn-bg"],
+  ["err", "err-bg"],
+  ["text", "err-bg"],
   ["text", "code"],
   ["muted", "code"],
   ["faint", "code"],
+];
+
+// Non-text control edges (WCAG 1.4.11, VIS-01): the control border on every surface and on the
+// selection background, and the focus ring (--acc) on every surface.
+const CONTROL: ReadonlyArray<readonly [string, string]> = [
+  ...[...SURFACES, "acc-bg"].map((b) => ["line-strong", b] as const),
+  ...SURFACES.map((b) => ["acc", b] as const),
 ];
 
 describe("design tokens", () => {
@@ -54,6 +63,17 @@ describe("design tokens", () => {
         .map(([f, b]) => ({ pair: `${f}/${b}`, ratio: contrast(p[f] ?? "#000000", p[b] ?? "#000000") }))
         .filter((r) => r.ratio < 4.5);
       expect(Object.keys(p).length).toBeGreaterThan(10);
+      expect(failures).toEqual([]);
+    });
+  }
+
+  for (const theme of ["qd", "ql"] as const) {
+    it(`control edges and focus reach 3:1 in ${theme === "qd" ? "dark" : "light"} theme`, () => {
+      const p = palettes(appTokens)[theme];
+      expect(p["line-strong"]).toMatch(/^#/);
+      const failures = CONTROL.map(([f, b]) => ({ pair: `${f}/${b}`, ratio: contrast(p[f] ?? "#000000", p[b] ?? "#000000") })).filter(
+        (r) => r.ratio < 3,
+      );
       expect(failures).toEqual([]);
     });
   }

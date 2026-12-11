@@ -3,11 +3,16 @@
 # Linux x86_64 (PKG-01, TD-38). A tag with a suffix (v0.2.0-rc.1) makes a pre-release; the
 # installers carry the numeric version of tauri.conf.json, since the MSI accepts only numbers.
 # The release always stays a draft: publishing is manual.
+# Pushed to a candidate/* branch, or run by hand (workflow_dispatch), it builds the same
+# packages from that commit and keeps them as workflow artifacts, with no tag and no release:
+# a candidate the author can download and test before deciding (C6).
 name: Release
 
 on:
   push:
     tags: ["v*"]
+    branches: ["candidate/**"]
+  workflow_dispatch:
 
 permissions:
   contents: write
@@ -59,6 +64,7 @@ jobs:
       # tauri build compiles the frontend (beforeBuildCommand) and the binary with the
       # custom protocol, then bundles.
       - uses: tauri-apps/tauri-action@v1
+        if: startsWith(github.ref, 'refs/tags/')
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         with:
@@ -72,6 +78,29 @@ jobs:
           releaseBody: See CHANGELOG.md for what changed, README.md for installation and docs/e2e.md for the test script.
           releaseDraft: true
           prerelease: ${{ contains(github.ref_name, '-') }}
+
+      # Candidate without a tag: the same build and bundles, kept as an artifact of the run.
+      - name: Build the candidate packages (no tag)
+        if: ${{ !startsWith(github.ref, 'refs/tags/') }}
+        shell: bash
+        working-directory: apps/desktop
+        run: |
+          args=(--bundles "${{ matrix.bundles }}")
+          if [ "${{ runner.os }}" = "Windows" ]; then
+            args+=(--config "$GITHUB_WORKSPACE/apps/desktop/src-tauri/tauri.bundle-windows.conf.json")
+          fi
+          pnpm tauri build "${args[@]}"
+
+      - name: Keep the candidate packages
+        if: ${{ !startsWith(github.ref, 'refs/tags/') }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: quire-candidate-${{ runner.os }}-${{ github.sha }}
+          if-no-files-found: error
+          path: |
+            target/release/bundle/deb/*.deb
+            target/release/bundle/appimage/*.AppImage
+            target/release/bundle/msi/*.msi
 
   # PKG-01, TD-38: `quire lint` for CI runners, without WebKit. Built on the same glibc as the
   # AppImage and without the Tauri system dependencies, which proves the crate does not pull
@@ -129,7 +158,18 @@ jobs:
           echo "name=$name" >> "$GITHUB_OUTPUT"
 
       - name: Attach to the draft release
+        if: startsWith(github.ref, 'refs/tags/')
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           NAME: ${{ steps.package.outputs.name }}
         run: gh release upload "$GITHUB_REF_NAME" "$NAME" "$NAME.sha256" --clobber
+
+      - name: Keep the standalone CLI (no tag)
+        if: ${{ !startsWith(github.ref, 'refs/tags/') }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: quire-cli-linux-${{ github.sha }}
+          if-no-files-found: error
+          path: |
+            ${{ steps.package.outputs.name }}
+            ${{ steps.package.outputs.name }}.sha256
