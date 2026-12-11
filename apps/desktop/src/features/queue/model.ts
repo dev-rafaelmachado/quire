@@ -85,8 +85,17 @@ export function rowsOf(group: QueueGroupView): GroupRow[] {
   return rows.map((r, i) => [r, i] as const).sort(([a, i], [b, j]) => weight(a) - weight(b) || i - j).map(([r]) => r);
 }
 
+/** A waiting row is named by its copy and task, never by its line: a line added above the task
+ *  keeps the same row, so the focus stays on it and comes back to it with Alt+← (119d). The
+ *  same task listed twice (an id in two places) numbers the later ones. */
 export function waitingRows(items: readonly WaitingView[]): WaitingRow[] {
-  return items.map((item) => ({ type: "waiting", id: `waiting${SEP}${item.copy.identity.copy}${SEP}${item.task}${SEP}${item.line}`, item }));
+  const seen = new Map<string, number>();
+  return items.map((item) => {
+    const base = `waiting${SEP}${item.copy.identity.copy}${SEP}${item.task}`;
+    const n = seen.get(base) ?? 0;
+    seen.set(base, n + 1);
+    return { type: "waiting", id: n === 0 ? base : `${base}${SEP}${n}`, item };
+  });
 }
 
 /** "branch · worktree", or the worktree alone without a branch. */
