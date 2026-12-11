@@ -53,7 +53,8 @@ What needs you, what changed since you saw it, the keyboard and the zoom.
   "seen" and the export leave these files out; a broken link is never followed. A link
   pointed elsewhere while a file is being read is not read, also when copies are indexed or
   compared. The evidence chain, the lines under "Referenciado em", the lint and the history
-  comparison with the disk read these files the same way.
+  comparison with the disk read these files the same way. Named pipes, sockets and devices
+  are never read and never make a read wait, and the history lists new files as the scan does.
 - **Local state:** a `user-state/` folder next to the index cache keeps the recents, filters,
   collapsed groups and columns, the zoom and what you saw, with sizes, limits and "Esquecer" in
   Preferences → "Estado local". It stays on the machine; nothing goes to the network.

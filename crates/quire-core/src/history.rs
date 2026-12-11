@@ -615,19 +615,16 @@ impl History {
                 }
             }
         }
-        if let Ok(entries) = std::fs::read_dir(repo.join(&folder)) {
-            for e in entries.flatten() {
-                if !e.path().is_file() {
-                    continue;
-                }
-                let path = format!("{folder}/{}", e.file_name().to_string_lossy());
-                if !in_commit.contains(&path) {
-                    out.push(Change {
-                        status: ChangeStatus::Added,
-                        path,
-                        old_path: None,
-                    });
-                }
+        // New files are listed the way the scan lists a spec folder (C4a): a link out of the
+        // worktree, or a folder that leads out of it, contributes no name.
+        for name in crate::scan::list_files(repo, &repo.join(&folder)) {
+            let path = format!("{folder}/{name}");
+            if !in_commit.contains(&path) {
+                out.push(Change {
+                    status: ChangeStatus::Added,
+                    path,
+                    old_path: None,
+                });
             }
         }
         out.sort_by(|a, b| a.path.cmp(&b.path));
