@@ -606,4 +606,44 @@ describe("Precisa de mim (A2b)", () => {
     await waitFor(() => expect(screen.queryByRole("button", { name: /Esperando outra coisa/ })).toBeNull());
     await waitFor(() => expect(rows()).toContain(document.activeElement));
   });
+
+  it("a refresh by the watcher while a waiting task is being opened still warns and opens nothing (119d)", async () => {
+    useQueue.setState({ waitingOpen: true });
+    render(<QueueView />);
+    const waitingRow = () => screen.queryByRole("button", { name: /tarefa T3 espera outra coisa/ });
+    await waitFor(() => expect(waitingRow()).not.toBeNull());
+    let answer: (r: ReasonResolution) => void = () => undefined;
+    triageResolve.mockReturnValue(new Promise<ReasonResolution>((resolve) => (answer = resolve)));
+    const row = waitingRow() as HTMLElement;
+    row.focus();
+    fireEvent.click(row);
+    // The edit that ended the wait reaches the watcher first: the queue loses the row (and the
+    // section) while the command is still reading the copy.
+    triageQueue.mockResolvedValue({ ...queue(), waiting: [] });
+    await act(() => useQueue.getState().load());
+    expect(waitingRow()).toBeNull();
+    await act(async () => answer({ resolution: { kind: "gone" }, specId: null, instanceId: null }));
+    expect(await screen.findByText(/Esse motivo não está mais lá/)).toBeTruthy();
+    expect(useWorkspace.getState().selectedSpecId).toBeNull();
+    expect(useSpecView.getState().requestedTab).toBeNull();
+    await waitFor(() => expect(rows()).toContain(document.activeElement));
+    // The notice stays on screen however far down the list was scrolled.
+    const notice = screen.getByText(/Esse motivo não está mais lá/);
+    expect(notice.closest("[data-queue-top]")?.className).toContain("sticky");
+  });
+
+  it("a refresh by the watcher that takes away the focused row moves the focus to the nearest row left (119d)", async () => {
+    useQueue.setState({ waitingOpen: true });
+    render(<QueueView />);
+    const waitingRow = () => screen.queryByRole("button", { name: /tarefa T3 espera outra coisa/ });
+    await waitFor(() => expect(waitingRow()).not.toBeNull());
+    (waitingRow() as HTMLElement).focus();
+    // The task stopped waiting before any key: no action, so no notice, but the focus stays in
+    // the queue, where Return still does something, instead of falling to the page.
+    triageQueue.mockResolvedValue({ ...queue(), waiting: [] });
+    await act(() => useQueue.getState().load());
+    expect(waitingRow()).toBeNull();
+    expect(rows()).toContain(document.activeElement);
+    expect(screen.queryByText(/Esse motivo não está mais lá/)).toBeNull();
+  });
 });

@@ -596,6 +596,24 @@ function List({ view, split, now }: { view: View; split: Split; now: number }) {
       useQueueActions.getState().focusLater(null);
     }
   });
+  // A refresh with no action (the watcher) took away the row that had the focus: the focus goes
+  // to the nearest row left, else to the empty state's heading, never to the page, where a key
+  // would do nothing (119d).
+  const shown = useRef<string[]>([]);
+  useLayoutEffect(() => {
+    const before = shown.current;
+    shown.current = items;
+    if (focusAfter || !focused || items.includes(focused)) return;
+    const active = document.activeElement;
+    if (active && active !== document.body) return;
+    const at = before.indexOf(focused);
+    if (at < 0) return;
+    const next = [...before.slice(at + 1), ...before.slice(0, at).reverse()].find((i) => items.includes(i));
+    if (next !== undefined) {
+      roving.focus(next);
+      useQueue.getState().setFocused(next);
+    } else document.querySelector<HTMLElement>("[data-queue-empty]")?.focus();
+  });
   const act = (row: GroupRow): RowAct => {
     const skipped = skippedIds.includes(row.id);
     // Nothing opened (R4: the reason or a copy is gone, the copies are the same now): the focus
@@ -690,7 +708,7 @@ function ActionBar({ view }: { view: View }) {
     place.onClose();
   };
   return (
-    <div data-queue-live aria-live="polite" aria-atomic="true" className="sticky top-0 z-10 mt-4 empty:mt-0">
+    <div data-queue-live aria-live="polite" aria-atomic="true" className="mt-4 empty:mt-0">
       {seenMessage ? (
         <SeenBar instanceId={undefined} file={null} queue={place} />
       ) : said ? (
@@ -736,8 +754,12 @@ function Body({ view, split, projectRef }: { view: View; split: Split; projectRe
     <>
       <Banners view={view} />
       {view.total > 0 || filtered ? <Filters view={view} projectRef={projectRef} /> : null}
-      <NoticeBar />
-      <ActionBar view={view} />
+      {/* Both stay on screen while the list scrolls: the waiting section is at its end, and a
+          notice about one of its rows must not land above the fold (119d). */}
+      <div data-queue-top className="sticky top-0 z-10">
+        <NoticeBar />
+        <ActionBar view={view} />
+      </div>
       {allSkipped ? (
         <Centered icon={<SkipForward aria-hidden="true" className="size-8 text-faint" />} title={t("queue.actions.allSkippedTitle")}>
           <p className="m-0 text-[12.5px] text-muted">{t("queue.actions.allSkippedHint")}</p>
