@@ -8,6 +8,11 @@ import { useSpecStatus } from "../spec-status/store";
 import { Button, cx, ErrorDetail } from "../../ui";
 import { useTasks } from "./store";
 
+/** The column of phase cards: the guide's reading width (~736 px, as the rendered Markdown of the
+ *  other tabs) plus its 24 px margins, centered in the center column on wide windows (RL-12). The
+ *  cards stay at or above 720 px there, where a note goes beside the title (RL-01). */
+export const TASKS_COLUMN = "mx-auto flex w-full max-w-[784px] flex-col gap-3 px-6";
+
 export type TasksSurface = "structured" | "loading" | "error" | "plain";
 
 /** What the tasks tab of `instanceId` shows: the phases, a skeleton while they are on their way,
@@ -41,7 +46,7 @@ export function TasksSkeleton() {
         <Bar className="w-44" />
         <Bar className="w-24" />
       </div>
-      <div aria-hidden="true" className="mx-auto flex w-full max-w-[860px] flex-col gap-3 px-6 pt-5">
+      <div aria-hidden="true" className={cx(TASKS_COLUMN, "pt-5")}>
         {[0, 1].map((i) => (
           <div key={i} className="flex flex-col gap-2 rounded-[var(--radius-lg)] border border-line bg-panel px-4 py-3">
             <Bar className="w-2/5" />

@@ -34,7 +34,7 @@ Os wireframes são HTML estático (nomes sintéticos), abertos direto no navegad
 - **Bordas de controle:** campos, selects, `Segmented`, checkboxes e rádios usam `--line-strong` (≥ 3:1 sobre `--bg`, `--side`, `--panel`, `--raise` e `--acc-bg`). `--line` fica para divisórias e contornos de painel, que não precisam ser achados para operar.
 - **Alvos e tamanhos:** todo alvo clicável tem pelo menos 24×24 px. Texto corrido tem no mínimo 12 px; 11 px só em chips e rótulos de seção, sempre com peso médio ou semibold.
 - **Abas refletem os arquivos existentes** na spec; arquivos fora do conjunto primário ficam em "outros".
-- **Leitura primeiro:** o conteúdo renderizado tem largura máxima de ~736 px; tabelas largas rolam dentro do próprio bloco.
+- **Leitura primeiro:** o conteúdo renderizado tem largura máxima de ~736 px, centrado em janelas largas; tabelas largas rolam dentro do próprio bloco. Os cartões de fase da aba tasks seguem a mesma largura de leitura.
 - **Somente leitura é visível:** arquivos gerados por agente e o checkbox desativado mostram um cadeado e dizem o motivo.
 - Elementos interativos são `button`, `a` e `input` reais, com `aria-label` em botões só de ícone.
 

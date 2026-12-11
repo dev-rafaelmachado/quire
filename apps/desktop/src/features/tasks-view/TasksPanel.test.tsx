@@ -353,6 +353,19 @@ describe("title first next to a note (RL-01)", () => {
   });
 });
 
+describe("wide windows (RL-12)", () => {
+  it("keeps the cards at the guide's reading width, centered like the other tabs", () => {
+    render(<TasksPanel view={view} />);
+    const column = document.querySelector("[data-tasks-list] > [data-tasks-column]") as HTMLElement;
+    // 736 px of cards (the width of rendered Markdown) plus the 24 px margins, centered.
+    expect(column.className).toContain("max-w-[784px]");
+    expect(column.className).toContain("px-6");
+    expect(column.className).toContain("mx-auto");
+    expect(column.className).toContain("w-full");
+    expect(column.className).not.toContain("max-w-[860px]");
+  });
+});
+
 describe("Ir para a próxima (TSK-04)", () => {
   it("selects R1, opens its phase and scrolls the list to it, with scrollWithin", () => {
     useTasks.setState({ selected: "T1", expanded: new Set(["f1"]) });
