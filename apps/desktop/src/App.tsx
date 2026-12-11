@@ -1,6 +1,7 @@
 import { useEffect } from "react";
 import { Shell } from "./app/Shell";
 import { useColumns } from "./app/columns";
+import { installZoomKeys } from "./app/zoom";
 import { TopBar } from "./app/TopBar";
 import { InstanceBadge } from "./features/spec-view/InstanceBadge";
 import { useLiveUpdates } from "./features/spec-view/live";
@@ -113,6 +114,8 @@ export function App() {
   useEffect(() => installNavigationKeys(window), []);
   // Alt+Home: back to "Precisa de mim" from anywhere (A2b).
   useEffect(() => installHomeKey(window), []);
+  // Ctrl+=, Ctrl+-, Ctrl+0: the zoom of the app (ZOM-01).
+  useEffect(() => installZoomKeys(window), []);
   const canBack = useNavigation((s) => s.back.length > 0);
   const canForward = useNavigation((s) => s.forward.length > 0);
 

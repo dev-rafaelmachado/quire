@@ -1,6 +1,7 @@
 import { t } from "../../lib/i18n";
 import type { StatusError } from "../../lib/ipc";
 import { StatusDot } from "../../ui";
+import { useZoom } from "../../app/zoom";
 import { counts } from "./model";
 import { useWorkspace } from "./store";
 
@@ -32,6 +33,7 @@ export function WorkspaceStatus() {
   const scan = useWorkspace((s) => s.scan);
   const watch = useWorkspace((s) => s.watch);
   const storage = useWorkspace((s) => s.storage);
+  const zoom = useZoom((s) => s.notice);
   const c = counts(projects);
   const updating = scan?.phase === "scanning" || scan?.phase === "indexing";
   const watching = watch !== null && watch.repos > 0;
@@ -82,6 +84,13 @@ export function WorkspaceStatus() {
       </div>
       <div className="flex-1" />
       <span className="flex-none">
+        {/* A changed zoom, for a moment (ZOM-05). The live region is always there, empty in
+            between, so a screen reader announces each change; a plain live region, not a
+            `status`, which the bar keeps for warnings. */}
+        <span aria-live="polite" aria-atomic="true" data-zoom-notice className="text-text">
+          {zoom !== null ? t("statusbar.zoom", { percent: zoom }) : null}
+        </span>
+        {zoom !== null ? " · " : null}
         {t("statusbar.counts", { specs: t("scan.specs", { n: c.specs }), projects: t("scan.projects", { n: c.projects }) })}
         {" · "}
         {updating ? t("statusbar.indexUpdating") : t("statusbar.indexFresh")}
