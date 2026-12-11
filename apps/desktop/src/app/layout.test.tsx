@@ -71,6 +71,7 @@ const saved: Navigation = {
   collapsed: ["/home/dev/beta/.git"],
   palette: [],
   layout: { sidebarCollapsed: false, rightCollapsed: false },
+  zoom: 100,
 };
 let navigation: Navigation = saved;
 /** The backend applies a patch over what it keeps (the recents are never in one). */
