@@ -146,6 +146,12 @@ const { App } = await import("../../App");
 const { useWorkspace } = await import("../workspace/store");
 const { useEditor } = await import("../editor/store");
 const { useSpecView } = await import("./store");
+const { currentEditor } = await import("../editor/EditorPane");
+const { undo } = await import("@codemirror/commands");
+
+// jsdom has no layout for ranges; CodeMirror measures text with them once the editor is mounted.
+Range.prototype.getClientRects ??= () => [] as unknown as DOMRectList;
+Range.prototype.getBoundingClientRect ??= () => new DOMRect();
 
 /** Opens the spec, the "outros" tab and the link `name`; returns its panel. */
 async function openLink(name: string) {
@@ -279,6 +285,43 @@ describe("links out of the worktree", () => {
     await useSpecView.getState().refresh();
     await waitFor(() => expect(useEditor.getState().buffer?.locked?.code).toBe("external_changed"));
     expect(within(panel).getByText("Acesso: Fechado")).toBeTruthy();
+  });
+
+  it("undoing back to the saved text leaves nothing unsaved; a real edit still asks (EDT-06, SAV-06)", async () => {
+    const panel = await openLink(EXTERNAL);
+    fireEvent.click(within(panel).getByRole("button", { name: "Abrir para leitura" }));
+    fireEvent.click(await within(panel).findByRole("button", { name: "Permitir edição" }));
+    await waitFor(() => expect(currentEditor()).not.toBeNull());
+    const h = currentEditor()!;
+    expect(h.getText()).toBe(TEXT);
+    const type = () => act(() => h.view.dispatch({ changes: { from: 2, insert: "Minhas " }, userEvent: "input.type" }));
+    const leave = () => fireEvent.click(within(screen.getByRole("region", { name: `Link ${EXTERNAL}` })).getByRole("button", { name: "Fechar acesso" }));
+    const dialog = () => screen.queryByRole("alertdialog", { name: `Salvar as alterações em ${EXTERNAL}?` });
+
+    type();
+    expect(useEditor.getState().dirty).toBe(true);
+    expect(screen.getByText("Alterações não salvas")).toBeTruthy();
+    act(() => void undo(h.view));
+    expect(h.getText()).toBe(TEXT);
+    expect(useEditor.getState().dirty).toBe(false);
+    expect(screen.queryByText("Alterações não salvas")).toBeNull();
+
+    // A real edit is still unsaved: leaving asks first.
+    type();
+    expect(useEditor.getState().dirty).toBe(true);
+    leave();
+    expect(await screen.findByRole("alertdialog", { name: `Salvar as alterações em ${EXTERNAL}?` })).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Cancelar" }));
+    await waitFor(() => expect(dialog()).toBeNull());
+    expect(useEditor.getState().dirty).toBe(true);
+
+    // Undone back to the text on disk: leaving goes through without the dialog.
+    act(() => void undo(h.view));
+    expect(useEditor.getState().dirty).toBe(false);
+    leave();
+    await waitFor(() => expect(useEditor.getState().buffer?.locked?.code).toBe("outside_worktree"));
+    expect(dialog()).toBeNull();
+    expect(useEditor.getState().mode).toBe("read");
   });
 
   it("closing the access takes the content off the screen", async () => {
