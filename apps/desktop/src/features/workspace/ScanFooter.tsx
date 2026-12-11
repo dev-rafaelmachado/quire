@@ -2,18 +2,16 @@ import { RotateCw } from "lucide-react";
 import { t } from "../../lib/i18n";
 import { errorText } from "../../lib/i18n/errors";
 import { ErrorText, IconButton, StatusDot, type DotTone } from "../../ui";
-import { counts } from "./model";
 import { useWorkspace } from "./store";
 
-/** Sidebar footer: scan state and per-path errors (DSC-04, DSC-05). */
+/** Sidebar footer: scan state and per-path errors (DSC-04, DSC-05). The counts of projects,
+ *  worktrees and specs are said once, in the status bar (RL-16). */
 export function ScanFooter() {
   const scan = useWorkspace((s) => s.scan);
   const config = useWorkspace((s) => s.config);
-  const projects = useWorkspace((s) => s.projects);
   const error = useWorkspace((s) => s.error);
   const rescan = useWorkspace((s) => s.rescan);
   const paths = config?.scanPaths ?? [];
-  const c = counts(projects);
 
   let tone: DotTone = "faint";
   let label = t("scan.idle");
@@ -56,13 +54,6 @@ export function ScanFooter() {
           className="-my-1 size-6"
         />
       </div>
-      <span className="pl-[15px] text-xs text-faint">
-        {t("scan.summary", {
-          projects: t("scan.projects", { n: c.projects }),
-          extra: t("scan.extraWorktrees", { n: c.worktrees }),
-          specs: t("scan.specs", { n: c.specs }),
-        })}
-      </span>
       {scan?.errors.map((e) => (
         <span key={e.path} className="pl-[15px] text-xs break-all text-warn">
           {t("scan.pathError", { path: e.path, message: errorText(e) })}

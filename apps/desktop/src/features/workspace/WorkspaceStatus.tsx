@@ -1,9 +1,12 @@
-import { t } from "../../lib/i18n";
-import type { StatusError } from "../../lib/ipc";
-import { StatusDot } from "../../ui";
+import { type KeyboardEvent, useEffect, useRef, useState } from "react";
+import { formatNumber, t } from "../../lib/i18n";
+import type { StatusError, WatchStatus } from "../../lib/ipc";
+import { type DotTone, StatusDot, tooltipProps } from "../../ui";
 import { useZoom } from "../../app/zoom";
 import { counts } from "./model";
 import { useWorkspace } from "./store";
+
+const WATCH_DETAILS = "watcher-details";
 
 /** The reason of a failed scan round or watcher start, in the UI language (WAT-03). */
 function errorText(error: StatusError): string {
@@ -27,14 +30,101 @@ function errorText(error: StatusError): string {
   }
 }
 
-/** Status bar: watcher (T21) on the left, counts and index state on the right. */
+/** The watcher's technical details (T21), for the popover of its button. */
+function watchDetails(watch: WatchStatus | null): string[] {
+  if (watch === null || watch.repos === 0) return [t("statusbar.watcherOff")];
+  const lines = [t("statusbar.watching", { n: watch.repos })];
+  if (watch.polled > 0) {
+    const seconds = Math.round(watch.pollIntervalMs / 100) / 10;
+    lines.push(t("statusbar.polling", { seconds: formatNumber(seconds, Number.isInteger(seconds) ? 0 : 1), n: watch.polled }));
+  }
+  if (watch.fallbacks.length > 0) lines.push(t("statusbar.fallbacks", { n: watch.fallbacks.length }));
+  return lines;
+}
+
+/** The counts of the workspace, said once in the window (RL-16): the sidebar footer keeps the
+ *  scan's state only. Extra worktrees show when there are some. */
+export function countsText(projects: Parameters<typeof counts>[0]): string {
+  const c = counts(projects);
+  const parts = [t("scan.specs", { n: c.specs }), t("scan.projects", { n: c.projects })];
+  if (c.worktrees > 0) parts.push(t("scan.extraWorktrees", { n: c.worktrees }));
+  return parts.join(" · ");
+}
+
+/** The watcher's state in a word, with its details on demand (RL-16): a button that opens them
+ *  in a popover, by pointer or keyboard; Esc or a press outside closes it. The details are also
+ *  its tooltip. */
+function WatcherButton({ watch, tone }: { watch: WatchStatus | null; tone: DotTone }) {
+  const [open, setOpen] = useState(false);
+  const box = useRef<HTMLDivElement>(null);
+  const button = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    if (!open) return;
+    const onDown = (e: MouseEvent) => {
+      if (e.target instanceof Node && !box.current?.contains(e.target)) setOpen(false);
+    };
+    window.addEventListener("mousedown", onDown);
+    return () => window.removeEventListener("mousedown", onDown);
+  }, [open]);
+  const watching = watch !== null && watch.repos > 0;
+  const label = !watching ? t("statusbar.watcherOff") : watch.fallbacks.length > 0 ? t("statusbar.watcherWarn") : t("statusbar.watcherOn");
+  const details = watchDetails(watch);
+  const paths = watch?.fallbacks.map((f) => f.path).filter((p) => p !== "") ?? [];
+  const onKey = (e: KeyboardEvent<HTMLDivElement>) => {
+    if (e.key !== "Escape" || !open) return;
+    e.preventDefault();
+    e.stopPropagation();
+    setOpen(false);
+    button.current?.focus();
+  };
+  return (
+    <div ref={box} className="relative flex flex-none items-center" onKeyDown={onKey}>
+      <button
+        ref={button}
+        type="button"
+        data-watcher
+        aria-expanded={open}
+        aria-controls={WATCH_DETAILS}
+        onClick={() => setOpen((o) => !o)}
+        {...tooltipProps(open ? undefined : details.join(" · "))}
+        className="-ml-1.5 inline-flex h-6 items-center gap-2 rounded-[var(--radius-sm)] px-1.5 whitespace-nowrap hover:bg-raise hover:text-text aria-expanded:bg-raise aria-expanded:text-text"
+      >
+        <StatusDot tone={tone} />
+        {label}
+      </button>
+      <div
+        id={WATCH_DETAILS}
+        role="group"
+        aria-label={t("statusbar.watcherDetails")}
+        hidden={!open}
+        className="absolute bottom-[calc(100%+6px)] left-0 z-20 flex w-max max-w-[min(420px,80vw)] flex-col gap-1 rounded-[var(--radius-md)] border border-line bg-panel px-3 py-2 text-xs text-text shadow-lg"
+      >
+        {open ? (
+          <>
+            <span className="text-[11px] font-semibold tracking-[.06em] text-faint uppercase">{t("statusbar.watcherDetails")}</span>
+            {details.map((line) => (
+              <span key={line}>{line}</span>
+            ))}
+            {paths.map((path) => (
+              <span key={path} className="font-code break-all text-muted">
+                {path}
+              </span>
+            ))}
+          </>
+        ) : null}
+      </div>
+    </div>
+  );
+}
+
+/** Status bar: the watcher (T21) and its warnings on the left; the counts, said only here, and
+ *  the index state on the right (RL-16). */
 export function WorkspaceStatus() {
   const projects = useWorkspace((s) => s.projects);
   const scan = useWorkspace((s) => s.scan);
   const watch = useWorkspace((s) => s.watch);
   const storage = useWorkspace((s) => s.storage);
   const zoom = useZoom((s) => s.notice);
-  const c = counts(projects);
   const updating = scan?.phase === "scanning" || scan?.phase === "indexing";
   const watching = watch !== null && watch.repos > 0;
   const error = watch?.error ? errorText(watch.error) : null;
@@ -46,18 +136,12 @@ export function WorkspaceStatus() {
   return (
     <>
       <div className="flex min-w-0 items-center gap-2">
-        <StatusDot tone={tone} />
-        <span className="truncate" title={error ?? undefined}>
-          {watching ? t("statusbar.watching", { n: watch.repos }) : t("statusbar.watcherOff")}
-          {watching && watch.polled > 0
-            ? ` · ${t("statusbar.polling", { seconds: Math.round(watch.pollIntervalMs / 100) / 10, n: watch.polled })}`
-            : null}
-          {watching && watch.fallbacks.length > 0 ? ` · ${t("statusbar.fallbacks", { n: watch.fallbacks.length })}` : null}
-          {error !== null ? (
-            <>
-              {" · "}
-              {/* Narrow windows show a short form; the whole reason stays in the tooltip and
-                  is what the live region reads (T30, 640 px CSS). */}
+        <WatcherButton watch={watch} tone={tone} />
+        {error !== null || stored !== null ? (
+          <span className="min-w-0 truncate" title={error ?? undefined}>
+            {error !== null ? (
+              // Narrow windows show a short form; the whole reason stays in the tooltip and
+              // is what the live region reads (T30, 640 px CSS).
               <span role="status" className="text-warn" title={error}>
                 {short !== null ? (
                   <>
@@ -70,20 +154,18 @@ export function WorkspaceStatus() {
                   error
                 )}
               </span>
-            </>
-          ) : null}
-          {stored !== null ? (
-            <>
-              {" · "}
+            ) : null}
+            {error !== null && stored !== null ? " · " : null}
+            {stored !== null ? (
               <span role="status" className="text-warn" title={storage?.message}>
                 {stored}
               </span>
-            </>
-          ) : null}
-        </span>
+            ) : null}
+          </span>
+        ) : null}
       </div>
       <div className="flex-1" />
-      <span className="flex-none">
+      <span className="flex-none" data-workspace-counts>
         {/* A changed zoom, for a moment (ZOM-05). The live region is always there, empty in
             between, so a screen reader announces each change; a plain live region, not a
             `status`, which the bar keeps for warnings. */}
@@ -91,7 +173,7 @@ export function WorkspaceStatus() {
           {zoom !== null ? t("statusbar.zoom", { percent: zoom }) : null}
         </span>
         {zoom !== null ? " · " : null}
-        {t("statusbar.counts", { specs: t("scan.specs", { n: c.specs }), projects: t("scan.projects", { n: c.projects }) })}
+        {countsText(projects)}
         {" · "}
         {updating ? t("statusbar.indexUpdating") : t("statusbar.indexFresh")}
       </span>

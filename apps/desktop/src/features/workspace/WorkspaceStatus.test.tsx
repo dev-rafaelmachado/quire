@@ -1,8 +1,9 @@
 // @vitest-environment jsdom
-import { act, cleanup, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, describe, expect, it } from "vitest";
 import { setLocale } from "../../lib/i18n";
-import type { WatchStatus } from "../../lib/ipc";
+import type { ProjectSummary, WatchStatus } from "../../lib/ipc";
+import { tipOf } from "../../ui/tooltip.testing";
 import { useWorkspace } from "./store";
 import { WorkspaceStatus } from "./WorkspaceStatus";
 
@@ -11,7 +12,7 @@ const healthy: WatchStatus = { repos: 3, native: 6, polled: 0, pollIntervalMs: 3
 afterEach(() => {
   cleanup();
   setLocale("pt-BR");
-  useWorkspace.setState({ watch: null, storage: null });
+  useWorkspace.setState({ watch: null, storage: null, projects: [] });
 });
 
 describe("status bar (WAT-03)", () => {
@@ -23,11 +24,10 @@ describe("status bar (WAT-03)", () => {
     const reason = screen.getByRole("status");
     expect(reason.textContent).toBe("Falha na varredura: sqlite: disk I/O error");
     expect(reason.parentElement?.getAttribute("title")).toBe("Falha na varredura: sqlite: disk I/O error");
-    expect(screen.getByText(/Observando 3 repositórios/)).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Watcher ativo" })).toBeTruthy();
 
     act(() => useWorkspace.setState({ watch: healthy }));
     expect(screen.queryByRole("status")).toBeNull();
-    expect(screen.getByText("Observando 3 repositórios").getAttribute("title")).toBeNull();
   });
 
   it("says the index is busy in the UI language, never SQLite's text (T30)", () => {
@@ -68,7 +68,7 @@ describe("status bar (WAT-03)", () => {
     });
     const { unmount } = render(<WorkspaceStatus />);
     expect(screen.getByRole("status").textContent).toBe("Watcher did not start: inotify limit reached");
-    expect(screen.getByText(/Watcher off/)).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Watcher off" })).toBeTruthy();
     unmount();
 
     useWorkspace.setState({ watch: { ...healthy, error: { code: "scan_panicked", message: "the scan stopped unexpectedly" } } });
@@ -89,5 +89,74 @@ describe("status bar (WAT-03)", () => {
     expect(screen.getByRole("status").textContent).toBe("Estado local não gravado: sem permissão");
     act(() => useWorkspace.setState({ storage: null }));
     expect(screen.queryByRole("status")).toBeNull();
+  });
+});
+
+describe("status bar: one place per count, watcher details on demand (RL-16)", () => {
+  const polled: WatchStatus = {
+    repos: 8,
+    native: 6,
+    polled: 2,
+    pollIntervalMs: 1500,
+    fallbacks: [{ path: "/home/dev/acme/nfs/acme_lab", code: "watch_start", message: "inotify limit reached" }],
+    error: null,
+  };
+
+  it("says the watcher's state in a word; the details open from its button, by keyboard too", () => {
+    useWorkspace.setState({ watch: polled });
+    render(<WorkspaceStatus />);
+    expect(screen.queryByText(/Observando/)).toBeNull();
+    const button = screen.getByRole("button", { name: "Watcher ativo, com avisos" });
+    const details = document.getElementById(button.getAttribute("aria-controls") ?? "") as HTMLElement;
+    expect(details.hidden).toBe(true);
+    expect(button.getAttribute("aria-expanded")).toBe("false");
+    // The tooltip says the same, for the pointer.
+    expect(tipOf(button)).toBe("Observando 8 repositórios · Polling a cada 1,5 s em 2 caminhos · 1 caminho sem eventos nativos");
+
+    button.focus();
+    fireEvent.click(button);
+    expect(button.getAttribute("aria-expanded")).toBe("true");
+    expect(details.hidden).toBe(false);
+    const group = screen.getByRole("group", { name: "Detalhes do watcher" });
+    expect(group).toBe(details);
+    expect(within(group).getByText("Observando 8 repositórios")).toBeTruthy();
+    expect(within(group).getByText("Polling a cada 1,5 s em 2 caminhos")).toBeTruthy();
+    expect(within(group).getByText("1 caminho sem eventos nativos")).toBeTruthy();
+    expect(within(group).getByText("/home/dev/acme/nfs/acme_lab")).toBeTruthy();
+
+    // Esc closes it and leaves the focus on the button.
+    fireEvent.keyDown(button, { key: "Escape" });
+    expect(details.hidden).toBe(true);
+    expect(document.activeElement).toBe(button);
+
+    // A press outside closes it too.
+    fireEvent.click(button);
+    expect(details.hidden).toBe(false);
+    fireEvent.mouseDown(document.body);
+    expect(details.hidden).toBe(true);
+  });
+
+  it("shows the counts once, extra worktrees only when there are some", () => {
+    const copy = (id: number, kind: "checkout" | "worktree", repoRoot: string) => ({ id, path: `${repoRoot}/s`, repoRoot, branch: "main", kind, mtimeMs: 1, sameAsDefault: true, contentHash: "h", title: null, status: null, issueUrl: null, progress: null });
+    const project = (id: number, kinds: ("checkout" | "worktree")[]): ProjectSummary => ({
+      id,
+      key: `k${id}`,
+      name: `p${id}`,
+      alias: null,
+      preset: "exban",
+      suggestedPreset: null,
+      gitWarning: null,
+      specs: [{ id, folder: `s${id}`, issueKey: null, instances: kinds.map((k, i) => copy(id * 10 + i, k, `/r${id}/${k}${i}`)), defaultIndex: 0, versionsBadge: null }],
+    });
+    useWorkspace.setState({ watch: healthy, projects: [project(1, ["checkout"]), project(2, ["checkout"])] });
+    const { container, unmount } = render(<WorkspaceStatus />);
+    const counts = () => container.querySelector("[data-workspace-counts]")?.textContent;
+    expect(counts()).toBe("2 specs · 2 projetos · índice atualizado");
+    unmount();
+
+    useWorkspace.setState({ projects: [project(1, ["checkout", "worktree"])] });
+    render(<WorkspaceStatus />);
+    expect(counts()).toBeUndefined();
+    expect(document.querySelector("[data-workspace-counts]")?.textContent).toBe("1 spec · 1 projeto · 1 worktree extra · índice atualizado");
   });
 });
