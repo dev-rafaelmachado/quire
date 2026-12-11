@@ -9,20 +9,43 @@ export function errorText(error: Pick<CmdError, "code">): string {
   return error.code in ptBR.errors ? t(key as MessageKey) : t("errors.unknown");
 }
 
-const USER_STATE = /^local state: cannot write (\S+?)(?: for (.+))?: (disk full|no permission|write failed)$/;
-const REASON = { "disk full": "errors.userStateReasonFull", "no permission": "errors.userStateReasonDenied", "write failed": "errors.userStateReasonOther" } as const;
+const USER_STATE = /^local state: cannot (read|write) (\S+?)(?: for (.+))?: (disk full|no permission|write failed|read failed)$/;
+const REASON = {
+  "disk full": "errors.userStateReasonFull",
+  "no permission": "errors.userStateReasonDenied",
+  "write failed": "errors.userStateReasonWrite",
+  "read failed": "errors.userStateReasonRead",
+} as const;
+/** What each file of the local state keeps, in words: the user never sees the file name (T15). */
+const WHAT: Record<string, MessageKey> = {
+  "seen.sqlite": "errors.userStateWhatSeen",
+  "navigation.json": "errors.userStateWhatNavigation",
+  "user-state": "errors.userStateWhatFolder",
+};
 
-/** The detail of a backend error, folded under "Detalhes". Local state failures are read in the
- *  app's language and name the spec file by its path in the spec (`<spec>/<file>`), not by the
- *  copy's full path (Iris, T14); any other detail stays the backend text. */
-export function errorDetail(error: Pick<CmdError, "code" | "message">): string {
-  if (!error.code.startsWith("user_state_")) return error.message;
+/** A local state failure as a clause in the app's language, to follow "Não deu para …:":
+ *  what the app could not read or write, said by what it keeps, and why. `null` for any other
+ *  error or a message it cannot read. */
+export function errorCause(error: Pick<CmdError, "code" | "message">): string | null {
+  if (!error.code.startsWith("user_state_")) return null;
   const m = USER_STATE.exec(error.message);
-  if (!m) return error.message;
-  const [, file = "", identity, reason = "write failed"] = m;
-  const params = { file, reason: t(REASON[reason as keyof typeof REASON]) };
-  if (identity === undefined) return t("errors.userStateDetailNoTarget", params);
+  if (!m) return null;
+  const [, op = "write", file = "", identity, reason = "write failed"] = m;
+  const params = {
+    verb: t(op === "read" ? "errors.userStateRead" : "errors.userStateWrite"),
+    what: t(WHAT[file] ?? "errors.userStateWhatOther"),
+    reason: t(REASON[reason as keyof typeof REASON]),
+  };
+  if (identity === undefined) return t("errors.userStateCause", params);
   // `<copy>::<spec>/<file>`: the copy is already on screen, the spec path says which file.
   const target = identity.includes("::") ? identity.slice(identity.lastIndexOf("::") + 2) : identity.split("/").slice(-2).join("/");
-  return t("errors.userStateDetail", { ...params, target });
+  return t("errors.userStateCauseFor", { ...params, target });
+}
+
+/** The detail of a backend error, folded under "Detalhes". A local state failure is one
+ *  sentence in the app's language that names the spec file by its path in the spec, not by the
+ *  copy's full path (Iris, T14); any other detail stays the backend text. */
+export function errorDetail(error: Pick<CmdError, "code" | "message">): string {
+  const cause = errorCause(error);
+  return cause === null ? error.message : `${cause.charAt(0).toUpperCase()}${cause.slice(1)}.`;
 }

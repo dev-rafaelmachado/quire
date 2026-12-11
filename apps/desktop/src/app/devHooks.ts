@@ -216,7 +216,7 @@ function changedView(demo: ChangedDemo, instanceId: number, name: string, seenAt
       return { ...base, result: { kind: "same", seenAt } };
     case "changed-error":
       // A real failure of the comparison: the local state could not be read (T29r5).
-      return { ...base, error: { code: "user_state_denied", message: "local state: cannot write seen.sqlite: no permission" } };
+      return { ...base, error: { code: "user_state_denied", message: "local state: cannot read seen.sqlite: no permission" } };
     case "changed-loading":
       return { ...base, loading: true };
     case "changed":

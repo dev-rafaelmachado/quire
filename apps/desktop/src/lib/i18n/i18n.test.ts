@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it } from "vitest";
 import { formatWhen } from "../../features/logs-view/format";
-import { errorDetail, errorText } from "./errors";
+import { errorCause, errorDetail, errorText } from "./errors";
 import { en } from "./en";
 import { formatNumber, setLocale, t } from "./index";
 import { ptBR } from "./pt-BR";
@@ -107,16 +107,26 @@ describe("backend errors (DEB-02)", () => {
     expect(errorText({ code: "weird" })).toBe("Erro inesperado");
   });
 
-  it("a local state failure has its detail in the app's language, with the file by its spec path (T14)", () => {
+  it("a local state failure is one sentence in the app's language: its verb, the state by what it keeps, the file by its spec path (T14, T15)", () => {
     const denied = {
       code: "user_state_denied",
       message: "local state: cannot write seen.sqlite for /tmp/ws/external/acme-170/acme_gateway::.specs/features/acme-142-service-tokens/notes.md: no permission",
     };
-    expect(errorDetail(denied)).toBe("Estado local: seen.sqlite não foi gravado para .specs/features/acme-142-service-tokens/notes.md (sem permissão)");
+    expect(errorDetail(denied)).toBe(
+      "O Quire não conseguiu gravar o histórico do que você viu de .specs/features/acme-142-service-tokens/notes.md (sem permissão).",
+    );
     expect(errorDetail(denied)).not.toContain("/tmp/");
-    expect(errorDetail({ code: "user_state_full", message: "local state: cannot write navigation.json: disk full" })).toBe("Estado local: navigation.json não foi gravado (disco cheio)");
+    expect(errorDetail(denied)).not.toContain("seen.sqlite");
+    expect(errorDetail({ code: "user_state_full", message: "local state: cannot write navigation.json: disk full" })).toBe(
+      "O Quire não conseguiu gravar os recentes e a navegação (disco cheio).",
+    );
+    const read = { code: "user_state_failed", message: "local state: cannot read seen.sqlite: read failed" };
+    expect(errorCause(read)).toBe("o Quire não conseguiu ler o histórico do que você viu (falha na leitura)");
+    expect(errorDetail(read)).not.toContain("gravad");
     setLocale("en");
-    expect(errorDetail(denied)).toBe("Local state: seen.sqlite was not written for .specs/features/acme-142-service-tokens/notes.md (no permission)");
+    expect(errorDetail(denied)).toBe("Quire could not save the history of what you saw of .specs/features/acme-142-service-tokens/notes.md (no permission).");
+    expect(errorDetail(read)).toBe("Quire could not read the history of what you saw (read failed).");
+    expect(errorCause({ code: "io", message: "x" })).toBeNull();
     // Any other detail stays the backend text.
     expect(errorDetail({ code: "path_not_found", message: "path does not exist: /x" })).toBe("path does not exist: /x");
   });

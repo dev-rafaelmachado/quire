@@ -109,22 +109,42 @@ pub enum Failure {
     Other,
 }
 
+/// What the app was doing with the state when it failed: a comparison only reads it, a mark
+/// writes it. The message says which, so the app never says "not written" for a read (T15).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum Op {
+    Read,
+    #[default]
+    Write,
+}
+
 /// A failure of the local state. Carries the file and, for a mark, the identity of the spec
 /// file; never the text of a version (USR-04).
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
-#[error("local state: cannot write {file}{}: {}", identity.as_deref().map(|i| format!(" for {i}")).unwrap_or_default(), failure.describe())]
+#[error("local state: cannot {} {file}{}: {}", op.verb(), identity.as_deref().map(|i| format!(" for {i}")).unwrap_or_default(), failure.describe(*op))]
 pub struct UserStateError {
     pub file: &'static str,
     pub failure: Failure,
     pub identity: Option<String>,
+    pub op: Op,
+}
+
+impl Op {
+    fn verb(self) -> &'static str {
+        match self {
+            Self::Read => "read",
+            Self::Write => "write",
+        }
+    }
 }
 
 impl Failure {
-    fn describe(self) -> &'static str {
-        match self {
-            Self::Full => "disk full",
-            Self::Denied => "no permission",
-            Self::Other => "write failed",
+    fn describe(self, op: Op) -> &'static str {
+        match (self, op) {
+            (Self::Full, _) => "disk full",
+            (Self::Denied, _) => "no permission",
+            (Self::Other, Op::Read) => "read failed",
+            (Self::Other, Op::Write) => "write failed",
         }
     }
 }
@@ -148,6 +168,7 @@ impl UserStateError {
             file,
             failure,
             identity: None,
+            op: Op::Write,
         }
     }
 
@@ -164,11 +185,18 @@ impl UserStateError {
             file,
             failure,
             identity: None,
+            op: Op::Write,
         }
     }
 
     pub(crate) fn about(mut self, identity: &str) -> Self {
         self.identity = Some(identity.to_owned());
+        self
+    }
+
+    /// The same failure, met while only reading the state.
+    pub fn reading(mut self) -> Self {
+        self.op = Op::Read;
         self
     }
 }

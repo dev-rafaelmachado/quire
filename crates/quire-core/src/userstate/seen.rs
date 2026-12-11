@@ -13,8 +13,8 @@ use std::path::{Path, PathBuf};
 use rusqlite::{Connection, OpenFlags, OptionalExtension, Transaction, params};
 
 use super::{
-    BUDGET_BYTES, Failure, MAX_FILE_BYTES, Recreated, UserStateError, create_private, make_private,
-    remove_if_present, sync_dir,
+    BUDGET_BYTES, Failure, MAX_FILE_BYTES, Op, Recreated, UserStateError, create_private,
+    make_private, remove_if_present, sync_dir,
 };
 
 pub const FILE: &str = "seen.sqlite";
@@ -202,6 +202,7 @@ impl SeenStore {
             file: FILE,
             failure: Failure::Other,
             identity: None,
+            op: Op::Write,
         })
     }
 
@@ -224,7 +225,8 @@ impl SeenStore {
 
     /// The mark of `identity`, if any.
     pub fn get(&self, identity: &str) -> Result<Option<SeenEntry>, UserStateError> {
-        self.conn()?
+        self.conn()
+            .map_err(UserStateError::reading)?
             .query_row(
                 "SELECT hash, seen_at, base, missing FROM seen WHERE identity = ?1",
                 [identity],
@@ -242,14 +244,14 @@ impl SeenStore {
                 },
             )
             .optional()
-            .map_err(|e| UserStateError::from_sql(FILE, &e).about(identity))
+            .map_err(|e| UserStateError::from_sql(FILE, &e).about(identity).reading())
     }
 
     /// The marks of `identities` without their texts, in the same order (`None` where there
     /// is none). One prepared statement for all: the cost of the A3c badges (TEC-10).
     pub fn marks(&self, identities: &[String]) -> Result<Vec<Option<MarkInfo>>, UserStateError> {
-        let conn = self.conn()?;
-        let fail = |e: rusqlite::Error| UserStateError::from_sql(FILE, &e);
+        let conn = self.conn().map_err(UserStateError::reading)?;
+        let fail = |e: rusqlite::Error| UserStateError::from_sql(FILE, &e).reading();
         let mut stmt = conn
             .prepare_cached(
                 "SELECT hash, seen_at, base IS NOT NULL, missing FROM seen WHERE identity = ?1",
@@ -268,7 +270,7 @@ impl SeenStore {
                     })
                 })
                 .optional()
-                .map_err(|e| UserStateError::from_sql(FILE, &e).about(identity))
+                .map_err(|e| UserStateError::from_sql(FILE, &e).about(identity).reading())
             })
             .collect()
     }
@@ -290,6 +292,7 @@ impl SeenStore {
             file: FILE,
             failure: Failure::Other,
             identity: Some(identity.to_owned()),
+            op: Op::Write,
         })?;
         let kept = base.filter(|b| b.len() as u64 <= limits.max_file_bytes);
         let missing = match (base, kept) {
@@ -334,6 +337,7 @@ impl SeenStore {
             file: FILE,
             failure: Failure::Other,
             identity: None,
+            op: Op::Write,
         })?;
         let tx = conn.transaction().map_err(fail)?;
         let mut added = 0;
@@ -378,6 +382,7 @@ impl SeenStore {
             file: FILE,
             failure: Failure::Other,
             identity: None,
+            op: Op::Write,
         })?;
         let tx = conn.transaction().map_err(fail)?;
         for (identity, entry) in changes {
@@ -422,7 +427,8 @@ impl SeenStore {
 
     pub fn usage(&self) -> Result<Usage, UserStateError> {
         let (marks, bases, base_bytes) = self
-            .conn()?
+            .conn()
+            .map_err(UserStateError::reading)?
             .query_row(
                 "SELECT COUNT(*), COUNT(base), COALESCE(SUM(base_len), 0) FROM seen",
                 [],
@@ -434,7 +440,7 @@ impl SeenStore {
                     ))
                 },
             )
-            .map_err(|e| UserStateError::from_sql(FILE, &e))?;
+            .map_err(|e| UserStateError::from_sql(FILE, &e).reading())?;
         Ok(Usage {
             marks: marks as u64,
             bases: bases as u64,
@@ -883,6 +889,31 @@ mod tests {
     }
 
     #[test]
+    fn a_failed_read_says_it_could_not_read() {
+        let (_tmp, dir) = fresh();
+        let (s, _) = open(&dir);
+        s.conn().unwrap().execute_batch("DROP TABLE seen").unwrap();
+        let err = s.get("a.md").unwrap_err();
+        assert_eq!(err.op, Op::Read);
+        assert_eq!(err.code(), "user_state_failed");
+        assert_eq!(
+            err.to_string(),
+            "local state: cannot read seen.sqlite for a.md: read failed"
+        );
+        let err = s.marks(&["a.md".into()]).unwrap_err();
+        assert!(
+            err.to_string().starts_with("local state: cannot read "),
+            "{err}"
+        );
+        assert!(
+            s.usage()
+                .unwrap_err()
+                .to_string()
+                .starts_with("local state: cannot read ")
+        );
+    }
+
+    #[test]
     fn a_full_disk_keeps_the_last_good_version_and_the_error_carries_no_text() {
         let (_tmp, dir) = fresh();
         let (mut s, _) = open(&dir);
@@ -897,6 +928,10 @@ mod tests {
         assert_eq!(err.failure, Failure::Full);
         assert_eq!(err.code(), "user_state_full");
         assert_eq!(err.identity.as_deref(), Some("a.md"));
+        assert_eq!(
+            err.to_string(),
+            "local state: cannot write seen.sqlite for a.md: disk full"
+        );
         for shown in [err.to_string(), format!("{err:?}")] {
             assert!(!shown.contains(SECRET), "{shown}");
         }

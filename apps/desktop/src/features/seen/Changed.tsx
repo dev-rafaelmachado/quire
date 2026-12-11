@@ -5,7 +5,7 @@ import { CircleAlert, FileDiff, History, Loader2, X } from "lucide-react";
 import { useEffect, useMemo, useRef } from "react";
 import { DiffView } from "../../lib/diff/DiffView";
 import { t } from "../../lib/i18n";
-import { errorDetail, errorText } from "../../lib/i18n/errors";
+import { errorCause, errorText } from "../../lib/i18n/errors";
 import type { CmdError, CopyChanged, FileChanged, NoDiff, SeenDiff } from "../../lib/ipc";
 import { Button, IconButton, tooltipProps } from "../../ui";
 import { useHistory } from "../history/store";
@@ -162,18 +162,19 @@ function Body({ result, name, instanceId }: { result: SeenDiff; name: string; in
   }
 }
 
-/** Why the comparison failed, not just its kind (T29r5). A local state failure reads in the
- *  app's language (`errorDetail`) and is the message; any other backend text stays English, so
- *  it is the detail under the translated message (DEB-02), shown rather than folded away. */
+/** Why the comparison failed, not just its kind (T29r5). A local state failure is one sentence
+ *  in the app's language, with the verb of what failed (a comparison only reads) and the state
+ *  named by what it keeps, never its file; any other backend text stays English, so it is the
+ *  detail under the translated message (DEB-02), shown rather than folded away. */
 function Failure({ error }: { error: CmdError }) {
-  const detail = error.message === "" ? null : errorDetail(error);
-  const translated = detail !== null && detail !== error.message;
+  const cause = errorCause(error);
+  if (cause !== null) return <span className="min-w-0">{t("changes.failedBecause", { cause })}</span>;
   return (
     <span className="flex min-w-0 flex-col gap-0.5">
       <span>
-        {t("changes.failed")} {translated ? detail : errorText(error)}
+        {t("changes.failed")} {errorText(error)}
       </span>
-      {detail !== null && !translated ? <span className="font-code text-xs break-all text-faint">{detail}</span> : null}
+      {error.message === "" ? null : <span className="font-code text-xs break-all text-faint">{error.message}</span>}
     </span>
   );
 }

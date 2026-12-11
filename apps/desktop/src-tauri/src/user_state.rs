@@ -22,8 +22,8 @@ use quire_core::triage::ChangedInput;
 use quire_core::userstate::reading::{self, Pair};
 use quire_core::userstate::{
     self, Bulk, ChangeStats, ChangeTracker, CopyChanges, DiffSource, Disk, Failure, Limits,
-    Navigation, NavigationPatch, NavigationStore, NoBase, NoDiff, OpenOrigin, PairInfo, Reading,
-    SeenKey, SeenState, SeenStore, Shown, UserStateError, changes, navigation, seen,
+    Navigation, NavigationPatch, NavigationStore, NoBase, NoDiff, Op, OpenOrigin, PairInfo,
+    Reading, SeenKey, SeenState, SeenStore, Shown, UserStateError, changes, navigation, seen,
 };
 use serde::{Deserialize, Serialize};
 use specta::Type;
@@ -214,6 +214,7 @@ impl UserState {
             file: seen::FILE,
             failure: Failure::Other,
             identity: None,
+            op: Op::Write,
         })?;
         let mut reading = lock(&self.reading);
         f(store, &mut reading)
@@ -270,6 +271,7 @@ impl UserState {
     /// The two sides of "Ver o que mudou" for `key`; reads only (CHG-02).
     pub(crate) fn diff(&self, key: &SeenKey, disk: &Disk) -> Result<DiffSource, UserStateError> {
         self.with_seen(|store, reading| changes::diff_source(reading, store, key, disk))
+            .map_err(UserStateError::reading)
     }
 
     pub(crate) fn unmark(&self, keys: &[SeenKey]) -> Result<Bulk, UserStateError> {
@@ -896,6 +898,7 @@ mod tests {
             file: seen::FILE,
             failure: quire_core::userstate::Failure::Full,
             identity: Some("acme/a/spec.md".into()),
+            op: Op::Write,
         });
         assert!(us.note(&failed));
         let w = us.warning().unwrap();

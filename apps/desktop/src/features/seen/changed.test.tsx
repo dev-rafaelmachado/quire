@@ -317,10 +317,14 @@ describe("Ver o que mudou", () => {
   });
 
   it("says why the comparison failed, in the app's language when the cause is the local state (T29r5)", async () => {
-    seenDiff.mockRejectedValueOnce({ code: "user_state_denied", message: "local state: cannot write seen.sqlite: no permission" });
+    seenDiff.mockRejectedValueOnce({ code: "user_state_denied", message: "local state: cannot read seen.sqlite: no permission" });
     open();
     const alert = await screen.findByRole("alert");
-    expect(alert.textContent).toContain(`${t("changes.failed")} Estado local: seen.sqlite não foi gravado (sem permissão)`);
+    // One sentence, one colon, the verb of a read, the state by what it keeps (Iris, T15).
+    expect(alert.textContent).toContain("Não deu para comparar: o Quire não conseguiu ler o histórico do que você viu (sem permissão).");
+    expect(alert.textContent?.split(":").length).toBe(2);
+    expect(alert.textContent).not.toContain("seen.sqlite");
+    expect(alert.textContent).not.toContain("gravad");
     expect(alert.textContent).not.toContain(t("errors.user_state_denied"));
     expect(alert.textContent).not.toContain("local state:");
     expect(alert.querySelector("details")).toBeNull();
