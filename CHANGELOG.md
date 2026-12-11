@@ -59,7 +59,9 @@ What needs you, what changed since you saw it, the keyboard and the zoom.
   the save is refused, not compared.
 - **Local state:** a `user-state/` folder next to the index cache keeps the recents, filters,
   collapsed groups and columns, the zoom and what you saw, with sizes, limits and "Esquecer" in
-  Preferences → "Estado local". It stays on the machine; nothing goes to the network.
+  Preferences → "Estado local". Quire does not send your local state over the network. Keep the
+  cache on a private, unsynced local drive if the copies of your specs must stay on this device:
+  a folder synced by OneDrive or a redirected `%APPDATA%` is not detected.
   - On Windows the folder and its files, including ones already there and SQLite's journal,
     get an access list for your user alone instead of the permissions of the folder above; if
     that cannot be set, the state is not written and the status bar says so.
@@ -67,7 +69,9 @@ What needs you, what changed since you saw it, the keyboard and the zoom.
     warning in the status bar: the folder of the cache (or an existing `user-state` folder) owned
     by another account or letting one create, delete or rename what is in it or change its
     permissions, or a file of the state owned by another account. An existing `seen.sqlite`
-    that cannot be made private is left untouched (not opened, upgraded or started over).
+    that cannot be made private is left untouched (not opened, upgraded or started over). The
+    check is strict: a managed profile, a group that can change the folder or a delegated owner
+    can make it refuse a folder that is in fact safe, and then no copies of the text are kept.
 - **Custom cache location:** a `QUIRE_INDEX` whose real location (links followed) is inside a git
   repository or worktree is refused at startup, so the local copies of the specs you read cannot
   be committed by accident. On Windows a custom cache must also be inside your user profile,
