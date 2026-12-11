@@ -118,11 +118,14 @@ let restoring: Promise<void> | null = null;
 export function restoreOnOpen(): Promise<void> {
   restoring ??= (async () => {
     if (restore !== "pending") return;
-    let view: ResumeView;
+    let view: ResumeView | null;
     try {
       view = await source.get();
     } catch {
-      restore = "done";
+      view = null;
+    }
+    if (!view) {
+      if (restore === "pending") restore = "done";
       return;
     }
     // The command line may have asked for something while the recents were read.
