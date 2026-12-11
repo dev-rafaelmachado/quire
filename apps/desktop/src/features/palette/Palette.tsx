@@ -7,13 +7,14 @@ import { useEditor } from "../editor/store";
 import { HitNotice } from "../search/HitNotice";
 import { Snippet } from "../search/Snippet";
 import { useSearch } from "../search/store";
+import { keysText } from "../shortcuts/catalog";
 import { useSpecView } from "../spec-view/store";
 import { specTitle } from "../workspace/model";
 import { useWorkspace } from "../workspace/store";
 import { CONTENT_MIN, contentTerm, useContent } from "./content";
 import { rank } from "./fuzzy";
 import { type PaletteItem, paletteItems } from "./items";
-import { SEARCH_PREFIX, usePalette } from "./store";
+import { SEARCH_PREFIX, setPaletteOpener, usePalette } from "./store";
 
 const SHOWN = 50;
 /** Specs and commands kept above the snippets when the content is searched too (FND-02). */
@@ -125,6 +126,7 @@ export function Palette() {
   useEffect(() => {
     if (!open) return;
     opener.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    setPaletteOpener(opener.current);
     input.current?.focus();
   }, [open]);
   useEffect(() => setActive(0), [query]);
@@ -211,7 +213,7 @@ export function Palette() {
     : list.length === 0 && !error
       ? slash && !searching
         ? t("palette.searchHint")
-        : `${t("palette.nothing")} ${t("palette.nothingHint")}`
+        : `${t("palette.nothing")} ${t("palette.nothingHint", { keys: keysText("fullSearch") })}`
       : searching && !slash && results !== null && countHits(results) === 0
         ? t("palette.noContent")
         : term === null && query.trim() !== ""

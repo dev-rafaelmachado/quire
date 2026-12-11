@@ -1,5 +1,5 @@
 import { ArrowDownToLine, Check, ChevronDown, ChevronRight, CircleCheck, CircleDashed, CircleDot, Circle, FileQuestion, ListChecks, Lock, RotateCw, X } from "lucide-react";
-import { type RefObject, useEffect, useId, useRef } from "react";
+import { type KeyboardEvent as ReactKeyboardEvent, type RefObject, useEffect, useId, useLayoutEffect, useRef } from "react";
 import { t } from "../../lib/i18n";
 import { errorText } from "../../lib/i18n/errors";
 import { useEditor } from "../editor/store";
@@ -14,6 +14,10 @@ import { useSpecView } from "../spec-view/store";
 import { OutcomeIcon, outcomeText } from "../logs-view/outcome";
 import { NoteBadge } from "../spec-view/state";
 import { scrollWithin } from "../spec-view/scrollWithin";
+import { ariaKeys, keysText } from "../shortcuts/catalog";
+import { useRovingFocus } from "../../ui/roving";
+import { focusAfterRemoval, type ListEntry } from "../workspace/keyboard";
+import { goNext, isNextKey, openDetail, type RowKeys, taskEntries, taskItem, toggleFromKey, useTasksLive } from "./keyboard";
 
 const STATE = {
   complete: { label: "tasks.phaseComplete", tone: "ok", bar: "ok" },
@@ -86,13 +90,25 @@ export function GateCell({ task, gate }: { task: Task; gate: string | null }) {
   );
 }
 
-function TaskRow({ task, mark, selected, gate }: { task: Task; mark: TaskMark; selected: boolean; gate: string | null }) {
+function TaskRow({ task, mark, selected, gate, keys }: { task: Task; mark: TaskMark; selected: boolean; gate: string | null; keys: RowKeys }) {
   const select = useTasks((s) => s.select);
   const view = useTasks((s) => s.view);
   const toggle = useTasks((s) => s.toggle);
   const toggling = useTasks((s) => s.toggling);
   const block = useCheckboxBlock(view);
   const checkbox = view?.checkbox ?? false;
+  const { onKeyDown: rove, ...item } = keys(task);
+  // Space on the row is the checkbox (KTS-02): the box itself leaves the tab order, so the list
+  // keeps one tab stop; Enter and a click open the task's detail.
+  const onKeyDown = (e: ReactKeyboardEvent<HTMLElement>) => {
+    if (e.key === " " && !e.ctrlKey && !e.altKey && !e.metaKey && !e.shiftKey) {
+      e.preventDefault();
+      if (!e.repeat) void toggleFromKey(task, e.currentTarget);
+      return;
+    }
+    if (isNextKey(e.nativeEvent)) return;
+    rove(e);
+  };
   return (
     <div
       className={cx(
@@ -103,9 +119,10 @@ function TaskRow({ task, mark, selected, gate }: { task: Task; mark: TaskMark; s
       {checkbox ? (
         // A real checkbox when the project opted in (CHK-01); it writes only the box (CHK-02).
         // Why it is off is the tooltip of a wrapper: a disabled control gets no pointer events.
-        <span className="ml-2.5 flex flex-none @[560px]:ml-3" {...tooltipProps(block ?? undefined)}>
+        <span className="ml-2.5 flex flex-none @[560px]:ml-3" {...tooltipProps(block ?? t("layout.withShortcut", { label: t("shortcuts.tasks.toggleTip"), keys: keysText("tasksToggle") }))}>
           <input
             type="checkbox"
+            tabIndex={-1}
             checked={task.done}
             disabled={block !== null || toggling !== null}
             aria-label={t("tasks.toggle", { id: task.id, title: task.title })}
@@ -118,7 +135,17 @@ function TaskRow({ task, mark, selected, gate }: { task: Task; mark: TaskMark; s
         type="button"
         aria-current={selected ? "true" : undefined}
         data-task-id={task.id}
-        onClick={() => select(task.id)}
+        aria-keyshortcuts={checkbox ? ariaKeys("tasksToggle") : undefined}
+        {...item}
+        onKeyDown={onKeyDown}
+        // Holding Space must not click the row (a button activates on keyup).
+        onKeyUp={(e) => {
+          if (e.key === " ") e.preventDefault();
+        }}
+        onClick={() => {
+          select(task.id);
+          openDetail();
+        }}
         className="flex min-h-10 w-full min-w-0 items-center gap-2 px-2.5 py-1.5 text-left @[560px]:gap-3 @[560px]:px-3"
       >
         {checkbox ? null : <MarkIcon mark={mark} />}
@@ -156,7 +183,7 @@ function TaskRow({ task, mark, selected, gate }: { task: Task; mark: TaskMark; s
   );
 }
 
-function PhaseCard({ phase, index, next, filter }: { phase: PhaseView; index: number; next: string | null; filter: TaskFilter }) {
+function PhaseCard({ phase, index, next, filter, keys }: { phase: PhaseView; index: number; next: string | null; filter: TaskFilter; keys: RowKeys }) {
   const view = useTasks((s) => s.view);
   const expanded = useTasks((s) => s.expanded.has(phaseKey(phase, index)));
   const toggle = useTasks((s) => s.togglePhase);
@@ -220,7 +247,7 @@ function PhaseCard({ phase, index, next, filter }: { phase: PhaseView; index: nu
             </div>
           ) : null}
           {tasks.map((task) => (
-            <TaskRow key={`${task.id}-${task.line}`} task={task} mark={markOf(task, next)} selected={task.id === selected} gate={gateOf(task.id)} />
+            <TaskRow key={`${task.id}-${task.line}`} task={task} mark={markOf(task, next)} selected={task.id === selected} gate={gateOf(task.id)} keys={keys} />
           ))}
         </div>
       ) : null}
@@ -338,6 +365,7 @@ export function TasksPanel({ view }: { view: TasksView }) {
   const setFilter = useTasks((s) => s.setFilter);
   const scroller = useRef<HTMLDivElement>(null);
   useReveal(scroller);
+  const keys = useTaskKeys(view, scroller);
   // R1 comes from the core, the same rule as the status strip (A4).
   const next = view.next;
   const phasesDone = view.phases.filter((p) => p.state === "complete").length;
@@ -365,15 +393,87 @@ export function TasksPanel({ view }: { view: TasksView }) {
         />
       </div>
       <GatesNotice />
-      <div ref={scroller} data-tasks-list className="min-h-0 flex-1 overflow-y-auto">
+      <div
+        ref={scroller}
+        data-tasks-list
+        // Focus lands here only when the last row it was on left the list (see useTaskKeys).
+        tabIndex={-1}
+        onKeyDown={(e) => {
+          if (!isNextKey(e.nativeEvent)) return;
+          e.preventDefault();
+          goNext();
+        }}
+        className="min-h-0 flex-1 overflow-y-auto"
+      >
         <div className="mx-auto flex w-full max-w-[860px] flex-col gap-3 px-6 pt-5 pb-24">
           {view.phases.length === 0 ? <TasksEmpty /> : null}
           {visible.map((p) => {
             const index = view.phases.indexOf(p);
-            return <PhaseCard key={phaseKey(p, index)} phase={p} index={index} next={next} filter={filter} />;
+            return <PhaseCard key={phaseKey(p, index)} phase={p} index={index} next={next} filter={filter} keys={keys} />;
           })}
         </div>
       </div>
+      <TasksLive />
     </>
   );
+}
+
+/** What the keyboard did, for screen readers (a toggle, the next task, why nothing happened). */
+function TasksLive() {
+  const message = useTasksLive((s) => s.message);
+  useEffect(() => () => useTasksLive.setState({ message: null }), []);
+  return (
+    <div data-tasks-live aria-live="polite" aria-atomic="true" className="sr-only">
+      {message ? <span key={message.seq}>{message.text}</span> : null}
+    </div>
+  );
+}
+
+/** The roving focus of the task rows (B4c, KTS-01): one tab stop on the selected task (or the
+ *  first), ↑/↓, Home and End without wrapping, and the focus kept when its row leaves the list,
+ *  as when a task checked by Space is hidden by "Pendentes": the next row of its phase, else
+ *  the one before, else the nearest row, else the list itself (KSB-02). */
+function useTaskKeys(view: TasksView, scroller: RefObject<HTMLDivElement | null>): RowKeys {
+  const expanded = useTasks((s) => s.expanded);
+  const filter = useTasks((s) => s.filter);
+  const selectedId = useTasks((s) => s.selected);
+  const entries = taskEntries(view.phases, expanded, filter);
+  const ids = entries.map((e) => e.id);
+  const selected = ids.find((id) => selectedId !== null && id.startsWith(`${selectedId}@`)) ?? null;
+  const roving = useRovingFocus<string>({ items: ids, selected, orientation: "vertical", loop: false, followFocus: false });
+  const focused = useRef<{ id: string; node: HTMLElement } | null>(null);
+  const before = useRef<ListEntry[]>(entries);
+
+  useLayoutEffect(() => {
+    const prev = before.current;
+    before.current = entries;
+    const f = focused.current;
+    if (!f || f.node.isConnected) return;
+    focused.current = null;
+    const active = document.activeElement;
+    if (active && active !== document.body && active.isConnected) return;
+    const target = focusAfterRemoval(prev, f.id, new Set(ids)) ?? ids[0];
+    if (target !== undefined) roving.focus(target);
+    else scroller.current?.focus({ preventScroll: true });
+  });
+
+  return (task) => {
+    const id = taskItem(task);
+    const item = roving.item(id);
+    return {
+      ...item,
+      onFocus: (e) => {
+        item.onFocus();
+        focused.current = { id, node: e.currentTarget };
+      },
+      // Leaving for another element forgets the row; a removed row keeps it until the effect
+      // above has moved the focus on.
+      onBlur: (e) => {
+        const node = e.currentTarget;
+        queueMicrotask(() => {
+          if (focused.current?.node === node && node.isConnected && document.activeElement !== node) focused.current = null;
+        });
+      },
+    };
+  };
 }

@@ -124,6 +124,10 @@ export function Shell({ top, side, main, right, rightWidth = 248, status, overla
     if (overlay !== null && overlay !== was) {
       const box = overlay === "side" ? sideRef.current : rightRef.current;
       if (!box) return;
+      // Opened by the app rather than by its toggle (Enter on a task, B4c): what had the focus
+      // still has it here, and gets it back on close.
+      const active = document.activeElement;
+      if (was === null && opener.current === null && active instanceof HTMLElement && active !== document.body && !box.contains(active)) opener.current = active;
       const controls = tabbables(box);
       const first = controls.find((el) => !el.closest("[data-panel-bar]")) ?? controls[0] ?? box;
       first.focus({ preventScroll: true });

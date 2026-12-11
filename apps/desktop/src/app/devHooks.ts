@@ -15,6 +15,7 @@ import { useReferences } from "../features/references/store";
 import { type DiffView, useChanged } from "../features/seen/changes";
 import { useSeen } from "../features/seen/store";
 import { OTHERS, useSpecView } from "../features/spec-view/store";
+import { openSheet } from "../features/shortcuts/store";
 import { holdSpecStatus, useSpecStatus } from "../features/spec-status/store";
 import { useWorkspace } from "../features/workspace/store";
 import { useLogs } from "../features/logs-view/store";
@@ -591,6 +592,12 @@ let started = false;
 /** `?demo=conflict` and `?demo=notice`: an edit in memory and a pretend change on disk. Runs once
  *  per page: StrictMode runs the effect that calls it twice, and a doubled `?click=` would close
  *  the panel it just opened. */
+/** `?demo=shortcuts`: the shortcut sheet open over the app (KTS-03), once the app settled. */
+function shortcutsHook(): void {
+  if (devParam("demo") !== "shortcuts") return;
+  setTimeout(() => openSheet(null), 600);
+}
+
 export function startDevHooks(): void {
   if (started) return;
   started = true;
@@ -612,6 +619,7 @@ export function startDevHooks(): void {
   tasksHook();
   paletteHook();
   externalHook();
+  shortcutsHook();
   const demo = devParam("demo");
   if (demo !== "conflict" && demo !== "notice") return;
   const unsubscribe = useEditor.subscribe((s) => {

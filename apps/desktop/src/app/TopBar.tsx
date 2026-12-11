@@ -1,5 +1,6 @@
 import { ArrowLeft, ArrowRight, Layers, Moon, Search, SlidersHorizontal, Sun } from "lucide-react";
 import type { ReactNode } from "react";
+import { ariaKeys, keysText, keyText, shortcut } from "../features/shortcuts/catalog";
 import { t } from "../lib/i18n";
 import { IconButton, tooltipProps } from "../ui";
 import { useTheme } from "./theme";
@@ -31,16 +32,18 @@ export function TopBar({ crumbs, actions, onPreferences, onFind, navigation }: T
       {navigation ? (
         <div className="flex flex-none items-center gap-0.5">
           <IconButton
-            label={t("navigation.back")}
-            tip={t("navigation.back")}
+            label={t("navigation.back", { keys: keysText("back") })}
+            tip={t("navigation.back", { keys: keysText("back") })}
+            aria-keyshortcuts={ariaKeys("back")}
             icon={<ArrowLeft className="size-4" />}
             disabled={!navigation.canBack}
             className="disabled:opacity-40 disabled:hover:bg-transparent"
             onClick={navigation.onBack}
           />
           <IconButton
-            label={t("navigation.forward")}
-            tip={t("navigation.forward")}
+            label={t("navigation.forward", { keys: keysText("forward") })}
+            tip={t("navigation.forward", { keys: keysText("forward") })}
+            aria-keyshortcuts={ariaKeys("forward")}
             icon={<ArrowRight className="size-4" />}
             disabled={!navigation.canForward}
             className="disabled:opacity-40 disabled:hover:bg-transparent"
@@ -95,9 +98,9 @@ function FindField({ onFind }: { onFind: () => void }) {
       data-find-field=""
       aria-label={t("topbar.find")}
       aria-haspopup="dialog"
-      aria-keyshortcuts="Control+K"
+      aria-keyshortcuts={ariaKeys("palette")}
       onClick={onFind}
-      {...tooltipProps(t("topbar.findTip"))}
+      {...tooltipProps(t("topbar.findTip", { keys: keysText("palette") }))}
       className="inline-flex h-7 w-[clamp(140px,18cqw,280px)] flex-none items-center gap-2 rounded-[var(--radius-md)] border border-line bg-panel px-2 text-[12.5px] text-faint hover:border-line-strong hover:text-muted @max-[800px]:w-7 @max-[800px]:justify-center @max-[800px]:border-transparent @max-[800px]:bg-transparent @max-[800px]:px-0 @max-[800px]:text-muted @max-[800px]:hover:bg-raise @max-[800px]:hover:text-text"
     >
       <Search aria-hidden="true" className="size-4 flex-none" />
@@ -105,7 +108,7 @@ function FindField({ onFind }: { onFind: () => void }) {
         {t("topbar.findPlaceholder")}
       </span>
       <kbd data-find-keys="" className="hidden flex-none rounded-[var(--radius-sm)] border border-line px-1 font-code text-[11px] leading-4 font-medium @[1040px]:inline @max-[800px]:hidden">
-        {t("topbar.findKeys")}
+        {shortcut("palette").combos[0]?.map(keyText).join(" ")}
       </kbd>
     </button>
   );

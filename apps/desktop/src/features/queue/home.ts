@@ -5,6 +5,7 @@
 import { useColumns } from "../../app/columns";
 import { useWindowHeight } from "../../app/viewport";
 import { remember } from "../navigation/store";
+import { ariaKeys, keysText } from "../shortcuts/catalog";
 import { useResume } from "../resume/store";
 import { useSearch } from "../search/store";
 import { guard } from "../unsaved/store";
@@ -12,7 +13,7 @@ import { useWorkspace } from "../workspace/store";
 
 /** The shortcut, as written in the interface and for `aria-keyshortcuts`. Alt+Home, like a
  *  browser's home page, next to Alt+← and Alt+→ of the history; no AltGr or system binding. */
-export const HOME_SHORTCUT = { keys: "Alt+Home", aria: "Alt+Home" } as const;
+export const HOME_SHORTCUT = { keys: keysText("home"), aria: ariaKeys("home") } as const;
 
 /** How much the home screen puts above the queue, so its first card shows without scrolling in
  *  a short window (T31: 960x700 at 130% and 150% left the queue under the fold):

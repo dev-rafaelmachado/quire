@@ -17,8 +17,9 @@ export function tabCommand(e: KeyLike): TabCommand | null {
   return digit > 0 ? { kind: "nth", index: digit - 1 } : null;
 }
 
-/** Text fields and the editor keep Ctrl+[ and Ctrl+] (CodeMirror indents with them). */
-function editable(node: EventTarget | null): boolean {
+/** Text fields and the editor keep their keys: Ctrl+[ and Ctrl+] (CodeMirror indents with
+ *  them), and the plain keys of B4c (`?`, `n`, Space, KTS-04). */
+export function editable(node: EventTarget | null): boolean {
   if (!(node instanceof HTMLElement)) return false;
   return node.isContentEditable || node.matches("input, textarea, select") || node.closest(".cm-editor") !== null;
 }

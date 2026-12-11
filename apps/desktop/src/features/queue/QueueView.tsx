@@ -7,6 +7,7 @@ import { Button, Chip, ErrorText, IconButton, Segmented, type SegmentOption, typ
 import { type ItemProps, useRovingFocus } from "../../ui/roving";
 import { SeenBar } from "../seen/SeenBar";
 import { useSeen } from "../seen/store";
+import { keysText } from "../shortcuts/catalog";
 import { ago } from "../spec-view/labels";
 import { guard } from "../unsaved/store";
 import { useWorkspace } from "../workspace/store";
@@ -280,7 +281,7 @@ function RowActions({ row, act, stop, skipped }: { row: GroupRow; act: RowAct; s
       className="absolute top-1 right-1 flex items-center gap-0.5 rounded-[var(--radius-md)] bg-raise p-0.5 opacity-0 group-focus-within/row:opacity-100 group-hover/row:opacity-100"
     >
       {skipped ? null : blocked === null ? (
-        <IconButton label={t("queue.actions.markSeen", { subject })} tip={t("queue.actions.markSeenTip")} icon={<Eye className="size-4" />} aria-keyshortcuts={SEEN_KEY} tabIndex={tabIndex} onClick={act.seen} />
+        <IconButton label={t("queue.actions.markSeen", { subject })} tip={t("queue.actions.markSeenTip", { keys: keysText("queueSeen") })} icon={<Eye className="size-4" />} aria-keyshortcuts={SEEN_KEY} tabIndex={tabIndex} onClick={act.seen} />
       ) : (
         <>
           <IconButton
@@ -301,9 +302,9 @@ function RowActions({ row, act, stop, skipped }: { row: GroupRow; act: RowAct; s
         </>
       )}
       {skipped ? (
-        <IconButton label={t("queue.actions.unskip", { subject })} tip={t("queue.actions.unskipTip")} icon={<Undo2 className="size-4" />} aria-keyshortcuts={SKIP_KEY} tabIndex={tabIndex} onClick={act.skip} />
+        <IconButton label={t("queue.actions.unskip", { subject })} tip={t("queue.actions.unskipTip", { keys: keysText("queueSkip") })} icon={<Undo2 className="size-4" />} aria-keyshortcuts={SKIP_KEY} tabIndex={tabIndex} onClick={act.skip} />
       ) : (
-        <IconButton label={t("queue.actions.skip", { subject })} tip={t("queue.actions.skipTip")} icon={<SkipForward className="size-4" />} aria-keyshortcuts={SKIP_KEY} tabIndex={tabIndex} onClick={act.skip} />
+        <IconButton label={t("queue.actions.skip", { subject })} tip={t("queue.actions.skipTip", { keys: keysText("queueSkip") })} icon={<SkipForward className="size-4" />} aria-keyshortcuts={SKIP_KEY} tabIndex={tabIndex} onClick={act.skip} />
       )}
     </div>
   );
