@@ -27,7 +27,8 @@ import { OrphanNotice } from "../conflict/OrphanNotice";
 import { useActiveSection } from "./activeSection";
 import { FileView } from "./FileView";
 import { displayed } from "./labels";
-import { MetaStrip } from "./MetaStrip";
+import { SpecHeader } from "../spec-status/SpecHeader";
+import { useSpecStatusUpdates } from "../spec-status/store";
 import { MissingFile } from "./MissingFile";
 import { isMissing, OTHERS, registerScroller, useSpecView } from "./store";
 import { TabBoundary } from "./TabBoundary";
@@ -67,6 +68,8 @@ export function SpecView() {
     useChanged.getState().setReading(shownInstance ?? null);
   }, [shownInstance]);
   const changedTabs = useChangedFiles(shownInstance);
+  // The status strip follows the copy on screen and every re-read of it (BAR-01, BAR-02).
+  useSpecStatusUpdates();
   // The "seen" notices and the pair belong to the spec copy they came from (SEEN-01).
   const seenKey = `${detail?.spec.id ?? ""}\u0000${shownInstance ?? ""}`;
   useEffect(() => {
@@ -291,7 +294,7 @@ export function SpecView() {
       <>
         {tabs}
         {orphans}
-        <MetaStrip detail={detail} />
+        <SpecHeader detail={detail} />
         <div role="tabpanel" className="min-h-0 flex-1 overflow-y-auto">
           <MissingFile key={`${instanceId}\u0000${tab}`} instanceId={instanceId} name={tab} />
         </div>
@@ -304,6 +307,7 @@ export function SpecView() {
     return (
       <>
         {tabs}
+        <SpecHeader detail={detail} />
         <div role="tabpanel" className="min-h-0 flex-1 overflow-y-auto px-6 py-4">
           <LogsError file={tab} error={logsError} />
         </div>
@@ -315,6 +319,7 @@ export function SpecView() {
     return (
       <>
         {tabs}
+        <SpecHeader detail={detail} />
         <div role="tabpanel" className="flex min-h-0 flex-1 flex-col">
           <TabBoundary resetKey={boundaryKey} name={tab ?? ""} text={content?.text} onReload={reload}>
             {tab === "gates.jsonl" && logsGates ? <GatesPanel gates={logsGates} /> : null}
@@ -331,6 +336,7 @@ export function SpecView() {
         {tabs}
         {orphans}
         <EditBar />
+        <SpecHeader detail={detail} />
         <SeenBar instanceId={instanceId} file={file} />
         <ChangedBar instanceId={instanceId} file={file} />
         <SeenMarker instanceId={instanceId} name={content?.name === file ? file : null} fingerprint={content?.fingerprint ?? null} />
@@ -349,7 +355,7 @@ export function SpecView() {
       {orphans}
       {tab === OTHERS ? <OthersBar /> : null}
       {file !== null ? <EditBar /> : null}
-      {detail && tab !== OTHERS ? <MetaStrip detail={detail} /> : null}
+      {detail ? <SpecHeader detail={detail} /> : null}
       {detail ? <SeenBar instanceId={instanceId} file={file} /> : null}
       {detail ? <ChangedBar instanceId={instanceId} file={file} /> : null}
       {detail && content ? <SeenMarker instanceId={instanceId} name={content.name === file ? file : null} fingerprint={content.fingerprint} /> : null}

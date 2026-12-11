@@ -134,7 +134,7 @@ describe("spec view", () => {
     expect(revealOffset(100, 300, 200, 80)).toBe(100);
   });
 
-  it("renders marks in header chips and keeps the actions in one group (RL-04, RL-05)", () => {
+  it("renders marks in header chips, with the actions out of the metadata line (RL-04, BAR-05)", () => {
     const d = detail({
       header: [
         { key: "Status", value: "", text: "**Design:** aprovado · fase 2", url: null, line: 3 },
@@ -146,8 +146,8 @@ describe("spec view", () => {
     expect(strip.textContent).not.toContain("**");
     expect(within(strip).getByText("Design:").tagName).toBe("STRONG");
     expect(within(strip).getByText("quire").tagName).toBe("CODE");
-    const exportButton = within(strip).getByRole("button", { name: /export/i });
-    expect(exportButton.parentElement?.className).toContain("ml-auto");
+    // Histórico, Exportar and "Citado por" live in the "···" menu of the status strip.
+    expect(within(strip).queryByRole("button")).toBeNull();
   });
 
   it("takes the status tone from the core, never from its own reading of the text (STA-16)", () => {
@@ -165,24 +165,6 @@ describe("spec view", () => {
     expect(unknown?.className).toContain("bg-raise");
     // An icon too, like every other status tone (review of T2).
     expect(unknown?.querySelector("svg")).toBeTruthy();
-  });
-
-  it("wraps the actions inside the strip and ends a long one in an ellipsis, never cut (RL-05)", () => {
-    render(<MetaStrip detail={detail()} />);
-    const strip = screen.getByRole("group", { name: "Metadados da spec" });
-    const cited = within(strip).getByRole("button", { name: "Specs que citam ACME-170" });
-    const group = cited.parentElement as HTMLElement;
-    // The group is capped at the strip's width and wraps; a flex-none group ran past the edge.
-    expect(group.className).toContain("max-w-full");
-    expect(group.className).toContain("flex-wrap");
-    expect(group.className).not.toContain("flex-none");
-    // Each action can shrink to an ellipsis and keeps its full name in the tooltip.
-    for (const button of within(group).getAllByRole("button")) {
-      expect(button.className).toContain("min-w-0");
-      expect(tipOf(button)).toBeTruthy();
-      expect(button.className.includes("truncate") || button.querySelector(".truncate") !== null).toBe(true);
-    }
-    expect(tipOf(cited)).toBe("Specs que citam ACME-170");
   });
 
   it("shows a notice for binaries and a warning for large files (VIW-08)", () => {

@@ -59,6 +59,10 @@ import type {
   ResumeItem_Serialize,
   ResumeCopy_Serialize,
   ResumeTarget_Serialize,
+  SpecStatus_Serialize,
+  TasksStatus_Serialize,
+  GateStatus_Serialize,
+  LastGate_Serialize,
 } from "./bindings";
 
 export { commands, events } from "./bindings";
@@ -126,6 +130,11 @@ export type ResumeView = ResumeView_Serialize;
 export type ResumeItem = ResumeItem_Serialize;
 export type ResumeCopy = ResumeCopy_Serialize;
 export type ResumeTarget = ResumeTarget_Serialize;
+export type SpecStatus = SpecStatus_Serialize;
+export type TasksStatus = TasksStatus_Serialize;
+export type GateStatus = GateStatus_Serialize;
+export type LastGate = LastGate_Serialize;
+export type { NextTask } from "./bindings";
 
 /** Narrows a rejected command promise to the typed error the Rust side returns. */
 export function asCmdError(e: unknown): CmdError {

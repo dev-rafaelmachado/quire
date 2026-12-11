@@ -1,0 +1,254 @@
+import { CheckCheck, CircleDashed, CircleDot, CircleX, FileQuestion, ListChecks, ShieldCheck, TriangleAlert } from "lucide-react";
+import type { ReactNode } from "react";
+import { errorText } from "../../lib/i18n/errors";
+import { t } from "../../lib/i18n";
+import type { CmdError, GateStatus, LastGate, TasksStatus } from "../../lib/ipc";
+import { cx, ProgressBar, tooltipProps } from "../../ui";
+import { OutcomeIcon, outcomeText } from "../logs-view/outcome";
+import { useProblems } from "../problems/store";
+import { useReferences } from "../references/store";
+import { useTasks } from "../tasks-view/store";
+import { guard } from "../unsaved/store";
+import { useSpecView } from "../spec-view/store";
+import { useSpecStatus } from "./store";
+
+// Each item keeps one height whatever it shows (a skeleton, a value, a failure), so the strip
+// never moves the text under it while it loads (BAR-03). Items wrap as whole units on a narrow
+// window and shrink to an ellipsis inside, never cut at the edge (BAR-06).
+export const ITEM = "flex h-6 min-w-0 max-w-full flex-none items-center";
+const BODY = "inline-flex h-6 min-w-0 max-w-full items-center gap-1.5 rounded-[var(--radius-sm)] px-1 text-[12px] text-muted";
+const ACTION = cx(BODY, "hover:bg-raise hover:text-text focus-visible:bg-raise");
+const ICON = "size-3.5 flex-none";
+
+export type StripItem = "progress" | "next" | "gate" | "problems";
+
+function Skeleton({ item, width }: { item: StripItem; width: string }) {
+  return (
+    <div data-status-item={item} data-loading="" className={ITEM}>
+      <span aria-hidden="true" className={cx("mx-1 block h-3 animate-pulse rounded bg-raise", width)} />
+    </div>
+  );
+}
+
+/** One item: a button when it leads somewhere, plain text otherwise; the tooltip is the app's. */
+function Item({ item, label, tip, onClick, children }: { item: StripItem; label: string; tip: string; onClick?: (() => void) | undefined; children: ReactNode }) {
+  return (
+    <div data-status-item={item} className={ITEM}>
+      {onClick ? (
+        <button type="button" className={ACTION} aria-label={label} {...tooltipProps(tip)} onClick={onClick}>
+          {children}
+        </button>
+      ) : (
+        <span className={BODY} role="img" aria-label={label} {...tooltipProps(tip)}>
+          {children}
+        </span>
+      )}
+    </div>
+  );
+}
+
+function openTasks(taskId?: string): void {
+  guard(async () => {
+    await useSpecView.getState().selectTab("tasks.md");
+    if (taskId !== undefined) useTasks.getState().select(taskId);
+  });
+}
+
+function openGates(): void {
+  guard(() => useSpecView.getState().selectTab("gates.jsonl"));
+}
+
+function openProblems(): void {
+  useReferences.getState().closePanel();
+  useProblems.getState().setOpen(true);
+}
+
+function TasksItems({ tasks, canOpen }: { tasks: TasksStatus; canOpen: boolean }) {
+  const go = canOpen ? openTasks : undefined;
+  switch (tasks.kind) {
+    case "missing":
+    case "empty":
+      return (
+        <Item item="progress" label={t("statusStrip.noTasks")} tip={t("statusStrip.noTasksHint")}>
+          <ListChecks aria-hidden="true" className={ICON} />
+          <span className="truncate">{t("statusStrip.noTasks")}</span>
+        </Item>
+      );
+    case "notApplicable":
+      return (
+        <Item item="progress" label={t("statusStrip.tasksFreeText")} tip={t("statusStrip.tasksFreeTextHint")} onClick={go && (() => go())}>
+          <ListChecks aria-hidden="true" className={ICON} />
+          <span className="truncate">{t("statusStrip.tasksFreeText")}</span>
+        </Item>
+      );
+    case "unreadable": {
+      const label = t("statusStrip.tasksUnreadableLabel", { reason: tasks.reason });
+      return (
+        <Item item="progress" label={label} tip={label} onClick={go && (() => go())}>
+          <TriangleAlert aria-hidden="true" className={cx(ICON, "text-warn")} />
+          <span className="truncate text-warn">{t("statusStrip.tasksUnreadable")}</span>
+        </Item>
+      );
+    }
+    case "read": {
+      const { done, total, next } = tasks;
+      const progress = t("statusStrip.progressLabel", { done, total });
+      return (
+        <>
+          <Item item="progress" label={progress} tip={progress} onClick={go && (() => go())}>
+            <ProgressBar done={done} total={total} tone={done === total ? "ok" : "acc"} label={progress} width={40} />
+            <span className="truncate font-code">{t("statusStrip.progress", { done, total, n: total })}</span>
+          </Item>
+          {next ? (
+            <Item item="next" label={t("statusStrip.nextLabel", { id: next.id, title: next.title })} tip={`${next.id}: ${next.title}`} onClick={go && (() => go(next.id))}>
+              <CircleDot aria-hidden="true" className={cx(ICON, "text-acc")} />
+              <span className="truncate">{t("statusStrip.next", { id: next.id })}</span>
+            </Item>
+          ) : (
+            <Item item="next" label={t("statusStrip.allDoneLabel")} tip={t("tasks.allDone")} onClick={go && (() => go())}>
+              <CheckCheck aria-hidden="true" className={cx(ICON, "text-ok")} />
+              <span className="truncate">{t("statusStrip.allDone")}</span>
+            </Item>
+          )}
+        </>
+      );
+    }
+  }
+}
+
+/** The fields that identify the run, in full: the tooltip and the accessible name (UX-08). */
+export function gateDetail(last: LastGate): string {
+  const parts = [t("statusStrip.gateDetail", { outcome: outcomeText(last.outcome) })];
+  if (last.level) parts.push(t("statusStrip.gateLevel", { level: last.level }));
+  if (last.head) parts.push(t("statusStrip.gateHead", { head: last.head }));
+  if (last.ts) parts.push(t("statusStrip.gateWhen", { ts: last.ts }));
+  return parts.join(" · ");
+}
+
+function GateItem({ gate, canOpen }: { gate: GateStatus; canOpen: boolean }) {
+  const go = canOpen ? openGates : undefined;
+  switch (gate.kind) {
+    case "missing":
+    case "empty":
+      return (
+        <Item item="gate" label={t("statusStrip.noGates")} tip={t("logs.noGates")} onClick={gate.kind === "empty" ? go : undefined}>
+          <CircleDashed aria-hidden="true" className={ICON} />
+          <span className="truncate">{t("statusStrip.noGates")}</span>
+        </Item>
+      );
+    case "unreadable": {
+      const label = t("statusStrip.gatesUnreadableLabel", { reason: gate.reason });
+      return (
+        <Item item="gate" label={label} tip={t("logs.unreadable", { reason: gate.reason })} onClick={go}>
+          <FileQuestion aria-hidden="true" className={cx(ICON, "text-warn")} />
+          <span className="truncate text-warn">{t("statusStrip.gatesUnreadable")}</span>
+        </Item>
+      );
+    }
+    case "read": {
+      const { last } = gate;
+      const detail = gateDetail(last);
+      return (
+        <Item item="gate" label={t("statusStrip.gateLabel", { detail })} tip={detail} onClick={go}>
+          <OutcomeIcon outcome={last.outcome} className={ICON} />
+          <span className="flex-none">{t("statusStrip.lastGate")}</span>
+          <span className={cx("flex-none", last.outcome === "failed" ? "text-err" : last.outcome === "passed" ? "text-ok" : undefined)}>{outcomeText(last.outcome)}</span>
+          {last.head ? <span className="min-w-0 max-w-[9ch] truncate font-code text-faint">{last.head}</span> : null}
+        </Item>
+      );
+    }
+  }
+}
+
+function ProblemsItem({ instanceId }: { instanceId: number }) {
+  const mine = useProblems((s) => s.instanceId === instanceId);
+  const report = useProblems((s) => (mine ? s.report : null));
+  const error = useProblems((s) => (mine ? s.error : null));
+  if (error) {
+    const label = t("statusStrip.lintUnavailableLabel", { reason: errorText(error) });
+    return (
+      <Item item="problems" label={label} tip={label} onClick={openProblems}>
+        <TriangleAlert aria-hidden="true" className={cx(ICON, "text-warn")} />
+        <span className="truncate text-warn">{t("statusStrip.lintUnavailable")}</span>
+      </Item>
+    );
+  }
+  if (!report) return <Skeleton item="problems" width="w-16" />;
+  const { errorCount: errors, warningCount: warnings } = report;
+  if (errors + warnings === 0) {
+    return (
+      <Item item="problems" label={t("statusStrip.noProblemsLabel")} tip={t("problems.none")} onClick={openProblems}>
+        <ShieldCheck aria-hidden="true" className={ICON} />
+        <span className="truncate">{t("statusStrip.noProblems")}</span>
+      </Item>
+    );
+  }
+  const counts = t("problems.badge", { errors: t("problems.errors", { n: errors }), warnings: t("problems.warnings", { n: warnings }) });
+  return (
+    <Item item="problems" label={t("statusStrip.problemsLabel", { errors: t("problems.errors", { n: errors }), warnings: t("problems.warnings", { n: warnings }) })} tip={counts} onClick={openProblems}>
+      {errors > 0 ? (
+        <span className="inline-flex flex-none items-center gap-1 text-err">
+          <CircleX aria-hidden="true" className={ICON} />
+          {t("problems.errors", { n: errors })}
+        </span>
+      ) : null}
+      {warnings > 0 ? (
+        <span className="inline-flex flex-none items-center gap-1 text-warn">
+          <TriangleAlert aria-hidden="true" className={ICON} />
+          {t("problems.warnings", { n: warnings })}
+        </span>
+      ) : null}
+    </Item>
+  );
+}
+
+function Unavailable({ item, error }: { item: StripItem; error: CmdError }) {
+  const label = t("statusStrip.unavailableLabel", { reason: errorText(error) });
+  return (
+    <Item item={item} label={label} tip={label}>
+      <TriangleAlert aria-hidden="true" className={cx(ICON, "text-warn")} />
+      <span className="truncate text-warn">{t("statusStrip.unavailable")}</span>
+    </Item>
+  );
+}
+
+/** Progress, "Próxima Txx" (R1), "Último gate" (R2) and the problem count of the copy on
+ *  screen, each leading to the task, the gate or the problems panel (BAR-01). Each part loads
+ *  and fails on its own (BAR-03, BAR-04). `children` are the actions at the right end. */
+export function StatusStrip({ instanceId, tabs, children }: { instanceId: number; tabs: readonly string[]; children?: ReactNode }) {
+  const mine = useSpecStatus((s) => s.instanceId === instanceId);
+  const status = useSpecStatus((s) => (mine ? s.status : null));
+  const error = useSpecStatus((s) => (mine ? s.error : null));
+  const lintBusy = useProblems((s) => s.instanceId !== instanceId || (s.report === null && s.error === null));
+  const busy = (status === null && error === null) || lintBusy;
+  return (
+    <div
+      role="group"
+      aria-label={t("statusStrip.label")}
+      aria-busy={busy || undefined}
+      data-status-strip
+      className="flex min-h-10 flex-none flex-wrap items-center gap-x-3 gap-y-0.5 border-b border-line px-5 py-2"
+    >
+      {busy ? <span className="sr-only">{t("statusStrip.loading")}</span> : null}
+      {error ? (
+        <>
+          <Unavailable item="progress" error={error} />
+          <Unavailable item="gate" error={error} />
+        </>
+      ) : status === null ? (
+        <>
+          <Skeleton item="progress" width="w-20" />
+          <Skeleton item="next" width="w-20" />
+          <Skeleton item="gate" width="w-28" />
+        </>
+      ) : (
+        <>
+          <TasksItems tasks={status.tasks} canOpen={tabs.includes("tasks.md")} />
+          <GateItem gate={status.gate} canOpen={tabs.includes("gates.jsonl")} />
+        </>
+      )}
+      <ProblemsItem instanceId={instanceId} />
+      {children ? <div className="ml-auto flex min-w-0 max-w-full flex-wrap items-center gap-x-2.5 gap-y-1">{children}</div> : null}
+    </div>
+  );
+}
