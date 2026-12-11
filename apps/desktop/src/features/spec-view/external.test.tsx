@@ -2,7 +2,7 @@
 // T22 (C4b, SCU-01 to SCU-05): links out of the worktree on the whole app with a mocked IPC. The
 // mock keeps the policy the way the backend does (a grant per destination token), so the UI is
 // checked against refusals too: nothing is read before the choice, a repointed link is refused.
-import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Access, ConfigView, EditableFile, ExternalLink, ProjectSummary, SpecDetail } from "../../lib/ipc";
 
@@ -141,6 +141,7 @@ vi.mock("../../lib/markdown/highlight", () => ({ highlight: async () => null, ca
 const { App } = await import("../../App");
 const { useWorkspace } = await import("../workspace/store");
 const { useEditor } = await import("../editor/store");
+const { useSpecView } = await import("./store");
 
 /** Opens the spec, the "outros" tab and the link `name`; returns its panel. */
 async function openLink(name: string) {
@@ -163,6 +164,21 @@ beforeEach(() => {
   useEditor.setState({ mode: "read" });
 });
 afterEach(cleanup);
+
+describe("'outros' with no file open (T23)", () => {
+  it("says so below the chips instead of a blank area", async () => {
+    useWorkspace.setState({ selectedSpecId: 7 });
+    render(<App />);
+    fireEvent.click(await screen.findByRole("tab", { name: "Outros arquivos (3)" }, { timeout: 5000 }));
+    await screen.findByRole("group", { name: "Arquivos fora do conjunto do preset" });
+    // The tab opens its first file: no message then.
+    await waitFor(() => expect(useSpecView.getState().file).toBe("notes.md"));
+    expect(screen.queryByText("Nenhum arquivo aberto. Escolha um dos arquivos acima.")).toBeNull();
+    // Files that came in after the tab was selected leave it with none open.
+    act(() => useSpecView.setState({ file: null, content: null }));
+    expect(screen.getByText("Nenhum arquivo aberto. Escolha um dos arquivos acima.")).toBeTruthy();
+  });
+});
 
 describe("links out of the worktree", () => {
   it("shows origin and destination before reading; only the explicit choice opens it (SCU-01)", async () => {

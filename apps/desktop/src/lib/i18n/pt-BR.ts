@@ -111,6 +111,8 @@ export const ptBR = {
     moreTabsCount: "+{n}",
     hiddenTabs: "Abas fora da vista",
     othersFiles: "Arquivos fora do conjunto do preset",
+    othersEmpty: "Esta spec não tem outros arquivos.",
+    othersNoneOpen: "Nenhum arquivo aberto. Escolha um dos arquivos acima.",
     excludedOutside: "fora da worktree",
     excludedBroken: "link quebrado",
     excludedOutsideHint: "O link aponta para fora da worktree. O Quire só lê esse arquivo se você abrir, e só grava se permitir a edição.",

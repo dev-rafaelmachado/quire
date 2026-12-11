@@ -515,6 +515,13 @@ export function SpecView() {
               </RefsContext.Provider>
             </TabBoundary>
           ) : null}
+          {/* "outros" with its files listed above and none open yet (the files came in after the
+              tab was selected): the area below the chips is not left blank. */}
+          {detail && tab === OTHERS && file === null && !error && detail.others.length + detail.excluded.length > 0 ? (
+            <p data-others-none-open className="m-0 text-muted">
+              {t("specView.othersNoneOpen")}
+            </p>
+          ) : null}
           {detail && detail.tabs.length === 0 && detail.others.length === 0 && detail.excluded.length === 0 ? (
             <p className="m-0 text-muted">{t("specView.noFiles")}</p>
           ) : null}

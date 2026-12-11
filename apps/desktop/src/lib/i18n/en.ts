@@ -113,6 +113,8 @@ export const en: Catalog = {
     moreTabsCount: "+{n}",
     hiddenTabs: "Tabs out of view",
     othersFiles: "Files outside the preset set",
+    othersEmpty: "This spec has no other files.",
+    othersNoneOpen: "No file open. Choose one of the files above.",
     excludedOutside: "outside the worktree",
     excludedBroken: "broken link",
     excludedOutsideHint: "The link points outside the worktree. Quire reads this file only if you open it, and writes it only if you allow editing.",

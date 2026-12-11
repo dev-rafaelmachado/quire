@@ -113,6 +113,47 @@ describe("spec view", () => {
     expect(show).toHaveBeenCalledWith("design.md");
   });
 
+  it("gives the keyboard the reason of an excluded entry as its description, not only the tooltip (T23)", () => {
+    useSpecView.setState({
+      detail: detail({
+        others: [],
+        excluded: [
+          { name: "design.md", reason: "outside" },
+          { name: "spec.md", reason: "outside" },
+          { name: "tasks.md", reason: "broken" },
+        ],
+      }),
+      file: null,
+      show: vi.fn(async () => undefined),
+    });
+    render(<OthersBar />);
+    const buttons = within(screen.getByRole("group", { name: "Arquivos fora do conjunto do preset" })).getAllByRole("button");
+    const description = (b: HTMLElement) =>
+      (b.getAttribute("aria-describedby") ?? "")
+        .split(" ")
+        .map((id) => document.getElementById(id)?.textContent ?? "")
+        .join(" ");
+    expect(description(buttons[0]!)).toBe("O link aponta para fora da worktree. O Quire só lê esse arquivo se você abrir, e só grava se permitir a edição.");
+    expect(description(buttons[1]!)).toBe(description(buttons[0]!));
+    expect(description(buttons[2]!)).toBe("O link aponta para um arquivo que não existe. O destino não é tocado.");
+    // The description is read, not drawn: the chip keeps its short visible reason.
+    const hint = document.getElementById(buttons[0]!.getAttribute("aria-describedby")!);
+    expect(hint?.className).toContain("sr-only");
+  });
+
+  it("says the tab has no files instead of an empty bar (T23)", () => {
+    useSpecView.setState({ detail: detail({ others: [], excluded: [] }), file: null });
+    render(<OthersBar />);
+    const bar = screen.getByRole("group", { name: "Arquivos fora do conjunto do preset" });
+    expect(bar.textContent).toBe("Esta spec não tem outros arquivos.");
+    expect(within(bar).queryAllByRole("button")).toHaveLength(0);
+    cleanup();
+    // A folder with no file at all already says so in the center: no bar on top of it.
+    useSpecView.setState({ detail: detail({ tabs: [], others: [], excluded: [] }), file: null });
+    render(<OthersBar />);
+    expect(screen.queryByRole("group")).toBeNull();
+  });
+
   it("renders header chips and opens the issue from the tracker base (VIW-07)", () => {
     render(<MetaStrip detail={detail()} />);
     expect(screen.getByText("Em andamento")).toBeTruthy();
