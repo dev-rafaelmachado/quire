@@ -1,6 +1,11 @@
 //! Core library for Quire: scanning, parsing and indexing spec folders.
 //!
 //! This crate must not depend on Tauri, so it can be tested on its own.
+//!
+//! No `unsafe` outside `userstate::acl`, which exists only on Windows (TD-07 of the v0.4
+//! design); every other build of this crate forbids it, so no module can allow it back.
+
+#![cfg_attr(not(windows), forbid(unsafe_code))]
 
 pub mod config;
 pub mod error;

@@ -10,7 +10,9 @@ repository = "https://github.com/dev-rafaelmachado/quire"
 
 [workspace.lints.rust]
 # `deny`, not `forbid`, only so the Windows access list of the local state can use the Win32 API
-# (crates/quire-core/src/userstate/acl.rs, USR-04); no other module may allow it.
+# (crates/quire-core/src/userstate/acl.rs, USR-04; TD-07 of .specs/features/quire-v0-4/design.md);
+# no other module may allow it. The crate roots forbid it everywhere else, and
+# scripts/check-unsafe.sh checks the sources.
 unsafe_code = "deny"
 
 [workspace.lints.clippy]

@@ -1,5 +1,8 @@
 // Prevents an extra console window on Windows in release builds.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+// No `unsafe` in the shell; the only exception of the workspace is in quire-core (TD-07 of the
+// v0.4 design), and `forbid` keeps any module here from allowing it.
+#![forbid(unsafe_code)]
 
 mod cli;
 mod cli_delivery;
