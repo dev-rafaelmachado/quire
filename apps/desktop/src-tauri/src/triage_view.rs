@@ -636,8 +636,9 @@ pub async fn triage_queue(
 }
 
 /// Acting on a reason (QUE-02, R4): reads its copy again and re-resolves the origin there.
-/// `found`/`moved` come with the copy to open; `gone`/`ambiguous` refresh the queue (and emit),
-/// and nothing is opened. Never another copy.
+/// `found`/`moved` come with the copy to open; `gone`/`ambiguous` open nothing. Anything but
+/// `found` refreshes the queue (and emits): the reason is no longer where the queue says, so
+/// the next action needs the key of the read that was just made. Never another copy.
 #[tauri::command]
 #[specta::specta]
 pub async fn triage_resolve<R: Runtime>(
@@ -674,7 +675,7 @@ pub async fn triage_resolve<R: Runtime>(
         instance_id: copy.filter(|_| open).map(|l| l.copy.instance_id),
         resolution,
     };
-    if !open {
+    if !matches!(out.resolution, Resolution::Found { .. }) {
         refresh(&app);
     }
     Ok(out)

@@ -219,6 +219,9 @@ mod tests {
 
     use super::*;
 
+    /// §7.2 item 2 (the integrated triage scenario) over IPC.
+    mod triage_scenario;
+
     fn manifest_dir() -> PathBuf {
         PathBuf::from(env!("CARGO_MANIFEST_DIR"))
     }

@@ -222,8 +222,9 @@ export const commands = {
 	triageQueue: (filter: QueueFilter, options?: InvokeOptions) => __TAURI_INVOKE<QueueView_Serialize | null>("triage_queue", { filter }, options),
 	/**
 	 *  Acting on a reason (QUE-02, R4): reads its copy again and re-resolves the origin there.
-	 *  `found`/`moved` come with the copy to open; `gone`/`ambiguous` refresh the queue (and emit),
-	 *  and nothing is opened. Never another copy.
+	 *  `found`/`moved` come with the copy to open; `gone`/`ambiguous` open nothing. Anything but
+	 *  `found` refreshes the queue (and emits): the reason is no longer where the queue says, so
+	 *  the next action needs the key of the read that was just made. Never another copy.
 	 */
 	triageResolve: (target: ReasonTarget, options?: InvokeOptions) => __TAURI_INVOKE<ReasonResolution_Serialize>("triage_resolve", { target }, options),
 };

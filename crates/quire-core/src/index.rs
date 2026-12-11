@@ -28,8 +28,9 @@ use crate::parse;
 use crate::preset::{self, Preset, TasksGrammar};
 use crate::scan::{Discovery, ScanEvent, scan_with_worktrees};
 
-/// 2: full-text search tables (v0.2, TD-15). A cache with another version is rebuilt.
-const SCHEMA_VERSION: i64 = 3;
+/// 2: full-text search tables (v0.2, TD-15). 3: references. 4: `instances.unreadable`. A cache
+/// with another version is rebuilt.
+const SCHEMA_VERSION: i64 = 4;
 const BATCH: usize = 50;
 /// How long a statement waits for a lock held by another connection before it is
 /// [`IndexError::Busy`]. A reconcile batch holds the write lock for far less.
@@ -60,7 +61,10 @@ CREATE TABLE instances (
   branch TEXT,
   kind TEXT NOT NULL CHECK(kind IN ('worktree', 'checkout')),
   mtime INTEGER,
-  content_hash TEXT NOT NULL
+  content_hash TEXT NOT NULL,
+  -- A primary file could not be read when content_hash was taken: a permission change moves
+  -- neither size nor mtime, so such an instance is hashed again on every reconcile.
+  unreadable INTEGER NOT NULL DEFAULT 0
 );
 CREATE TABLE files (
   id INTEGER PRIMARY KEY,
@@ -630,17 +634,17 @@ impl Index {
         let path = d.spec_dir.to_string_lossy().into_owned();
         let stats = stat_files(&d.spec_dir, &d.files);
 
-        let existing: Option<(i64, i64)> = self
+        let existing: Option<(i64, i64, bool)> = self
             .conn
             .query_row(
-                "SELECT id, spec_id FROM instances WHERE path = ?1",
+                "SELECT id, spec_id, unreadable FROM instances WHERE path = ?1",
                 [&path],
-                |r| Ok((r.get(0)?, r.get(1)?)),
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
             )
             .optional()
             .map_err(sql)?;
         let unchanged = match existing {
-            Some((id, old_spec)) if old_spec == spec_id && !state.force => {
+            Some((id, old_spec, false)) if old_spec == spec_id && !state.force => {
                 self.files_match(id, &stats)?.then_some(id)
             }
             _ => None,
@@ -656,19 +660,19 @@ impl Index {
             return Ok(Some((id, false, 0)));
         }
 
-        let (content_hash, mtime) =
-            model::fingerprint(&d.spec_dir, &d.files, &|f| preset.is_primary(f));
+        let (content_hash, mtime, unreadable) =
+            model::fingerprint_checked(&d.spec_dir, &d.files, &|f| preset.is_primary(f));
         let meta = derive_meta(&d.spec_dir, &d.files, preset);
         let id: i64 = self
             .conn
             .query_row(
-                "INSERT INTO instances (spec_id, path, repo_root, branch, kind, mtime, content_hash)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
+                "INSERT INTO instances (spec_id, path, repo_root, branch, kind, mtime, content_hash, unreadable)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
                  ON CONFLICT(path) DO UPDATE SET spec_id = excluded.spec_id, repo_root = excluded.repo_root,
                    branch = excluded.branch, kind = excluded.kind, mtime = excluded.mtime,
-                   content_hash = excluded.content_hash
+                   content_hash = excluded.content_hash, unreadable = excluded.unreadable
                  RETURNING id",
-                params![spec_id, path, d.repo_root.to_string_lossy(), facts.branch, kind, mtime, content_hash],
+                params![spec_id, path, d.repo_root.to_string_lossy(), facts.branch, kind, mtime, content_hash, unreadable],
                 |r| r.get(0),
             )
             .map_err(sql)?;
