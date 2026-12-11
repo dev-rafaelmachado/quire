@@ -15,10 +15,11 @@ use std::time::UNIX_EPOCH;
 
 use serde::Serialize;
 
-use super::resolve::resolve_in;
+use super::resolve::{resolve_in, resolve_waiting_in};
 use super::{
     ChangedInput, CopyIdentity, CopyInput, CopyReport, GatesInput, Input, PairResolution, Queue,
-    Resolution, Sibling, Signal, SummaryInput, UnreadableFile, evaluate, queue, resolve_pair,
+    Resolution, Sibling, Signal, SummaryInput, UnreadableFile, Waiting, evaluate, queue,
+    resolve_pair,
 };
 use crate::config::Config;
 use crate::error::IndexError;
@@ -362,9 +363,29 @@ impl Triage {
     /// a reason that did not change finds it, and the next refresh shows what was read; on
     /// `Gone` or `Ambiguous` the caller warns and refreshes the queue. Never another copy.
     pub fn resolve(&mut self, sources: &[CopySource], signal: &Signal) -> Resolution {
+        self.reread(sources, &signal.copy, |input, report| {
+            resolve_in(signal, input, report)
+        })
+    }
+
+    /// Opening a task waiting for something else (R4): the same read as [`Triage::resolve`],
+    /// and the task found again by its id while it still waits. Never another copy.
+    pub fn resolve_waiting(&mut self, sources: &[CopySource], waiting: &Waiting) -> Resolution {
+        self.reread(sources, &waiting.copy, |input, report| {
+            resolve_waiting_in(waiting, input, report)
+        })
+    }
+
+    /// Reads the copy `identity` again, resolves with `f` on that read and keeps its report.
+    fn reread(
+        &mut self,
+        sources: &[CopySource],
+        identity: &CopyIdentity,
+        f: impl FnOnce(&CopyInput, &CopyReport) -> Resolution,
+    ) -> Resolution {
         self.stats = TriageStats::default();
-        let Some(source) = sources.iter().find(|s| s.identity == signal.copy) else {
-            self.cache.remove(&signal.copy);
+        let Some(source) = sources.iter().find(|s| s.identity == *identity) else {
+            self.cache.remove(identity);
             return Resolution::Gone;
         };
         let siblings = siblings_of(sources)
@@ -375,7 +396,7 @@ impl Triage {
         self.stats.copies_recomputed = 1;
         self.stats.files_read = read;
         let report = evaluate(&input);
-        let resolution = resolve_in(signal, &input, &report);
+        let resolution = f(&input, &report);
         self.cache.insert(
             source.identity.clone(),
             Entry {

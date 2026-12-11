@@ -833,6 +833,80 @@ fn r4_only_matches_that_still_hold_count() {
     assert!(matches!(to, Origin::Task { line: 4, .. }));
 }
 
+const WAITING_TASKS: &str =
+    "### Fase 1: Base\n- [ ] T1 (aguardando pipeline de CI): a\n- [ ] T2: b\n";
+
+fn waiting_task() -> Waiting {
+    let mut c = quiet();
+    c.tasks = tasks(WAITING_TASKS);
+    evaluate(&c).waiting.remove(0)
+}
+
+/// R4 for a task waiting for something else: found again by its id in the same copy, only while
+/// it still waits; same place, moved, gone, ambiguous; never another copy.
+#[test]
+fn r4_a_waiting_task_is_found_again_while_it_waits() {
+    let w = waiting_task();
+    assert_eq!((w.task.as_str(), w.line), ("T1", 2));
+    let mut c = quiet();
+    c.tasks = tasks(WAITING_TASKS);
+    assert!(matches!(
+        resolve_waiting(&w, &c),
+        Resolution::Found {
+            origin: Origin::Task { line: 2, .. }
+        }
+    ));
+
+    // Lines added above: the same task, on its new line.
+    c.tasks = tasks(&format!("# Tarefas\n\n{WAITING_TASKS}"));
+    let Resolution::Moved { from, to } = resolve_waiting(&w, &c) else {
+        panic!("moved")
+    };
+    assert!(matches!(from, Origin::Task { line: 2, ref id, .. } if id == "T1"));
+    assert!(matches!(to, Origin::Task { line: 4, ref id, .. } if id == "T1"));
+
+    // Same id, same line, no longer waiting; waiting on the author instead; removed; unreadable.
+    for md in [
+        "### Fase 1: Base\n- [ ] T1: a\n- [ ] T2: b\n",
+        "### Fase 1: Base\n- [ ] T1 (aguardando revisão): a\n- [ ] T2: b\n",
+        "### Fase 1: Base\n- [ ] T2: b\n",
+    ] {
+        c.tasks = tasks(md);
+        assert_eq!(resolve_waiting(&w, &c), Resolution::Gone, "{md}");
+    }
+    c.tasks = Input::Unreadable {
+        reason: "permission denied".into(),
+    };
+    assert_eq!(resolve_waiting(&w, &c), Resolution::Gone);
+
+    // The id twice, both waiting, neither where it was: ambiguous, nothing to open.
+    c.tasks = tasks(
+        "### Fase 1: Base\n- [ ] T2: b\n- [ ] T1 (aguardando pipeline de CI): a\n\
+         - [ ] T1 (aguardando deploy em CI): a de novo\n",
+    );
+    let Resolution::Ambiguous { candidates } = resolve_waiting(&w, &c) else {
+        panic!("ambiguous")
+    };
+    assert_eq!(candidates.len(), 2);
+    // Of the two, only the one that still waits is a match.
+    c.tasks = tasks(
+        "### Fase 1: Base\n- [ ] T2: b\n- [ ] T1: a\n- [ ] T1 (aguardando pipeline de CI): a\n",
+    );
+    assert!(matches!(
+        resolve_waiting(&w, &c),
+        Resolution::Moved {
+            to: Origin::Task { line: 4, .. },
+            ..
+        }
+    ));
+
+    // Another copy with the same waiting task is never followed.
+    let mut other = quiet();
+    other.identity = worktree(9);
+    other.tasks = tasks(WAITING_TASKS);
+    assert_eq!(resolve_waiting(&w, &other), Resolution::OtherCopy);
+}
+
 /// R4 for a divergence: the two copies picked, checked by identity against their content now.
 #[test]
 fn r4_pair_still_diverged_converged_or_gone() {

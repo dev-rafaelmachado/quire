@@ -25,7 +25,7 @@ pub use engine::{
     CopySettings, CopySource, PairCheck, Triage, TriageStats, check_pair, load, sources_from_index,
 };
 pub use queue::{CopyReasons, Divergence, DivergenceAction, Queue, QueueGroup, Version, build};
-pub use resolve::{PairResolution, Resolution, resolve, resolve_pair};
+pub use resolve::{PairResolution, Resolution, resolve, resolve_pair, resolve_waiting};
 
 /// Identity of one copy (R3): the project key (git common dir), the spec folder and the copy's
 /// folder. Same keys in different repositories are different projects (TRG-06).

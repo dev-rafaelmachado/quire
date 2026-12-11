@@ -8,13 +8,18 @@
 //! several → `Ambiguous`. An input of another copy is refused: there is never a silent jump to
 //! another copy.
 //!
+//! A task waiting for something else (a `ci` note, listed apart) is not a reason, but opening it
+//! follows the same rule: [`resolve_waiting`] finds it again by its id in the same copy, while it
+//! still waits.
+//!
 //! The divergence of a spec has no origin in one copy: [`resolve_pair`] checks the two copies
 //! picked to compare, by identity, against their content now.
 
 use serde::Serialize;
 
 use super::{
-    CopyIdentity, CopyInput, CopyReport, Origin, Signal, SummaryInput, evaluate, task_origin,
+    CopyIdentity, CopyInput, CopyReport, Origin, Signal, SummaryInput, Waiting, evaluate,
+    task_origin,
 };
 use crate::lint::Severity;
 use crate::state::Blockers;
@@ -163,6 +168,49 @@ pub(super) fn resolve_in(signal: &Signal, copy: &CopyInput, report: &CopyReport)
         .filter(|c| live.contains(&c))
         .collect();
     locate(old, holding)
+}
+
+/// R4 for a task waiting for something else, in `copy`, which must be the same copy (R3
+/// identity): the tasks with its id that still wait there. The same line → `Found`; exactly one
+/// elsewhere → `Moved`; none (the task is gone or no longer waits) → `Gone`; several →
+/// `Ambiguous`. The origins are tasks, as of a reason on a task.
+pub fn resolve_waiting(waiting: &Waiting, copy: &CopyInput) -> Resolution {
+    resolve_waiting_in(waiting, copy, &evaluate(copy))
+}
+
+/// [`resolve_waiting`] with `report`, the evaluation of `copy` already made.
+pub(super) fn resolve_waiting_in(
+    waiting: &Waiting,
+    copy: &CopyInput,
+    report: &CopyReport,
+) -> Resolution {
+    if waiting.copy != copy.identity {
+        return Resolution::OtherCopy;
+    }
+    let still = |id: &str, line: u32| {
+        report
+            .waiting
+            .iter()
+            .any(|w| w.task == id && w.line == line)
+    };
+    let holding: Vec<Origin> = copy
+        .tasks
+        .read()
+        .map(|doc| {
+            doc.phases
+                .iter()
+                .flat_map(|p| &p.tasks)
+                .filter(|t| t.id == waiting.task && still(&t.id, super::n32(t.line)))
+                .map(task_origin)
+                .collect()
+        })
+        .unwrap_or_default();
+    let old = Origin::Task {
+        id: waiting.task.clone(),
+        line: waiting.line,
+        requirements: vec![],
+    };
+    locate(&old, holding)
 }
 
 /// Two copies picked to compare (the divergence of a spec, TRG-05), checked again.
