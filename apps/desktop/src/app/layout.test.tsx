@@ -654,7 +654,9 @@ describe("adaptive layout (B7), review polish (T29)", () => {
     expect([button.getAttribute("aria-label"), button.getAttribute("aria-expanded"), button.title]).toEqual([show, "false", `${show} (${keys})`]);
     open();
     expect(screen.getByRole("dialog")).toBeTruthy();
-    expect([button.getAttribute("aria-label"), button.getAttribute("aria-expanded"), button.title]).toEqual([hide, "true", `${hide} (${keys})`]);
+    // No tooltip while open: the header is inert under the scrim, and WebKitGTK left the
+    // old "Mostrar…" tooltip over the panel's close button (Iris, round T29).
+    expect([button.getAttribute("aria-label"), button.getAttribute("aria-expanded"), button.hasAttribute("title")]).toEqual([hide, "true", false]);
     press("Escape");
     expect([button.getAttribute("aria-label"), button.getAttribute("aria-expanded")]).toEqual([show, "false"]);
   });

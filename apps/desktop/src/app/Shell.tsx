@@ -239,7 +239,7 @@ export function Shell({ top, side, main, right, rightWidth = 248, status, overla
           </div>
         ) : null}
       </div>
-      <footer inert={background} className="flex h-7 flex-none items-center gap-3 border-t border-line bg-side px-4 text-xs text-muted">
+      <footer inert={background} className="@container flex h-7 flex-none items-center gap-3 border-t border-line bg-side px-4 text-xs text-muted">
         {status}
       </footer>
       {/* The backdrop covers the whole window, header and status bar included: they are inert
@@ -274,7 +274,9 @@ function ColumnToggle({ column, mode, controls, buttonRef, onToggle }: ColumnTog
     <IconButton
       ref={buttonRef}
       label={label}
-      title={t("layout.withShortcut", { label, keys })}
+      // No tooltip while its panel is open: the header is inert under the scrim then, and
+      // WebKitGTK kept the old "Mostrar…" tooltip over the panel's close button (T29).
+      title={mode === "overlay" ? undefined : t("layout.withShortcut", { label, keys })}
       aria-keyshortcuts={aria}
       aria-expanded={mode === "docked" || mode === "overlay"}
       aria-controls={controls}
