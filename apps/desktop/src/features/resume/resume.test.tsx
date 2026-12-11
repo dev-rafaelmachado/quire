@@ -27,7 +27,7 @@ vi.mock("../../lib/ipc", () => ({
   events: { specsChanged: { listen: async () => () => undefined } },
 }));
 
-const { ResumeCard, OpenEmpty } = await import("./ResumeCard");
+const { ResumeCard, OpenEmpty, VISIBLE_RECENTS } = await import("./ResumeCard");
 const { TIP_DELAY, TooltipLayer, hideTooltip } = await import("../../ui");
 const { cancelRestore, resetResume, restoreOnOpen, restoreState, useResume } = await import("./store");
 const { keepNavigation, recordVisits, resetKeep, FILTER } = await import("./persist");
@@ -147,6 +147,48 @@ describe("Retomar de onde parei (A2c)", () => {
     expect(useSpecView.getState().requestedTab).toBe("tasks.md");
     // The home screen is a position: Alt+← comes back to it.
     expect(useNavigation.getState().back).toHaveLength(1);
+  });
+
+  it("shows Continuar and 4 recents, then \"Ver mais\" expands the other recents in place (A2c-1)", async () => {
+    // Eight recents, as kept by default: Continuar and seven more.
+    const more = [5, 6, 7, 8, 9].map((n) => available(copy(20 + n, 200 + n, PORTAL, `acme-30${n}-extra`, null, "main"), "acme_portal", `ACME-30${n} Extra`, null, 60 * n));
+    getResume.mockResolvedValue(view([retry, login, tax, ...more]));
+    render(<ResumeCard />);
+    await screen.findByRole("list", { name: "Continuar" });
+    const recents = () => within(screen.getByRole("list", { name: "Recentes" })).getAllByRole("button");
+    expect(VISIBLE_RECENTS).toBe(4);
+    expect(recents().map((b) => b.textContent?.match(/ACME-\d+/)?.[0])).toEqual(["ACME-207", "ACME-118", "ACME-305", "ACME-306"]);
+    const toggle = screen.getByRole("button", { name: "Ver mais 3" });
+    expect(toggle.tagName).toBe("BUTTON");
+    expect(toggle.getAttribute("aria-expanded")).toBe("false");
+    expect(toggle.getAttribute("aria-controls")).toBe(screen.getByRole("list", { name: "Recentes" }).id);
+    // The arrows stop at the last recent shown.
+    const shown = recents();
+    shown[3]?.focus();
+    fireEvent.keyDown(shown[3] as HTMLElement, { key: "ArrowDown" });
+    expect(document.activeElement).toBe(shown[3]);
+
+    // A real button in the tab order (Enter and Space press it natively).
+    expect(toggle.tabIndex).toBe(0);
+    toggle.focus();
+    fireEvent.click(toggle);
+    expect(recents()).toHaveLength(7);
+    expect(recents().at(-1)?.textContent).toContain("ACME-309");
+    expect(toggle.getAttribute("aria-expanded")).toBe("true");
+    expect(toggle.textContent).toBe("Ver menos");
+    expect(document.activeElement).toBe(toggle);
+    fireEvent.keyDown(recents()[3] as HTMLElement, { key: "ArrowDown" });
+    expect(document.activeElement).toBe(recents()[4]);
+    fireEvent.click(toggle);
+    expect(recents()).toHaveLength(4);
+    cleanup();
+
+    // Continuar and up to 4 recents need no button.
+    getResume.mockResolvedValue(view([retry, login, tax, ...more.slice(0, 2)]));
+    render(<ResumeCard />);
+    await screen.findByRole("list", { name: "Continuar" });
+    expect(recents()).toHaveLength(4);
+    expect(screen.queryByRole("button", { name: /^Ver mais/ })).toBeNull();
   });
 
   it("records the copy and the tab the reader settles on, by instance, once per change (RES-01, RES-03)", async () => {

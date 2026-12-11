@@ -188,7 +188,8 @@ describe("preferences", () => {
     expect(within(onOpen).getAllByRole("radio").map((r) => r.textContent)).toEqual(["Tela inicial", "Reabrir a última spec", "Vazio"]);
     expect((within(onOpen).getByRole("radio", { name: "Tela inicial" }) as HTMLElement).getAttribute("aria-checked")).toBe("true");
     fireEvent.click(within(onOpen).getByRole("radio", { name: "Reabrir a última spec" }));
-    fireEvent.change(screen.getByLabelText("Specs recentes na tela inicial"), { target: { value: "12" } });
+    // The number counts "Continuar" too: 8 is Continuar and 7 recents (A2c-1).
+    fireEvent.change(screen.getByLabelText("Specs recentes na tela inicial (contando o Continuar)"), { target: { value: "12" } });
     expect(setConfig).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole("button", { name: "Salvar" }));
     await screen.findByText("Preferências salvas.");
