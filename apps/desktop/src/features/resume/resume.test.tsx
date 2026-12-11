@@ -191,6 +191,27 @@ describe("Retomar de onde parei (A2c)", () => {
     expect(screen.queryByRole("button", { name: /^Ver mais/ })).toBeNull();
   });
 
+  it("keeps the missing copy and all seven other recents available in a short window (T31)", async () => {
+    vi.stubGlobal("innerHeight", 400); // 960×600 at 150%.
+    try {
+      const more = [5, 6, 7, 8, 9].map((n) => available(copy(20 + n, 200 + n, PORTAL, `acme-30${n}-extra`, null, "main"), "acme_portal", `ACME-30${n} Extra`, null, 60 * n));
+      getResume.mockResolvedValue(view([goneRetry, login, tax, ...more]));
+      render(<ResumeCard />);
+      const saved = within(await screen.findByRole("list", { name: "Continuar" })).getByRole("button");
+      expect(saved.getAttribute("aria-expanded")).toBe("false");
+      expect(screen.queryByRole("button", { name: /^Abrir outra cópia/ })).toBeNull();
+      const recents = screen.getByRole("button", { name: "Ver mais 7 recentes" });
+      expect(screen.queryByRole("list", { name: "Recentes" })).toBeNull();
+      fireEvent.click(saved);
+      expect(saved.getAttribute("aria-expanded")).toBe("true");
+      expect(screen.getByText("…/acme-101-invoice-retry", { exact: false })).toBeTruthy();
+      fireEvent.click(recents);
+      expect(within(screen.getByRole("list", { name: "Recentes" })).getAllByRole("button")).toHaveLength(7);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
   it("records the copy and the tab the reader settles on, by instance, once per change (RES-01, RES-03)", async () => {
     const stop = recordVisits(0);
     const instance = { id: 111 };
