@@ -8,6 +8,7 @@ import { asCmdError, type CmdError, commands, type ConfigView, type OnOpenView, 
 import { Button, Chip, ErrorDetail, ErrorText, IconButton, Segmented } from "../../ui";
 import { useWorkspace } from "../workspace/store";
 import { LocalState } from "./LocalState";
+import { ZoomControl } from "./ZoomControl";
 
 interface ProjectDraft {
   name: string;
@@ -290,6 +291,17 @@ export function Preferences({ config }: { config: ConfigView }) {
               {t("prefs.languageUnknown", { value: language })}
             </p>
           ) : null}
+          <div className="flex items-start gap-3 text-[12.5px]">
+            <span aria-hidden="true" className="w-56 flex-none pt-[3px]">
+              {t("prefs.zoom")}
+            </span>
+            <div className="flex min-w-0 flex-col gap-1">
+              <ZoomControl describedBy="prefs-zoom-hint" />
+              <p id="prefs-zoom-hint" className="m-0 text-[12px] text-muted">
+                {t("prefs.zoomHint")}
+              </p>
+            </div>
+          </div>
         </Section>
 
         <Section title={t("prefs.localState")} hint={t("prefs.localStateHint")}>

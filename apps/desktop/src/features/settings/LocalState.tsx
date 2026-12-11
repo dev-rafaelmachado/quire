@@ -5,6 +5,7 @@ import { formatNumber, t } from "../../lib/i18n";
 import { asCmdError, type CmdError, commands } from "../../lib/ipc";
 import type { UserStateInfo } from "../../lib/ipc";
 import { Button, ErrorText } from "../../ui";
+import { forgetZoom } from "../../app/zoom";
 import { useResume } from "../resume/store";
 import { useChanged } from "../seen/changes";
 
@@ -61,6 +62,8 @@ export function LocalState({ rememberSeen, onRememberSeen, editable }: { remembe
       } else {
         // No recent is left: the home screen says so (RES-06).
         void useResume.getState().load();
+        // The zoom kept went back to 100%: so does the window (ZOM-03).
+        forgetZoom();
       }
       setOutcome({ kind: "done", message: t(which === "seen" ? "prefs.forgotSeen" : "prefs.forgotState") });
     } catch (e) {
