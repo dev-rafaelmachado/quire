@@ -215,7 +215,7 @@ function changedView(demo: ChangedDemo, instanceId: number, name: string, seenAt
     case "changed-same":
       return { ...base, result: { kind: "same", seenAt } };
     case "changed-error":
-      return { ...base, error: { code: "user_state_unavailable", message: "" } };
+      return { ...base, error: { code: "io", message: "" } };
     case "changed-loading":
       return { ...base, loading: true };
     case "changed":
