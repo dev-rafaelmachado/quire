@@ -177,7 +177,11 @@ describe("links out of the worktree", () => {
   it("shows origin and destination before reading; only the explicit choice opens it (SCU-01)", async () => {
     const panel = await openLink(EXTERNAL);
     expect(within(panel).getByText(ORIGIN)).toBeTruthy();
-    expect(within(panel).getByText(FIRST)).toBeTruthy();
+    // A long path breaks between folders, not in the middle of a name.
+    const destination = within(panel).getByText(FIRST);
+    expect(destination.innerHTML).toBe("/<wbr>ws/<wbr>acme_shared/<wbr>notas.md");
+    expect(destination.className).toContain("[overflow-wrap:anywhere]");
+    expect(destination.className).not.toContain("break-all");
     expect(within(panel).getByText("Acesso: Fechado")).toBeTruthy();
     expect(within(panel).getByRole("note").textContent).toContain("Nada deste arquivo foi lido");
     expect(readsOf(EXTERNAL)).toBe(0);
