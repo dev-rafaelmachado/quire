@@ -17,7 +17,8 @@ vi.mock("../../lib/ipc", () => ({
 
 const { QueueView } = await import("./QueueView");
 const { useQueue } = await import("./store");
-const { demoView } = await import("./demo");
+const { demoView, holdQueueLoading, LOADING_FOUND } = await import("./demo");
+const { setQueueSource } = await import("./store");
 const { kindLabel, NO_FILTER, NOTE_MAX, reasonText, rowsOf, taskNote } = await import("./model");
 const { useWorkspace } = await import("../workspace/store");
 const { useSpecView } = await import("../spec-view/store");
@@ -266,6 +267,29 @@ describe("Precisa de mim (A2b)", () => {
       useWorkspace.setState({ scan: { phase: "scanning", found: 4, processed: 0, total: 0, errors: [], message: null, code: null } });
       render(<QueueView />);
       expect(screen.getByRole("status").textContent).toContain("Montando a fila… 4 specs encontradas até agora");
+    });
+
+    it("loading, held by ?demo=queueloading for as long as the page is open", async () => {
+      useQueue.setState({ view: queue() });
+      const stop = holdQueueLoading();
+      try {
+        render(<QueueView />);
+        const status = screen.getByRole("status");
+        expect(status.textContent).toContain(`Montando a fila… ${LOADING_FOUND} specs encontradas até agora`);
+        expect(status.querySelectorAll(".animate-pulse").length).toBeGreaterThan(0);
+        // A real scan round ending, or the queue asked again, does not end it.
+        act(() => useWorkspace.setState({ scan: { phase: "done", found: 3, processed: 3, total: 3, errors: [], message: null, code: null } }));
+        await act(async () => {
+          void useQueue.getState().load();
+          await new Promise((r) => setTimeout(r, 20));
+        });
+        expect(useQueue.getState().view).toBeNull();
+        expect(screen.getByRole("status").textContent).toContain(`${LOADING_FOUND} specs encontradas até agora`);
+        expect(triageQueue).not.toHaveBeenCalled();
+      } finally {
+        stop();
+        setQueueSource(null);
+      }
     });
 
     it("no workspace", async () => {

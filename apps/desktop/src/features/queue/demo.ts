@@ -1,11 +1,15 @@
 // `?demo=queue` (development builds only): a synthetic "Precisa de mim" queue held in memory,
 // for screenshots and for looking at every kind of reason without a lab on disk. Nothing reaches
 // the backend; opening a reason answers "gone", since these specs do not exist.
-import type { CopyRef, KindOption, ProjectOption, QueueFilter, QueueGroupView, QueueReason, QueueView, Signal, SignalKind, UnrecognizedView, WaitingView } from "../../lib/ipc";
+import type { CopyRef, KindOption, ProjectOption, QueueFilter, QueueGroupView, QueueReason, QueueView, ScanProgress, Signal, SignalKind, UnrecognizedView, WaitingView } from "../../lib/ipc";
+import { useWorkspace } from "../workspace/store";
 import { WEIGHT } from "./model";
-import type { QueueSource } from "./store";
+import { type QueueSource, setQueueSource, useQueue } from "./store";
 
-export type QueueDemo = "queue" | "queuepartial" | "queueempty" | "queueroot";
+export type QueueDemo = "queue" | "queuepartial" | "queueempty" | "queueroot" | "queueloading";
+
+/** The specs `queueloading` says it found so far. */
+export const LOADING_FOUND = 17;
 
 const HOUR = 3_600_000;
 const ROOT = "/home/dev/acme";
@@ -155,7 +159,24 @@ export function demoView(demo: QueueDemo, filter: QueueFilter, now = Date.now())
 
 export function demoSource(demo: QueueDemo): QueueSource {
   return {
-    queue: async (filter) => demoView(demo, filter),
+    // `queueloading`: the queue never answers, so the skeleton stays.
+    queue: demo === "queueloading" ? () => new Promise<QueueView>(() => undefined) : async (filter) => demoView(demo, filter),
     resolve: async () => ({ resolution: { kind: "gone" }, specId: null, instanceId: null }),
   };
+}
+
+const LOADING_SCAN: ScanProgress = { phase: "scanning", found: LOADING_FOUND, processed: 0, total: 0, errors: [], message: null, code: null };
+
+/** `?demo=queueloading`: the queue being built, for as long as the page is open: skeleton cards
+ *  and "Montando a fila… 17 specs encontradas até agora". A real scan round would end it, so the
+ *  pretend scan is put back on every update. Returns what stops it (tests). */
+export function holdQueueLoading(): () => void {
+  setQueueSource(demoSource("queueloading"));
+  useQueue.setState({ view: null, answered: false, error: null });
+  void useQueue.getState().load();
+  const apply = (s: ReturnType<typeof useWorkspace.getState>) => {
+    if (s.scan?.phase !== "scanning" || s.scan.found !== LOADING_FOUND) useWorkspace.setState({ scan: LOADING_SCAN });
+  };
+  apply(useWorkspace.getState());
+  return useWorkspace.subscribe(apply);
 }
