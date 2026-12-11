@@ -104,6 +104,17 @@ export function specName(g: { title: string | null; spec: string }): string {
   return g.title ?? g.spec;
 }
 
+/** Longest note shown on a row; the rest is in the task itself. */
+export const NOTE_MAX = 60;
+
+/** The notes of the tasks as written (the core's `detail`), once each, cut at the end. */
+export function taskNote(reasons: readonly QueueReason[]): string | null {
+  const notes = [...new Set(reasons.map((r) => r.signal.detail?.trim() ?? "").filter((n) => n !== ""))];
+  if (notes.length === 0) return null;
+  const text = notes.join("; ");
+  return text.length > NOTE_MAX ? `${text.slice(0, NOTE_MAX - 1).trimEnd()}…` : text;
+}
+
 /** What a row says besides its kind: the line, the file, the text of the blocker. */
 export function reasonText(row: GroupRow): string {
   if (row.type === "diverged") {
@@ -125,7 +136,10 @@ export function reasonText(row: GroupRow): string {
       return t("queue.detail.blockers", { text: o.text });
     case "task": {
       const ids = row.reasons.map((r) => (r.signal.origin.kind === "task" ? r.signal.origin.id : "")).filter(Boolean);
-      return t("queue.detail.tasks", { n: ids.length, ids: ids.join(", ") });
+      const tasks = t("queue.detail.tasks", { n: ids.length, ids: ids.join(", ") });
+      // "Aguardando você" covers review and manual tests alike: the note says which.
+      const note = row.kind === "awaiting-review" ? taskNote(row.reasons) : null;
+      return note ? t("queue.detail.tasksNote", { tasks, note }) : tasks;
     }
     case "changed":
       return t("queue.detail.changed", { n });

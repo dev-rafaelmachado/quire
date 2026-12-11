@@ -29,10 +29,11 @@ function copy(project: string, spec: string, worktree: string | null, branch: st
   };
 }
 
-function reason(kind: SignalKind, c: CopyRef, origin: Signal["origin"], hoursAgo: number, now: number): QueueReason {
+function reason(kind: SignalKind, c: CopyRef, origin: Signal["origin"], hoursAgo: number, now: number, detail: string | null = null): QueueReason {
+  const at = origin.kind === "task" || origin.kind === "changed" ? `${hoursAgo}-${origin.kind === "task" ? origin.id : origin.file}` : hoursAgo;
   return {
-    key: `demo-${kind}-${c.instanceId}-${hoursAgo}`,
-    signal: { kind, copy: c.identity, origin, detail: null, at: now - hoursAgo * HOUR },
+    key: `demo-${kind}-${c.instanceId}-${at}`,
+    signal: { kind, copy: c.identity, origin, detail, at: now - hoursAgo * HOUR },
   };
 }
 
@@ -75,8 +76,8 @@ function demoGroups(now: number): QueueGroupView[] {
       reason("blocked", blocked, { kind: "blockers", line: 21, text: "Aguardando o esquema novo do fornecedor" }, 26, now),
     ]),
     group(review, "ACME-310 Rotação de backups", "ACME-310", [
-      reason("awaiting-review", review, { kind: "task", id: "T4", line: 37, requirements: ["BKP-02"] }, 2, now),
-      reason("awaiting-review", review, { kind: "task", id: "T6", line: 51, requirements: ["BKP-04"] }, 2, now),
+      reason("awaiting-review", review, { kind: "task", id: "T4", line: 37, requirements: ["BKP-02"] }, 2, now, "aguardando revisão de código"),
+      reason("awaiting-review", review, { kind: "task", id: "T6", line: 51, requirements: ["BKP-04"] }, 2, now, "aguardando teste manual"),
     ]),
     group(mainCopy, "ACME-322 Métricas da fila", "ACME-322", [], {
       weight: WEIGHT.diverged,

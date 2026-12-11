@@ -18,7 +18,7 @@ vi.mock("../../lib/ipc", () => ({
 const { QueueView } = await import("./QueueView");
 const { useQueue } = await import("./store");
 const { demoView } = await import("./demo");
-const { NO_FILTER } = await import("./model");
+const { kindLabel, NO_FILTER, NOTE_MAX, reasonText, rowsOf, taskNote } = await import("./model");
 const { useWorkspace } = await import("../workspace/store");
 const { useSpecView } = await import("../spec-view/store");
 const { useNavigation, installNavigationKeys } = await import("../navigation/store");
@@ -70,11 +70,28 @@ describe("Precisa de mim (A2b)", () => {
     expect(gate?.querySelector("svg")).toBeTruthy();
     expect(lint?.textContent).toContain("Erro de estrutura");
     // Two tasks awaiting a person in the same copy are one row, in the accent tone.
-    const review = rows().find((r) => r.textContent?.includes("Espera pessoa")) as HTMLElement;
-    expect(review.textContent).toContain("Tarefas T4, T6");
+    const review = rows().find((r) => r.textContent?.includes("Aguardando você")) as HTMLElement;
+    // The notes tell a code review from a manual test, both "review" notes.
+    expect(review.textContent).toContain("Tarefas T4, T6: aguardando revisão de código; aguardando teste manual");
     expect(review.querySelector(".text-acc, .bg-acc-bg")).toBeTruthy();
     expect(rows().some((r) => r.textContent?.includes("Cópias divergem"))).toBe(true);
     expect(rows().some((r) => r.textContent?.includes("Concluída sem gate"))).toBe(true);
+  });
+
+  it("names tasks waiting on the author with their note, short and cut at the end", () => {
+    const g = queue().groups.find((x) => x.spec === "ACME-310-backup-rotation") as View["groups"][number];
+    const [row] = rowsOf(g);
+    expect(row && kindLabel(row.type === "reason" ? row.kind : "diverged")).toBe("Aguardando você");
+    expect(row && reasonText(row)).toBe("Tarefas T4, T6: aguardando revisão de código; aguardando teste manual");
+    const reasons = g.copies[0]?.reasons ?? [];
+    // One note, once, however many tasks carry it; none leaves the tasks alone.
+    const same = reasons.map((r) => ({ ...r, signal: { ...r.signal, detail: "aguardando revisão" } }));
+    expect(taskNote(same)).toBe("aguardando revisão");
+    expect(taskNote(reasons.map((r) => ({ ...r, signal: { ...r.signal, detail: null } })))).toBeNull();
+    const long = taskNote([{ ...(reasons[0] as (typeof reasons)[number]), signal: { ...(reasons[0] as (typeof reasons)[number]).signal, detail: "aguardando teste manual ".repeat(10) } }]) as string;
+    expect(long.length).toBeLessThanOrEqual(NOTE_MAX);
+    expect(long.endsWith("…")).toBe(true);
+    expect(long.startsWith("aguardando teste manual")).toBe(true);
   });
 
   it("opens the reason in its own copy, as from the queue, and Alt+← comes back as it was (QUE-02)", async () => {
