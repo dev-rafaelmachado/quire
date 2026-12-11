@@ -1,8 +1,9 @@
 //! "Precisa de mim" over IPC (A2b, QUE-01..07): the triage of the workspace (A2a) kept in the
 //! state, refreshed after every reconciliation on the scan thread (the engine recomputes only the
 //! copies whose files changed), filtered on request and announced with `triage://changed`.
-//! Acting on a reason re-resolves its origin in the same copy (R4) before anything is opened;
-//! comparing the copies of a divergence checks again that both are there and still differ.
+//! Acting on a reason re-resolves its origin in the same copy (R4) before anything is opened,
+//! and so does opening a task waiting for something else; comparing the copies of a divergence
+//! checks again that both are there and still differ.
 
 use std::collections::{BTreeMap, HashMap};
 use std::hash::{DefaultHasher, Hash, Hasher};
@@ -14,7 +15,7 @@ use quire_core::index::ProjectSummary;
 use quire_core::model::InstanceKind;
 use quire_core::triage::{
     CopyIdentity, CopySource, DivergenceAction, PairResolution, Queue, Resolution, Signal,
-    SignalKind, Triage, UnknownCause, check_pair, sources_from_index,
+    SignalKind, Triage, UnknownCause, Waiting, check_pair, sources_from_index,
 };
 use serde::{Deserialize, Serialize};
 use specta::Type;
@@ -108,10 +109,12 @@ pub struct QueueGroupView {
     pub divergence: Option<DivergenceView>,
 }
 
-/// A `ci` note: waiting for something else (A2a).
+/// A `ci` note: waiting for something else (A2a), with a stable key to open it (R4).
 #[derive(Debug, Clone, Serialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub struct WaitingView {
+    /// Opened through `triage_resolve`, as the key of a reason.
+    pub key: String,
     pub project: String,
     pub project_label: String,
     pub spec: String,
@@ -196,7 +199,7 @@ pub struct TriageChanged {
     pub generation: u32,
 }
 
-/// The reason to act on: its copy (R3) and its key.
+/// The reason to act on, or the waiting task to open: its copy (R3) and its key.
 #[derive(Debug, Clone, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub struct ReasonTarget {
@@ -253,12 +256,11 @@ impl TriageState {
     }
 }
 
-/// Key of a reason: a hash of all it says, stable between computations of the same input.
-fn key_of(signal: &Signal) -> String {
+/// Key of a reason or of a waiting task: a hash of all it says, stable between computations of
+/// the same input.
+fn key_of(item: &impl Serialize) -> String {
     let mut h = DefaultHasher::new();
-    serde_json::to_string(signal)
-        .unwrap_or_default()
-        .hash(&mut h);
+    serde_json::to_string(item).unwrap_or_default().hash(&mut h);
     format!("{:016x}", h.finish())
 }
 
@@ -405,6 +407,7 @@ fn view_of(queue: &Queue, list: &[ProjectSummary], generation: u32) -> QueueView
         .filter_map(|w| {
             let l = found(&w.copy)?;
             Some(WaitingView {
+                key: key_of(w),
                 project: w.copy.project.clone(),
                 project_label: l.project.display_name().to_owned(),
                 spec: w.copy.spec.clone(),
@@ -659,7 +662,9 @@ pub async fn triage_queue(
 /// Acting on a reason (QUE-02, R4): reads its copy again and re-resolves the origin there.
 /// `found`/`moved` come with the copy to open; `gone`/`ambiguous` open nothing. Anything but
 /// `found` refreshes the queue (and emits): the reason is no longer where the queue says, so
-/// the next action needs the key of the read that was just made. Never another copy.
+/// the next action needs the key of the read that was just made. Never another copy. The key
+/// of a task waiting for something else is resolved the same way: its task, by id, while it
+/// still waits.
 #[tauri::command]
 #[specta::specta]
 pub async fn triage_resolve<R: Runtime>(
@@ -675,12 +680,15 @@ pub async fn triage_resolve<R: Runtime>(
     let (sources, list) = sources_now(&state)?;
     let resolution = {
         let mut engine = lock(&state.triage.engine);
-        let signal = engine
-            .report(&identity)
-            .and_then(|r| r.signals.iter().find(|s| key_of(s) == target.key).cloned());
-        match signal {
-            Some(s) => engine.resolve(&sources, &s),
-            None => Resolution::Gone,
+        let report = engine.report(&identity);
+        let signal: Option<Signal> =
+            report.and_then(|r| r.signals.iter().find(|s| key_of(s) == target.key).cloned());
+        let waiting: Option<Waiting> =
+            report.and_then(|r| r.waiting.iter().find(|w| key_of(w) == target.key).cloned());
+        match (signal, waiting) {
+            (Some(s), _) => engine.resolve(&sources, &s),
+            (None, Some(w)) => engine.resolve_waiting(&sources, &w),
+            (None, None) => Resolution::Gone,
         }
     };
     let at = locate(&list);

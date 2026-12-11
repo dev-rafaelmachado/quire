@@ -47,7 +47,8 @@ interface QueueState {
   toggleExpanded: (groupId: string) => void;
   setWaitingOpen: (open: boolean) => void;
   dismiss: () => void;
-  /** Acts on a row: re-resolves its reason in the same copy and opens it (QUE-02, R4); a
+  /** Acts on a row: re-resolves its reason in the same copy and opens it (QUE-02, R4), as it
+   *  finds again a task waiting for something else there, by its id, while it still waits; a
    *  divergence of two versions compares them, of three or more lists them to pick two. Resolves
    *  `true` when nothing opened and the queue was reloaded with a notice: the caller puts the
    *  focus back in the queue. */
@@ -144,28 +145,26 @@ export const useQueue = create<QueueState>((set, get) => ({
   dismiss: () => set({ notice: null }),
   open: async (row) => {
     set({ focused: row.id, notice: null });
-    if (row.type === "waiting") {
-      goToCopy(row.item.copy, "tasks.md", row.item.line);
-      return false;
-    }
     if (row.type === "diverged") {
       const pair = row.divergence.pair;
       if (pair) return get().comparePair(row, pair[0], pair[1]);
       get().toggleExpanded(groupId(row.group));
       return false;
     }
-    const reason = row.reasons[0];
-    if (!reason) return false;
-    const id = row.copy.identity;
+    // A waiting task is found again by its key as a reason is: never the line of the listing.
+    const copy = row.type === "waiting" ? row.item.copy : row.copy;
+    const key = row.type === "waiting" ? row.item.key : row.reasons[0]?.key;
+    if (key === undefined) return false;
+    const id = copy.identity;
     set({ opening: row.id });
     try {
-      const r = await source.resolve({ project: id.project, spec: id.spec, copy: id.copy, key: reason.key });
+      const r = await source.resolve({ project: id.project, spec: id.spec, copy: id.copy, key });
       set({ opening: null });
       const res = r.resolution;
       // R4: found or moved in the same copy opens it; anything else warns and refreshes.
       if ((res.kind === "found" || res.kind === "moved") && r.specId !== null && r.instanceId !== null) {
         const { file, line } = originTarget(res.kind === "found" ? res.origin : res.to);
-        goToCopy({ ...row.copy, specId: r.specId, instanceId: r.instanceId }, file, line);
+        goToCopy({ ...copy, specId: r.specId, instanceId: r.instanceId }, file, line);
         return false;
       }
       set({ notice: { kind: res.kind === "ambiguous" ? "ambiguous" : "gone" } });

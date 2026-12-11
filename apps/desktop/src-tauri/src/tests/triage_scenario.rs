@@ -406,3 +406,72 @@ fn comparing_two_versions_checks_them_again_first() {
     assert_eq!(out["resolution"]["kind"], "gone", "{out}");
     assert_eq!(compare(&webview, main, a)["resolution"]["kind"], "diverged");
 }
+
+/// The tasks of "Esperando outra coisa" of `spec`, as the interface lists them.
+fn waiting(q: &Value, spec: &str) -> Vec<Value> {
+    q["waiting"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|w| w["spec"] == spec)
+        .cloned()
+        .collect()
+}
+
+/// R4 for "Esperando outra coisa": opening a waiting task finds it again by its id in the same
+/// copy, at its line now; a task that stopped waiting, or whose id is now in two waiting tasks,
+/// opens nothing and the queue is refreshed at once, before any scan.
+#[test]
+fn a_waiting_task_opens_its_line_now_or_nothing() {
+    let (app, webview, _tmp, s) = app();
+    let tasks = s.dir(NOTES, BLOCKED).join("tasks.md");
+    let ci = "- [ ] T2 (aguardando pipeline de CI): b\n";
+    std::fs::write(&tasks, format!("### Fase 1: Base\n- [ ] T1: a\n{ci}")).unwrap();
+    scan_and_wait(&app, &webview);
+    let q = queue(&webview);
+    let [w] = waiting(&q, BLOCKED).try_into().unwrap();
+    assert_eq!(
+        (w["task"].as_str(), w["line"].as_u64()),
+        (Some("T2"), Some(3))
+    );
+    let copy = &w["copy"];
+    let id = instance(&webview, NOTES, BLOCKED);
+    let out = resolve(&webview, copy, &w);
+    assert_eq!(out["resolution"]["kind"], "found", "{out}");
+    assert_eq!(out["resolution"]["origin"]["line"], 3);
+    assert_eq!(out["instanceId"].as_u64(), Some(id));
+    assert_eq!(out["specId"], copy["specId"]);
+
+    // Two lines go above it before the index sees it: the same copy, at the new line; the
+    // refreshed queue lists that line.
+    std::fs::write(
+        &tasks,
+        format!("# Tarefas\n\n### Fase 1: Base\n- [ ] T1: a\n{ci}"),
+    )
+    .unwrap();
+    let out = resolve(&webview, copy, &w);
+    assert_eq!(out["resolution"]["kind"], "moved", "{out}");
+    assert_eq!(out["resolution"]["to"]["line"], 5);
+    assert_eq!(out["instanceId"].as_u64(), Some(id));
+    let [w] = waiting(&queue(&webview), BLOCKED).try_into().unwrap();
+    assert_eq!(w["line"], 5);
+
+    // The id now in two waiting tasks, neither where it was: nothing opens.
+    std::fs::write(
+        &tasks,
+        format!("### Fase 1: Base\n- [ ] T1: a\n{ci}- [ ] T2 (aguardando deploy em CI): c\n"),
+    )
+    .unwrap();
+    let out = resolve(&webview, copy, &w);
+    assert_eq!(out["resolution"]["kind"], "ambiguous", "{out}");
+    assert!(out["instanceId"].is_null() && out["specId"].is_null());
+    assert_eq!(waiting(&queue(&webview), BLOCKED).len(), 2);
+
+    // Still on its line, no longer waiting: gone, and the queue no longer lists it.
+    let [w, _] = waiting(&queue(&webview), BLOCKED).try_into().unwrap();
+    std::fs::write(&tasks, "### Fase 1: Base\n- [ ] T1: a\n- [ ] T2: b\n").unwrap();
+    let out = resolve(&webview, copy, &w);
+    assert_eq!(out["resolution"]["kind"], "gone", "{out}");
+    assert!(out["instanceId"].is_null() && out["specId"].is_null());
+    assert!(waiting(&queue(&webview), BLOCKED).is_empty());
+}

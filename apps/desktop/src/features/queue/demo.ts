@@ -103,7 +103,7 @@ function demoGroups(now: number): QueueGroupView[] {
 function demoWaiting(): WaitingView[] {
   const c = copy("acme_portal", "ACME-230-session-audit", null, "main");
   return [
-    { project: "acme_portal", projectLabel: "acme_portal", spec: c.identity.spec, title: "ACME-230 Auditoria de sessão", copy: c, task: "T3", line: 29, note: "ci: aguardando o pipeline noturno" },
+    { key: "demo-waiting-T3", project: "acme_portal", projectLabel: "acme_portal", spec: c.identity.spec, title: "ACME-230 Auditoria de sessão", copy: c, task: "T3", line: 29, note: "ci: aguardando o pipeline noturno" },
   ];
 }
 

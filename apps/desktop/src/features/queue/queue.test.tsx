@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { CopyRef, QueueFilter, QueueView as View, ReasonResolution } from "../../lib/ipc";
+import type { CopyRef, QueueFilter, QueueView as View, ReasonResolution, WaitingView } from "../../lib/ipc";
 
 const triageQueue = vi.fn();
 const triageResolve = vi.fn();
@@ -553,15 +553,57 @@ describe("Precisa de mim (A2b)", () => {
     expect(triageCompare).toHaveBeenLastCalledWith({ project: "acme_infra", spec: "ACME-322-queue-metrics", a: v2?.identity.copy, b: v3?.identity.copy });
   });
 
-  it("lists what waits for something else apart, opening its task", async () => {
+  it("lists what waits for something else apart, opening its task where it is now (R4)", async () => {
     render(<QueueView />);
     const toggle = await screen.findByRole("button", { name: "Esperando outra coisa (1)" });
     expect(toggle.getAttribute("aria-expanded")).toBe("false");
     fireEvent.click(toggle);
-    const waiting = screen.getByRole("button", { name: /tarefa T3 espera outra coisa/ });
-    fireEvent.click(waiting);
-    await waitFor(() => expect(useWorkspace.getState().selectedSpecId).not.toBeNull());
-    expect(useSpecView.getState()).toMatchObject({ requestedTab: "tasks.md", flashLine: 29 });
-    expect(triageResolve).not.toHaveBeenCalled();
+    const [item] = queue().waiting as [WaitingView];
+    expect(item.line).toBe(29);
+    // An edit moved the task two lines down after the queue was shown: the command finds it by
+    // its id in the same copy and the new line opens, never the one of the listing.
+    triageResolve.mockResolvedValue({ resolution: { kind: "moved", from: { kind: "task", id: "T3", line: 29, requirements: [] }, to: { kind: "task", id: "T3", line: 31, requirements: [] } }, specId: 77, instanceId: 78 });
+    fireEvent.click(screen.getByRole("button", { name: /tarefa T3 espera outra coisa/ }));
+    await waitFor(() => expect(useWorkspace.getState().selectedSpecId).toBe(77));
+    expect(triageResolve).toHaveBeenCalledWith({ project: "acme_portal", spec: item.copy.identity.spec, copy: item.copy.identity.copy, key: item.key });
+    expect(useSpecView.getState()).toMatchObject({ requestedTab: "tasks.md", flashLine: 31 });
+  });
+
+  it("a waiting task that stopped waiting or is now in two places warns, refreshes, opens nothing and keeps the focus in the queue (R4)", async () => {
+    useQueue.setState({ waitingOpen: true });
+    render(<QueueView />);
+    const waitingRow = () => screen.getAllByRole("button", { name: /tarefa T3 espera outra coisa/ });
+    await waitFor(() => expect(waitingRow()).toHaveLength(1));
+    const [item] = queue().waiting as [WaitingView];
+
+    // The id is now in two waiting tasks, neither on its line: nothing opens, and the focus goes
+    // to one of the two the refreshed queue lists.
+    const twice = { ...queue(), waiting: [{ ...item, key: "k31", line: 31 }, { ...item, key: "k40", line: 40 }] };
+    triageQueue.mockResolvedValue(twice);
+    triageResolve.mockResolvedValue({ resolution: { kind: "ambiguous", candidates: [] }, specId: null, instanceId: null });
+    let calls = triageQueue.mock.calls.length;
+    const row = waitingRow()[0] as HTMLElement;
+    row.focus();
+    fireEvent.click(row);
+    expect(await screen.findByText(/aparece em mais de um lugar/)).toBeTruthy();
+    expect(triageResolve).toHaveBeenLastCalledWith(expect.objectContaining({ key: item.key }));
+    expect(triageQueue.mock.calls.length).toBeGreaterThan(calls);
+    expect(useWorkspace.getState().selectedSpecId).toBeNull();
+    expect(useSpecView.getState().requestedTab).toBeNull();
+    await waitFor(() => expect(waitingRow()).toHaveLength(2));
+    await waitFor(() => expect(waitingRow()).toContain(document.activeElement));
+
+    // It no longer waits: the same notice as a reason gone, the section goes away and the focus
+    // goes to the nearest row left.
+    triageQueue.mockResolvedValue({ ...queue(), waiting: [] });
+    triageResolve.mockResolvedValue({ resolution: { kind: "gone" }, specId: null, instanceId: null });
+    calls = triageQueue.mock.calls.length;
+    fireEvent.click(waitingRow()[1] as HTMLElement);
+    expect(await screen.findByText(/Esse motivo não está mais lá/)).toBeTruthy();
+    expect(triageResolve).toHaveBeenLastCalledWith(expect.objectContaining({ key: "k40" }));
+    expect(triageQueue.mock.calls.length).toBeGreaterThan(calls);
+    expect(useWorkspace.getState().selectedSpecId).toBeNull();
+    await waitFor(() => expect(screen.queryByRole("button", { name: /Esperando outra coisa/ })).toBeNull());
+    await waitFor(() => expect(rows()).toContain(document.activeElement));
   });
 });

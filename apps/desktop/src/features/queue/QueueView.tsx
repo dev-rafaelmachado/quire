@@ -484,9 +484,10 @@ function SkippedSection({ rows, item, act, now }: { rows: GroupRow[]; item: (id:
   );
 }
 
-function WaitingSection({ rows, item }: { rows: WaitingRow[]; item: (id: string) => ItemProps }) {
+function WaitingSection({ rows, item, onOpen }: { rows: WaitingRow[]; item: (id: string) => ItemProps; onOpen: (row: WaitingRow) => void }) {
   const open = useQueue((s) => s.waitingOpen);
   const setOpen = useQueue((s) => s.setWaitingOpen);
+  const opening = useQueue((s) => s.opening);
   if (rows.length === 0) return null;
   return (
     <section className="mt-8">
@@ -504,10 +505,11 @@ function WaitingSection({ rows, item }: { rows: WaitingRow[]; item: (id: string)
                   row={row}
                   item={item(row.id)}
                   label={t("queue.waitingLabel", { spec: specName(row.item), task: row.item.task, copy: copyLabel(row.item.copy) })}
+                  onOpen={() => onOpen(row)}
                 >
                   <span className="flex min-w-0 items-center gap-2">
                     <Chip icon={<Clock aria-hidden="true" className="size-3" />}>{t("queue.waitingTask", { task: row.item.task })}</Chip>
-                    <span className="min-w-0 flex-1 truncate text-[13px]">{specName(row.item)}</span>
+                    <span className="min-w-0 flex-1 truncate text-[13px]">{opening === row.id ? t("queue.opening") : specName(row.item)}</span>
                     <span className="flex-none text-xs text-muted">{row.item.projectLabel}</span>
                   </span>
                   <CopyLine copy={row.item.copy} lead={row.item.note} />
@@ -623,6 +625,27 @@ function List({ view, split, now }: { view: View; split: Split; now: number }) {
       },
     };
   };
+  // A waiting task that is no longer there, or no longer alone (R4): the focus stays on it, else
+  // on a task of the same copy and id the reloaded queue lists, else on the nearest row left.
+  const openWaiting = (row: WaitingRow) => {
+    const around = focusAround(
+      waiting.map((r) => r.id),
+      row.id,
+    ).ids;
+    const above = [...main, ...(skippedOpen ? skippedIds : [])].reverse();
+    const sameTask = (r: WaitingRow) => r.item.task === row.item.task && r.item.copy.identity.copy === row.item.copy.identity.copy;
+    void useQueue
+      .getState()
+      .open(row)
+      .then((stayed) => {
+        if (!stayed) return;
+        // `open` resolves `true` once the queue was reloaded: its tasks are the ones now.
+        const same = waitingRows(useQueue.getState().view?.waiting ?? [])
+          .filter(sameTask)
+          .map((r) => r.id);
+        useQueueActions.getState().focusLater({ ids: [row.id, ...same, ...around, ...above], empty: true });
+      });
+  };
   return (
     <>
       {split.groups.length > 0 ? (
@@ -640,7 +663,7 @@ function List({ view, split, now }: { view: View; split: Split; now: number }) {
         </ul>
       ) : null}
       <SkippedSection rows={split.skipped} item={roving.item} act={act} now={now} />
-      <WaitingSection rows={waiting} item={roving.item} />
+      <WaitingSection rows={waiting} item={roving.item} onOpen={openWaiting} />
     </>
   );
 }

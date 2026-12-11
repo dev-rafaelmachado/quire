@@ -224,7 +224,9 @@ export const commands = {
 	 *  Acting on a reason (QUE-02, R4): reads its copy again and re-resolves the origin there.
 	 *  `found`/`moved` come with the copy to open; `gone`/`ambiguous` open nothing. Anything but
 	 *  `found` refreshes the queue (and emits): the reason is no longer where the queue says, so
-	 *  the next action needs the key of the read that was just made. Never another copy.
+	 *  the next action needs the key of the read that was just made. Never another copy. The key
+	 *  of a task waiting for something else is resolved the same way: its task, by id, while it
+	 *  still waits.
 	 */
 	triageResolve: (target: ReasonTarget, options?: InvokeOptions) => __TAURI_INVOKE<ReasonResolution_Serialize>("triage_resolve", { target }, options),
 	/**
@@ -1672,7 +1674,7 @@ export type ReasonResolution_Serialize = {
 	instanceId: number | null,
 };
 
-/**  The reason to act on: its copy (R3) and its key. */
+/**  The reason to act on, or the waiting task to open: its copy (R3) and its key. */
 export type ReasonTarget = {
 	project: string,
 	spec: string,
@@ -2745,11 +2747,13 @@ export type UserStateStatus_Serialize = {
 	warning: StatusError | null,
 };
 
-/**  A `ci` note: waiting for something else (A2a). */
+/**  A `ci` note: waiting for something else (A2a), with a stable key to open it (R4). */
 export type WaitingView = WaitingView_Serialize | WaitingView_Deserialize;
 
-/**  A `ci` note: waiting for something else (A2a). */
+/**  A `ci` note: waiting for something else (A2a), with a stable key to open it (R4). */
 export type WaitingView_Deserialize = {
+	/**  Opened through `triage_resolve`, as the key of a reason. */
+	key: string,
 	project: string,
 	projectLabel: string,
 	spec: string,
@@ -2760,8 +2764,10 @@ export type WaitingView_Deserialize = {
 	note?: string | null,
 };
 
-/**  A `ci` note: waiting for something else (A2a). */
+/**  A `ci` note: waiting for something else (A2a), with a stable key to open it (R4). */
 export type WaitingView_Serialize = {
+	/**  Opened through `triage_resolve`, as the key of a reason. */
+	key: string,
 	project: string,
 	projectLabel: string,
 	spec: string,
