@@ -284,6 +284,17 @@ describe("Retomar de onde parei (A2c)", () => {
     const group = await screen.findByRole("group", { name: "acme-101-invoice-retry não está mais disponível" });
     expect(screen.getByRole("list", { name: "Continuar" }).textContent).toContain("Não está mais disponível");
     expect(within(group).getByText(/nada foi aberto/)).toBeTruthy();
+    // The notice sits under the name, not on its line: at 200% in 960x700 the two shared the
+    // line and the name cut to "ACME-101-inv…" (T23).
+    const card = within(screen.getByRole("list", { name: "Continuar" })).getAllByRole("button")[0] as HTMLElement;
+    const [nameLine, meta] = [...card.children] as HTMLElement[];
+    expect(nameLine?.textContent).toContain("acme-101-invoice-retry");
+    expect(nameLine?.textContent).not.toContain("Não está mais disponível");
+    expect(meta?.hasAttribute("data-resume-meta")).toBe(true);
+    expect(meta?.textContent).toContain("Não está mais disponível");
+    expect(meta?.textContent).toContain("acme_billing");
+    // The project wraps to its own line before it truncates.
+    expect(meta?.className.split(" ")).toEqual(expect.arrayContaining(["flex-wrap", "min-w-0"]));
     expect(within(group).getByText("Há 2 outras cópias desta spec neste projeto:")).toBeTruthy();
     const offers = within(group).getAllByRole("button", { name: /^Abrir / });
     expect(offers.map((b) => b.textContent)).toEqual(["Abrir main · acme_billing", "Abrir feat/invoice-retry · acme_billing-wt/invoice-retry"]);

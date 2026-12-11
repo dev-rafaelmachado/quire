@@ -107,6 +107,11 @@ function Row({ item, props, now, first, folded = false }: { item: ResumeItem; pr
       : first && foldable && target.alternatives.length > 0
         ? `${item.projectName} · ${t("resume.otherCopies", { n: target.alternatives.length })}`
         : item.projectName;
+  const goneChip = (
+    <Chip tone="warn" icon={<TriangleAlert aria-hidden="true" className="size-3" />}>
+      {t("resume.gone")}
+    </Chip>
+  );
   return (
     <li className={first ? "rounded-[var(--radius-md)] border border-line bg-panel p-1" : undefined}>
       <button
@@ -125,14 +130,18 @@ function Row({ item, props, now, first, folded = false }: { item: ResumeItem; pr
           {target.state === "available" && target.found.issueKey && !nameOf(item).includes(target.found.issueKey) ? (
             <span className="flex-none font-code text-xs text-muted">{target.found.issueKey}</span>
           ) : null}
-          {gone ? (
-            <Chip tone="warn" icon={<TriangleAlert aria-hidden="true" className="size-3" />}>
-              {t("resume.gone")}
-            </Chip>
-          ) : null}
+          {gone && !first ? goneChip : null}
           <span className="flex-none text-xs text-muted">{ago(item.at, now, t)}</span>
         </span>
-        {first ? <span className="min-w-0 truncate pl-0.5 font-code text-xs text-muted">{where}</span> : null}
+        {/* In the first card the notice sits under the name, so the name keeps the line (T23: at
+            200% in 960x700 it shared it and cut to "ACME-101-inv…"). The project wraps to a line
+            of its own when both do not fit, and only then truncates. */}
+        {first ? (
+          <span data-resume-meta className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 pl-0.5">
+            {gone ? goneChip : null}
+            <span className="max-w-full min-w-0 truncate font-code text-xs text-muted">{where}</span>
+          </span>
+        ) : null}
       </button>
       {showGone ? <Gone item={item} alternatives={target.alternatives} /> : null}
     </li>

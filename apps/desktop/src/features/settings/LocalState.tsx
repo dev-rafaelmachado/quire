@@ -103,17 +103,19 @@ export function LocalState({ rememberSeen, onRememberSeen, editable }: { remembe
         </>
       ) : null}
       <label className="flex items-start gap-3">
-        <input type="checkbox" checked={rememberSeen} onChange={(e) => onRememberSeen(e.target.checked)} disabled={!editable} className="mt-0.5 size-4 accent-[var(--acc)]" />
+        <input type="checkbox" checked={rememberSeen} onChange={(e) => onRememberSeen(e.target.checked)} disabled={!editable} className="mt-0.5 size-4" />
         <span>
           {t("prefs.rememberSeen")}
           <span className="block text-muted">{t("prefs.rememberSeenHint")}</span>
         </span>
       </label>
+      {/* Outlined like every other action of the form: a ghost button looked like plain text until
+          hovered (T23). */}
       <div className="flex flex-wrap items-center gap-2">
-        <Button variant="ghost" onClick={() => void forget("seen")} disabled={outcome.kind === "busy"}>
+        <Button onClick={() => void forget("seen")} disabled={outcome.kind === "busy"}>
           {t("prefs.forgetSeen")}
         </Button>
-        <Button variant="ghost" onClick={() => void forget("state")} disabled={outcome.kind === "busy"}>
+        <Button onClick={() => void forget("state")} disabled={outcome.kind === "busy"}>
           {t("prefs.forgetState")}
         </Button>
         {outcome.kind === "done" ? (

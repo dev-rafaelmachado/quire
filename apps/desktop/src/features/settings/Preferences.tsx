@@ -42,6 +42,8 @@ function Section({ title, hint, children }: { title: string; hint?: ReactNode; c
 
 const input =
   "h-[30px] min-w-0 rounded-[var(--radius-md)] border border-line-strong bg-bg px-2.5 text-[12.5px] text-text outline-none focus-visible:border-acc disabled:opacity-60";
+/** The preset select; its arrow, focus ring and disabled look come from index.css (RL-10). */
+const select = "h-[30px] min-w-0 rounded-[var(--radius-md)] border border-line-strong bg-bg px-2.5 text-[12.5px] text-text";
 
 /** Preferences (T23): scan paths with status, per-project preset/alias/tracker, polling and
  *  theme. Saving is the only action that writes config.toml. */
@@ -176,7 +178,7 @@ export function Preferences({ config }: { config: ConfigView }) {
                   <tr key={r.name} className="border-t border-line">
                     <td className="py-2 pr-3 font-medium">{r.name}</td>
                     <td className="py-2 pr-3">
-                      <select aria-label={t("prefs.presetFor", { name: r.name })} value={r.preset} onChange={(e) => update(r.name, { preset: e.target.value })} disabled={!editable} className={input}>
+                      <select aria-label={t("prefs.presetFor", { name: r.name })} value={r.preset} onChange={(e) => update(r.name, { preset: e.target.value })} disabled={!editable} className={select}>
                         <option value="">{t("prefs.presetDefault")}</option>
                         {config.presets.map((p) => (
                           <option key={p} value={p}>
@@ -218,7 +220,7 @@ export function Preferences({ config }: { config: ConfigView }) {
                         checked={r.tasksCheckbox}
                         onChange={(e) => update(r.name, { tasksCheckbox: e.target.checked })}
                         disabled={!editable}
-                        className="size-4 accent-[var(--acc)]"
+                        className="size-4"
                       />
                     </td>
                   </tr>

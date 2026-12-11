@@ -314,6 +314,15 @@ select {
 select:not(:disabled) {
   cursor: pointer;
 }
+/* The same ring as buttons, checkboxes and links (RL-10). Unlayered as well, so an
+   `outline-none` utility on a select cannot take the keyboard focus away. */
+select:focus-visible {
+  outline: 2px solid var(--acc);
+  outline-offset: 1px;
+}
+select:disabled {
+  opacity: 0.6;
+}
 .qd select {
   background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12'%3E%3Cpath d='M3 4.5l3 3 3-3' fill='none' stroke='%23a0a8b2' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
 }

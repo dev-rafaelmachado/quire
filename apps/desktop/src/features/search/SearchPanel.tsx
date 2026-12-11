@@ -12,8 +12,8 @@ import { useSearch } from "./store";
 /** Files offered in the file filter (SRC-05). */
 export const SEARCH_FILES = ["spec.md", "design.md", "tasks.md", "summary.md", "validation.md"] as const;
 
-const control =
-  "h-[30px] min-w-0 rounded-[var(--radius-md)] border border-line-strong bg-bg px-2.5 text-[12.5px] text-text outline-none focus-visible:border-acc";
+/** The filter selects; their arrow, focus ring and disabled look come from index.css (RL-10). */
+const control = "h-[30px] min-w-0 rounded-[var(--radius-md)] border border-line-strong bg-bg px-2.5 text-[12.5px] text-text";
 
 /** Search in every spec, or in the open one (SRC-03..06), in the center column. */
 export function SearchPanel() {
