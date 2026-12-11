@@ -10,7 +10,7 @@ import { useQueue } from "../queue/store";
 import { displayed } from "../spec-view/labels";
 import { OTHERS, useSpecView } from "../spec-view/store";
 import type { StatusFilter } from "../workspace/model";
-import { useWorkspace } from "../workspace/store";
+import { URL_SIDEBAR_FILTER, useWorkspace } from "../workspace/store";
 import { resumeSource } from "./store";
 
 /** Names of the filters in navigation.json. */
@@ -62,7 +62,7 @@ function apply(nav: Navigation): void {
   const f = nav.filters;
   const status = f[FILTER.status];
   useWorkspace.setState({
-    text: f[FILTER.text] ?? "",
+    text: URL_SIDEBAR_FILTER ?? f[FILTER.text] ?? "",
     status: STATUSES.find((s) => s === status) ?? "all",
     collapsed: Object.fromEntries(nav.collapsed.map((key) => [key, true] as const)),
   });
