@@ -181,6 +181,20 @@ describe("preferences", () => {
     expect(within(section).getByText(/Só Markdown de até 2 MB por arquivo e 64 MB de texto no total/)).toBeTruthy();
   });
 
+  it("saves \"Ao abrir\" and how many recents the home screen shows (RES-01, RES-02)", async () => {
+    setConfig.mockImplementation(async () => ({ ...config, onOpen: "last-spec", recents: 12 }));
+    render(<Preferences config={config} />);
+    const onOpen = screen.getByRole("radiogroup", { name: "Ao abrir" });
+    expect(within(onOpen).getAllByRole("radio").map((r) => r.textContent)).toEqual(["Tela inicial", "Reabrir a última spec", "Vazio"]);
+    expect((within(onOpen).getByRole("radio", { name: "Tela inicial" }) as HTMLElement).getAttribute("aria-checked")).toBe("true");
+    fireEvent.click(within(onOpen).getByRole("radio", { name: "Reabrir a última spec" }));
+    fireEvent.change(screen.getByLabelText("Specs recentes na tela inicial"), { target: { value: "12" } });
+    expect(setConfig).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "Salvar" }));
+    await screen.findByText("Preferências salvas.");
+    expect(setConfig.mock.calls[0]?.[0]).toMatchObject({ onOpen: "last-spec", recents: 12 });
+  });
+
   it("saves the switch with the preferences and writes it as rememberSeen (USR-06)", async () => {
     setConfig.mockImplementation(async () => ({ ...config, rememberSeen: false }));
     render(<Preferences config={config} />);
