@@ -19,6 +19,7 @@ import { guard, useUnsaved } from "../features/unsaved/store";
 import { devParam } from "../lib/devParams";
 import type { CopyChanged } from "../lib/ipc";
 import { setWindowTitle } from "../lib/window";
+import { setZoom } from "./zoom";
 
 /** A failed save shown in memory only (nothing is written): the file is read-only. */
 const READ_ONLY = { code: "write_read_only", message: "" } as const;
@@ -297,6 +298,16 @@ function resumeHook(): void {
   );
 }
 
+/** `?zoom=150`: the app at that zoom (80 to 200 in steps of 10; any other value is 100%) for
+ *  screenshots, e.g. 960x600 at 150% for the drawer of B7. Applied to the webview but never
+ *  written to navigation.json, with no notice; the saved zoom is left alone. A shortcut pressed
+ *  afterwards is a real change and is saved. */
+function zoomHook(): void {
+  const value = devParam("zoom");
+  if (value === null) return;
+  setZoom(Number(value), { save: false, notice: false });
+}
+
 let started = false;
 
 /** `?demo=conflict` and `?demo=notice`: an edit in memory and a pretend change on disk. Runs once
@@ -305,6 +316,7 @@ let started = false;
 export function startDevHooks(): void {
   if (started) return;
   started = true;
+  zoomHook();
   clickHook();
   statusHook();
   exportHook();
