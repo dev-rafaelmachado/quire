@@ -4,10 +4,16 @@
 //! the app. The folder's entry is inherited by what is made in it later, so SQLite's journal and
 //! the temporary file of a save are private from the start.
 //!
-//! This is the one place of the workspace allowed to use `unsafe` (the workspace lint is `deny`,
-//! not `forbid`, for this module): `std` has no API for access lists, so the Win32 calls are
-//! made here through `windows-sys`, each one checked, and nothing else.
+//! This is the one place of the workspace allowed to use `unsafe`, a provisional exception
+//! recorded in TD-07 of `.specs/features/quire-v0-4/design.md` (subject to the author's veto):
+//! `std` has no API for access lists, so the Win32 calls are made here through `windows-sys`,
+//! each one checked, and nothing else. The module is compiled only on Windows; the workspace
+//! lint is `deny`, not `forbid`, only so this module can allow it, and every other build keeps
+//! `forbid` at its crate root. `scripts/check-unsafe.sh` fails the CI on `unsafe` anywhere else.
+//! Each `unsafe` block holds one unsafe operation and says, in a `SAFETY:` comment, why it holds.
 #![allow(unsafe_code)]
+#![deny(clippy::undocumented_unsafe_blocks)]
+#![deny(clippy::multiple_unsafe_ops_per_block)]
 
 use std::ffi::c_void;
 use std::fmt;
@@ -80,8 +86,11 @@ pub fn access_of(path: &Path) -> io::Result<Access> {
     let name = wide(path)?;
     let mut dacl: *mut ACL = null_mut();
     let mut descriptor: PSECURITY_DESCRIPTOR = null_mut();
-    // SAFETY: `name` is NUL-terminated; on success `dacl` points into `descriptor`, which the
-    // system allocated and is freed below with `LocalFree`.
+    // SAFETY: `name` is a NUL-terminated UTF-16 string that lives until the end of this function,
+    // so it outlives the call. `dacl` and `descriptor` are locals, valid for writes of a pointer;
+    // the owner, group and audit list are not asked for, so their out pointers may be null. On
+    // success the system allocates `descriptor` (ours to free with `LocalFree`, done below once)
+    // and `dacl` points into it or is null, so `dacl` is not used after that free.
     let rc = unsafe {
         GetNamedSecurityInfoW(
             name.as_ptr(),
@@ -98,7 +107,9 @@ pub fn access_of(path: &Path) -> io::Result<Access> {
         return Err(win32(rc));
     }
     let access = read_access(descriptor, dacl, user.sid());
-    // SAFETY: `descriptor` was allocated by `GetNamedSecurityInfoW` and is freed once.
+    // SAFETY: `GetNamedSecurityInfoW` succeeded, so `descriptor` is a block it allocated with
+    // `LocalAlloc`; it is freed exactly once, here, after the last use of it and of `dacl`
+    // (`read_access` returns owned values only). `user` still owns the SID it lent above.
     unsafe { LocalFree(descriptor) };
     access
 }
@@ -106,7 +117,9 @@ pub fn access_of(path: &Path) -> io::Result<Access> {
 fn read_access(descriptor: PSECURITY_DESCRIPTOR, dacl: *mut ACL, user: PSID) -> io::Result<Access> {
     let mut control = 0u16;
     let mut revision = 0u32;
-    // SAFETY: `descriptor` is a valid security descriptor (see `access_of`).
+    // SAFETY: `descriptor` is the security descriptor returned by `GetNamedSecurityInfoW` and
+    // not yet freed (see `access_of`); `control` and `revision` are locals of the types the call
+    // writes.
     if unsafe { GetSecurityDescriptorControl(descriptor, &mut control, &mut revision) } == 0 {
         return Err(io::Error::last_os_error());
     }
@@ -120,7 +133,9 @@ fn read_access(descriptor: PSECURITY_DESCRIPTOR, dacl: *mut ACL, user: PSID) -> 
         });
     }
     let mut info = ACL_SIZE_INFORMATION::default();
-    // SAFETY: `dacl` is a valid list and `info` has the size given.
+    // SAFETY: `dacl` is not null and points to the list inside `descriptor`, still alive; `info`
+    // is a local `ACL_SIZE_INFORMATION`, valid for writes of exactly the size passed, which is
+    // the size `AclSizeInformation` asks for.
     let ok = unsafe {
         GetAclInformation(
             dacl,
@@ -135,16 +150,25 @@ fn read_access(descriptor: PSECURITY_DESCRIPTOR, dacl: *mut ACL, user: PSID) -> 
     let mut owner_only = info.AceCount > 0;
     for index in 0..info.AceCount {
         let mut ace: *mut c_void = null_mut();
-        // SAFETY: `index` is below the count the list reported.
+        // SAFETY: `dacl` is the live list (see above), `index` is below the entry count it
+        // reported, and `ace` is a local valid for writes of a pointer. On success `ace` points to
+        // an entry inside the list, which lives as long as `descriptor`.
         if unsafe { GetAce(dacl, index, &mut ace) } == 0 {
             return Err(io::Error::last_os_error());
         }
         let ace = ace.cast::<ACCESS_ALLOWED_ACE>();
-        // SAFETY: every entry starts with its header; only an "allowed" entry is read further,
-        // and its SID starts at `SidStart`.
-        let mine = unsafe {
-            u32::from((*ace).Header.AceType) == ACCESS_ALLOWED_ACE_TYPE
-                && EqualSid((&raw mut (*ace).SidStart).cast::<c_void>(), user) != 0
+        // SAFETY: `ace` points to an entry of the live list; every entry, whatever its type,
+        // starts with an `ACE_HEADER`, and entries start at 4-byte offsets of a block the system
+        // allocated, so the header is aligned and initialised. Only the type byte is read.
+        let ace_type = unsafe { (*ace).Header.AceType };
+        let mine = u32::from(ace_type) == ACCESS_ALLOWED_ACE_TYPE && {
+            // SAFETY: the entry is an "allowed" entry, so it is laid out as `ACCESS_ALLOWED_ACE`
+            // and its SID starts at `SidStart`, inside the entry; only the address is taken
+            // (nothing is read or written here).
+            let sid = unsafe { &raw mut (*ace).SidStart }.cast::<c_void>();
+            // SAFETY: `sid` is the SID of a live entry (valid, as the system wrote it) and `user`
+            // is the SID of the token buffer owned by the caller's `User`, alive for this call.
+            unsafe { EqualSid(sid, user) != 0 }
         };
         owner_only &= mine;
     }
@@ -160,8 +184,9 @@ fn set_owner_only(path: &Path, flags: ACE_FLAGS) -> io::Result<()> {
     let user = User::current()?;
     let acl = owner_only_acl(user.sid(), flags)?;
     let name = wide(path)?;
-    // SAFETY: `name` is NUL-terminated and `acl` is a list built by `owner_only_acl`; only the
-    // list is set (no owner, group or audit list).
+    // SAFETY: `name` is a NUL-terminated UTF-16 string and `acl` a list built and initialised by
+    // `owner_only_acl`; both are owned by this function and outlive the call, which only reads
+    // them. Only the list is set, so the owner, group and audit list pointers may be null.
     let rc = unsafe {
         SetNamedSecurityInfoW(
             name.as_ptr(),
@@ -181,7 +206,8 @@ fn set_owner_only(path: &Path, flags: ACE_FLAGS) -> io::Result<()> {
 
 /// A list with one entry allowing everything to `sid`, in a buffer aligned for `ACL`.
 fn owner_only_acl(sid: PSID, flags: ACE_FLAGS) -> io::Result<Vec<u64>> {
-    // SAFETY: `sid` comes from the process token (see `User`).
+    // SAFETY: `sid` is the valid SID inside the token buffer of a `User` that the caller keeps
+    // alive for this whole function.
     let sid_len = unsafe { GetLengthSid(sid) } as usize;
     // The header of the list, then the entry, whose last field (`SidStart`) is where the SID
     // begins; the size of a list is a multiple of 4.
@@ -190,12 +216,16 @@ fn owner_only_acl(sid: PSID, flags: ACE_FLAGS) -> io::Result<Vec<u64>> {
     let mut buf = vec![0u64; size.div_ceil(8)];
     let acl = buf.as_mut_ptr().cast::<ACL>();
     let size = u32::try_from(size).map_err(io::Error::other)?;
-    // SAFETY: `buf` holds at least `size` bytes, aligned for `ACL`.
-    let ok = unsafe {
-        InitializeAcl(acl, size, ACL_REVISION) != 0
-            && AddAccessAllowedAceEx(acl, ACL_REVISION, flags, FILE_ALL_ACCESS, sid) != 0
-    };
-    if !ok {
+    // SAFETY: `acl` points to `buf`, which holds at least `size` bytes (`size.div_ceil(8)`
+    // `u64`s) and is aligned for `ACL` (8 bytes, more than its 4); nothing else uses `buf` while
+    // the list is built.
+    if unsafe { InitializeAcl(acl, size, ACL_REVISION) } == 0 {
+        return Err(io::Error::last_os_error());
+    }
+    // SAFETY: `acl` is the list just initialised in `buf` with `size` bytes, room for its header
+    // and this one entry (computed above, and checked by the call itself); `sid` is valid (see
+    // `GetLengthSid` above) and is copied into the entry, so the list does not borrow it.
+    if unsafe { AddAccessAllowedAceEx(acl, ACL_REVISION, flags, FILE_ALL_ACCESS, sid) } == 0 {
         return Err(io::Error::last_os_error());
     }
     Ok(buf)
@@ -210,26 +240,34 @@ struct User {
 impl User {
     fn current() -> io::Result<Self> {
         let mut token: HANDLE = null_mut();
-        // SAFETY: `GetCurrentProcess` returns a pseudo handle that needs no closing; `token` is
-        // written on success and closed below.
-        if unsafe { OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut token) } == 0 {
+        // SAFETY: no argument and no precondition; the result is a pseudo handle for this
+        // process that is always valid in it and needs no closing.
+        let process = unsafe { GetCurrentProcess() };
+        // SAFETY: `process` is the pseudo handle above and `token` a local valid for writes of a
+        // handle. On success `token` is a handle this function owns, closed below exactly once;
+        // on failure nothing was opened.
+        if unsafe { OpenProcessToken(process, TOKEN_QUERY, &mut token) } == 0 {
             return Err(io::Error::last_os_error());
         }
         let user = Self::of(token);
-        // SAFETY: `token` was opened above and is closed once.
+        // SAFETY: `token` was opened above, is not used after this line and is closed only
+        // here; `user` owns a copy of what it needed (its own buffer), not the handle.
         unsafe { CloseHandle(token) };
         user
     }
 
     fn of(token: HANDLE) -> io::Result<Self> {
         let mut len = 0u32;
-        // SAFETY: a call with no buffer only reports the size needed (and fails by design).
+        // SAFETY: `token` is an open handle with `TOKEN_QUERY`; with a null buffer of length 0
+        // the call writes nothing but `len` (a local), the size needed, and fails by design.
         unsafe { GetTokenInformation(token, TokenUser, null_mut(), 0, &mut len) };
         if (len as usize) < size_of::<TOKEN_USER>() {
             return Err(io::Error::last_os_error());
         }
         let mut buf = vec![0u64; (len as usize).div_ceil(8)];
-        // SAFETY: `buf` holds at least `len` bytes, aligned for `TOKEN_USER`.
+        // SAFETY: `token` is an open handle with `TOKEN_QUERY`; `buf` holds at least `len` bytes
+        // (`len.div_ceil(8)` `u64`s), aligned for `TOKEN_USER` (8 bytes, its own alignment), and
+        // the call writes at most `len` bytes into it; `len` is a local valid for writes.
         let ok = unsafe {
             GetTokenInformation(
                 token,
@@ -246,8 +284,11 @@ impl User {
     }
 
     fn sid(&self) -> PSID {
-        // SAFETY: `buf` holds the `TOKEN_USER` written by `GetTokenInformation`; its SID points
-        // into the same buffer, which lives as long as `self`.
+        // SAFETY: `buf` is aligned for `TOKEN_USER`, at least its size (checked in `of`), and holds
+        // the `TOKEN_USER` written by `GetTokenInformation`, so the read is of an initialised
+        // value. The SID it points to lies in the same buffer, which is never changed after `of`
+        // and lives as long as `self`: callers use the returned pointer only while they hold
+        // `self`.
         unsafe { (*self.buf.as_ptr().cast::<TOKEN_USER>()).User.Sid }
     }
 }
