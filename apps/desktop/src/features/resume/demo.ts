@@ -78,7 +78,8 @@ function demoItems(which: ResumeDemo, now: number): ResumeItem[] {
     copy: `${ROOT}/acme_portal-wt/banner/.specs/features/ACME-199-old-banner`,
     projectName: "acme_portal",
     file: null,
-    at: now - 2 * 24 * 60 * MINUTE,
+    // Between the 5-hour and 1-day entries around it, so the demo keeps the most-recent-first order.
+    at: now - 9 * 60 * MINUTE,
     target: { state: "gone", alternatives: [] },
   };
   return [gone, ...items.slice(1, 4), goneOther, ...items.slice(4, 7)];
