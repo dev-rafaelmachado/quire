@@ -82,7 +82,7 @@ T19   T20   T21   T22   T23   T31
 - [ ] T18: Teclado nas tasks e folha de atalhos (B4c)
 - [ ] T19: Busca única na barra superior (B2)
 - [ ] T20: Teclado na sidebar (B4b)
-- [ ] T21: Salvar repetido não sobrescreve edição externa (C3)
+- [x] T21: Salvar repetido não sobrescreve edição externa (C3) (e1a1574: 682b56c e ac5e534; sem superfície visual; o teste nativo de Windows roda só no CI `windows-latest`)
 - [ ] T22: Interface para links externos (C4b)
 - [ ] T23: Restante da revisão de layout: B1.1, B1.2, B1.3, B1.5, B1.6. Mais as sugestões leves da pré-revisão do lote 1 (Iris): na aba "outros" (T5), o motivo de um arquivo fora da worktree também pelo teclado, não só no `title`, e uma mensagem para o estado vazio; no Estado local (T6), os botões "Esquecer" com cara de botão antes do hover. E da pré-revisão do lote 2 (Iris, T29): o projeto cede largura antes da spec na trilha em qualquer largura (a 960 px e 100% o nome da spec ainda corta com o projeto visível); o foco inicial de "Neste arquivo" vai ao tópico destacado, não ao último. E da revisão da T14 (Iris): a aba "outros" vira "+1" depois de carregar porque o `useEdges` do `Tabs.tsx` só observa o contêiner e mede antes das fontes; medir de novo em `document.fonts.ready` e observar as abas, não só a faixa
 - [ ] T31: Zoom do app (parte do B7; decisão do autor de 2026-12-10)
@@ -310,3 +310,4 @@ Cada critério aponta para o teste que o prova ou para a evidência em `evidenci
 | RES-01 a RES-07 | T13 | `crates/quire-core/src/userstate/resume.rs` (testes), `crates/quire-core/src/userstate/navigation.rs` (migração v1→v2), `crates/quire-core/tests/resume.rs`, `crates/quire-core/src/config.rs`, `apps/desktop/src-tauri/src/resume_view.rs`, `apps/desktop/src-tauri/src/main.rs`, `apps/desktop/src/features/resume/resume.test.tsx`, `apps/desktop/src/features/settings/Preferences.test.tsx` |
 | SEEN-01 a SEEN-08 | T14 | `crates/quire-core/src/userstate/reading.rs` (testes), `apps/desktop/src-tauri/src/main.rs`, `apps/desktop/src/features/seen/seen.test.tsx` |
 | CHG-01 a CHG-07 | T15 | `crates/quire-core/src/userstate/changes.rs` (testes), `crates/quire-core/tests/changes.rs` (CHG-07 e TEC-10), `apps/desktop/src-tauri/src/main.rs`, `apps/desktop/src/features/seen/changed.test.tsx` |
+| RTY-01 a RTY-05 | T21 | `crates/quire-core/src/write.rs` (`rty01_…` a `rty04_…`; `rty05_a_native_lock_released_during_the_wait` só no Windows); janela que sobra em `docs/e2e.md`, "Conflito com o agente" |
