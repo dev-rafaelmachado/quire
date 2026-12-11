@@ -40,12 +40,26 @@ import type {
   UserStateInfo_Serialize,
   UserStateStatus_Serialize,
   Navigation_Serialize,
+  QueueView_Serialize,
+  QueueGroupView_Serialize,
+  QueueCopy_Serialize,
+  QueueReason_Serialize,
+  CopyRef_Serialize,
+  Signal_Serialize,
+  Origin_Serialize,
+  Resolution_Serialize,
+  ReasonResolution_Serialize,
+  DivergenceView_Serialize,
+  WaitingView_Serialize,
+  UnrecognizedView_Serialize,
+  ScanPathStatus_Serialize,
 } from "./bindings";
 
 export { commands, events } from "./bindings";
 export type { CmdError, Eol, FileKind, GateOutcome, NoteCategory, StatusTone, InstanceKind, ListFilter, PhaseState, ScanPhase, SettingsInput, TextFormat, StatusError, ExcludedFile, Exclusion } from "./bindings";
 export type { CliOpen_Serialize as CliOpen } from "./bindings";
 export type { Bulk, BulkAction, FileSeen, OpenOrigin, PairInfo, SeenState, Shown, SeenOutcome_Serialize as SeenOutcome, SeenPair_Serialize as SeenPair } from "./bindings";
+export type { SignalKind, QueueFilter, UnknownCause, ReasonTarget, CopyIdentity, ProjectOption, KindOption, ScanPathError } from "./bindings";
 export type { TargetKind, UsedKind, ChainTask, ChainValidation, LintCount, Problem, Rule, Severity, Commit, LogPage, ChangeStatus, Leak, LeakKind } from "./bindings";
 
 export type ConfigView = ConfigView_Serialize;
@@ -85,6 +99,19 @@ export type WatchStatus = WatchStatus_Serialize;
 export type UserStateInfo = UserStateInfo_Serialize;
 export type UserStateStatus = UserStateStatus_Serialize;
 export type Navigation = Navigation_Serialize;
+export type QueueView = QueueView_Serialize;
+export type QueueGroupView = QueueGroupView_Serialize;
+export type QueueCopy = QueueCopy_Serialize;
+export type QueueReason = QueueReason_Serialize;
+export type CopyRef = CopyRef_Serialize;
+export type Signal = Signal_Serialize;
+export type Origin = Origin_Serialize;
+export type Resolution = Resolution_Serialize;
+export type ReasonResolution = ReasonResolution_Serialize;
+export type DivergenceView = DivergenceView_Serialize;
+export type WaitingView = WaitingView_Serialize;
+export type UnrecognizedView = UnrecognizedView_Serialize;
+export type ScanPathStatus = ScanPathStatus_Serialize;
 
 /** Narrows a rejected command promise to the typed error the Rust side returns. */
 export function asCmdError(e: unknown): CmdError {
