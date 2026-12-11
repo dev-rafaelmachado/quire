@@ -161,6 +161,24 @@ jobs:
           # The runner ends a pwsh step with the last native exit code (1, expected above).
           exit 0
 
+  # TEC-05: every commit of the pull request follows Conventional Commits, in English, with no
+  # Co-Authored-By trailer (AGENTS.md). Merge commits may keep `merge: ...` or `Merge ...`.
+  # The range is the pull request's own commits (base..head), so the full history is fetched.
+  commits:
+    name: conventional commits (TEC-05)
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - name: Check the commits of the pull request
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+          HEAD: ${{ github.event.pull_request.head.sha }}
+        run: scripts/check-commits.sh "$BASE..$HEAD"
+
   # PKG-01, TD-38: the standalone quire-cli builds and passes its tests on a runner without the
   # Tauri system dependencies (no libwebkit2gtk), and needs only the base system libraries.
   cli-only:
