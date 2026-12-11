@@ -12,10 +12,11 @@ use std::path::{Path, PathBuf};
 pub mod changes;
 pub mod navigation;
 pub mod reading;
+pub mod resume;
 pub mod seen;
 
 pub use changes::{ChangeStats, ChangeTracker, ChangedFile, CopyChanges, DiffSource, NoDiff};
-pub use navigation::{Layout, Navigation, NavigationStore};
+pub use navigation::{Layout, Navigation, NavigationPatch, NavigationStore, Recent};
 pub use reading::{
     Bulk, BulkAction, Disk, OpenOrigin, Pair, PairInfo, Reading, SeenKey, SeenState, Shown,
 };
