@@ -669,7 +669,7 @@ export const ptBR = {
     errors: { one: "{n} erro", other: "{n} erros" },
     warnings: { one: "{n} aviso", other: "{n} avisos" },
     open: "Ver problemas de estrutura",
-    configIgnored: "Entradas do config.toml que o lint ignorou",
+    configIgnored: "Entradas do config.toml para revisar",
     unknownRule: "{scope}: regra desconhecida \"{key}\"",
     unknownLevel: "{scope}: nível desconhecido para {key} (\"{value}\")",
     unknownStateKey: "{scope}: chave de estado desconhecida \"{key}\"",

@@ -671,7 +671,7 @@ export const en: Catalog = {
     errors: { one: "{n} error", other: "{n} errors" },
     warnings: { one: "{n} warning", other: "{n} warnings" },
     open: "See structure problems",
-    configIgnored: "config.toml entries the lint ignored",
+    configIgnored: "config.toml entries to review",
     unknownRule: "{scope}: unknown rule \"{key}\"",
     unknownLevel: "{scope}: unknown level for {key} (\"{value}\")",
     unknownStateKey: "{scope}: unknown state key \"{key}\"",
