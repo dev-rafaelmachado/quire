@@ -64,9 +64,10 @@ fn identical_content_is_read_once_and_one_change_adds_only_its_references() {
         for s in &p.specs {
             for i in &s.instances {
                 roots.insert(i.repo_root.canonicalize().unwrap());
-                for e in fs::read_dir(&i.path).unwrap().flatten() {
-                    let name = e.file_name().to_string_lossy().into_owned();
-                    let Ok(text) = fs::read_to_string(e.path()) else {
+                // The files of the spec as the scan lists them: links out of the worktree and
+                // broken links are never read (C4a), so their text adds no reference.
+                for name in quire_core::scan::list_files(&i.repo_root, &i.path) {
+                    let Ok(text) = fs::read_to_string(i.path.join(&name)) else {
                         continue;
                     };
                     let n = if name.ends_with(".md") {
