@@ -403,7 +403,7 @@ export function TasksPanel({ view }: { view: TasksView }) {
           e.preventDefault();
           goNext();
         }}
-        className="min-h-0 flex-1 overflow-y-auto outline-none"
+        className="min-h-0 flex-1 overflow-y-auto"
       >
         <div className="mx-auto flex w-full max-w-[860px] flex-col gap-3 px-6 pt-5 pb-24">
           {view.phases.length === 0 ? <TasksEmpty /> : null}
