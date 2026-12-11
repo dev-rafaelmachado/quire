@@ -68,8 +68,11 @@ let report: LintReport = {
   warnings: [
     { scope: "projects.acme_lab.lint", key: "unknwon-id", code: "unknown_rule", value: "off" },
     { scope: "presets.sdd.state.note", key: "ci", code: "invalid_phrase", value: " … " },
-    // T33: the old name of the sdd preset, read as sdd and said once.
+    // T33: the old name of the sdd preset, read as sdd and said once, without the old name. The core sends no
+    // value; one is given here to show the panel would not print it anyway.
     { scope: "projects.acme_lab", key: "preset", code: "legacy_preset_name", value: "exban" },
+    { scope: "presets.mid", key: "extends", code: "legacy_preset_name", value: null },
+    { scope: "presets", key: "sdd", code: "legacy_preset_table", value: null },
   ],
   errorCount: 1,
   warningCount: 1,
@@ -123,7 +126,10 @@ describe("structure problems", () => {
     expect(panel.textContent).toContain("informação · criterion-without-evidence · spec.md:9");
     expect(panel.textContent).toContain('regra desconhecida "unknwon-id"');
     expect(panel.textContent).toContain('presets.sdd.state.note: frase inválida em ci (" … ")');
-    expect(panel.textContent).toContain('projects.acme_lab.preset: "exban" é um nome antigo; use "sdd"');
+    expect(panel.textContent).toContain('projects.acme_lab.preset: nome de preset antigo; troque por "sdd"');
+    expect(panel.textContent).toContain('presets.mid.extends: nome de preset antigo; troque por "sdd"');
+    expect(panel.textContent).toContain("Uma tabela de preset usa o nome antigo; renomeie para [presets.sdd], junto com as subtabelas .lint e .state");
+    expect(panel.textContent).not.toContain("exban");
     fireEvent.click(screen.getByRole("button", { name: /T3 não tem o campo Requirement/ }));
     await waitFor(() => expect(useSpecView.getState().file).toBe("tasks.md"));
 

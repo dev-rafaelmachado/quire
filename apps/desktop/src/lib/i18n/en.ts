@@ -676,7 +676,9 @@ export const en: Catalog = {
     unknownLevel: "{scope}: unknown level for {key} (\"{value}\")",
     unknownStateKey: "{scope}: unknown state key \"{key}\"",
     invalidPhrase: "{scope}: invalid phrase for {key} (\"{value}\")",
-    legacyPresetName: "{scope}.{key}: \"{value}\" is an old name; use \"sdd\"",
+    legacyPresetName: "{scope}.{key}: old preset name; change it to \"sdd\"",
+    legacyPresetTable: "A preset table uses the old name; rename it to [{scope}.{key}], along with its .lint and .state sub-tables",
+    legacyPresetTableIgnored: "A preset table with the old name is ignored because [{scope}.{key}] exists; move what you still need to [{scope}.{key}] and delete it",
     severity: { error: "error", warning: "warning", info: "information", off: "off" },
     rule: {
       duplicateId: "{id} is defined more than once (first on line {first})",

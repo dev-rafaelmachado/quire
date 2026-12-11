@@ -674,7 +674,9 @@ export const ptBR = {
     unknownLevel: "{scope}: nível desconhecido para {key} (\"{value}\")",
     unknownStateKey: "{scope}: chave de estado desconhecida \"{key}\"",
     invalidPhrase: "{scope}: frase inválida em {key} (\"{value}\")",
-    legacyPresetName: "{scope}.{key}: \"{value}\" é um nome antigo; use \"sdd\"",
+    legacyPresetName: "{scope}.{key}: nome de preset antigo; troque por \"sdd\"",
+    legacyPresetTable: "Uma tabela de preset usa o nome antigo; renomeie para [{scope}.{key}], junto com as subtabelas .lint e .state",
+    legacyPresetTableIgnored: "Uma tabela de preset com o nome antigo é ignorada porque [{scope}.{key}] existe; leve o que ainda servir para [{scope}.{key}] e apague-a",
     severity: { error: "erro", warning: "aviso", info: "informação", off: "desligado" },
     rule: {
       duplicateId: "{id} está definido mais de uma vez (a primeira na linha {first})",

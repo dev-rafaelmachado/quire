@@ -12,13 +12,21 @@ import { useProblems } from "./store";
 
 const ORDER: Record<Severity, number> = { error: 0, warning: 1, info: 2, off: 3 };
 
-/** Text of each code of an ignored `config.toml` entry (LNT-03, STA-15), and of the old name of the `sdd` preset (T33). */
-const WARNING_TEXT: Record<string, "problems.unknownRule" | "problems.unknownLevel" | "problems.unknownStateKey" | "problems.invalidPhrase" | "problems.legacyPresetName"> = {
+/**
+ * Text of each code of an ignored `config.toml` entry (LNT-03, STA-15), and of the old name of the `sdd` preset (T33):
+ * those name the entry to update and never repeat the old name, even if a value came with them.
+ */
+const WARNING_TEXT: Record<
+  string,
+  "problems.unknownRule" | "problems.unknownLevel" | "problems.unknownStateKey" | "problems.invalidPhrase" | "problems.legacyPresetName" | "problems.legacyPresetTable" | "problems.legacyPresetTableIgnored"
+> = {
   unknown_rule: "problems.unknownRule",
   unknown_level: "problems.unknownLevel",
   unknown_state_key: "problems.unknownStateKey",
   invalid_phrase: "problems.invalidPhrase",
   legacy_preset_name: "problems.legacyPresetName",
+  legacy_preset_table: "problems.legacyPresetTable",
+  legacy_preset_table_ignored: "problems.legacyPresetTableIgnored",
 };
 
 function SeverityIcon({ severity }: { severity: Severity }) {
