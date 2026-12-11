@@ -18,7 +18,7 @@ import { OTHERS, useSpecView } from "../features/spec-view/store";
 import { openSheet } from "../features/shortcuts/store";
 import { holdSpecStatus, useSpecStatus } from "../features/spec-status/store";
 import { useWorkspace } from "../features/workspace/store";
-import { useLogs } from "../features/logs-view/store";
+import { holdLogs, useLogs } from "../features/logs-view/store";
 import { defaultExpanded, phaseKey } from "../features/tasks-view/model";
 import { useTasks } from "../features/tasks-view/store";
 import { guard, useUnsaved } from "../features/unsaved/store";
@@ -427,6 +427,20 @@ function demoTasks(demo: TasksDemo, view: TasksView): TasksView {
   return { ...view, phases };
 }
 
+/** Runs `fn` once a spec is open, with its displayed copy; any tab, markdown or not. */
+function whenSpec(fn: (detail: NonNullable<ReturnType<typeof useSpecView.getState>["detail"]>, id: number) => void): void {
+  const check = (s: ReturnType<typeof useSpecView.getState>) => {
+    const id = s.detail ? displayed(s.detail)?.id : undefined;
+    if (!s.detail || id === undefined) return false;
+    fn(s.detail, id);
+    return true;
+  };
+  if (check(useSpecView.getState())) return;
+  const unsubscribe = useSpecView.subscribe((s) => {
+    if (check(s)) unsubscribe();
+  });
+}
+
 /** `?demo=tasksloading|taskserror|tasksempty|tasksalldone|tasksnotes|tasksnarrow|tasksgatesunreadable`
  *  (with `&tab=tasks.md`) and `?demo=gatesloading|gateserror` (with `&tab=gates.jsonl`): the
  *  tasks and gates tabs in the states the fixtures cannot show (T17, TSK-01, TSK-02, TSK-06), in
@@ -434,7 +448,8 @@ function demoTasks(demo: TasksDemo, view: TasksView): TasksView {
  *  every task done (the summary); notes on three tasks (title first, RL-01); the task list
  *  capped at 480 px so the gate is the icon of a narrow card; unreadable gates beside the tasks;
  *  the gates skeleton and an unreadable gates.jsonl. A live reload or "Tentar de novo" brings the
- *  real data back. */
+ *  real data back to the tasks; the gates demos hold until "Tentar de novo" (T23): gates.jsonl is
+ *  not markdown, so they cannot wait for a doc, and the real read would replace them. */
 function tasksHook(): void {
   const demo = devParam("demo");
   const which = TASKS_DEMOS.find((d) => d === demo);
@@ -445,6 +460,15 @@ function tasksHook(): void {
     document.head.append(style);
     return;
   }
+  if (which === "gatesloading" || which === "gateserror") {
+    whenSpec((detail, id) => {
+      holdLogs();
+      const files = { gates: true, lessons: detail.tabs.includes("lessons.jsonl") };
+      if (which === "gatesloading") useLogs.setState({ instanceId: id, files, gates: null, loading: true, gatesError: null });
+      else useLogs.setState({ instanceId: id, files, gates: null, loading: false, gatesError: DEMO_IO });
+    });
+    return;
+  }
   const unsubscribe = useSpecView.subscribe((s) => {
     if (!s.detail || s.doc === null) return;
     const id = displayed(s.detail)?.id;
@@ -452,9 +476,7 @@ function tasksHook(): void {
     unsubscribe();
     // After the real first answers, so they do not replace the demo.
     setTimeout(() => {
-      if (which === "gatesloading") useLogs.setState({ instanceId: id, gates: null, loading: true, gatesError: null });
-      else if (which === "gateserror") useLogs.setState({ instanceId: id, gates: null, loading: false, gatesError: DEMO_IO });
-      else if (which === "tasksloading") useTasks.setState({ instanceId: id, view: null, loading: true, error: null, selected: null });
+      if (which === "tasksloading") useTasks.setState({ instanceId: id, view: null, loading: true, error: null, selected: null });
       else if (which === "taskserror") useTasks.setState({ instanceId: id, view: null, loading: false, error: DEMO_IO, selected: null });
       else if (which === "tasksgatesunreadable") useTasks.setState({ gates: [], gatesError: DEMO_IO });
       else {

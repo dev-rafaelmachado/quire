@@ -13,7 +13,7 @@ vi.mock("../../lib/ipc", () => ({
   },
 }));
 
-const { useLogs } = await import("./store");
+const { holdLogs, useLogs } = await import("./store");
 
 const gates = (n: number): GatesView => ({ runs: [], missing: false, counts: { runs: n, passed: n, failed: 0, unknown: 0 }, skipped: 0, skippedLines: [] });
 const lessons = { lessons: [], skipped: 0, skippedLines: [] };
@@ -76,5 +76,31 @@ describe("logs store (TSK-06)", () => {
     await useLogs.getState().reload();
     expect(useLogs.getState().gates?.counts.runs).toBe(4);
     expect(useLogs.getState().gatesError).toBeNull();
+  });
+});
+
+// ?demo=gateserror showed the real gates in a review rig: the real read replaced the demo (T23).
+describe("a held demo (dev only)", () => {
+  const io = { code: "io", message: "Permission denied (os error 13)" };
+  it("keeps the error through the first answer, a new load and a reload, until retry", async () => {
+    let first!: (v: GatesView) => void;
+    getGates.mockReturnValueOnce(new Promise((res) => (first = res)));
+    getLessons.mockResolvedValue(lessons);
+    const loading = useLogs.getState().load(7, both);
+    holdLogs();
+    useLogs.setState({ instanceId: 7, files: both, gates: null, loading: false, gatesError: io });
+    first(gates(5));
+    await loading;
+    expect(useLogs.getState()).toMatchObject({ gates: null, gatesError: io, loading: false });
+
+    getGates.mockResolvedValue(gates(6));
+    await useLogs.getState().load(7, both);
+    await useLogs.getState().reload();
+    expect(useLogs.getState()).toMatchObject({ gates: null, gatesError: io });
+    expect(getGates).toHaveBeenCalledTimes(1);
+
+    await useLogs.getState().retry();
+    expect(useLogs.getState().gatesError).toBeNull();
+    expect(useLogs.getState().gates?.counts.runs).toBe(6);
   });
 });
