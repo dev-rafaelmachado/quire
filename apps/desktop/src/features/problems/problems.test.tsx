@@ -69,6 +69,8 @@ let report: LintReport = {
     { scope: "projects.acme_lab.lint", key: "unknwon-id", code: "unknown_rule", value: "off" },
     { scope: "presets.exban.state.note", key: "ci", code: "invalid_phrase", value: " … " },
   ],
+  errorCount: 1,
+  warningCount: 1,
 };
 const TEXT = "# SPEC-11\n\nlinha\n";
 const handlers: Record<string, (...a: unknown[]) => unknown> = {
@@ -110,9 +112,10 @@ describe("structure problems", () => {
   it("count errors and warnings only, open at the line, and follow lint://changed", async () => {
     useWorkspace.setState({ selectedSpecId: 5 });
     render(<App />);
-    // Header (a button) and sidebar (an image) show 1 error and 1 warning; information does not count.
-    await waitFor(() => expect(screen.getAllByLabelText("1 erro e 1 aviso de estrutura")).toHaveLength(2));
-    fireEvent.click(screen.getByRole("button", { name: "1 erro e 1 aviso de estrutura" }));
+    // The status strip (a button) and the sidebar (an image) show 1 error and 1 warning;
+    // information does not count.
+    await waitFor(() => expect(screen.getAllByLabelText("1 erro e 1 aviso de estrutura")).toHaveLength(1));
+    fireEvent.click(await screen.findByRole("button", { name: "1 erro e 1 aviso de estrutura. Abrir o painel de problemas" }));
     const panel = await screen.findByRole("region", { name: "Problemas de estrutura" });
     expect(panel.textContent).toContain("DEF-01 está definido mais de uma vez (a primeira na linha 8)");
     expect(panel.textContent).toContain("informação · criterion-without-evidence · spec.md:9");
@@ -122,9 +125,10 @@ describe("structure problems", () => {
     await waitFor(() => expect(useSpecView.getState().file).toBe("tasks.md"));
 
     // The scan thread linted again after a change: the panel and the counts follow.
-    report = { problems: report.problems.filter((p) => p.rule !== "duplicate-id"), warnings: [] };
+    report = { problems: report.problems.filter((p) => p.rule !== "duplicate-id"), warnings: [], errorCount: 0, warningCount: 1 };
     await act(async () => lintChanged?.({ payload: { instanceIds: [10] } }));
     await waitFor(() => expect(screen.queryByText(/DEF-01 está definido/)).toBeNull());
-    await waitFor(() => expect(screen.getAllByLabelText("0 erros e 1 aviso de estrutura")).toHaveLength(2));
+    await waitFor(() => expect(screen.getAllByLabelText("0 erros e 1 aviso de estrutura")).toHaveLength(1));
+    expect(screen.getByRole("button", { name: "0 erros e 1 aviso de estrutura. Abrir o painel de problemas" })).toBeTruthy();
   });
 });

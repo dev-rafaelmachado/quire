@@ -144,7 +144,9 @@ const { CommitChip } = await import("../tasks-view/TasksPanel");
 async function openHistory() {
   useWorkspace.setState({ selectedSpecId: 5 });
   render(<App />);
-  fireEvent.click(await screen.findByRole("button", { name: "Ver o histórico da spec" }, { timeout: 5000 }));
+  // Histórico is in the "···" menu of the status strip (BAR-05).
+  fireEvent.click(await screen.findByRole("button", { name: "Mais ações" }, { timeout: 5000 }));
+  fireEvent.click(await screen.findByRole("menuitem", { name: "Ver o histórico da spec" }));
   return screen.findByRole("region", { name: "Histórico da spec" });
 }
 
@@ -240,7 +242,7 @@ describe("history of a spec", () => {
   it("a task hash opens its commit (HIS-04)", async () => {
     useWorkspace.setState({ selectedSpecId: 5 });
     render(<App />);
-    await screen.findByRole("button", { name: "Ver o histórico da spec" }, { timeout: 5000 });
+    await screen.findByRole("button", { name: "Mais ações" }, { timeout: 5000 });
     render(<CommitChip hash="0058aaa" open />);
     fireEvent.click(screen.getByRole("button", { name: "Abrir o commit 0058aaa" }));
     expect(await screen.findByText("Corpo da mensagem.")).toBeTruthy();

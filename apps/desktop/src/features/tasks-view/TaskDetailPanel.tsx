@@ -4,7 +4,7 @@ import { t } from "../../lib/i18n";
 import { Chip, tooltipProps } from "../../ui";
 import { CommitChip } from "./TasksPanel";
 import { NoteBadge } from "../spec-view/state";
-import { dependsOn, fieldItems, fieldList, fieldText, gateRunOf, markOf, nextTaskId } from "./model";
+import { dependsOn, fieldItems, fieldList, fieldText, gateRunOf, markOf } from "./model";
 import { InlineMd, stripMd } from "../../lib/markdown/InlineMd";
 import { useTasks } from "./store";
 import { useReferences } from "../references/store";
@@ -25,11 +25,12 @@ export function TaskDetailPanel() {
   const selected = useTasks((s) => s.selected);
   const gates = useTasks((s) => s.gates);
   if (!view) return null;
-  if (!selected) return view.phases.length > 0 && nextTaskId(view.phases) === null ? <AllDone /> : null;
+  if (!selected) return view.phases.length > 0 && view.next === null ? <AllDone /> : null;
   const checkbox = view.checkbox;
   const task = view.phases.flatMap((p) => p.tasks).find((x) => x.id === selected);
   const detail = view.details.find((d) => d.id === selected);
-  const next = nextTaskId(view.phases);
+  // R1 comes from the core (`TasksDoc::next_task`), the same rule as the status strip (A4).
+  const next = view.next;
   const allTasks = new Map(view.phases.flatMap((p) => p.tasks).map((x) => [x.id, x]));
   const mark = task ? markOf(task, next) : "pending";
   const where = fieldText(detail, "Onde");

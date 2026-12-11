@@ -14,10 +14,11 @@ import { useReferences } from "../features/references/store";
 import { type DiffView, useChanged } from "../features/seen/changes";
 import { useSeen } from "../features/seen/store";
 import { useSpecView } from "../features/spec-view/store";
+import { holdSpecStatus, useSpecStatus } from "../features/spec-status/store";
 import { useWorkspace } from "../features/workspace/store";
 import { guard, useUnsaved } from "../features/unsaved/store";
 import { devParam } from "../lib/devParams";
-import type { CopyChanged } from "../lib/ipc";
+import type { CopyChanged, SpecStatus } from "../lib/ipc";
 import { setWindowTitle } from "../lib/window";
 import { setZoom } from "./zoom";
 
@@ -308,6 +309,55 @@ function zoomHook(): void {
   setZoom(Number(value), { save: false, notice: false });
 }
 
+const STATUS_DEMOS = ["statusloading", "statusnotasks", "statusnogates", "statusgatesunreadable", "statuslintunavailable", "statusalldone"] as const;
+
+/** The synthetic status of a `?demo=status*`: 5 of 9 tasks, the last gate failed. */
+function demoStatus(demo: (typeof STATUS_DEMOS)[number]): SpecStatus {
+  const status: SpecStatus = {
+    tasks: { kind: "read", done: 5, total: 9, next: { id: "T6", title: "Medir o limite por cliente no acme_gateway", line: 42 } },
+    gate: {
+      kind: "read",
+      runs: 4,
+      last: { line: 4, outcome: "failed", ts: "2026-11-30T10:00:00-03:00", level: "build", head: "0f3c2a9e5b7d41c8a6e2f90b1d3c5e7a9b0c2d4e", cmd: "cargo test", status: "fail" },
+    },
+  };
+  if (demo === "statusnotasks") status.tasks = { kind: "missing" };
+  if (demo === "statusnogates") status.gate = { kind: "missing" };
+  if (demo === "statusgatesunreadable") status.gate = { kind: "unreadable", reason: "permissão negada" };
+  if (demo === "statusalldone") status.tasks = { kind: "read", done: 9, total: 9, next: null };
+  return status;
+}
+
+/** `?demo=statusloading|statusnotasks|statusnogates|statusgatesunreadable|statuslintunavailable|statusalldone`:
+ *  the status strip of the open spec in each state (BAR-01..BAR-04), in memory. The strip is
+ *  held afterwards, so a live reload does not replace the demo. */
+function specStatusHook(): void {
+  const demo = devParam("demo");
+  const which = STATUS_DEMOS.find((d) => d === demo);
+  if (!which) return;
+  const unsubscribe = useSpecView.subscribe((s) => {
+    if (!s.detail || s.doc === null) return;
+    const id = displayed(s.detail)?.id;
+    if (id === undefined) return;
+    unsubscribe();
+    // After the real first answers, so they do not replace the demo.
+    setTimeout(() => {
+      holdSpecStatus();
+      if (which === "statusloading") {
+        useSpecStatus.setState({ instanceId: id, status: null, error: null });
+        useProblems.setState({ instanceId: id, report: null, error: null });
+        return;
+      }
+      useSpecStatus.setState({ instanceId: id, status: demoStatus(which), error: null });
+      useProblems.setState(
+        which === "statuslintunavailable"
+          ? { instanceId: id, report: null, error: { code: "index_busy", message: "" } }
+          : { instanceId: id, report: { problems: [], warnings: [], errorCount: 1, warningCount: 2 }, error: null },
+      );
+    }, 600);
+  });
+}
+
 let started = false;
 
 /** `?demo=conflict` and `?demo=notice`: an edit in memory and a pretend change on disk. Runs once
@@ -328,6 +378,7 @@ export function startDevHooks(): void {
   changedHook();
   queueHook();
   resumeHook();
+  specStatusHook();
   const demo = devParam("demo");
   if (demo !== "conflict" && demo !== "notice") return;
   const unsubscribe = useEditor.subscribe((s) => {

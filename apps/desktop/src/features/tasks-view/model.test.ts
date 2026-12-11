@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { PhaseView, TaskDetail } from "../../lib/ipc";
-import { defaultExpanded, dependsOn, fieldList, fieldText, markOf, nextTaskId } from "./model";
+import { defaultExpanded, dependsOn, fieldList, fieldText, markOf } from "./model";
 
 const task = (id: string, done: boolean) => ({ id, title: id, done, commits: [], note: null, notes: [], category: null, requirements: [], line: 1 });
 const phase = (number: number, tasks: ReturnType<typeof task>[], state: PhaseView["state"]): PhaseView => ({
@@ -22,8 +22,7 @@ describe("tasks model", () => {
     phase(3, [task("T5", false)], "pending"),
   ];
 
-  it("finds the next task and marks tasks", () => {
-    expect(nextTaskId(phases)).toBe("T3");
+  it("marks tasks against the next one (R1 comes from the core)", () => {
     expect(markOf(task("T3", false), "T3")).toBe("next");
     expect(markOf(task("T4", false), "T3")).toBe("pending");
     expect(markOf(task("T1", true), "T3")).toBe("done");

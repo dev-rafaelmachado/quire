@@ -83,7 +83,9 @@ const { useExport } = await import("./store");
 async function openDialog() {
   useWorkspace.setState({ selectedSpecId: 5 });
   render(<App />);
-  fireEvent.click(await screen.findByRole("button", { name: "Exportar a spec" }, { timeout: 5000 }));
+  // Exportar is in the "···" menu of the status strip (BAR-05).
+  fireEvent.click(await screen.findByRole("button", { name: "Mais ações" }, { timeout: 5000 }));
+  fireEvent.click(await screen.findByRole("menuitem", { name: "Exportar a spec" }));
   return screen.findByRole("dialog", { name: "Exportar a spec" });
 }
 
@@ -132,7 +134,8 @@ describe("export dialog", () => {
     expect(screen.queryByRole("dialog")).toBeNull();
     expect(exportSave).not.toHaveBeenCalled();
 
-    fireEvent.click(screen.getByRole("button", { name: "Exportar a spec" }));
+    fireEvent.click(screen.getByRole("button", { name: "Mais ações" }));
+    fireEvent.click(await screen.findByRole("menuitem", { name: "Exportar a spec" }));
     dialog = await screen.findByRole("dialog", { name: "Exportar a spec" });
     fireEvent.click(within(dialog).getByRole("button", { name: "Exportar HTML" }));
     fireEvent.click(await within(dialog).findByRole("button", { name: "Exportar mesmo assim" }));

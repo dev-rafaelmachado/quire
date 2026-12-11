@@ -14,6 +14,7 @@ use quire_core::parse::{self, GateRun, HeaderField, Lesson, Phase, PhaseState, T
 use quire_core::preset::TasksGrammar;
 use quire_core::scope::{self, Exclusion};
 use quire_core::state::{Blockers, StateVocabulary, StatusTone};
+use quire_core::status::{SpecStatus, StatusSource};
 use serde::{Deserialize, Serialize};
 use specta::Type;
 use tauri::{AppHandle, Manager, Runtime, State};
@@ -752,6 +753,8 @@ pub struct TasksView {
     pub details: Vec<TaskDetail>,
     pub done: u32,
     pub total: u32,
+    /// R1, the next task (`TasksDoc::next_task`): the same rule as the status strip (A4, B3).
+    pub next: Option<String>,
     /// Fingerprint token of the `tasks.md` this view was built from: the base of a checkbox
     /// write (CHK-03).
     pub fingerprint: Option<String>,
@@ -815,8 +818,10 @@ pub(crate) fn tasks_view_of(
     };
     doc.classify(&StateVocabulary::resolve(&config, &info.project_name, preset).0);
     let (done, total) = doc.progress();
+    let next = doc.next_task().map(|t| t.id.clone());
     TasksView {
         structured: !doc.is_empty(),
+        next,
         phases: doc
             .phases
             .into_iter()
@@ -834,6 +839,31 @@ pub(crate) fn tasks_view_of(
         checkbox,
         locked,
     }
+}
+
+/// The status strip of a copy (A4): progress and next task (R1), last gate (R2). Each part is
+/// read on its own, so a missing or unreadable file only changes its own item (BAR-04). The lint
+/// count is the one of `lint_spec`, which the problems panel already runs for the open copy.
+#[tauri::command]
+#[specta::specta]
+pub async fn get_spec_status(
+    state: State<'_, AppState>,
+    instance_id: u32,
+) -> Result<SpecStatus, CmdError> {
+    let info = instance(&state, instance_id)?;
+    let config = state
+        .config
+        .read()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let has = |name: &str| info.files.iter().any(|f| f.0 == name);
+    let (status, _) = quire_core::status::read(&StatusSource {
+        dir: &info.path,
+        repo_root: &info.repo_root,
+        preset: config.preset_for(&info.project_name),
+        has_tasks: has("tasks.md"),
+        has_gates: has("gates.jsonl"),
+    });
+    Ok(status)
 }
 
 #[derive(Debug, Clone, Serialize, Type)]

@@ -155,6 +155,14 @@ impl TasksDoc {
     pub fn is_empty(&self) -> bool {
         self.phases.is_empty() && self.details.is_empty()
     }
+
+    /// R1, the next task: the first pending task in the order the file documents (phases in file
+    /// order, tasks listed before any phase first). `None` when every task is done or there is
+    /// none. The status strip, the tasks panel and every "next task" action use this one rule
+    /// (A4, B3).
+    pub fn next_task(&self) -> Option<&Task> {
+        self.phases.iter().flat_map(|p| &p.tasks).find(|t| !t.done)
+    }
 }
 
 struct Patterns {
@@ -511,6 +519,30 @@ T1 → T2 → T3
         assert_eq!(f2.tasks[2].commits, ["cfd7d06"]);
         assert_eq!(doc.progress(), (4, 6));
         assert!(doc.task("T99").is_none());
+    }
+
+    #[test]
+    fn next_task_is_the_first_pending_in_file_order() {
+        // R1: file order, not id order (T3 comes before T4 here, T7 before T4 is done).
+        let doc = tasks(DOC, Some(&re()));
+        assert_eq!(doc.next_task().map(|t| t.id.as_str()), Some("T3"));
+        // A task listed before any phase (implicit phase) comes first.
+        let early = format!("- [ ] T50: Antes das fases\n\n{DOC}");
+        let doc = tasks(&early, None);
+        assert_eq!(doc.next_task().map(|t| t.id.as_str()), Some("T50"));
+        // Later phases are reached when the earlier ones are complete, even with a lower id.
+        let md = "### Fase 1: A\n\n- [x] T5: Um (a1b2c3d)\n\n### Fase 2: B\n\n- [x] T1: Dois\n- [ ] T2: Três\n";
+        assert_eq!(
+            tasks(md, None).next_task().map(|t| t.id.as_str()),
+            Some("T2")
+        );
+        // Every task done, or none at all: no next task ("concluído" is decided by the caller).
+        assert!(
+            tasks("### Fase 1: A\n\n- [x] T1: Um\n", None)
+                .next_task()
+                .is_none()
+        );
+        assert!(tasks("# Nada\n", None).next_task().is_none());
     }
 
     #[test]

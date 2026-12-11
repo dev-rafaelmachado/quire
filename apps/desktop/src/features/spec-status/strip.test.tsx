@@ -1,0 +1,288 @@
+// @vitest-environment jsdom
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { LintReport, SpecDetail, SpecStatus } from "../../lib/ipc";
+
+type Pending = { id: number; resolve: (s: SpecStatus) => void; reject: (e: unknown) => void };
+let pending: Pending[] = [];
+vi.mock("../../lib/ipc", () => ({
+  asCmdError: (e: unknown) => (typeof e === "object" && e !== null && "code" in e ? e : { code: "x", message: String(e) }),
+  commands: {
+    getSpecStatus: (id: number) => new Promise<SpecStatus>((resolve, reject) => pending.push({ id, resolve, reject })),
+    openExternal: async () => null,
+  },
+}));
+
+const { StatusStrip, ITEM } = await import("./StatusStrip");
+const { SpecHeader } = await import("./SpecHeader");
+const { useSpecStatus } = await import("./store");
+const { useProblems } = await import("../problems/store");
+const { useSpecView } = await import("../spec-view/store");
+const { useTasks } = await import("../tasks-view/store");
+const { useExport } = await import("../export/store");
+const { tipOf } = await import("../../ui/tooltip.testing");
+
+const HEAD = "0f3c2a9e5b7d41c8a6e2f90b1d3c5e7a9b0c2d4e";
+
+function read(over: Partial<SpecStatus> = {}): SpecStatus {
+  return {
+    tasks: { kind: "read", done: 7, total: 8, next: { id: "T8", title: "Medir o limite por cliente", line: 40 } },
+    gate: { kind: "read", runs: 3, last: { line: 3, outcome: "failed", ts: "2026-11-30T10:00:00Z", level: "bill", head: HEAD, cmd: "cargo test", status: "fail" } },
+    ...over,
+  };
+}
+
+function lint(errors: number, warnings: number): LintReport {
+  return { problems: [], warnings: [], errorCount: errors, warningCount: warnings };
+}
+
+function detail(over: Partial<SpecDetail> = {}): SpecDetail {
+  return {
+    project: { id: 1, name: "acme_gateway", displayName: "acme_gateway", preset: "exban", issueUrlBase: "https://tracker.example/browse/" },
+    spec: {
+      id: 1,
+      folder: "acme-170-rate-limit",
+      issueKey: "ACME-170",
+      instances: [
+        {
+          id: 9,
+          path: "/ext/acme-170/acme_gateway/.specs/features/acme-170-rate-limit",
+          repoRoot: "/ext/acme-170/acme_gateway",
+          branch: "feat/acme-170-rate-limit",
+          kind: "worktree",
+          mtimeMs: 1,
+          sameAsDefault: true,
+          contentHash: "h",
+          title: null,
+          status: null,
+          issueUrl: null,
+          progress: [7, 8],
+        },
+      ],
+      defaultIndex: 0,
+      versionsBadge: null,
+    },
+    instanceIndex: 0,
+    files: [],
+    tabs: ["spec.md", "tasks.md", "gates.jsonl"],
+    others: [],
+    excluded: [],
+    header: [{ key: "Status", value: "Em andamento", text: "Em andamento", url: null, line: 3 }],
+    headerFiles: ["spec.md"],
+    missingFiles: [],
+    statusTone: "active",
+    blockers: { kind: "unknown" },
+    ...over,
+  } as SpecDetail;
+}
+
+/** The strip of copy 9, with what each store holds. */
+function show(status: SpecStatus | null, report: LintReport | null, lintError: { code: string; message: string } | null = null) {
+  useSpecStatus.setState({ instanceId: 9, status, error: null });
+  useProblems.setState({ instanceId: 9, report, error: lintError });
+  return render(<StatusStrip instanceId={9} tabs={["spec.md", "tasks.md", "gates.jsonl"]} />);
+}
+
+const strip = () => screen.getByRole("group", { name: "Estado da spec" });
+const items = () => [...strip().querySelectorAll<HTMLElement>("[data-status-item]")];
+
+beforeEach(() => {
+  pending = [];
+  useSpecStatus.setState({ instanceId: null, status: null, error: null, metaOpen: true });
+  useProblems.setState({ instanceId: null, report: null, error: null, open: false });
+});
+afterEach(cleanup);
+
+describe("status strip", () => {
+  it("shows progress, the next task (R1), the last gate (R2) and the problems, each leading to its place (BAR-01)", async () => {
+    const selectTab = vi.fn(async (_tab: string) => undefined);
+    useSpecView.setState({ selectTab });
+    show(read(), lint(1, 2));
+    expect(items().map((i) => i.dataset["statusItem"])).toEqual(["progress", "next", "gate", "problems"]);
+    expect(strip().textContent).toContain("7/8 tarefas");
+    expect(strip().textContent).toContain("Próxima T8");
+    expect(strip().textContent).toContain("Último gate");
+    expect(strip().textContent).toContain("falho");
+    expect(strip().textContent).toContain("1 erro");
+    expect(strip().textContent).toContain("2 avisos");
+
+    fireEvent.click(screen.getByRole("button", { name: "Próxima tarefa: T8, Medir o limite por cliente. Abrir no tasks.md" }));
+    await waitFor(() => expect(useTasks.getState().selected).toBe("T8"));
+    expect(selectTab).toHaveBeenLastCalledWith("tasks.md");
+
+    fireEvent.click(screen.getByRole("button", { name: /^Último gate: falho .* Abrir o gates.jsonl$/ }));
+    await waitFor(() => expect(selectTab).toHaveBeenLastCalledWith("gates.jsonl"));
+
+    fireEvent.click(screen.getByRole("button", { name: "1 erro e 2 avisos de estrutura. Abrir o painel de problemas" }));
+    expect(useProblems.getState().open).toBe(true);
+  });
+
+  it("says concluído when nothing is pending, with an icon and a word (BAR-01)", () => {
+    show(read({ tasks: { kind: "read", done: 8, total: 8, next: null } }), lint(0, 0));
+    const done = screen.getByRole("button", { name: "Todas as tarefas concluídas. Abrir o tasks.md" });
+    expect(done.textContent).toBe("concluído");
+    expect(done.querySelector("svg")).not.toBeNull();
+    expect(screen.getByRole("button", { name: /Nenhum problema de estrutura/ }).textContent).toBe("sem problemas");
+  });
+
+  it("drops an answer for the copy left behind (BAR-02)", async () => {
+    const { load } = useSpecStatus.getState();
+    void load(9);
+    void load(12);
+    expect(pending.map((p) => p.id)).toEqual([9, 12]);
+    // The old copy answers last: ignored.
+    await act(async () => pending[1]!.resolve(read({ tasks: { kind: "missing" } })));
+    await act(async () => pending[0]!.resolve(read()));
+    expect(useSpecStatus.getState().instanceId).toBe(12);
+    expect(useSpecStatus.getState().status?.tasks.kind).toBe("missing");
+    // The old copy answers first: still ignored, the new one keeps its skeletons until it answers.
+    void load(9);
+    void load(12);
+    await act(async () => pending[2]!.resolve(read()));
+    expect(useSpecStatus.getState()).toMatchObject({ instanceId: 12, status: null, error: null });
+    await act(async () => pending[3]!.resolve(read({ gate: { kind: "missing" } })));
+    expect(useSpecStatus.getState().status?.gate.kind).toBe("missing");
+    // A failure of the old copy does not land on the new one either.
+    void load(9);
+    void load(30);
+    await act(async () => pending[5]!.reject({ code: "instance_gone", message: "" }));
+    await act(async () => pending[4]!.reject({ code: "io", message: "" }));
+    expect(useSpecStatus.getState()).toMatchObject({ instanceId: 30, status: null, error: { code: "instance_gone" } });
+    // A reload of the same copy keeps what is shown until the answer, then replaces it.
+    await act(async () => {
+      void load(30);
+      pending[6]!.resolve(read());
+    });
+    expect(useSpecStatus.getState()).toMatchObject({ instanceId: 30, error: null, status: { tasks: { kind: "read" } } });
+  });
+
+  it("gives each item its own skeleton and the same box loaded or not (BAR-03)", () => {
+    const view = show(null, null);
+    expect(strip().getAttribute("aria-busy")).toBe("true");
+    const loading = items();
+    expect(loading.map((i) => i.dataset["statusItem"])).toEqual(["progress", "next", "gate", "problems"]);
+    expect(loading.every((i) => i.hasAttribute("data-loading") && i.className === ITEM)).toBe(true);
+    const boxBefore = strip().className;
+    // Only the lint is still on its way: the other items are there, the problems keep a skeleton.
+    act(() => useSpecStatus.setState({ status: read() }));
+    expect(items().filter((i) => i.hasAttribute("data-loading")).map((i) => i.dataset["statusItem"])).toEqual(["problems"]);
+    act(() => useProblems.setState({ report: lint(0, 1) }));
+    const loaded = items();
+    expect(loaded.map((i) => i.dataset["statusItem"])).toEqual(["progress", "next", "gate", "problems"]);
+    expect(loaded.every((i) => !i.hasAttribute("data-loading") && i.className === ITEM)).toBe(true);
+    expect(strip().className).toBe(boxBefore);
+    expect(strip().hasAttribute("aria-busy")).toBe(false);
+    // The item box has a fixed height; what is inside never sets it.
+    expect(ITEM).toContain("h-6");
+    view.unmount();
+  });
+
+  it("says what failed in each item while the others keep working (BAR-04)", () => {
+    show(read({ tasks: { kind: "missing" } }), lint(0, 0));
+    expect(strip().textContent).toContain("sem tasks");
+    expect(strip().textContent).toContain("falho");
+    cleanup();
+
+    show(read({ gate: { kind: "missing" } }), lint(0, 0));
+    expect(strip().textContent).toContain("nenhum gate registrado");
+    expect(strip().textContent).toContain("Próxima T8");
+    cleanup();
+
+    show(read({ gate: { kind: "empty" } }), lint(0, 0));
+    expect(strip().textContent).toContain("nenhum gate registrado");
+    cleanup();
+
+    show(read({ gate: { kind: "unreadable", reason: "permissão negada" } }), lint(0, 0));
+    const gate = screen.getByRole("button", { name: "gates.jsonl ilegível: permissão negada. Abrir o gates.jsonl" });
+    expect(gate.textContent).toBe("gates ilegíveis");
+    expect(tipOf(gate)).toBe("Gates ilegíveis: permissão negada");
+    expect(strip().textContent).toContain("Próxima T8");
+    cleanup();
+
+    show(read(), null, { code: "index_busy", message: "" });
+    expect(strip().textContent).toContain("lint indisponível");
+    expect(strip().textContent).toContain("Próxima T8");
+    expect(strip().textContent).toContain("falho");
+    // A failure is not an error count: it never takes the error colour.
+    expect(strip().querySelector("[data-status-item=problems] .text-err")).toBeNull();
+  });
+
+  it("keeps long hashes short on screen and whole in the tooltip and the name (BAR-06, UX-08)", () => {
+    show(read(), lint(0, 0));
+    const gate = screen.getByRole("button", { name: /Último gate/ });
+    expect(gate.getAttribute("aria-label")).toContain(HEAD);
+    expect(tipOf(gate)).toContain(HEAD);
+    const hash = within(gate).getByText(HEAD);
+    expect(hash.className).toContain("truncate");
+    // Items wrap as whole units and shrink inside, never cut at the edge.
+    expect(strip().className).toContain("flex-wrap");
+    for (const item of items()) expect(item.className).toContain("max-w-full");
+    // The app's tooltip only.
+    expect(strip().querySelector("[title]")).toBeNull();
+  });
+});
+
+describe("spec header", () => {
+  it("puts Histórico, Exportar and Citado por in a keyboard menu (BAR-05)", async () => {
+    useExport.getState().close();
+    useSpecStatus.setState({ instanceId: 9, status: read(), error: null });
+    render(<SpecHeader detail={detail()} />);
+    const more = screen.getByRole("button", { name: "Mais ações" });
+    expect(tipOf(more)).toBe("Mais ações");
+    expect(more.getAttribute("aria-haspopup")).toBe("menu");
+    // None of them stays inline in the strip.
+    expect(screen.queryByRole("button", { name: "Exportar a spec" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Ver o histórico da spec" })).toBeNull();
+
+    fireEvent.keyDown(more, { key: "ArrowDown" });
+    const menu = await screen.findByRole("menu", { name: "Ações da spec" });
+    const entries = within(menu).getAllByRole("menuitem");
+    expect(entries.map((e) => e.textContent)).toEqual(["Ver o histórico da spec", "Exportar a spec", "Specs que citam ACME-170"]);
+    await waitFor(() => expect(document.activeElement).toBe(entries[0]));
+    fireEvent.keyDown(entries[0]!, { key: "ArrowDown" });
+    expect(document.activeElement).toBe(entries[1]);
+    fireEvent.keyDown(menu, { key: "Escape" });
+    expect(screen.queryByRole("menu")).toBeNull();
+    expect(document.activeElement).toBe(more);
+
+    fireEvent.keyDown(more, { key: "ArrowUp" });
+    const last = within(await screen.findByRole("menu")).getAllByRole("menuitem").at(-1)!;
+    await waitFor(() => expect(document.activeElement).toBe(last));
+    fireEvent.click(within(screen.getByRole("menu")).getByRole("menuitem", { name: "Exportar a spec" }));
+    expect(useExport.getState().open).toBe(true);
+    expect(screen.queryByRole("menu")).toBeNull();
+    useExport.getState().close();
+  });
+
+  it("moves the metadata to a line that can be closed (BAR-05)", () => {
+    useSpecStatus.setState({ instanceId: 9, status: read(), error: null });
+    render(<SpecHeader detail={detail()} />);
+    const toggle = screen.getByRole("button", { name: "Ocultar os metadados da spec" });
+    expect(toggle.getAttribute("aria-expanded")).toBe("true");
+    const meta = screen.getByRole("group", { name: "Metadados da spec" });
+    expect(toggle.getAttribute("aria-controls")).toBe(meta.id);
+    expect(meta.textContent).toContain("Em andamento");
+    fireEvent.click(toggle);
+    expect(screen.queryByRole("group", { name: "Metadados da spec" })).toBeNull();
+    const closed = screen.getByRole("button", { name: "Mostrar os metadados da spec" });
+    expect(closed.getAttribute("aria-expanded")).toBe("false");
+  });
+
+  it("wraps the actions inside the strip and ends a long one in an ellipsis, never cut (RL-05, BAR-06)", () => {
+    useSpecStatus.setState({ instanceId: 9, status: read(), error: null });
+    render(<SpecHeader detail={detail()} />);
+    const more = screen.getByRole("button", { name: "Mais ações" });
+    const group = more.closest("div.ml-auto") as HTMLElement;
+    expect(group.className).toContain("max-w-full");
+    expect(group.className).toContain("flex-wrap");
+    expect(group.className).not.toContain("flex-none");
+    for (const button of within(group).getAllByRole("button")) {
+      expect(tipOf(button)).toBeTruthy();
+      // The text actions shrink to an ellipsis; "···" is an icon of fixed size.
+      if (button !== more) {
+        expect(button.className).toContain("min-w-0");
+        expect(button.querySelector(".truncate")).not.toBeNull();
+      }
+    }
+  });
+});
