@@ -167,7 +167,20 @@ impl SeenStore {
     /// Opens or creates the store in `dir` (made by `ensure_dir`). A forget cut short is
     /// finished first. A damaged database or one of an unknown version is removed and created
     /// empty, and reported (USR-05).
+    ///
+    /// An existing database is made private first (`0600`; on Windows the owner-only list,
+    /// after checking its owner); if that fails the error is returned and the database is left
+    /// as it is: not opened, migrated or removed (USR-04).
     pub fn open(dir: &Path, limits: Limits) -> Result<(Self, Option<Recreated>), UserStateError> {
+        Self::open_with(dir, limits, &make_private)
+    }
+
+    /// [`Self::open`], with `protect` in place of `make_private` (tests make it fail).
+    fn open_with(
+        dir: &Path,
+        limits: Limits,
+        protect: &dyn Fn(&Path) -> io::Result<()>,
+    ) -> Result<(Self, Option<Recreated>), UserStateError> {
         let mut store = Self {
             dir: dir.to_path_buf(),
             conn: None,
@@ -178,6 +191,9 @@ impl SeenStore {
         }
         let mut recreated = None;
         if store.path().exists() {
+            // Before SQLite reads or changes it: a database that cannot be made private is not
+            // handed out, migrated or started over.
+            protect(&store.path()).map_err(io_err)?;
             match connect_existing(&store.path()) {
                 Some(conn) => store.conn = Some(conn),
                 None => {
@@ -570,9 +586,8 @@ fn configure(conn: &Connection) -> rusqlite::Result<()> {
 }
 
 /// An existing database usable as it is, or `None` when it is damaged, of another version or
-/// not a database at all.
+/// not a database at all. The caller has made it private already (`SeenStore::open_with`).
 fn connect_existing(path: &Path) -> Option<Connection> {
-    let _ = make_private(path);
     let conn = Connection::open_with_flags(
         path,
         OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_NO_MUTEX,
@@ -873,6 +888,48 @@ mod tests {
         assert_eq!(s.usage().unwrap().marks, 2);
         // It had its first scan: the upgrade marks nothing (USR-02).
         assert!(s.first_scan_done().unwrap());
+    }
+
+    #[test]
+    fn a_database_that_cannot_be_made_private_is_left_untouched_and_not_opened() {
+        // USR-04: the error of the protection is returned before any connection, and the
+        // database (here of version 1, which an open would migrate) keeps every byte; nothing
+        // is removed or made next to it.
+        let (_tmp, dir) = fresh();
+        {
+            let conn = Connection::open(dir.join(FILE)).unwrap();
+            conn.execute_batch(
+                "CREATE TABLE seen (identity TEXT PRIMARY KEY, hash TEXT NOT NULL,
+                     seen_at INTEGER NOT NULL, base TEXT, base_len INTEGER NOT NULL DEFAULT 0);
+                 INSERT INTO seen VALUES ('a.md', 'ha', 1, 'texto', 5);
+                 PRAGMA user_version = 1;",
+            )
+            .unwrap();
+        }
+        let before = fs::read(dir.join(FILE)).unwrap();
+        let listing = |dir: &Path| {
+            let mut names: Vec<_> = fs::read_dir(dir)
+                .unwrap()
+                .map(|e| e.unwrap().file_name())
+                .collect();
+            names.sort();
+            names
+        };
+        let files = listing(&dir);
+        let refuse = |_: &Path| -> io::Result<()> {
+            Err(io::Error::new(io::ErrorKind::PermissionDenied, "refused"))
+        };
+        let err = SeenStore::open_with(&dir, Limits::default(), &refuse)
+            .map(|_| ())
+            .unwrap_err();
+        assert_eq!(err.failure, Failure::Denied);
+        assert_eq!(err.code(), "user_state_denied");
+        assert_eq!(fs::read(dir.join(FILE)).unwrap(), before);
+        assert_eq!(listing(&dir), files);
+        // Once it can be made private, it opens as before, with its marks.
+        let (s, recreated) = open(&dir);
+        assert_eq!(recreated, None);
+        assert_eq!(s.usage().unwrap().marks, 1);
     }
 
     #[test]
