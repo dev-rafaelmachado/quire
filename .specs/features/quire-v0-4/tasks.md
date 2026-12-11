@@ -81,7 +81,7 @@ T12 → T32
 - [ ] T16: Faixa de estado no topo da spec (A4) (28a0f70: f147f8c a d2f07ab; TEC-10 dentro do orçamento; capturas em `v0-4-review/T16`, aguardando a Iris)
 - [ ] T17: Tasks mais ágeis e sem painel vazio (B3). **Prioridade da pré-revisão do lote 1:** a 960 px o chip da nota reduz o título da tarefa a 3–5 caracteres; o título vem primeiro (chip abaixo dele ou com largura máxima)
 - [ ] T18: Teclado nas tasks e folha de atalhos (B4c). A folha inclui os atalhos do zoom (T31), da barra lateral (T20) e da fila (T32)
-- [ ] T19: Busca única na barra superior (B2)
+- [ ] T19: Busca única na barra superior (B2) (41a6dee: b67a308 a d47f4d7; N = 3; capturas em `v0-4-review/T19`, aguardando a Iris)
 - [ ] T20: Teclado na sidebar (B4b) (4153c91: 11b37ac a 8b91663; capturas do filtro em `v0-4-review/T20`; o anel de foco fica para a conferência ao vivo, aguardando a Iris)
 - [x] T21: Salvar repetido não sobrescreve edição externa (C3) (e1a1574: 682b56c e ac5e534; sem superfície visual; o teste nativo de Windows roda só no CI `windows-latest`)
 - [ ] T22: Interface para links externos (C4b)
@@ -325,5 +325,6 @@ Cada critério aponta para o teste que o prova ou para a evidência em `evidenci
 | CHG-01 a CHG-07 | T15 | `crates/quire-core/src/userstate/changes.rs` (testes), `crates/quire-core/tests/changes.rs` (CHG-07 e TEC-10), `apps/desktop/src-tauri/src/main.rs`, `apps/desktop/src/features/seen/changed.test.tsx` |
 | RTY-01 a RTY-05 | T21 | `crates/quire-core/src/write.rs` (`rty01_…` a `rty04_…`; `rty05_a_native_lock_released_during_the_wait` só no Windows); janela que sobra em `docs/e2e.md`, "Conflito com o agente" |
 | BAR-01 a BAR-07 | T16 | `crates/quire-core/src/status.rs` (testes de R1 e R2), `crates/quire-core/tests/status.rs` (BAR-07 e TEC-10: `tec10_strip_reads_at_most_two_files`, `tec10_strip_timing`), `apps/desktop/src-tauri/src/main.rs`, `apps/desktop/src/features/spec-status/strip.test.tsx`, `apps/desktop/src/features/spec-view/SpecView.test.tsx`, `apps/desktop/src/features/tasks-view/model.test.ts`; capturas em `v0-4-review/T16` |
+| FND-01 a FND-06 | T19 | `apps/desktop/src/features/palette/find.test.tsx` (FND-01 a FND-05), `apps/desktop/src/features/palette/readonly.test.ts` (FND-06), `apps/desktop/src/features/search/search.test.tsx` (FND-03 e FND-05 na busca em tela cheia), `apps/desktop/src/App.regression.test.tsx` (Ctrl+Shift+F); capturas em `v0-4-review/T19` |
 | KSB-01 a KSB-04 | T20 | `apps/desktop/src/features/workspace/SidebarKeyboard.test.tsx`, `apps/desktop/src/features/workspace/keyboard.test.ts` (`focusAfterRemoval`), `apps/desktop/src/features/workspace/Sidebar.test.tsx`; capturas do filtro em `v0-4-review/T20`; anel de foco e leitor de tela ao vivo (roteiro da T27) |
 | ZOM-01 a ZOM-06 | T31 | `apps/desktop/src/app/zoom.test.tsx`, `apps/desktop/src/app/layout.test.tsx` (ZOM-06), `crates/quire-core/src/userstate/navigation.rs` (`zom_02_…`, `zom_03_…`), `apps/desktop/src-tauri/src/main.rs`, `apps/desktop/src/features/settings/Preferences.test.tsx`; ao vivo no WebKitGTK em `v0-4-review/T31` |

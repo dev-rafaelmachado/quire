@@ -142,6 +142,12 @@ Dois limites em pixels CSS (largura de `window.innerWidth`, que já vem ajustada
 - Leituras aprovadas pelo autor (2026-12-11): "histórico legível" = `gates.jsonl` legível e git presente; divergência pelo `content_hash` do índice; um gate aprovado cujo `head` começa com o commit da tarefa conta para ela; nota bloqueada gera o sinal de bloqueio; mudança no `STATE.md` recalcula o repositório inteiro.
 - Ações na fila (T32, decisão do autor de 2026-12-11): "Marcar como visto" usa a marca da A3b; "Pular por agora" vale até surgir algo novo no item ou até o app reabrir. O critério exato do "algo novo" é registrado aqui quando a T32 for integrada.
 
+### B2: busca única na barra superior (lote 3, T19)
+
+- Campo na barra superior que abre a paleta; só o ícone abaixo de 800 px da própria barra (container query, que já respeita o zoom da T31).
+- **N = 3** letras ou dígitos para a paleta buscar conteúdo; `/` busca desde a primeira letra. O índice casa o último termo como prefixo, sem tabela de prefixos, então com 1 ou 2 letras vem ruído de todas as specs. Com 3, termos curtos reais (api, jwt, sql, ttl) continuam funcionando. Detalhe em `features/palette/content.ts` (`CONTENT_MIN`).
+- R4 antes de abrir um trecho: mesmo comando `search`, restrito à spec e ao arquivo. Mesma cópia e seção na mesma linha, ou em exatamente uma outra linha, abre. Várias linhas é ambíguo; nenhuma, ou só noutra cópia, é "sumiu", e nunca cai para outra cópia. A paleta e a busca em tela cheia usam o mesmo `openHit`.
+
 ## TEC-10: método e orçamentos propostos
 
 Como pede D2 das stories, o número final de cada story é fixado depois de medir a primeira versão do cálculo, antes de fechar a story. O método fica fixo desde já.
