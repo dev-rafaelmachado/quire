@@ -16,8 +16,9 @@ interface SpecStatusState {
   /** The whole call failed (the copy is gone, the index is busy...). */
   error: CmdError | null;
   load: (instanceId: number) => Promise<void>;
-  /** The metadata line under the strip is open (BAR-05). */
-  metaOpen: boolean;
+  /** The reader opened (`true`) or closed (`false`) the metadata line under the strip in this
+   *  session; `null` until then, when the window's height decides (BAR-05, T16 review). */
+  metaChoice: boolean | null;
   setMetaOpen: (open: boolean) => void;
 }
 
@@ -47,8 +48,8 @@ export const useSpecStatus = create<SpecStatusState>((set, get) => ({
       if (id === seq && get().instanceId === instanceId) set({ error: asCmdError(e) });
     }
   },
-  metaOpen: true,
-  setMetaOpen: (metaOpen) => set({ metaOpen }),
+  metaChoice: null,
+  setMetaOpen: (open) => set({ metaChoice: open }),
 }));
 
 /** Keeps the strip on the copy on screen: a new copy, and each re-read of it (a change on disk,

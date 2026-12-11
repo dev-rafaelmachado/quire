@@ -1,4 +1,5 @@
 import { Lock, Save, TriangleAlert } from "lucide-react";
+import { useLayoutEffect, useRef } from "react";
 import { t } from "../../lib/i18n";
 import { errorText } from "../../lib/i18n/errors";
 import { Button, Chip, SaveFailure, Segmented, tooltipProps } from "../../ui";
@@ -8,9 +9,50 @@ import { displayed, worktreeName } from "../spec-view/labels";
 import { useSpecView } from "../spec-view/store";
 import { type EditMode, useEditor } from "./store";
 
+/** Whether the bar would hold only Ler / Editar / Dividir: reading a file that can be edited,
+ *  with nothing to report. A short window then puts the switch next to the tabs (T16 review). */
+export function useModesOnly(): boolean {
+  return useEditor((s) => s.buffer !== null && s.buffer.locked === null && s.mode === "read" && s.error === null && !s.confirmingMixed);
+}
+
+// The switch moves between its own line and the tab row when the window's height crosses a limit,
+// or when a mode is picked there: the copy that leaves hands its focus to the one that arrives in
+// the same commit, so the keyboard stays on the switch (KBD-03). A copy that arrives hidden (under
+// a closed "Estado e ações") leaves the hand-off to the view, which opens it first (`takeModesFocus`).
+let handOff = false;
+
+/** Whether the switch had the focus when it left the document in this commit; clears it. */
+export function takeModesFocus(): boolean {
+  const had = handOff;
+  handOff = false;
+  return had;
+}
+
+function useFocusHandOff() {
+  const ref = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const active = document.activeElement;
+    const node = ref.current;
+    if (handOff && node && !node.closest("[hidden]") && (active === null || active === document.body)) {
+      node.querySelector<HTMLElement>('[role="radio"][tabindex="0"]')?.focus({ preventScroll: true });
+      handOff = false;
+    }
+    return () => {
+      // Runs before the node leaves the document, while it may still hold the focus.
+      if (!ref.current?.contains(document.activeElement)) return;
+      handOff = true;
+      queueMicrotask(() => {
+        handOff = false;
+      });
+    };
+  }, []);
+  return ref;
+}
+
 /** Ler / Editar / Dividir, Save, and the state of the buffer (EDT-01, EDT-05, EDT-06, EDT-08,
- *  SAV-03, SAV-04). */
-export function EditBar() {
+ *  SAV-03, SAV-04). `inline` draws only the switch, for the tab row of a short window. */
+export function EditBar({ inline = false }: { inline?: boolean }) {
+  const ref = useFocusHandOff();
   const mode = useEditor((s) => s.mode);
   const buffer = useEditor((s) => s.buffer);
   const dirty = useEditor((s) => s.dirty);
@@ -27,21 +69,31 @@ export function EditBar() {
   const locked = buffer.locked;
   const editing = mode !== "read";
   const eol = buffer.format?.eol === "crlf" ? t("editor.eolCrlf") : t("editor.eolLf");
+  const modes = (
+    <Segmented<EditMode>
+      label={t("editor.modeLabel")}
+      value={mode}
+      // Leaving Editar/Dividir for Ler drops the editor: same guard as any navigation (SAV-06);
+      // cancelling puts the focus back on the current mode (KBD-03).
+      onChange={(next) => (next === "read" ? confirmLeave(() => setMode(next)) : setMode(next))}
+      options={[
+        { value: "read", label: t("editor.read") },
+        { value: "edit", label: t("editor.edit"), disabled: locked !== null },
+        { value: "split", label: t("editor.split"), disabled: locked !== null },
+      ]}
+    />
+  );
+  if (inline) {
+    return (
+      <div ref={ref} className="flex flex-none items-center">
+        {modes}
+      </div>
+    );
+  }
   return (
-    <div className="flex flex-none flex-col border-b border-line">
+    <div ref={ref} className="flex flex-none flex-col border-b border-line">
       <div className="flex min-h-11 flex-wrap items-center gap-2 px-6 py-1.5">
-        <Segmented<EditMode>
-          label={t("editor.modeLabel")}
-          value={mode}
-          // Leaving Editar/Dividir for Ler drops the editor: same guard as any navigation (SAV-06);
-          // cancelling puts the focus back on the current mode (KBD-03).
-          onChange={(next) => (next === "read" ? confirmLeave(() => setMode(next)) : setMode(next))}
-          options={[
-            { value: "read", label: t("editor.read") },
-            { value: "edit", label: t("editor.edit"), disabled: locked !== null },
-            { value: "split", label: t("editor.split"), disabled: locked !== null },
-          ]}
-        />
+        {modes}
         {locked ? (
           <span className="flex min-w-0 items-center gap-1.5 text-[12px] text-muted">
             <Lock aria-hidden="true" className="size-3.5 flex-none" />

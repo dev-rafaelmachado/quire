@@ -20,6 +20,7 @@ const { useProblems } = await import("../problems/store");
 const { useSpecView } = await import("../spec-view/store");
 const { useTasks } = await import("../tasks-view/store");
 const { useExport } = await import("../export/store");
+const { useSeen } = await import("../seen/store");
 const { tipOf } = await import("../../ui/tooltip.testing");
 
 const HEAD = "0f3c2a9e5b7d41c8a6e2f90b1d3c5e7a9b0c2d4e";
@@ -88,7 +89,7 @@ const items = () => [...strip().querySelectorAll<HTMLElement>("[data-status-item
 
 beforeEach(() => {
   pending = [];
-  useSpecStatus.setState({ instanceId: null, status: null, error: null, metaOpen: true });
+  useSpecStatus.setState({ instanceId: null, status: null, error: null, metaChoice: null });
   useProblems.setState({ instanceId: null, report: null, error: null, open: false });
 });
 afterEach(cleanup);
@@ -283,6 +284,131 @@ describe("spec header", () => {
         expect(button.className).toContain("min-w-0");
         expect(button.querySelector(".truncate")).not.toBeNull();
       }
+    }
+  });
+});
+
+describe("spec header in a narrow strip (T16 review)", () => {
+  // jsdom has no layout: the strip, its items and its actions get the widths of a real one.
+  let stripWidth = 900;
+  let itemWidth = 120;
+  const observers: ResizeObserverCallback[] = [];
+  const widthOf = (el: Element): number => {
+    if (el.matches("[data-status-item]")) return itemWidth;
+    if (el.querySelector("[data-more-menu]")) return 28;
+    if (el.querySelector("[data-seen-menu]")) return 70;
+    if (el.matches("button[aria-expanded]")) return 85;
+    return 0;
+  };
+  beforeEach(() => {
+    stripWidth = 900;
+    itemWidth = 120;
+    observers.length = 0;
+    vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockImplementation(function (this: HTMLElement) {
+      return this.hasAttribute("data-status-strip") ? stripWidth : 0;
+    });
+    vi.spyOn(Element.prototype, "getBoundingClientRect").mockImplementation(function (this: Element) {
+      return { width: widthOf(this), height: 24, x: 0, y: 0, top: 0, left: 0, right: widthOf(this), bottom: 24, toJSON: () => null } as DOMRect;
+    });
+    vi.stubGlobal(
+      "ResizeObserver",
+      class {
+        constructor(callback: ResizeObserverCallback) {
+          observers.push(callback);
+        }
+        observe() {}
+        disconnect() {}
+      },
+    );
+  });
+  afterEach(() => {
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+  });
+  const resizeStrip = (width: number) =>
+    act(() => {
+      stripWidth = width;
+      for (const callback of observers) callback([], {} as ResizeObserver);
+    });
+
+  it("keeps Visto and Metadados inline while they fit and moves them into ··· when they would wrap", async () => {
+    useSpecStatus.setState({ instanceId: 9, status: read(), error: null });
+    useProblems.setState({ instanceId: 9, report: lint(0, 0), error: null });
+    render(<SpecHeader detail={detail()} />);
+    // 4 items of 120 px and the actions (70 + 85 + 28 px) fit in 900 px.
+    const seen = screen.getByRole("button", { name: "Visto: marcar esta spec ou o projeto" });
+    expect(screen.getByRole("button", { name: "Ocultar os metadados da spec" })).toBeTruthy();
+
+    // 600 px: they would go to a second line. The focus on "Visto" moves to "···".
+    act(() => seen.focus());
+    resizeStrip(600);
+    expect(screen.queryByRole("button", { name: /Visto/ })).toBeNull();
+    expect(screen.queryByRole("button", { name: /metadados/ })).toBeNull();
+    const more = screen.getByRole("button", { name: "Mais ações" });
+    expect(document.activeElement).toBe(more);
+    // The decision never feeds on itself: the same width keeps the same answer.
+    resizeStrip(600);
+    expect(screen.queryByRole("button", { name: /Visto/ })).toBeNull();
+
+    // Exactly the room they need: back on the line.
+    resizeStrip(663);
+    expect(screen.getByRole("button", { name: "Visto: marcar esta spec ou o projeto" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Mais ações" })).toBe(more);
+
+    // An item that grows when it loads takes the room: they go into "···" before the next frame.
+    itemWidth = 140;
+    act(() => useProblems.setState({ report: lint(1, 2) }));
+    await waitFor(() => expect(screen.queryByRole("button", { name: /Visto/ })).toBeNull());
+  });
+
+  it("puts the Visto actions and the metadata toggle in ··· with the same keyboard (T16 review)", async () => {
+    const unmarkSpec = vi.fn(async () => undefined);
+    useSeen.setState({ unmarkSpec, busy: false });
+    stripWidth = 500;
+    useSpecStatus.setState({ instanceId: 9, status: read(), error: null });
+    useProblems.setState({ instanceId: 9, report: lint(0, 0), error: null });
+    render(<SpecHeader detail={detail()} />);
+    const more = screen.getByRole("button", { name: "Mais ações" });
+    // The "Visto" bar gives the focus back to the button that holds "Visto" (SEEN-07).
+    expect(more.hasAttribute("data-seen-menu")).toBe(true);
+    fireEvent.keyDown(more, { key: "ArrowDown" });
+    const menu = await screen.findByRole("menu", { name: "Ações da spec" });
+    const entries = within(menu).getAllByRole("menuitem");
+    await waitFor(() => expect(document.activeElement).toBe(entries[0]));
+    fireEvent.keyDown(entries[0]!, { key: "End" });
+    expect(document.activeElement?.textContent).toBe("Ocultar os metadados da spec");
+    fireEvent.keyDown(document.activeElement!, { key: "ArrowUp" });
+    expect(document.activeElement?.textContent).toBe("Marcar tudo como vistoTodas as specs de acme_gateway, nesta cópia");
+    fireEvent.keyDown(document.activeElement!, { key: "ArrowUp" });
+    fireEvent.click(document.activeElement!);
+    expect(unmarkSpec).toHaveBeenCalledWith(9);
+    expect(screen.queryByRole("menu")).toBeNull();
+
+    // The metadata line, from the menu: it closes and the focus comes back to "···".
+    fireEvent.click(more);
+    fireEvent.click(within(await screen.findByRole("menu")).getByRole("menuitem", { name: "Ocultar os metadados da spec" }));
+    expect(screen.queryByRole("group", { name: "Metadados da spec" })).toBeNull();
+    expect(document.activeElement).toBe(more);
+    expect(useSpecStatus.getState().metaChoice).toBe(false);
+  });
+
+  it("starts the metadata line closed in a short window; the reader's choice wins (T16 review)", () => {
+    const height = window.innerHeight;
+    try {
+      window.innerHeight = 467;
+      useSpecStatus.setState({ instanceId: 9, status: read(), error: null });
+      const view = render(<SpecHeader detail={detail()} />);
+      expect(screen.queryByRole("group", { name: "Metadados da spec" })).toBeNull();
+      const toggle = screen.getByRole("button", { name: "Mostrar os metadados da spec" });
+      expect(toggle.getAttribute("aria-expanded")).toBe("false");
+      fireEvent.click(toggle);
+      expect(screen.getByRole("group", { name: "Metadados da spec" })).toBeTruthy();
+      view.unmount();
+      // Another spec in the same session keeps the choice.
+      render(<SpecHeader detail={detail()} />);
+      expect(screen.getByRole("group", { name: "Metadados da spec" })).toBeTruthy();
+    } finally {
+      window.innerHeight = height;
     }
   });
 });
