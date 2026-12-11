@@ -1055,7 +1055,12 @@ mod tests {
         let mut index = Index::open_in_memory().unwrap();
         let config = Config::default();
         index
-            .reconcile(&[work.clone()], &config, &mut GitResolver::new(), |_| {})
+            .reconcile(
+                std::slice::from_ref(&work),
+                &config,
+                &mut GitResolver::new(),
+                |_| {},
+            )
             .unwrap();
         drop(hook);
         assert_eq!(
