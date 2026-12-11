@@ -4,6 +4,59 @@ All notable changes to Quire. Versions follow [Semantic Versioning](https://semv
 Release candidates are tagged `vX.Y.Z-rc.N` and built from the same `X.Y.Z` version: the
 Windows installer accepts only numeric versions.
 
+## v0.4.0
+
+What needs you, what changed since you saw it, the keyboard and the zoom.
+
+- **"Precisa de mim":** the home screen lists what waits for you, by project and spec: a failed
+  gate, an unreadable file, a structure error, a blocker, a task awaiting you, copies that
+  diverge, a task done without a gate and a file changed since you saw it. Each row says why
+  and when, opens on the spot (a gate on its line, a change on its diff) and leaves the queue
+  only when its cause goes away. Filters by project and kind, arrows, Enter and Alt+Home.
+- **Seen and skip from the queue:** V marks a changed file as seen and P skips a row for now,
+  also by button, with undo and the focus kept on the list. A row that seeing does not clear
+  says what clears it. Skipped rows sit in "Pulados (N)" and come back when something new
+  happens in them or when Quire opens again; nothing about them is saved.
+- **What changed since you saw it:** Quire keeps the version of each file you saw and marks
+  the specs and files changed since then, with the line diff against that version, no commit
+  needed. The "Visto" menu marks a spec as not seen or a project as seen, with undo.
+- **Pick up where you left off:** "Continuar" and the recent specs above the queue, with copy
+  and tab. Preferences → "Ao abrir" chooses the home screen, the last spec or nothing, and how
+  many recents to show; `quire open` still comes first and a copy that is gone is never opened
+  on its own.
+- **Status strip:** under the spec header, the progress, the next task, the last gate and the
+  problem count, each one a link, with history, export and "seen" in a "···" menu. "No gate
+  recorded" and "unreadable gates" are told apart.
+- **Tasks:** "Ir para a próxima", phases found and complete phases collapsed, a skeleton and a
+  retry while the tasks or the gates load, and the tasks still shown when `gates.jsonl` cannot
+  be read.
+- **Keyboard:** the sidebar is one tab stop with arrows, Home/End and Enter; the queue and the
+  tasks too (Space checks a task when checking is on, N goes to the next one); spec tabs and
+  segmented controls use roving focus with Ctrl+1…5 and Ctrl+[ / Ctrl+]. `?` (or the palette)
+  opens a sheet with every shortcut by area, from one catalog. AltGr characters are left to the
+  page.
+- **One search field:** the field at the top opens the palette, which shows content snippets
+  grouped by spec from the third letter. A result is checked again in its copy before opening.
+- **Zoom:** 80% to 200% with Ctrl+=, Ctrl+- and Ctrl+0 or in Preferences, kept between
+  sessions. Below 1100 CSS px of window width the right column becomes a panel
+  (Ctrl+Shift+B), and below 800 the sidebar becomes a drawer (Ctrl+B); both keep the focus
+  inside and close with Esc.
+- **Links out of the worktree:** a symbolic link that leads outside the worktree shows where it
+  goes and is not read until you open its destination for reading or allow editing (Markdown
+  only), one link at a time and only while it points to the same file. Search, the queue,
+  "seen" and the export leave these files out; a broken link is never followed.
+- **Local state:** a `user-state/` folder next to the index cache keeps the recents, filters,
+  collapsed groups and columns, the zoom and what you saw, with sizes, limits and "Esquecer" in
+  Preferences → "Estado local". It stays on the machine; nothing goes to the network.
+- **Watcher at start:** the status bar no longer shows "Watcher desligado" when the first scan
+  ends after the watcher started, and says why when the watcher cannot read the index.
+- **Visual:** stronger control edges, 24 px targets, an error color always paired with an icon
+  and a word, and the app's own tooltips.
+
+Known limits: nothing counts as seen until you open it, so a fresh start shows no "changed since
+seen" rows; skipped rows and link choices last only while the app runs; the Windows installer
+is still unsigned and WSL support is still not verified.
+
 ## v0.3.0
 
 References, structure lint, history and export.
