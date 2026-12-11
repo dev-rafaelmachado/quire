@@ -8,6 +8,11 @@ function subscribe(onChange: () => void): () => void {
   return () => window.removeEventListener("resize", onChange);
 }
 
+/** Below this height (CSS px, 960x700 is about 467 at 150%), the spec view gives the document
+ *  more of the window: the metadata line starts closed and Ler / Editar / Dividir sit next to the
+ *  tabs, so the text keeps at least about 60% of the window (T16 review). */
+export const SHORT_HEIGHT = 600;
+
 /** `window.innerHeight`: CSS pixels, already adjusted to the zoom (ZOM-06). */
 export function useWindowHeight(): number {
   return useSyncExternalStore(subscribe, () => window.innerHeight);

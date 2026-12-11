@@ -131,11 +131,15 @@ const { TopBar } = await import("./TopBar");
 const { hideTooltip, TIP_DELAY, TooltipLayer } = await import("../ui");
 const { hover, tipOf } = await import("../ui/tooltip.testing");
 const zoomModule = await import("./zoom");
+const { useSpecStatus } = await import("../features/spec-status/store");
+const getSpec = handlers["getSpec"]!;
 
 const originalHeight = window.innerHeight;
 beforeEach(() => {
   resetColumns();
   window.innerHeight = originalHeight;
+  handlers["getSpec"] = getSpec;
+  useSpecStatus.setState({ metaChoice: null });
   navigation = saved;
   updateNavigation.mockClear();
   calls.length = 0;
@@ -457,6 +461,132 @@ describe("adaptive layout (B7)", () => {
     expect(screen.queryByRole("button", { name: "Estado e ações" })).toBeNull();
     expect(screen.getByRole("button", { name: "Mais ações" })).toBe(more);
     expect(document.activeElement).toBe(screen.getByRole("tab", { selected: true }));
+    expect(screen.getByRole("tabpanel")).toBe(panel);
+    expect(panel.scrollTop).toBe(80);
+  });
+
+  /** The spec of these tests with header metadata, so the strip has its "Metadados" toggle. */
+  async function openWithMeta() {
+    handlers["getSpec"] = () => ({ ...detail, header: [{ key: "Status", value: "aprovada", text: "aprovada", url: null, line: 7 }], headerFiles: ["spec.md"] });
+    useWorkspace.setState({ selectedSpecId: 5 });
+    render(<App />);
+    const panel = await screen.findByRole("tabpanel");
+    await within(panel).findByText("Texto.");
+    return panel;
+  }
+
+  it("at 960x700 in 100% the metadata line starts open and the actions stay inline in the strip (T16 review)", async () => {
+    resize(960, 700);
+    await openWithMeta();
+    expect(screen.getByRole("group", { name: "Metadados da spec" })).toBeTruthy();
+    const strip = screen.getByRole("group", { name: "Estado da spec" });
+    expect(within(strip).getByRole("button", { name: "Ocultar os metadados da spec" }).getAttribute("aria-expanded")).toBe("true");
+    expect(within(strip).getByRole("button", { name: "Visto: marcar esta spec ou o projeto" })).toBeTruthy();
+  });
+
+  it("at 960x700 in 150% the metadata line starts closed and Visto and Metadados go into ··· so the strip keeps one line (T16 review)", async () => {
+    resize(640, 467);
+    const panel = await openWithMeta();
+    expect(screen.queryByRole("button", { name: "Estado e ações" })).toBeNull();
+    expect(screen.queryByRole("group", { name: "Metadados da spec" })).toBeNull();
+    const strip = screen.getByRole("group", { name: "Estado da spec" });
+    // Only "···" is left at the end of the strip; it has the app's tooltip, not a native one.
+    expect(within(strip).queryByRole("button", { name: /Visto/ })).toBeNull();
+    expect(within(strip).queryByRole("button", { name: /metadados/ })).toBeNull();
+    const more = within(strip).getByRole("button", { name: "Mais ações" });
+    expect(tipOf(more)).toBe("Mais ações");
+    expect(strip.querySelector("[title]")).toBeNull();
+    expect(more.className).toContain("size-7");
+
+    // By keyboard: ↑ opens on the last item, the metadata; Enter (a click) opens the line and
+    // gives the focus back to "···".
+    act(() => more.focus());
+    press("ArrowUp");
+    const menu = await screen.findByRole("menu", { name: "Ações da spec" });
+    expect(within(menu).getAllByRole("menuitem").map((i) => i.textContent)).toEqual([
+      "Ver o histórico da spec",
+      "Exportar a spec",
+      "Specs que citam ACME-7",
+      "Marcar como não vistoEsta spec, nesta cópia",
+      "Marcar tudo como vistoTodas as specs de acme, nesta cópia",
+      "Mostrar os metadados da spec",
+    ]);
+    expect(within(menu).getAllByRole("separator")).toHaveLength(2);
+    const show = within(menu).getByRole("menuitem", { name: "Mostrar os metadados da spec" });
+    await waitFor(() => expect(document.activeElement).toBe(show));
+    fireEvent.click(show);
+    expect(screen.queryByRole("menu")).toBeNull();
+    expect(document.activeElement).toBe(more);
+    expect(screen.getByRole("group", { name: "Metadados da spec" })).toBeTruthy();
+
+    // The reader's choice wins over the window's height for the rest of the session.
+    resize(960, 700);
+    expect(screen.getByRole("group", { name: "Metadados da spec" })).toBeTruthy();
+    expect(within(strip).getByRole("button", { name: "Ocultar os metadados da spec" })).toBeTruthy();
+    fireEvent.click(within(strip).getByRole("button", { name: "Ocultar os metadados da spec" }));
+    resize(1280, 900);
+    expect(screen.queryByRole("group", { name: "Metadados da spec" })).toBeNull();
+    expect(screen.getByRole("tabpanel")).toBe(panel);
+  });
+
+  it("at 960x700 in 200% the strip under Estado e ações opens without the metadata line, with its actions in ··· (T16 review)", async () => {
+    resize(480, 350);
+    await openWithMeta();
+    const disclosure = screen.getByRole("button", { name: "Estado e ações" });
+    fireEvent.click(disclosure);
+    const strip = screen.getByRole("group", { name: "Estado da spec" });
+    expect(screen.queryByRole("group", { name: "Metadados da spec" })).toBeNull();
+    expect(within(strip).queryByRole("button", { name: /Visto/ })).toBeNull();
+    const more = within(strip).getByRole("button", { name: "Mais ações" });
+    act(() => more.focus());
+    press("ArrowDown");
+    const menu = await screen.findByRole("menu", { name: "Ações da spec" });
+    fireEvent.click(within(menu).getByRole("menuitem", { name: "Mostrar os metadados da spec" }));
+    expect(screen.getByRole("group", { name: "Metadados da spec" })).toBeTruthy();
+    expect(document.activeElement).toBe(more);
+    // Esc closes the disclosure and gives the focus back to it, as before (T31).
+    press("Escape");
+    expect(document.activeElement).toBe(disclosure);
+    expect(screen.queryByRole("group", { name: "Estado da spec" })).toBeNull();
+  });
+
+  it("in a short window Ler / Editar / Dividir sit next to the tabs, and the focus follows them across the limit (T16 review)", async () => {
+    resize(640, 467);
+    const panel = await openWithMeta();
+    const row = () => screen.getByRole("tablist").parentElement!.parentElement!;
+    const modes = await screen.findByRole("radiogroup", { name: "Modo do arquivo" });
+    // Next to the tabs, before the strip, in the tab order too: tabs, modes, strip.
+    expect(row().contains(modes)).toBe(true);
+    const strip = screen.getByRole("group", { name: "Estado da spec" });
+    expect(modes.compareDocumentPosition(strip) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    const read = within(modes).getByRole("radio", { name: "Ler" });
+    expect(read.getAttribute("aria-checked")).toBe("true");
+    act(() => read.focus());
+    panel.scrollTop = 80;
+    const ler = () => within(screen.getByRole("radiogroup", { name: "Modo do arquivo" })).getByRole("radio", { name: "Ler" });
+
+    // At 200% the disclosure takes the place next to the tabs, with the switch under it (T31): it
+    // opens so the switch keeps the focus, and Esc closes it as before.
+    resize(480, 350);
+    const disclosure = screen.getByRole("button", { name: "Estado e ações" });
+    expect(row().contains(disclosure)).toBe(true);
+    expect(disclosure.getAttribute("aria-expanded")).toBe("true");
+    const under = screen.getByRole("radiogroup", { name: "Modo do arquivo" });
+    expect(document.getElementById(disclosure.getAttribute("aria-controls")!)?.contains(under)).toBe(true);
+    expect(document.activeElement).toBe(ler());
+    press("Escape");
+    expect(document.activeElement).toBe(disclosure);
+    expect(disclosure.getAttribute("aria-expanded")).toBe("false");
+
+    // Back to 150%, then to a tall window: the switch takes its own line again and keeps the focus.
+    resize(640, 467);
+    act(() => ler().focus());
+    resize(960, 700);
+    expect(row().contains(screen.getByRole("radiogroup", { name: "Modo do arquivo" }))).toBe(false);
+    expect(document.activeElement).toBe(ler());
+    resize(640, 467);
+    expect(row().contains(screen.getByRole("radiogroup", { name: "Modo do arquivo" }))).toBe(true);
+    expect(document.activeElement).toBe(ler());
     expect(screen.getByRole("tabpanel")).toBe(panel);
     expect(panel.scrollTop).toBe(80);
   });

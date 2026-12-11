@@ -1,6 +1,6 @@
 import { ChevronDown } from "lucide-react";
 import { type KeyboardEvent as ReactKeyboardEvent, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { useWindowHeight } from "../../app/viewport";
+import { SHORT_HEIGHT, useWindowHeight } from "../../app/viewport";
 import { t } from "../../lib/i18n";
 import type { ResolvedRef } from "../../lib/ipc";
 import { Outline } from "../../lib/markdown/Outline";
@@ -18,7 +18,7 @@ import { TaskDetailPanel } from "../tasks-view/TaskDetailPanel";
 import { TasksPanel } from "../tasks-view/TasksPanel";
 import { useTasks } from "../tasks-view/store";
 import { TasksLoadError, TasksSkeleton, useTasksSurface } from "../tasks-view/states";
-import { EditBar } from "../editor/EditBar";
+import { EditBar, takeModesFocus, useModesOnly } from "../editor/EditBar";
 import { SplitView } from "../editor/SplitView";
 import { useEditor } from "../editor/store";
 import { confirmLeave, guard } from "../unsaved/store";
@@ -259,7 +259,12 @@ export function SpecView() {
 
   // Reserve room for the file at high zoom by keeping one disclosure next to the tabs (T31).
   // Use the viewport's CSS height, already adjusted for zoom, and keep the reader in place.
-  const compact = useWindowHeight() < 450;
+  const height = useWindowHeight();
+  const compact = height < 450;
+  // In a short window that still shows the strip (960x700 at 150%), Ler / Editar / Dividir go
+  // next to the tabs instead of taking a line of their own (T16 review).
+  const modesOnly = useModesOnly();
+  const modesInTabs = (withModes: boolean) => withModes && !!detail && modesOnly && !compact && height < SHORT_HEIGHT;
   const controlsId = useId();
   const controls = useRef<HTMLDivElement>(null);
   const controlsButton = useRef<HTMLButtonElement>(null);
@@ -278,14 +283,25 @@ export function SpecView() {
     event.stopPropagation();
     closeControls();
   };
+  const focusModes = useRef(false);
   useLayoutEffect(() => {
     // A resize must not hide an action that already has focus.
     if (compact && controlsFocused) setControlsOpen(true);
+    // Ler / Editar / Dividir left the tab row for the closed disclosure with the focus: open it.
+    if (compact && takeModesFocus()) {
+      focusModes.current = true;
+      setControlsOpen(true);
+    }
     // The disclosure disappears on resize; move its focus to the selected file tab.
     if (compact || !buttonFocused.current) return;
     buttonFocused.current = false;
     controls.current?.closest("main")?.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]')?.focus({ preventScroll: true });
   }, [compact, controlsFocused]);
+  useLayoutEffect(() => {
+    if (!expanded || !focusModes.current) return;
+    focusModes.current = false;
+    controls.current?.querySelector<HTMLElement>('[role="radio"][tabindex="0"]')?.focus({ preventScroll: true });
+  }, [expanded]);
   const endControl =
     compact && !editing && !changesOpen && !compareOpen && !historyOpen ? (
       <Button
@@ -308,9 +324,19 @@ export function SpecView() {
         <ChevronDown aria-hidden="true" className={cx("size-3.5 flex-none", expanded && "rotate-180")} />
       </Button>
     ) : null;
-  const tabs = detail ? (
-    <Tabs detail={detail} counts={counts} tab={tab} unsaved={unsaved} changed={changedTabs} endControl={endControl} onSelect={(next) => confirmLeave(() => selectTab(next))} />
-  ) : null;
+  const tabsWith = (withModes: boolean) =>
+    detail ? (
+      <Tabs
+        detail={detail}
+        counts={counts}
+        tab={tab}
+        unsaved={unsaved}
+        changed={changedTabs}
+        endControl={modesInTabs(withModes) ? <EditBar inline /> : endControl}
+        onSelect={(next) => confirmLeave(() => selectTab(next))}
+      />
+    ) : null;
+  const tabs = tabsWith(false);
   const readControls = (withModes = false) => (
     <div
       id={controlsId}
@@ -323,7 +349,7 @@ export function SpecView() {
       }}
       onKeyDown={escapeControls}
     >
-      {withModes ? <EditBar /> : null}
+      {withModes && !modesInTabs(withModes) ? <EditBar /> : null}
       {detail ? <SpecHeader detail={detail} /> : null}
     </div>
   );
@@ -444,7 +470,7 @@ export function SpecView() {
   if (detail && onTasks && tasksSurface === "structured" && tasksView) {
     return (
       <>
-        {tabs}
+        {tabsWith(true)}
         {orphans}
         {readControls(true)}
         <SeenBar instanceId={instanceId} file={file} />
@@ -459,13 +485,14 @@ export function SpecView() {
     );
   }
 
+  const withModes = file !== null && (link === null || linkOpen);
   return (
     <>
-      {tabs}
+      {tabsWith(withModes)}
       {orphans}
       {tab === OTHERS ? <OthersBar /> : null}
       {link ? <ExternalLinkPanel /> : null}
-      {detail || file !== null ? readControls(file !== null && (link === null || linkOpen)) : null}
+      {detail || file !== null ? readControls(withModes) : null}
       {/* "Seen" marks are for files of the spec: nothing about a file out of the worktree is kept. */}
       {detail && link === null ? <SeenBar instanceId={instanceId} file={file} /> : null}
       {detail && link === null ? <ChangedBar instanceId={instanceId} file={file} /> : null}
