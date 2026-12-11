@@ -471,6 +471,7 @@ export const ptBR = {
     userStateReasonFull: "disco cheio",
     userStateReasonDenied: "sem permissão",
     userStateReasonPrivate: "não deu para limitar o acesso ao seu usuário",
+    userStateReasonShared: "outros usuários têm controle sobre o local",
     userStateReasonWrite: "falha na gravação",
     userStateReasonRead: "falha na leitura",
     scan: "não foi possível iniciar a varredura",

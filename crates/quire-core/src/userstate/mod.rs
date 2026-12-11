@@ -11,7 +11,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 
 /// The Win32 side of USR-04 (`crates/quire-win-acl`, the workspace's one `unsafe` exception,
-/// TD-07): owner-only access lists.
+/// TD-07): owner-only access lists, and the refusal of a location other accounts control.
 #[cfg(windows)]
 pub use quire_win_acl as acl;
 pub mod changes;
@@ -49,6 +49,12 @@ pub fn dir_for(index_path: &Path) -> PathBuf {
 /// protected access list for the current user alone, inherited by the files made in it later,
 /// and set again on every file already there (one copied in or left by an older version keeps
 /// no wider access). A list that cannot be set stops here: nothing is written (fail closed).
+///
+/// On Windows a location that cannot be made private is refused before anything is written
+/// ([`Failure::Shared`]): the folder that holds `user-state`, or `user-state` if it is already
+/// there, owned by another account or letting one make, delete or rename names in it or change
+/// its list or owner; or an object inside `user-state` owned by another account (its owner can
+/// widen its list again). The rules are in `crates/quire-win-acl` (`policy`).
 pub fn ensure_dir(dir: &Path) -> Result<(), UserStateError> {
     let fail = |e: io::Error| UserStateError::from_io("user-state", &e);
     #[cfg(unix)]
@@ -63,10 +69,24 @@ pub fn ensure_dir(dir: &Path) -> Result<(), UserStateError> {
     }
     #[cfg(windows)]
     {
-        fs::create_dir_all(dir).map_err(fail)?;
+        let parent = dir
+            .parent()
+            .filter(|p| !p.as_os_str().is_empty())
+            .unwrap_or_else(|| Path::new("."));
+        fs::create_dir_all(parent).map_err(fail)?;
+        acl::check_location(parent).map_err(fail)?;
+        match fs::create_dir(dir) {
+            Ok(()) => {}
+            // Made earlier, by this app or by someone else: checked like the folder above.
+            Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {
+                acl::check_location(dir).map_err(fail)?;
+            }
+            Err(e) => return Err(fail(e)),
+        }
         acl::restrict_dir(dir).map_err(fail)?;
         for entry in fs::read_dir(dir).map_err(fail)? {
             let path = entry.map_err(fail)?.path();
+            acl::check_owner(&path).map_err(fail)?;
             if path.is_dir() {
                 acl::restrict_dir(&path)
             } else {
@@ -101,7 +121,9 @@ pub(crate) fn create_private(path: &Path) -> io::Result<File> {
 }
 
 /// Narrows an existing file to its owner (`0600` on Unix, the owner-only list on Windows): a
-/// file left by an older version or copied in keeps no wider permission.
+/// file left by an older version or copied in keeps no wider permission. On Windows a file
+/// owned by another account is refused (it could widen the list again), as `ensure_dir` does.
+/// Callers must not use the file when this fails.
 pub(crate) fn make_private(path: &Path) -> io::Result<()> {
     #[cfg(unix)]
     {
@@ -109,7 +131,10 @@ pub(crate) fn make_private(path: &Path) -> io::Result<()> {
         fs::set_permissions(path, fs::Permissions::from_mode(0o600))?;
     }
     #[cfg(windows)]
-    acl::restrict_file(path)?;
+    {
+        acl::check_owner(path)?;
+        acl::restrict_file(path)?;
+    }
     #[cfg(not(any(unix, windows)))]
     let _ = path;
     Ok(())
@@ -143,6 +168,9 @@ pub enum Failure {
     Other,
     /// The access could not be limited to the user (Windows): nothing was written (USR-04).
     NotPrivate,
+    /// The location is controlled by another account (Windows: owned by it, or its access list
+    /// lets it change the names in the folder): refused, nothing was written (USR-04, A3a).
+    Shared,
 }
 
 /// What the app was doing with the state when it failed: a comparison only reads it, a mark
@@ -180,6 +208,7 @@ impl Failure {
             (Self::Full, _) => "disk full",
             (Self::Denied, _) => "no permission",
             (Self::NotPrivate, _) => "not private",
+            (Self::Shared, _) => "shared with other users",
             (Self::Other, Op::Read) => "read failed",
             (Self::Other, Op::Write) => "write failed",
         }
@@ -190,22 +219,31 @@ impl UserStateError {
     pub fn code(&self) -> &'static str {
         match self.failure {
             Failure::Full => "user_state_full",
-            Failure::Denied | Failure::NotPrivate => "user_state_denied",
+            Failure::Denied | Failure::NotPrivate | Failure::Shared => "user_state_denied",
             Failure::Other => "user_state_failed",
         }
     }
 
     pub(crate) fn from_io(file: &'static str, e: &io::Error) -> Self {
         #[cfg(windows)]
-        if e.get_ref()
-            .is_some_and(|inner| inner.is::<acl::NotPrivate>())
         {
-            return Self {
-                file,
-                failure: Failure::NotPrivate,
-                identity: None,
-                op: Op::Write,
-            };
+            let refused = e.get_ref().and_then(|inner| {
+                if inner.is::<acl::Shared>() {
+                    Some(Failure::Shared)
+                } else if inner.is::<acl::NotPrivate>() {
+                    Some(Failure::NotPrivate)
+                } else {
+                    None
+                }
+            });
+            if let Some(failure) = refused {
+                return Self {
+                    file,
+                    failure,
+                    identity: None,
+                    op: Op::Write,
+                };
+            }
         }
         let failure = match e.kind() {
             io::ErrorKind::StorageFull | io::ErrorKind::QuotaExceeded => Failure::Full,

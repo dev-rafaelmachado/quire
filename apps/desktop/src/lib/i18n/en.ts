@@ -473,6 +473,7 @@ export const en: Catalog = {
     userStateReasonFull: "disk full",
     userStateReasonDenied: "no permission",
     userStateReasonPrivate: "could not limit access to your user",
+    userStateReasonShared: "other users control the location",
     userStateReasonWrite: "write failed",
     userStateReasonRead: "read failed",
     scan: "could not start the scan",

@@ -413,6 +413,76 @@ mod tests {
         }
     }
 
+    /// Users (`S-1-5-32-545`), the group of every ordinary account, as an `icacls` SID.
+    #[cfg(windows)]
+    const USERS: &str = "*S-1-5-32-545";
+
+    #[cfg(windows)]
+    fn icacls(path: &Path, args: &[&str]) -> std::process::Output {
+        std::process::Command::new("icacls")
+            .arg(path)
+            .args(args)
+            .output()
+            .unwrap()
+    }
+
+    #[cfg(windows)]
+    fn assert_shared(state: &AppState) {
+        let warning = state.user_state.warning().unwrap();
+        assert_eq!(warning.code, "user_state_denied");
+        assert!(
+            warning.message.ends_with(": shared with other users"),
+            "{}",
+            warning.message
+        );
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_custom_location_others_may_change_is_refused_with_a_warning() {
+        // A3a: Users may modify the folder of the index, so they could rename or replace
+        // `user-state`. The app starts, the state stays off with a warning for the status bar,
+        // and nothing of it is written.
+        let tmp = tempfile::tempdir().unwrap();
+        let cache = tmp.path().join("cache");
+        fs::create_dir_all(&cache).unwrap();
+        let out = icacls(&cache, &["/grant", &format!("{USERS}:(OI)(CI)M")]);
+        assert!(out.status.success(), "icacls /grant: {out:?}");
+        let state = start(tmp.path(), &cache.join("index.sqlite")).unwrap();
+        assert_shared(&state);
+        assert!(!cache.join("user-state").exists());
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn an_existing_database_owned_by_another_account_is_left_with_a_warning() {
+        // The database made by an earlier start, now owned by Users: refused at the next
+        // start, before it is opened; its bytes stay as they were.
+        let tmp = tempfile::tempdir().unwrap();
+        let cache = tmp.path().join("cache");
+        fs::create_dir_all(&cache).unwrap();
+        let index = cache.join("index.sqlite");
+        drop(start(tmp.path(), &index).unwrap());
+        let db = cache.join("user-state").join("seen.sqlite");
+        assert!(db.exists());
+        let out = icacls(&db, &["/setowner", USERS]);
+        if !out.status.success() {
+            // Naming Users as owner needs the restore privilege of an elevated token (the CI).
+            let groups = std::process::Command::new("whoami")
+                .arg("/groups")
+                .output()
+                .unwrap();
+            let elevated = String::from_utf8_lossy(&groups.stdout).contains("S-1-16-12288");
+            assert!(!elevated, "icacls /setowner: {out:?}");
+            eprintln!("skipped: icacls /setowner needs an elevated token");
+            return;
+        }
+        let before = fs::read(&db).unwrap();
+        let state = start(tmp.path(), &index).unwrap();
+        assert_shared(&state);
+        assert_eq!(fs::read(&db).unwrap(), before);
+    }
+
     /// A junction needs no privilege on Windows, unlike a symbolic link (SCP-06).
     #[cfg(windows)]
     fn junction(target: &Path, at: &Path) {

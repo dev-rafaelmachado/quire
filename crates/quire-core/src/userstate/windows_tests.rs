@@ -1,7 +1,8 @@
 //! USR-04 on Windows (run by the Windows CI job): the state made private wherever it is, and
-//! nothing written where it cannot be. Other accounts are stood for by well-known SIDs, so the
-//! tests do not depend on the system's language: `Users` (`S-1-5-32-545`), the group every
-//! ordinary account is in, and `Everyone` (`S-1-1-0`).
+//! refused, with nothing written, where it cannot be (the rules are in `crates/quire-win-acl`).
+//! Other accounts are stood for by well-known SIDs, so the tests do not depend on the system's
+//! language: `Users` (`S-1-5-32-545`), the group every ordinary account is in, and `Everyone`
+//! (`S-1-1-0`).
 
 use std::fs;
 use std::path::Path;
@@ -9,6 +10,7 @@ use std::process::Command;
 
 use super::acl::{Access, access_of};
 use super::navigation::{Navigation, NavigationStore};
+use super::seen::{Limits, SeenStore};
 use super::{Failure, UserStateError, create_private, ensure_dir, make_private};
 
 const OWNER_ONLY: Access = Access {
@@ -36,6 +38,45 @@ fn open_to_others(path: &Path, inherit: bool) {
     grant(path, USERS, rights);
     let access = access_of(path).unwrap();
     assert!(!access.owner_only, "{}: {access:?}", path.display());
+}
+
+/// Makes Users the owner of `path`. That needs the restore privilege, which only an elevated
+/// token (as on the CI) has: elsewhere the test is skipped, said on stderr.
+fn owned_by_users(path: &Path) -> bool {
+    let out = Command::new("icacls")
+        .arg(path)
+        .args(["/setowner", USERS])
+        .output()
+        .unwrap();
+    if out.status.success() {
+        return true;
+    }
+    let groups = Command::new("whoami").arg("/groups").output().unwrap();
+    let elevated = String::from_utf8_lossy(&groups.stdout).contains("S-1-16-12288");
+    assert!(!elevated, "icacls /setowner: {out:?}");
+    eprintln!("skipped: icacls /setowner needs an elevated token");
+    false
+}
+
+fn listing(dir: &Path) -> Vec<std::ffi::OsString> {
+    let mut names: Vec<_> = fs::read_dir(dir)
+        .unwrap()
+        .map(|e| e.unwrap().file_name())
+        .collect();
+    names.sort();
+    names
+}
+
+fn shared(err: &UserStateError) {
+    assert_eq!(err.failure, Failure::Shared, "{err}");
+    assert_eq!(err.code(), "user_state_denied");
+    assert_eq!(
+        err.to_string(),
+        format!(
+            "local state: cannot write {}: shared with other users",
+            err.file
+        )
+    );
 }
 
 #[test]
@@ -103,4 +144,76 @@ fn a_list_that_cannot_be_set_stops_the_creation() {
         state.to_string(),
         "local state: cannot write user-state: not private"
     );
+}
+
+#[test]
+fn a_state_in_a_folder_others_may_change_is_refused_and_not_created() {
+    // A3a: Users may modify the folder that would hold `user-state` (rename or replace it).
+    let tmp = tempfile::tempdir().unwrap();
+    let cache = tmp.path().join("cache");
+    fs::create_dir(&cache).unwrap();
+    grant(&cache, USERS, "(OI)(CI)M");
+    let dir = cache.join("user-state");
+    shared(&ensure_dir(&dir).unwrap_err());
+    assert!(!dir.exists());
+}
+
+#[test]
+fn an_existing_state_folder_others_may_change_is_refused_and_left_as_it_is() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path().join("user-state");
+    fs::create_dir(&dir).unwrap();
+    fs::write(dir.join("navigation.json"), "{}").unwrap();
+    grant(&dir, USERS, "(DC)");
+    shared(&ensure_dir(&dir).unwrap_err());
+    // Not narrowed: the list is still the one found.
+    assert!(!access_of(&dir).unwrap().owner_only);
+}
+
+#[test]
+fn a_state_folder_or_file_owned_by_another_account_is_refused() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path().join("user-state");
+    ensure_dir(&dir).unwrap();
+    let file = dir.join("navigation.json");
+    fs::write(&file, "{\"version\":2}").unwrap();
+    if !owned_by_users(&file) {
+        return;
+    }
+    shared(&ensure_dir(&dir).unwrap_err());
+    shared(&UserStateError::from_io(
+        "navigation.json",
+        &make_private(&file).unwrap_err(),
+    ));
+    assert_eq!(fs::read(&file).unwrap(), b"{\"version\":2}");
+
+    let other = tmp.path().join("other").join("user-state");
+    fs::create_dir_all(&other).unwrap();
+    if !owned_by_users(&other) {
+        return;
+    }
+    shared(&ensure_dir(&other).unwrap_err());
+}
+
+#[test]
+fn an_existing_database_owned_by_another_account_is_not_opened_and_keeps_its_bytes() {
+    // The real path of `SeenStore::open`: the protection of the database fails, so no
+    // connection is handed out, and it is not migrated, removed or started over.
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path().join("user-state");
+    ensure_dir(&dir).unwrap();
+    drop(SeenStore::open(&dir, Limits::default()).unwrap());
+    let db = dir.join("seen.sqlite");
+    if !owned_by_users(&db) {
+        return;
+    }
+    let before = fs::read(&db).unwrap();
+    let files = listing(&dir);
+    let err = SeenStore::open(&dir, Limits::default())
+        .map(|_| ())
+        .unwrap_err();
+    shared(&err);
+    assert_eq!(err.file, "seen.sqlite");
+    assert_eq!(fs::read(&db).unwrap(), before);
+    assert_eq!(listing(&dir), files);
 }
