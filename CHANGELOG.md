@@ -13,8 +13,9 @@ What needs you, what changed since you saw it, the keyboard and the zoom.
   diverge, a task done without a gate and a file changed since you saw it. Each row says why
   and when, opens on the spot (a gate on its line, a change on its diff) and leaves the queue
   only when its cause goes away. Filters by project and kind, arrows, Enter and Alt+Home. A row
-  is checked again when you open it: if its cause went away, a copy is gone or the copies are
-  the same again, nothing opens, the queue is refreshed and you stay in it. With three or more
+  is checked again when you open it, a task under "Esperando outra coisa" too (it opens on the
+  line where the task is now): if its cause went away, a copy is gone or the copies are the
+  same again, nothing opens, the queue is refreshed and you stay in it. With three or more
   versions, you pick the two to compare.
 - **Seen and skip from the queue:** V marks a changed file as seen and P skips a row for now,
   also by button, with undo and the focus kept on the list. A row that seeing does not clear
