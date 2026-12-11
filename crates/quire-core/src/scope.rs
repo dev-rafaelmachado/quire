@@ -92,7 +92,51 @@ pub fn check(worktree: &Path, path: &Path) -> Scope {
 /// Opens `path` for reading only when it is inside `worktree`, and only the file that was
 /// checked (SCP-04). Returns the open file and its resolved path.
 pub fn open_checked(worktree: &Path, path: &Path) -> Result<(File, PathBuf), ScopeError> {
-    open_checked_with(worktree, path, |_| {})
+    open_checked_with(worktree, path, |attempt| between_hook(path, attempt))
+}
+
+#[cfg(not(test))]
+fn between_hook(_: &Path, _: usize) {}
+
+#[cfg(test)]
+use swap_hook::run as between_hook;
+
+/// Tests of the callers of [`open_checked`] (index, compare) move a target between the open and
+/// the second check of every scoped read on their thread, as `open_checked_with` does here.
+#[cfg(test)]
+pub(crate) mod swap_hook {
+    use std::cell::RefCell;
+    use std::path::Path;
+
+    type Hook = Box<dyn FnMut(&Path, usize)>;
+
+    thread_local! {
+        static HOOK: RefCell<Option<Hook>> = const { RefCell::new(None) };
+    }
+
+    /// Removes the hook when dropped.
+    pub(crate) struct Installed;
+
+    impl Drop for Installed {
+        fn drop(&mut self) {
+            HOOK.with(|h| h.borrow_mut().take());
+        }
+    }
+
+    /// Runs `hook` with the path asked for and the attempt, on this thread, until dropped.
+    #[must_use]
+    pub(crate) fn install(hook: impl FnMut(&Path, usize) + 'static) -> Installed {
+        HOOK.with(|h| *h.borrow_mut() = Some(Box::new(hook)));
+        Installed
+    }
+
+    pub(super) fn run(path: &Path, attempt: usize) {
+        HOOK.with(|h| {
+            if let Some(hook) = h.borrow_mut().as_mut() {
+                hook(path, attempt);
+            }
+        });
+    }
 }
 
 /// `open_checked` with a hook between the open and the second check; the target-swap tests use it.

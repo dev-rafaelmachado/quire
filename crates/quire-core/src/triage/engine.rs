@@ -450,5 +450,12 @@ fn content_now(source: &CopySource) -> Option<String> {
     if !files.iter().any(|f| preset.is_primary(f)) {
         return None;
     }
-    Some(model::fingerprint(&source.dir, &files, &|f| preset.is_primary(f)).0)
+    // Read through the scope reader: a file pointed out of the worktree after the listing
+    // above is refused when it is opened, never read (SCP-02, SCP-05).
+    Some(
+        model::fingerprint(&source.repo_root, &source.dir, &files, &|f| {
+            preset.is_primary(f)
+        })
+        .0,
+    )
 }

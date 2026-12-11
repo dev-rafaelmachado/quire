@@ -664,7 +664,9 @@ impl Index {
         }
 
         let (content_hash, mtime, unreadable) =
-            model::fingerprint_checked(&d.spec_dir, &d.files, &|f| preset.is_primary(f));
+            model::fingerprint_checked(&d.repo_root, &d.spec_dir, &d.files, &|f| {
+                preset.is_primary(f)
+            });
         let meta = derive_meta(&d.spec_dir, &d.files, preset);
         let id: i64 = self
             .conn
@@ -1018,5 +1020,63 @@ mod tests {
             )
             .unwrap();
         assert_eq!(tables, 2);
+    }
+
+    /// C4a (SCP-02, SCP-05): `spec.md` is a link inside the worktree when the scan lists it and
+    /// is pointed out of the worktree between the open and the second check of its read. The
+    /// index never hashes the outside content: the copy is fingerprinted as unreadable.
+    #[cfg(unix)]
+    #[test]
+    fn a_primary_file_swapped_out_of_the_worktree_is_not_fingerprinted() {
+        use std::os::unix::fs::symlink;
+        let tmp = tempfile::tempdir().unwrap();
+        let work = tmp.path().join("work");
+        let away = tmp.path().join("away");
+        let dir = work.join(".specs/features/acme-1");
+        fs::create_dir_all(&dir).unwrap();
+        fs::create_dir_all(work.join("notes")).unwrap();
+        fs::create_dir_all(&away).unwrap();
+        fs::write(work.join("notes/real.md"), "# Inside\n").unwrap();
+        fs::write(away.join("secret.md"), "# Secret\n").unwrap();
+        let link = dir.join("spec.md");
+        symlink(work.join("notes/real.md"), &link).unwrap();
+
+        let (l, secret) = (link.clone(), away.join("secret.md"));
+        let mut swapped = false;
+        let hook = crate::scope::swap_hook::install(move |path, _| {
+            if !swapped && path.ends_with("spec.md") {
+                swapped = true;
+                fs::remove_file(&l).unwrap();
+                symlink(&secret, &l).unwrap();
+            }
+        });
+        let mut index = Index::open_in_memory().unwrap();
+        let config = Config::default();
+        index
+            .reconcile(&[work.clone()], &config, &mut GitResolver::new(), |_| {})
+            .unwrap();
+        drop(hook);
+        assert_eq!(
+            fs::read_link(&link).unwrap(),
+            away.join("secret.md"),
+            "the hook ran"
+        );
+
+        let (hash, unreadable): (String, bool) = index
+            .conn
+            .query_row("SELECT content_hash, unreadable FROM instances", [], |r| {
+                Ok((r.get(0)?, r.get(1)?))
+            })
+            .unwrap();
+        assert!(unreadable);
+        let files = ["spec.md".to_owned()];
+        let md = |f: &str| f.ends_with(".md");
+        // What the outside content would hash to, from a plain copy of it inside a worktree.
+        let probe = tmp.path().join("probe");
+        fs::create_dir_all(&probe).unwrap();
+        fs::write(probe.join("spec.md"), "# Secret\n").unwrap();
+        assert_ne!(hash, model::fingerprint(&probe, &probe, &files, &md).0);
+        // The marker of a file that is not read.
+        assert_eq!(hash, model::fingerprint(&work, &dir, &files, &md).0);
     }
 }

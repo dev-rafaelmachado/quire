@@ -17,6 +17,7 @@ use crate::config::Config;
 use crate::git::{GitResolver, NameSource, ProjectIdentity};
 use crate::preset;
 use crate::scan::Discovery;
+use crate::scope;
 
 /// Main checkout or linked worktree (DUP-05).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
@@ -129,19 +130,25 @@ pub fn default_index(instances: &[Instance]) -> usize {
         .map_or(0, |(i, _)| i)
 }
 
-/// Content hash and newest mtime of the primary files of a folder.
+/// Content hash and newest mtime of the primary files of a folder of the worktree `worktree`.
 pub fn fingerprint(
+    worktree: &Path,
     spec_dir: &Path,
     files: &[String],
     is_primary: &dyn Fn(&str) -> bool,
 ) -> (String, Option<i64>) {
-    let (hash, newest, _) = fingerprint_checked(spec_dir, files, is_primary);
+    let (hash, newest, _) = fingerprint_checked(worktree, spec_dir, files, is_primary);
     (hash, newest)
 }
 
 /// [`fingerprint`], plus whether some primary file could not be read (its marker is in the
 /// hash, so the hash is only good until the file reads again).
+///
+/// Each file is read through [`scope::read`]: a file that leads out of `worktree` when it is
+/// opened (a link pointed elsewhere after the listing) is never read and counts as unreadable
+/// (SCP-02, SCP-05).
 pub fn fingerprint_checked(
+    worktree: &Path,
     spec_dir: &Path,
     files: &[String],
     is_primary: &dyn Fn(&str) -> bool,
@@ -153,13 +160,14 @@ pub fn fingerprint_checked(
         let path = spec_dir.join(name);
         hasher.update(name.as_bytes());
         hasher.update(&[0]);
-        match fs::read(&path) {
+        match scope::read(worktree, &path) {
             Ok(bytes) => {
                 let normalized = normalize_newlines(&bytes);
                 hasher.update(&(normalized.len() as u64).to_le_bytes());
                 hasher.update(&normalized);
             }
-            // Unreadable files still count as "present but different from readable ones".
+            // Unreadable files, and files that lead out of the worktree, still count as
+            // "present but different from readable ones".
             Err(_) => {
                 unreadable = true;
                 hasher.update(b"\xffunreadable");
@@ -204,8 +212,9 @@ pub fn build_projects(
             continue;
         }
         let facts = git.worktree_facts(&d.repo_root);
-        let (content_hash, mtime_ms) =
-            fingerprint(&d.spec_dir, &d.files, &|f| preset.is_primary(f));
+        let (content_hash, mtime_ms) = fingerprint(&d.repo_root, &d.spec_dir, &d.files, &|f| {
+            preset.is_primary(f)
+        });
         let instance = Instance {
             spec_dir: d.spec_dir.clone(),
             repo_root: d.repo_root.clone(),
@@ -353,12 +362,12 @@ mod tests {
         let md = |f: &str| f.ends_with(".md");
         let files_a = vec!["spec.md".to_owned()];
         let files_b = vec!["image.png".to_owned(), "spec.md".to_owned()];
-        let (ha, ma) = fingerprint(&a, &files_a, &md);
-        let (hb, _) = fingerprint(&b, &files_b, &md);
+        let (ha, ma) = fingerprint(tmp.path(), &a, &files_a, &md);
+        let (hb, _) = fingerprint(tmp.path(), &b, &files_b, &md);
         assert_eq!(ha, hb);
         assert!(ma.is_some());
         fs::write(b.join("spec.md"), "x\ny\nz\n").unwrap();
-        assert_ne!(ha, fingerprint(&b, &files_b, &md).0);
+        assert_ne!(ha, fingerprint(tmp.path(), &b, &files_b, &md).0);
     }
 
     #[test]
@@ -367,8 +376,9 @@ mod tests {
         fs::write(tmp.path().join("spec.md"), "x").unwrap();
         fs::write(tmp.path().join("tasks.md"), "y").unwrap();
         let md = |f: &str| f.ends_with(".md");
-        let one = fingerprint(tmp.path(), &["spec.md".to_owned()], &md).0;
+        let one = fingerprint(tmp.path(), tmp.path(), &["spec.md".to_owned()], &md).0;
         let two = fingerprint(
+            tmp.path(),
             tmp.path(),
             &["spec.md".to_owned(), "tasks.md".to_owned()],
             &md,

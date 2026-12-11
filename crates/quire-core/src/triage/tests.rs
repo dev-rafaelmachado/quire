@@ -939,3 +939,76 @@ fn r4_pair_still_diverged_converged_or_gone() {
         PairResolution::OtherSpec
     );
 }
+
+/// C4a (SCP-02, SCP-05) on the compare path: the `spec.md` of copy A is a link inside its
+/// worktree when it is listed and is pointed out of the worktree, at a file with the same text
+/// as copy B, between the open and the second check of its read. The fingerprint never reads
+/// the outside file: the pair still diverges (an outside read would call it converged) and the
+/// index is behind for A, whose file is now unreadable.
+#[cfg(unix)]
+#[test]
+fn a_compare_never_fingerprints_a_file_swapped_out_of_the_worktree() {
+    use std::os::unix::fs::symlink;
+    use std::path::Path;
+    use std::sync::Arc;
+
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path().canonicalize().unwrap();
+    let (work_a, work_b, away) = (root.join("a"), root.join("b"), root.join("away"));
+    let dir_of = |w: &Path| w.join(".specs/features").join(SPEC);
+    let (dir_a, dir_b) = (dir_of(&work_a), dir_of(&work_b));
+    for d in [&dir_a, &dir_b, &away, &work_a.join("notes")] {
+        std::fs::create_dir_all(d).unwrap();
+    }
+    std::fs::write(work_a.join("notes/real.md"), "# Inside\n").unwrap();
+    std::fs::write(dir_b.join("spec.md"), "# Secret\n").unwrap();
+    std::fs::write(away.join("secret.md"), "# Secret\n").unwrap();
+    let link = dir_a.join("spec.md");
+    symlink(work_a.join("notes/real.md"), &link).unwrap();
+
+    let settings = Arc::new(CopySettings::resolve(
+        &crate::Config::default(),
+        "acme",
+        SPEC,
+    ));
+    let source = |work: &Path, dir: &Path| {
+        let files = crate::scan::list_files(work, dir);
+        let preset = &settings.preset;
+        let (hash, _) = crate::model::fingerprint(work, dir, &files, &|f| preset.is_primary(f));
+        CopySource {
+            identity: id(PROJECT, SPEC, &dir.to_string_lossy()),
+            dir: dir.to_path_buf(),
+            repo_root: work.to_path_buf(),
+            content_hash: hash,
+            files: files.into_iter().map(|f| (f, 0, None)).collect(),
+            git: false,
+            settings: settings.clone(),
+            changed: None,
+        }
+    };
+    let (a, b) = (source(&work_a, &dir_a), source(&work_b, &dir_b));
+    assert_ne!(a.content_hash, b.content_hash);
+
+    let (l, secret, watched) = (link.clone(), away.join("secret.md"), dir_a.clone());
+    let mut swapped = false;
+    let hook = crate::scope::swap_hook::install(move |path, _| {
+        if !swapped && path.starts_with(&watched) && path.ends_with("spec.md") {
+            swapped = true;
+            std::fs::remove_file(&l).unwrap();
+            symlink(&secret, &l).unwrap();
+        }
+    });
+    let check = check_pair(&[a.clone(), b.clone()], &a.identity, &b.identity);
+    drop(hook);
+    assert_eq!(std::fs::read_link(&link).unwrap(), away.join("secret.md"));
+    assert_eq!(
+        check,
+        PairCheck {
+            resolution: PairResolution::Diverged {
+                a: a.identity.clone(),
+                b: b.identity.clone(),
+            },
+            index_behind: true,
+        }
+    );
+}
