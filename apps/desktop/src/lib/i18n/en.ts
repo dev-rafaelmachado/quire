@@ -529,6 +529,7 @@ export const en: Catalog = {
     eolCrlf: "CRLF",
     target: "Edits go to {branch} · {worktree}",
     otherVersions: { one: "This spec has {n} copy, and it differs from this one. The edit applies to this copy only and does not spread.", other: "This spec has {n} copies, and they are not all the same. The edit applies to this copy only and does not spread." },
+    otherVersionsShort: { one: "{n} copy differs from this one: the edit stays in this copy.", other: "{n} copies, not all the same: the edit stays in this copy." },
   },
   conflict: {
     title: "{name} changed on disk",

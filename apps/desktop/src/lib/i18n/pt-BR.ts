@@ -527,6 +527,7 @@ export const ptBR = {
     eolCrlf: "CRLF",
     target: "Edições vão para {branch} · {worktree}",
     otherVersions: { one: "Esta spec tem {n} cópia, e ela não é igual a esta. A edição vale só para esta cópia e não se propaga.", other: "Esta spec tem {n} cópias, e elas não são todas iguais. A edição vale só para esta cópia e não se propaga." },
+    otherVersionsShort: { one: "{n} cópia difere desta: a edição vale só para esta.", other: "{n} cópias, não todas iguais: a edição vale só para esta." },
   },
   conflict: {
     title: "{name} mudou no disco",

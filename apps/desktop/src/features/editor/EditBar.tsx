@@ -1,8 +1,9 @@
 import { Lock, Save, TriangleAlert } from "lucide-react";
 import { useLayoutEffect, useRef } from "react";
+import { SHORT_HEIGHT, useWindowHeight } from "../../app/viewport";
 import { t } from "../../lib/i18n";
 import { errorText } from "../../lib/i18n/errors";
-import { Button, Chip, SaveFailure, Segmented, tooltipProps } from "../../ui";
+import { Button, Chip, cx, SaveFailure, Segmented, tooltipProps } from "../../ui";
 import { useConflict } from "../conflict/store";
 import { keysText } from "../shortcuts/catalog";
 import { confirmLeave } from "../unsaved/store";
@@ -64,11 +65,17 @@ export function EditBar({ inline = false }: { inline?: boolean }) {
   const save = useEditor((s) => s.save);
   const cancelMixed = useEditor((s) => s.cancelMixed);
   const detail = useSpecView((s) => s.detail);
+  // In a short window (960x700 at 150% and up) the bar keeps to two short lines, so the editor
+  // keeps the height (T23): Save stays on the line of the switch, the copy that receives the save
+  // takes one line of its own, cut with an ellipsis (whole in its tooltip), and the note about
+  // the other copies uses its short text.
+  const short = useWindowHeight() < SHORT_HEIGHT;
   if (!buffer) return null;
   const target = detail ? displayed(detail) : undefined;
   const versions = detail?.spec.versionsBadge ?? null;
   const locked = buffer.locked;
   const editing = mode !== "read";
+  const targetText = target ? t("editor.target", { branch: target.branch ?? t("specView.detached"), worktree: worktreeName(target) }) : null;
   const eol = buffer.format?.eol === "crlf" ? t("editor.eolCrlf") : t("editor.eolLf");
   const modes = (
     <Segmented<EditMode>
@@ -110,11 +117,9 @@ export function EditBar({ inline = false }: { inline?: boolean }) {
           </Chip>
         ) : null}
         {editing && buffer.readOnly ? <Chip>{t("editor.readOnly")}</Chip> : null}
-        {editing && target ? (
+        {editing && targetText && !short ? (
           // Which copy receives the save (INS-01).
-          <span className="font-code text-xs text-muted">
-            {t("editor.target", { branch: target.branch ?? t("specView.detached"), worktree: worktreeName(target) })}
-          </span>
+          <span className="font-code text-xs text-muted">{targetText}</span>
         ) : null}
         <div className="flex-1" />
         {editing ? (
@@ -131,11 +136,16 @@ export function EditBar({ inline = false }: { inline?: boolean }) {
           </span>
         ) : null}
       </div>
+      {editing && targetText && short ? (
+        <p data-edit-target="" className="m-0 -mt-0.5 truncate px-6 pb-1.5 font-code text-xs text-muted" {...tooltipProps(targetText)}>
+          {targetText}
+        </p>
+      ) : null}
       {editing && versions !== null ? (
         // Other copies differ; this edit stays in this one (INS-02).
-        <p role="note" className="m-0 flex items-center gap-2 bg-acc-bg px-6 py-1.5 text-[12.5px] text-acc">
+        <p role="note" className={cx("m-0 flex items-center gap-2 bg-acc-bg px-6 text-[12.5px] text-acc", short ? "py-1" : "py-1.5")}>
           <TriangleAlert aria-hidden="true" className="size-3.5 flex-none" />
-          {t("editor.otherVersions", { n: versions })}
+          {t(short ? "editor.otherVersionsShort" : "editor.otherVersions", { n: versions })}
         </p>
       ) : null}
       {confirming ? (

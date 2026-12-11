@@ -21,6 +21,7 @@ const { useConflict } = await import("../conflict/store");
 const { applyListChange } = await import("../spec-view/live");
 const { useSpecView } = await import("../spec-view/store");
 const { useWorkspace } = await import("../workspace/store");
+const { tipOf } = await import("../../ui/tooltip.testing");
 
 const LF = { bom: false, eol: "lf" as const, mixed: false, finalNewline: true };
 const inst = (id: number, branch: string, root: string): InstanceSummary => ({
@@ -61,6 +62,39 @@ describe("editing with several copies (INS-01, INS-02, INS-04)", () => {
     render(<EditBar />);
     expect(screen.getByText("Edições vão para main · ws/acme_gateway")).toBeTruthy();
     expect(screen.getByRole("note").textContent).toContain("Esta spec tem 2 cópias, e elas não são todas iguais");
+  });
+
+  it("in a short window keeps the bar to the switch line, the copy line and a short note (T23)", () => {
+    const height = window.innerHeight;
+    try {
+      // 960x700 at 200%: 350 CSS px.
+      window.innerHeight = 350;
+      dirtyOn(10);
+      useSpecView.setState({ detail: detail([a, b], 2) });
+      render(<EditBar />);
+      // The copy that receives the save has a line of its own, cut with an ellipsis, whole in
+      // its tooltip; Save stays on the line of the switch.
+      const target = screen.getByText("Edições vão para main · ws/acme_gateway");
+      expect(target.hasAttribute("data-edit-target")).toBe(true);
+      expect(target.className.split(" ")).toContain("truncate");
+      expect(tipOf(target)).toBe("Edições vão para main · ws/acme_gateway");
+      const save = screen.getByRole("button", { name: "Salvar" });
+      const row = save.closest(".min-h-11")!;
+      expect(row.contains(screen.getByRole("radiogroup", { name: "Modo do arquivo" }))).toBe(true);
+      expect(row.contains(target)).toBe(false);
+      expect(row.nextElementSibling).toBe(target);
+      // The note about the other copies says the same in fewer words.
+      expect(screen.getByRole("note").textContent).toBe("2 cópias, não todas iguais: a edição vale só para esta.");
+      expect(screen.getByRole("note").className).toContain("py-1");
+      cleanup();
+      // A tall window keeps the long forms, the copy on the switch line.
+      window.innerHeight = 700;
+      render(<EditBar />);
+      expect(screen.getByText("Edições vão para main · ws/acme_gateway").hasAttribute("data-edit-target")).toBe(false);
+      expect(screen.getByRole("note").textContent).toContain("Esta spec tem 2 cópias");
+    } finally {
+      window.innerHeight = height;
+    }
   });
 
   it("the copy on screen disappears with unsaved changes: no silent switch, buffer kept", () => {
