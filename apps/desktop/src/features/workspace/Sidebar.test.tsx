@@ -67,7 +67,7 @@ describe("Sidebar", () => {
       scan: { phase: "failed", found: 0, processed: 0, total: 0, errors: [], message: "index busy: database is locked", code: "index_busy" },
     });
     render(<Sidebar />);
-    const label = screen.getByText("Índice ocupado; tentando de novo");
+    const label = screen.getByText("Índice ocupado");
     expect(label.getAttribute("title")).toBe("Índice ocupado por outra operação; nova tentativa automática em instantes");
     expect(screen.queryByText(/erro no cache/)).toBeNull();
     expect(screen.queryByText(/database is locked/)).toBeNull();

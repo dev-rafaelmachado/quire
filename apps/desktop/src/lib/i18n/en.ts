@@ -60,7 +60,7 @@ export const en: Catalog = {
     indexing: "Indexing {done} of {total}",
     done: "Scan finished",
     failed: "Scan failed: {message}",
-    indexBusy: "Index busy; retrying",
+    indexBusy: "Index busy",
     idle: "Waiting for scan",
     found: { one: "{n} spec found", other: "{n} specs found" },
     summary: "{projects} · {extra} · {specs}",

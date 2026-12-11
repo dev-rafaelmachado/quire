@@ -58,7 +58,7 @@ export const ptBR = {
     indexing: "Indexando {done} de {total}",
     done: "Varredura concluída",
     failed: "Falha na varredura: {message}",
-    indexBusy: "Índice ocupado; tentando de novo",
+    indexBusy: "Índice ocupado",
     idle: "Aguardando varredura",
     found: { one: "{n} spec encontrada", other: "{n} specs encontradas" },
     summary: "{projects} · {extra} · {specs}",
