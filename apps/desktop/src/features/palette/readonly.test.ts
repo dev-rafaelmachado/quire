@@ -34,6 +34,7 @@ const WRITERS = [
   "markSeen",
   "markSpecUnseen",
   "markProjectSeen",
+  "markFilesSeen",
   "undoSeen",
   "triageResolve",
 ];
