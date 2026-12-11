@@ -259,6 +259,55 @@ fn the_preset_and_the_levels_come_from_the_config() {
     );
 }
 
+/// T33: a preset named before `sdd` that extends it inherits the configured `sdd` table, the
+/// same whichever name of `sdd` the file uses (the audit's case: 7 problems with the old name,
+/// 12 with `sdd`, as `mid` then built on the built-in preset).
+#[test]
+fn a_derived_preset_inherits_the_same_sdd_table_under_either_name() {
+    let lab = Lab::new();
+    let config = lab.home.join("quire.toml");
+    let mut counts = Vec::new();
+    for (table, base) in [
+        ("exban", "exban"),
+        ("sdd", "sdd"),
+        ("exban", "sdd"),
+        ("sdd", "exban"),
+    ] {
+        fs::write(
+            &config,
+            format!("[presets.{table}]\ntasks = \"none\"\n\n[presets.mid]\nextends = \"{base}\"\n"),
+        )
+        .unwrap();
+        let o = lab.lint(
+            &lab.lab(),
+            &[
+                "--config",
+                config.to_str().unwrap(),
+                "--preset",
+                "mid",
+                "--format",
+                "json",
+                DEFECTS,
+            ],
+        );
+        let err = stderr(&o);
+        assert!(err.contains("preset mid (--preset)"), "{err}");
+        let parsed: serde_json::Value = serde_json::from_str(&stdout(&o)).unwrap();
+        let problems = parsed["problems"].as_array().unwrap();
+        // `tasks = "none"` is inherited: no rule that reads the tasks grammar fires.
+        assert!(
+            problems.iter().all(|p| p["rule"] != "unknown-dependency"),
+            "{table}/{base}: {problems:?}"
+        );
+        counts.push((
+            problems.len(),
+            parsed["errors"].clone(),
+            parsed["warnings"].clone(),
+        ));
+    }
+    assert!(counts.windows(2).all(|w| w[0] == w[1]), "{counts:?}");
+}
+
 #[test]
 fn json_is_valid_and_stable() {
     let lab = Lab::new();

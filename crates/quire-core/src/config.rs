@@ -282,6 +282,135 @@ fn compile(
         .map_err(|e| invalid(text, src.span(), format!("invalid {name}: {e}")))
 }
 
+/// Builds the presets of `config.toml`, each after its base (T33): the order of the names in the
+/// file does not matter, and the `sdd` table is already the one chosen between its two names.
+struct PresetResolver<'a> {
+    text: &'a str,
+    /// The table of each preset, by canonical name.
+    tables: &'a BTreeMap<String, &'a RawPreset>,
+    builtins: &'a BTreeMap<String, Preset>,
+    built: &'a mut BTreeMap<String, Preset>,
+    /// The presets being built, base last, to report a cycle.
+    chain: Vec<String>,
+    legacy: &'a mut Vec<LegacyPresetName>,
+}
+
+impl PresetResolver<'_> {
+    fn build(&mut self, name: &str) -> Result<(), ConfigError> {
+        if self.built.contains_key(name) {
+            return Ok(());
+        }
+        let text = self.text;
+        let rp = self.tables[name];
+        self.chain.push(name.to_owned());
+        // No `extends`: the built-in preset of the same name, else `generic`, as configured.
+        let base = match &rp.extends {
+            Some(b) => {
+                if preset::is_legacy_name(b.get_ref()) {
+                    self.legacy.push(LegacyPresetName {
+                        scope: format!("presets.{name}"),
+                        key: "extends".into(),
+                        value: b.get_ref().clone(),
+                        project: None,
+                        preset: Some(name.to_owned()),
+                    });
+                }
+                preset::canonical_name(b.get_ref())
+            }
+            None if self.builtins.contains_key(name) => name,
+            None => preset::GENERIC,
+        };
+        // A preset that extends its own name builds on the built-in one.
+        let mut p = if base != name && self.tables.contains_key(base) {
+            if self.chain.iter().any(|c| c == base) {
+                return Err(self.cycle(base));
+            }
+            self.build(base)?;
+            self.built[base].clone()
+        } else {
+            match (self.builtins.get(base), &rp.extends) {
+                (Some(p), _) => p.clone(),
+                (None, Some(b)) => {
+                    return Err(invalid(
+                        text,
+                        b.span(),
+                        format!("unknown base preset \"{}\"", b.get_ref()),
+                    ));
+                }
+                (None, None) => Preset::generic(),
+            }
+        };
+        p.name = name.to_owned();
+        if let Some(files) = &rp.primary_files {
+            p.primary_files = PrimaryFiles::Names(files.clone());
+        }
+        if let Some(exts) = &rp.primary_extensions {
+            p.primary_files = PrimaryFiles::Extensions(
+                exts.iter()
+                    .map(|e| e.trim_start_matches('.').to_owned())
+                    .collect(),
+            );
+        }
+        if let Some(h) = &rp.header_files {
+            p.header_files = h.clone();
+        }
+        if let Some(t) = &rp.tasks {
+            p.tasks = match t.get_ref().as_str() {
+                "phases" => TasksGrammar::Phases,
+                "none" => TasksGrammar::None,
+                other => {
+                    return Err(invalid(
+                        text,
+                        t.span(),
+                        format!("tasks must be \"phases\" or \"none\", got \"{other}\""),
+                    ));
+                }
+            };
+        }
+        if let Some(r) = compile(text, &rp.id_pattern, "id_pattern")? {
+            p.id_pattern = r;
+        }
+        if let Some(r) = compile(text, &rp.issue_key_pattern, "issue_key_pattern")? {
+            p.issue_key_pattern = r;
+        }
+        if let Some(r) = compile(text, &rp.decision_pattern, "decision_pattern")? {
+            p.decision_pattern = r;
+        }
+        if let Some(b) = rp.file_line {
+            p.file_line = b;
+        }
+        if let Some(t) = &rp.templates {
+            for (file, text) in t {
+                p.templates.insert(file.clone(), text.clone());
+            }
+        }
+        self.chain.pop();
+        self.built.insert(name.to_owned(), p);
+        Ok(())
+    }
+
+    /// The error for a chain of `extends` that comes back to `base`, which is being built: at the
+    /// first explicit `extends` of the cycle (one always is, as only `generic` is implicit).
+    fn cycle(&self, base: &str) -> ConfigError {
+        let members: Vec<&String> = self.chain.iter().skip_while(|c| *c != base).collect();
+        let names: Vec<String> = members
+            .iter()
+            .map(|c| c.as_str())
+            .chain(std::iter::once(base))
+            .map(|c| format!("\"{c}\""))
+            .collect();
+        let span = members
+            .iter()
+            .find_map(|c| self.tables[c.as_str()].extends.as_ref())
+            .map_or(0..0, Spanned::span);
+        invalid(
+            self.text,
+            span,
+            format!("preset inheritance cycle: {}", names.join(" -> ")),
+        )
+    }
+}
+
 impl Config {
     /// Parses `config.toml` text. Paths starting with `~/` are expanded.
     pub fn parse(text: &str) -> Result<Self, ConfigError> {
@@ -293,108 +422,52 @@ impl Config {
                 message: e.message().to_owned(),
             }
         })?;
-        let mut presets = builtin_presets();
         let mut lint = LintSettings::default();
         let mut state = StateSettings::default();
         let mut legacy_preset_names = Vec::new();
-        // Tables are read in the order of the names as written, so a table under the old name
-        // of `sdd` is read where it always was. It is the `sdd` table; when the file also has
-        // `[presets.sdd]`, that one wins and the old table is ignored (T33).
+        // First the table of each preset: the one under the old name of `sdd` is the `sdd`
+        // table, unless the file also has `[presets.sdd]`, which wins (T33).
+        let sdd_written = raw.presets.contains_key(preset::SDD);
+        let mut tables: BTreeMap<String, &RawPreset> = BTreeMap::new();
         for (written, rp) in &raw.presets {
-            let name = preset::canonical_name(written).to_owned();
             if preset::is_legacy_name(written) {
                 legacy_preset_names.push(LegacyPresetName {
                     scope: "presets".into(),
                     key: written.clone(),
                     value: written.clone(),
                     project: None,
-                    preset: Some(name.clone()),
+                    preset: Some(preset::SDD.into()),
                 });
-                if raw.presets.contains_key(&name) {
+                if sdd_written {
                     continue;
                 }
             }
-            let name = &name;
+            tables.insert(preset::canonical_name(written).to_owned(), rp);
+        }
+        for (name, rp) in &tables {
             if let Some(t) = &rp.lint {
                 lint.presets.insert(name.clone(), t.clone());
             }
             if let Some(t) = &rp.state {
                 state.presets.insert(name.clone(), t.clone());
             }
-            let base_name = match &rp.extends {
-                Some(b) => {
-                    let base = preset::canonical_name(b.get_ref());
-                    if !presets.contains_key(base) {
-                        return Err(invalid(
-                            text,
-                            b.span(),
-                            format!("unknown base preset \"{}\"", b.get_ref()),
-                        ));
-                    }
-                    if preset::is_legacy_name(b.get_ref()) {
-                        legacy_preset_names.push(LegacyPresetName {
-                            scope: format!("presets.{written}"),
-                            key: "extends".into(),
-                            value: b.get_ref().clone(),
-                            project: None,
-                            preset: Some(name.clone()),
-                        });
-                    }
-                    base.to_owned()
-                }
-                None if presets.contains_key(name) => name.clone(),
-                None => preset::GENERIC.to_owned(),
-            };
-            let mut p = presets
-                .get(&base_name)
-                .cloned()
-                .unwrap_or_else(Preset::generic);
-            p.name = name.clone();
-            if let Some(files) = &rp.primary_files {
-                p.primary_files = PrimaryFiles::Names(files.clone());
-            }
-            if let Some(exts) = &rp.primary_extensions {
-                p.primary_files = PrimaryFiles::Extensions(
-                    exts.iter()
-                        .map(|e| e.trim_start_matches('.').to_owned())
-                        .collect(),
-                );
-            }
-            if let Some(h) = &rp.header_files {
-                p.header_files = h.clone();
-            }
-            if let Some(t) = &rp.tasks {
-                p.tasks = match t.get_ref().as_str() {
-                    "phases" => TasksGrammar::Phases,
-                    "none" => TasksGrammar::None,
-                    other => {
-                        return Err(invalid(
-                            text,
-                            t.span(),
-                            format!("tasks must be \"phases\" or \"none\", got \"{other}\""),
-                        ));
-                    }
-                };
-            }
-            if let Some(r) = compile(text, &rp.id_pattern, "id_pattern")? {
-                p.id_pattern = r;
-            }
-            if let Some(r) = compile(text, &rp.issue_key_pattern, "issue_key_pattern")? {
-                p.issue_key_pattern = r;
-            }
-            if let Some(r) = compile(text, &rp.decision_pattern, "decision_pattern")? {
-                p.decision_pattern = r;
-            }
-            if let Some(b) = rp.file_line {
-                p.file_line = b;
-            }
-            if let Some(t) = &rp.templates {
-                for (file, text) in t {
-                    p.templates.insert(file.clone(), text.clone());
-                }
-            }
-            presets.insert(name.clone(), p);
         }
+        // Then each preset after its base, whatever the order of the names in the file.
+        let builtins = builtin_presets();
+        let mut built = BTreeMap::new();
+        let mut resolver = PresetResolver {
+            text,
+            tables: &tables,
+            builtins: &builtins,
+            built: &mut built,
+            chain: Vec::new(),
+            legacy: &mut legacy_preset_names,
+        };
+        for name in tables.keys() {
+            resolver.build(name)?;
+        }
+        let mut presets = builtins;
+        presets.extend(built);
         let mut projects = BTreeMap::new();
         for (name, rp) in raw.projects {
             if let Some(t) = rp.lint {
@@ -976,6 +1049,141 @@ extends = "exban"
         assert!(sdd.is_primary("spec.md") && !sdd.is_primary("tasks.md"));
         assert!(c.lint.presets.is_empty());
         assert_eq!(c.preset_names().collect::<Vec<_>>(), ["generic", "sdd"]);
+    }
+
+    /// The old name of `sdd`, spelled once for the tests below.
+    const LEGACY_NAME: &str = "exban";
+
+    /// A base table `[presets.<table>]` with its `lint` and `state` tables, and a preset
+    /// `derived` that extends it as `base`; with `decoy`, a different table under the other name
+    /// of `sdd` too, which `[presets.sdd]` must win over.
+    fn inheritance(table: &str, base: &str, derived: &str, decoy: bool) -> String {
+        let mut text = String::new();
+        if decoy {
+            let other = if table == preset::SDD {
+                LEGACY_NAME
+            } else {
+                preset::SDD
+            };
+            text.push_str(&format!(
+                "[presets.{other}]\ntasks = \"phases\"\nprimary_files = [\"other.md\"]\n\
+                 [presets.{other}.lint]\nduplicate-id = \"error\"\nunknown-id = \"off\"\n\
+                 [presets.{other}.state.note]\nci = [\"outra frase\"]\n"
+            ));
+        }
+        text.push_str(&format!(
+            "[presets.{table}]\ntasks = \"none\"\nprimary_files = [\"spec.md\", \"tasks.md\"]\n\
+             [presets.{table}.lint]\nduplicate-id = \"off\"\n\
+             [presets.{table}.state.note]\nci = [\"aguardando CI\"]\n\
+             [presets.{derived}]\nextends = \"{base}\"\nheader_files = [\"spec.md\"]\n\
+             [presets.{derived}.lint]\nunknown-id = \"warning\"\n\
+             [presets.{derived}.state.note]\nci = [\"esperando build\"]\n\
+             [projects.d]\npreset = \"{derived}\"\n[projects.s]\npreset = \"{base}\"\n"
+        ));
+        text
+    }
+
+    /// What a configuration gives `derived` and `sdd`: the presets, the lint levels and the
+    /// state vocabulary of a project of each.
+    fn outcome(c: &Config, derived: &str) -> Vec<String> {
+        use crate::lint::Levels;
+        use crate::state::StateVocabulary;
+        [(derived, "d"), (preset::SDD, "s")]
+            .into_iter()
+            .flat_map(|(name, project)| {
+                let p = c.preset(name).unwrap();
+                let levels = Levels::resolve(c, project, name, "spec-01").0;
+                let vocab = StateVocabulary::resolve(c, project, p).0;
+                [
+                    format!("{p:?}"),
+                    format!("{levels:?}"),
+                    format!("{vocab:?}"),
+                ]
+            })
+            .collect()
+    }
+
+    #[test]
+    fn inheritance_does_not_depend_on_the_order_of_the_names() {
+        // `aaa` and `mid` sort before `sdd`, `team` between both names, `zzz` after both.
+        for derived in ["aaa", "mid", "team", "zzz"] {
+            let expected = Config::parse(&inheritance("sdd", "sdd", derived, false)).unwrap();
+            let d = expected.preset(derived).unwrap();
+            assert_eq!(d.tasks, TasksGrammar::None, "{derived}");
+            assert!(d.is_primary("tasks.md") && !d.is_primary("design.md"));
+            assert_eq!(d.header_files, ["spec.md"]);
+            let expected = outcome(&expected, derived);
+            for (table, base, decoy) in [
+                (LEGACY_NAME, LEGACY_NAME, false),
+                (LEGACY_NAME, "sdd", false),
+                ("sdd", LEGACY_NAME, false),
+                ("sdd", "sdd", true),
+                ("sdd", LEGACY_NAME, true),
+            ] {
+                let text = inheritance(table, base, derived, decoy);
+                let c = Config::parse(&text).unwrap();
+                assert_eq!(outcome(&c, derived), expected, "{text}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_chain_of_bases_is_built_in_order_and_a_cycle_is_an_error() {
+        // `aaa` extends `mid`, which extends the `sdd` table, both named before it.
+        let chain = |base: &str| {
+            format!(
+                "[presets.aaa]\nextends = \"mid\"\n[presets.mid]\nextends = \"{base}\"\n\
+                 [presets.{base}]\ntasks = \"none\"\n"
+            )
+        };
+        for base in ["sdd", LEGACY_NAME] {
+            let c = Config::parse(&chain(base)).unwrap();
+            for name in ["aaa", "mid", "sdd"] {
+                assert_eq!(c.preset(name).unwrap().tasks, TasksGrammar::None, "{name}");
+            }
+            assert!(c.preset("aaa").unwrap().is_primary("spec.md"));
+        }
+        // A base defined later in the file is found, and a preset without `extends` builds on
+        // the `generic` table, wherever it is.
+        let c = Config::parse(
+            "[presets.aaa]\nextends = \"zzz\"\n[presets.zzz]\nprimary_extensions = [\"txt\"]\n\
+             [presets.docs]\n[presets.generic]\nheader_files = [\"README.md\"]\n",
+        )
+        .unwrap();
+        assert!(c.preset("aaa").unwrap().is_primary("a.txt"));
+        assert_eq!(c.preset("docs").unwrap().header_files, ["README.md"]);
+        // A preset that extends its own built-in name builds on the built-in one.
+        let c = Config::parse("[presets.sdd]\nextends = \"sdd\"\ntasks = \"none\"\n").unwrap();
+        assert!(c.preset("sdd").unwrap().is_primary("design.md"));
+        for (text, cycle) in [
+            (
+                "[presets.a]\nextends = \"b\"\n[presets.b]\nextends = \"a\"\n",
+                "\"a\" -> \"b\" -> \"a\"",
+            ),
+            (
+                &*format!(
+                    "[presets.{LEGACY_NAME}]\nextends = \"team\"\n[presets.team]\nextends = \"sdd\"\n"
+                ),
+                "\"sdd\" -> \"team\" -> \"sdd\"",
+            ),
+            (
+                "[presets.generic]\nextends = \"x\"\n[presets.x]\ntasks = \"none\"\n",
+                "\"generic\" -> \"x\" -> \"generic\"",
+            ),
+        ] {
+            let err = Config::parse(text).unwrap_err();
+            assert!(
+                matches!(err, ConfigError::Invalid { line, .. } if line > 0),
+                "{err:?}"
+            );
+            assert!(err.to_string().contains(cycle), "{err}");
+            assert!(!err.to_string().contains(LEGACY_NAME), "{err}");
+        }
+        let err = Config::parse("[presets.foo]\nextends = \"foo\"\n").unwrap_err();
+        assert!(
+            err.to_string().contains("unknown base preset \"foo\""),
+            "{err}"
+        );
     }
 
     #[test]
