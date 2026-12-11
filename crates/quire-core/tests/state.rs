@@ -76,9 +76,9 @@ fn generic_folder_reads_blockers_only() {
 }
 
 #[test]
-fn exban_folder_reads_notes_blockers_and_status() {
+fn sdd_folder_reads_notes_blockers_and_status() {
     use NoteCategory::*;
-    let got = both("exban", &Preset::exban());
+    let got = both("sdd", &Preset::sdd());
     let tasks: Vec<(&str, Option<NoteCategory>)> =
         got.tasks.iter().map(|(id, c)| (id.as_str(), *c)).collect();
     assert_eq!(
@@ -120,7 +120,7 @@ fn notes_keep_the_original_text() {
 
 const CONFIG: &str = r#"
 [projects.acme]
-preset = "exban"
+preset = "sdd"
 
 [projects.acme.state.note]
 blocked = ["aguardando deploy"]
@@ -129,17 +129,17 @@ blocked = ["aguardando deploy"]
 done = ["entregue"]
 
 [projects.other]
-preset = "exban"
+preset = "sdd"
 
-[presets.exban.state.note]
+[presets.sdd.state.note]
 review = ["aguardando homologação"]
 ci = ["aguardando deploy", 3, " … "]
 urgent = ["agora"]
 
-[presets.exban.state.blockers]
+[presets.sdd.state.blockers]
 none = ["nenhum bloqueio"]
 
-[presets.exban.state.colour]
+[presets.sdd.state.colour]
 red = ["x"]
 "#;
 
@@ -179,17 +179,17 @@ fn config_extends_the_vocabulary_most_specific_first() {
         .collect();
     codes.sort();
     let want = [
-        ("presets.exban.state", "colour", "unknown_state_key"),
-        ("presets.exban.state.note", "ci", "invalid_phrase"),
-        ("presets.exban.state.note", "ci", "invalid_phrase"),
-        ("presets.exban.state.note", "urgent", "unknown_state_key"),
+        ("presets.sdd.state", "colour", "unknown_state_key"),
+        ("presets.sdd.state.note", "ci", "invalid_phrase"),
+        ("presets.sdd.state.note", "ci", "invalid_phrase"),
+        ("presets.sdd.state.note", "urgent", "unknown_state_key"),
     ];
     assert_eq!(
         codes,
         want.map(|(a, b, c)| (a.to_owned(), b.to_owned(), c.to_owned()))
     );
     // The same warnings reach the lint of a spec and the Preferences.
-    let (_, lint) = Levels::resolve(&config, "acme", "exban", "spec-01");
+    let (_, lint) = Levels::resolve(&config, "acme", "sdd", "spec-01");
     assert_eq!(lint.len(), 4);
     assert_eq!(Levels::warnings(&config).len(), 4);
 }

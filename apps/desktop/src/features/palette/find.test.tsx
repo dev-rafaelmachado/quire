@@ -38,7 +38,7 @@ const PROJECTS: ProjectSummary[] = [
     key: "k",
     name: "acme_gateway",
     alias: null,
-    preset: "exban",
+    preset: "sdd",
     suggestedPreset: null,
     gitWarning: null,
     specs: [spec(1, "acme-142-service-tokens", "ACME-142", "Tokens de serviço", [10, 11]), spec(2, "acme-170-rate-limit", "ACME-170", "Limite de taxa por cliente", [20])],

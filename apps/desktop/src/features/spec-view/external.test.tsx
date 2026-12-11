@@ -21,9 +21,9 @@ const instance = {
   progress: null,
 };
 const spec = { id: 7, folder: "bill-40-refunds", issueKey: "BILL-40", instances: [instance], defaultIndex: 0, versionsBadge: null };
-const projects: ProjectSummary[] = [{ id: 1, key: "k", name: "acme_billing", alias: null, preset: "exban", suggestedPreset: null, gitWarning: null, specs: [spec] }];
+const projects: ProjectSummary[] = [{ id: 1, key: "k", name: "acme_billing", alias: null, preset: "sdd", suggestedPreset: null, gitWarning: null, specs: [spec] }];
 const detail: SpecDetail = {
-  project: { id: 1, name: "acme_billing", displayName: "acme_billing", preset: "exban", issueUrlBase: null },
+  project: { id: 1, name: "acme_billing", displayName: "acme_billing", preset: "sdd", issueUrlBase: null },
   spec,
   instanceIndex: 0,
   files: [
@@ -48,7 +48,7 @@ const config: ConfigView = {
   scanPaths: ["/ws"],
   pollIntervalMs: 3000,
   projects: [],
-  presets: ["exban"],
+  presets: ["sdd"],
   theme: null,
   language: null,
   scanPathStatus: [],

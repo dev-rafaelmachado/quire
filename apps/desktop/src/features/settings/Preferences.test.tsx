@@ -47,8 +47,8 @@ const config: ConfigView = {
   error: null,
   scanPaths: ["/ws/projects", "/missing"],
   pollIntervalMs: 3000,
-  projects: [{ name: "acme_gateway", preset: "exban", alias: null, issueUrlBase: null, tasksCheckbox: false }],
-  presets: ["exban", "generic"],
+  projects: [{ name: "acme_gateway", preset: "sdd", alias: null, issueUrlBase: null, tasksCheckbox: false }],
+  presets: ["sdd", "generic"],
   theme: null,
   language: null,
   scanPathStatus: [
@@ -164,13 +164,13 @@ describe("preferences", () => {
 
   it("offers the suggested preset as a draft change, written only on save (DEB-03)", () => {
     useWorkspace.setState({
-      projects: [{ id: 2, key: "k", name: "acme_billing", alias: null, preset: "generic", suggestedPreset: "exban", gitWarning: null, specs: [] }],
+      projects: [{ id: 2, key: "k", name: "acme_billing", alias: null, preset: "generic", suggestedPreset: "sdd", gitWarning: null, specs: [] }],
     });
     render(<Preferences config={config} />);
-    fireEvent.click(screen.getByRole("button", { name: "Estrutura do exban detectada: usar exban" }));
-    expect((screen.getByLabelText("Preset de acme_billing") as HTMLSelectElement).value).toBe("exban");
+    fireEvent.click(screen.getByRole("button", { name: "Estrutura do sdd detectada: usar sdd" }));
+    expect((screen.getByLabelText("Preset de acme_billing") as HTMLSelectElement).value).toBe("sdd");
     expect(setConfig).not.toHaveBeenCalled();
-    expect(screen.queryByRole("button", { name: "Estrutura do exban detectada: usar exban" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Estrutura do sdd detectada: usar sdd" })).toBeNull();
   });
   it("shows what is kept locally, where and the limits (USR-06)", async () => {
     render(<Preferences config={config} />);

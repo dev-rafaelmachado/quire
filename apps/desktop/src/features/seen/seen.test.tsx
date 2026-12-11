@@ -32,7 +32,7 @@ const LF = { bom: false, eol: "lf" as const, mixed: false, finalNewline: true };
 
 function detail(): SpecDetail {
   return {
-    project: { id: 1, name: "acme_gateway", displayName: "acme_gateway", preset: "exban", issueUrlBase: null },
+    project: { id: 1, name: "acme_gateway", displayName: "acme_gateway", preset: "sdd", issueUrlBase: null },
     spec: {
       id: 1,
       folder: "acme-170-rate-limit",

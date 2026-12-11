@@ -25,7 +25,10 @@ fn q(text: &str) -> SearchQuery {
 }
 
 fn config() -> Config {
-    Config::parse("[projects.acme_gateway]\npreset = \"exban\"\n[projects.acme_billing]\npreset = \"exban\"\n").unwrap()
+    Config::parse(
+        "[projects.acme_gateway]\npreset = \"sdd\"\n[projects.acme_billing]\npreset = \"sdd\"\n",
+    )
+    .unwrap()
 }
 
 #[test]

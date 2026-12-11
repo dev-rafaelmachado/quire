@@ -37,7 +37,7 @@ const inst = (id: number, over: Partial<InstanceSummary>): InstanceSummary => ({
 
 function detail(instanceIndex: number, instances: InstanceSummary[], badge: number | null): SpecDetail {
   return {
-    project: { id: 1, name: "acme_gateway", displayName: "acme_gateway", preset: "exban", issueUrlBase: null },
+    project: { id: 1, name: "acme_gateway", displayName: "acme_gateway", preset: "sdd", issueUrlBase: null },
     spec: { id: 7, folder: "acme-170-rate-limit", issueKey: "ACME-170", instances, defaultIndex: 0, versionsBadge: badge },
     instanceIndex,
     files: [],

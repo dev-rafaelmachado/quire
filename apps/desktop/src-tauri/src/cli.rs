@@ -258,7 +258,7 @@ mod tests {
                 key: "/ws/gw/.git".into(),
                 name: "acme_gateway".into(),
                 alias: None,
-                preset: "exban".into(),
+                preset: "sdd".into(),
                 suggested_preset: None,
                 git_warning: None,
                 specs: vec![
@@ -280,7 +280,7 @@ mod tests {
                 key: "/ws/bill/.git".into(),
                 name: "acme_billing".into(),
                 alias: None,
-                preset: "exban".into(),
+                preset: "sdd".into(),
                 suggested_preset: None,
                 git_warning: None,
                 specs: vec![

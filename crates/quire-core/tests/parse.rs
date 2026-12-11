@@ -23,8 +23,8 @@ const SPEC_DIR: &str = "fixtures/templates/acme_gateway/.specs/features/acme-142
 #[test]
 fn fixture_tasks_counts_match_checkboxes() {
     let md = read(&format!("{SPEC_DIR}/tasks.md"));
-    let exban = Preset::exban();
-    let doc = parse::tasks(&md, exban.id_pattern.as_ref());
+    let sdd = Preset::sdd();
+    let doc = parse::tasks(&md, sdd.id_pattern.as_ref());
     let checked = md.lines().filter(|l| l.starts_with("- [x] T")).count();
     let all = md
         .lines()
@@ -69,7 +69,7 @@ fn fixture_header_ids_and_progress() {
         h[1].url.as_deref(),
         Some("https://tracker.example/browse/ACME-142")
     );
-    let ids: Vec<String> = parse::ids(&spec, Preset::exban().id_pattern.as_ref().unwrap())
+    let ids: Vec<String> = parse::ids(&spec, Preset::sdd().id_pattern.as_ref().unwrap())
         .into_iter()
         .map(|r| r.id)
         .collect();
@@ -89,7 +89,7 @@ fn fixture_header_ids_and_progress() {
 #[test]
 fn quire_own_tasks_file_parses() {
     let md = read(".specs/features/quire-v0-1/tasks.md");
-    let doc = parse::tasks(&md, Preset::exban().id_pattern.as_ref());
+    let doc = parse::tasks(&md, Preset::sdd().id_pattern.as_ref());
     assert_eq!(doc.phases.len(), 6);
     assert_eq!(doc.progress().1, 24);
     let all = md

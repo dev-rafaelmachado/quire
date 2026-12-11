@@ -122,7 +122,7 @@ fn a_clean_spec_exits_0_without_problems_and_writes_nothing() {
     assert_eq!(o.status.code(), Some(0), "{}", stderr(&o));
     assert_eq!(stdout(&o), "");
     assert!(
-        stderr(&o).contains("preset exban (detected)"),
+        stderr(&o).contains("preset sdd (detected)"),
         "{}",
         stderr(&o)
     );
@@ -216,15 +216,36 @@ fn the_preset_and_the_levels_come_from_the_config() {
     let config = lab.home.join("quire.toml");
     fs::write(
         &config,
-        "[projects.acme_lab]\npreset = \"exban\"\n\n[projects.acme_lab.lint]\nduplicate-id = \"off\"\nunknown-id = \"warning\"\nunknown-dependency = \"warning\"\nno-such-rule = \"error\"\n",
+        "[projects.acme_lab]\npreset = \"sdd\"\n\n[projects.acme_lab.lint]\nduplicate-id = \"off\"\nunknown-id = \"warning\"\nunknown-dependency = \"warning\"\nno-such-rule = \"error\"\n",
     )
     .unwrap();
     let o = lab.lint(&lab.lab(), &["--config", config.to_str().unwrap(), DEFECTS]);
     let err = stderr(&o);
-    assert!(err.contains("preset exban (config.toml)"), "{err}");
+    assert!(err.contains("preset sdd (config.toml)"), "{err}");
     assert!(err.contains("unknown rule no-such-rule"), "{err}");
     assert_eq!(o.status.code(), Some(0), "{err}");
     assert!(!stdout(&o).contains("duplicate-id"));
+    // T33: the old name of `sdd` still works, read as `sdd`, with a one-line hint.
+    fs::write(
+        &config,
+        "[projects.acme_lab]\npreset = \"exban\"\n\n[presets.exban.lint]\nduplicate-id = \"off\"\nunknown-id = \"warning\"\nunknown-dependency = \"warning\"\n",
+    )
+    .unwrap();
+    let o = lab.lint(&lab.lab(), &["--config", config.to_str().unwrap(), DEFECTS]);
+    let err = stderr(&o);
+    assert!(err.contains("preset sdd (config.toml)"), "{err}");
+    assert!(
+        err.contains("config: projects.acme_lab.preset: \"exban\" is an old name; use \"sdd\""),
+        "{err}"
+    );
+    assert_eq!(o.status.code(), Some(0), "{err}");
+    assert!(!stdout(&o).contains("duplicate-id"));
+    let o = lab.lint(&lab.lab(), &["--preset", "exban", DEFECTS]);
+    assert!(
+        stderr(&o).contains("preset sdd (--preset)"),
+        "{}",
+        stderr(&o)
+    );
     // `--preset generic` keeps only the file rules.
     let o = lab.lint(&lab.lab(), &["--preset", "generic", DEFECTS]);
     assert!(stderr(&o).contains("preset generic (--preset)"));

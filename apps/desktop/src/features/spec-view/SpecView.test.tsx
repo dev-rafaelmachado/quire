@@ -17,7 +17,7 @@ const { OthersBar } = await import("./OthersBar");
 
 function detail(over: Partial<SpecDetail> = {}): SpecDetail {
   return {
-    project: { id: 1, name: "acme_gateway", displayName: "acme_gateway", preset: "exban", issueUrlBase: "https://tracker.example/browse/" },
+    project: { id: 1, name: "acme_gateway", displayName: "acme_gateway", preset: "sdd", issueUrlBase: "https://tracker.example/browse/" },
     spec: {
       id: 1,
       folder: "acme-170-rate-limit",

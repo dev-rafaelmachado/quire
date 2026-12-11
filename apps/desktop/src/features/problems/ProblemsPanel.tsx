@@ -12,12 +12,13 @@ import { useProblems } from "./store";
 
 const ORDER: Record<Severity, number> = { error: 0, warning: 1, info: 2, off: 3 };
 
-/** Text of each code of an ignored `config.toml` entry (LNT-03, STA-15). */
-const WARNING_TEXT: Record<string, "problems.unknownRule" | "problems.unknownLevel" | "problems.unknownStateKey" | "problems.invalidPhrase"> = {
+/** Text of each code of an ignored `config.toml` entry (LNT-03, STA-15), and of the old name of the `sdd` preset (T33). */
+const WARNING_TEXT: Record<string, "problems.unknownRule" | "problems.unknownLevel" | "problems.unknownStateKey" | "problems.invalidPhrase" | "problems.legacyPresetName"> = {
   unknown_rule: "problems.unknownRule",
   unknown_level: "problems.unknownLevel",
   unknown_state_key: "problems.unknownStateKey",
   invalid_phrase: "problems.invalidPhrase",
+  legacy_preset_name: "problems.legacyPresetName",
 };
 
 function SeverityIcon({ severity }: { severity: Severity }) {

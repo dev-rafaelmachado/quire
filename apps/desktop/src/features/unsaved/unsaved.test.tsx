@@ -38,7 +38,7 @@ const projects: ProjectSummary[] = [
     key: "k",
     name: "acme_gateway",
     alias: null,
-    preset: "exban",
+    preset: "sdd",
     suggestedPreset: null,
     gitWarning: null,
     specs: [

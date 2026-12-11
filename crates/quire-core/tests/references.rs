@@ -18,7 +18,7 @@ use quire_core::refs::{self, FileRole};
 
 fn config() -> Config {
     Config::parse(
-        "[projects.acme_gateway]\npreset = \"exban\"\n[projects.acme_billing]\npreset = \"exban\"\n[projects.acme_lab]\npreset = \"exban\"\n",
+        "[projects.acme_gateway]\npreset = \"sdd\"\n[projects.acme_billing]\npreset = \"sdd\"\n[projects.acme_lab]\npreset = \"sdd\"\n",
     )
     .unwrap()
 }
@@ -56,8 +56,8 @@ fn identical_content_is_read_once_and_one_change_adds_only_its_references() {
 
     // Expected: one document per distinct (file role, content) in the instances seen, plus the
     // STATE.md files; three copies of acme-142 count once.
-    let exban = Preset::exban();
-    let grammar = exban.references();
+    let sdd = Preset::sdd();
+    let grammar = sdd.references();
     let mut distinct: BTreeMap<(String, String), usize> = BTreeMap::new();
     let mut roots: BTreeSet<PathBuf> = BTreeSet::new();
     for p in index.list().unwrap() {
@@ -379,7 +379,7 @@ fn referenced_by_stays_within_budget_on_300_specs() {
     let mut index = Index::open(&db).unwrap();
     let t = Instant::now();
     let config: String = (0..10)
-        .map(|r| format!("[projects.repo{r}]\npreset = \"exban\"\n"))
+        .map(|r| format!("[projects.repo{r}]\npreset = \"sdd\"\n"))
         .collect();
     let config = Config::parse(&config).unwrap();
     let report = index

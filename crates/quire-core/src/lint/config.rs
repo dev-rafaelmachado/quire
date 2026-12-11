@@ -17,7 +17,8 @@ pub struct LintWarning {
     pub scope: String,
     pub key: String,
     /// `unknown_rule` or `unknown_level`; for the `state` tables, `unknown_state_key` or
-    /// `invalid_phrase` (STA-15).
+    /// `invalid_phrase` (STA-15); `legacy_preset_name` for the old name of `sdd` (T33), which is
+    /// read, not ignored.
     pub code: String,
     /// The value, when it is text.
     pub value: Option<String>,
@@ -122,6 +123,15 @@ impl Levels {
             }
         }
         warnings.extend(crate::state::warnings_for(config, project, preset));
+        warnings.extend(
+            config
+                .legacy_preset_names
+                .iter()
+                .filter(|l| {
+                    l.project.as_deref() == Some(project) || l.preset.as_deref() == Some(preset)
+                })
+                .map(legacy_warning),
+        );
         (levels, warnings)
     }
 
@@ -155,6 +165,17 @@ impl Levels {
             }
         }
         warnings.extend(crate::state::all_warnings(config));
+        warnings.extend(config.legacy_preset_names.iter().map(legacy_warning));
         warnings
+    }
+}
+
+/// The old name of the `sdd` preset, said where it is written (T33).
+fn legacy_warning(l: &crate::config::LegacyPresetName) -> LintWarning {
+    LintWarning {
+        scope: l.scope.clone(),
+        key: l.key.clone(),
+        code: "legacy_preset_name".into(),
+        value: Some(l.value.clone()),
     }
 }

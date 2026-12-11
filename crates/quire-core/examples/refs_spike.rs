@@ -217,7 +217,7 @@ struct Grammar {
 }
 
 impl Grammar {
-    fn exban() -> Self {
+    fn sdd() -> Self {
         Self {
             requirement: Regex::new(r"\b[A-Z]{2,5}-\d{2}\b").unwrap(),
             issue_key: Regex::new(r"\b[A-Z][A-Z0-9]*-\d+\b").unwrap(),
@@ -577,7 +577,7 @@ fn synthetic() {
         corpus.push((10_000 + p as i64, p, "STATE.md", t, true));
     }
     let files_n = corpus.len();
-    let g = Grammar::exban();
+    let g = Grammar::sdd();
 
     // Extraction alone.
     let t = Instant::now();
@@ -754,7 +754,7 @@ fn synthetic() {
 
 /// Counts what the grammar matches in real spec folders, without writing anything.
 fn scan(root: &Path) {
-    let g = Grammar::exban();
+    let g = Grammar::sdd();
     let mut folders = Vec::new();
     let mut stack = vec![root.to_path_buf()];
     while let Some(d) = stack.pop() {

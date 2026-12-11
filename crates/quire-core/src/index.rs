@@ -338,8 +338,11 @@ impl Index {
                     key: PathBuf::from(r.get::<_, String>(1).map_err(sql)?),
                     name: r.get(2).map_err(sql)?,
                     alias: r.get(3).map_err(sql)?,
-                    preset: r.get(4).map_err(sql)?,
-                    suggested_preset: r.get(5).map_err(sql)?,
+                    preset: stored_preset(r.get(4).map_err(sql)?),
+                    suggested_preset: r
+                        .get::<_, Option<String>>(5)
+                        .map_err(sql)?
+                        .map(stored_preset),
                     git_warning: r.get(6).map_err(sql)?,
                     specs: vec![],
                 });
@@ -442,7 +445,7 @@ impl Index {
             path: PathBuf::from(path),
             repo_root: PathBuf::from(repo_root),
             project_name,
-            preset,
+            preset: stored_preset(preset),
             files: self.files(instance_id)?,
         }))
     }
@@ -606,7 +609,7 @@ impl Index {
                     preset: preset.name.clone(),
                     explicit_preset: config.has_explicit_preset(&identity.name),
                     // A different preset changes primary files and parsing: re-read everything.
-                    force: previous.is_some_and(|(_, p)| p != preset.name),
+                    force: previous.is_some_and(|(_, p)| stored_preset(p) != preset.name),
                     git_warning: identity.git_error.as_ref().map(ToString::to_string),
                     folders: vec![],
                 };
@@ -851,6 +854,16 @@ impl Index {
     }
 }
 
+/// A preset name read from the index: an index written before T33 may hold the old name of
+/// `sdd`, which is read as `sdd` until the next scan writes it again.
+fn stored_preset(name: String) -> String {
+    if preset::is_legacy_name(&name) {
+        preset::SDD.to_owned()
+    } else {
+        name
+    }
+}
+
 /// An instance with what is needed to read its files.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct InstanceInfo {
@@ -945,7 +958,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn meta_from_exban_files() {
+    fn meta_from_sdd_files() {
         let tmp = tempfile::tempdir().unwrap();
         fs::write(tmp.path().join("spec.md"), "# ACME-1 — Título\n\n**Status:** Em andamento\n**Issue:** [ACME-1](https://t.example/ACME-1)\n").unwrap();
         fs::write(
@@ -954,7 +967,7 @@ mod tests {
         )
         .unwrap();
         let files = vec!["spec.md".to_owned(), "tasks.md".to_owned()];
-        let meta = derive_meta(tmp.path(), &files, &Preset::exban());
+        let meta = derive_meta(tmp.path(), &files, &Preset::sdd());
         assert_eq!(meta.title.as_deref(), Some("ACME-1 — Título"));
         assert_eq!(meta.status.as_deref(), Some("Em andamento"));
         assert_eq!(meta.issue_url.as_deref(), Some("https://t.example/ACME-1"));

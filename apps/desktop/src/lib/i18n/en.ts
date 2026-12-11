@@ -676,6 +676,7 @@ export const en: Catalog = {
     unknownLevel: "{scope}: unknown level for {key} (\"{value}\")",
     unknownStateKey: "{scope}: unknown state key \"{key}\"",
     invalidPhrase: "{scope}: invalid phrase for {key} (\"{value}\")",
+    legacyPresetName: "{scope}.{key}: \"{value}\" is an old name; use \"sdd\"",
     severity: { error: "error", warning: "warning", info: "information", off: "off" },
     rule: {
       duplicateId: "{id} is defined more than once (first on line {first})",

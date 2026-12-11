@@ -33,7 +33,7 @@ const b = inst(11, "feat/acme-142", "/ws/.worktrees/acme-142/acme_gateway");
 const detail = (instances: InstanceSummary[], versionsBadge: number | null): SpecDetail =>
   ({ spec: { id: 5, folder: "acme-142", issueKey: "ACME-142", instances, defaultIndex: 0, versionsBadge }, instanceIndex: 0 }) as unknown as SpecDetail;
 const project = (instances: InstanceSummary[]): ProjectSummary => ({
-  id: 1, key: "k", name: "acme_gateway", alias: null, preset: "exban", suggestedPreset: null, gitWarning: null,
+  id: 1, key: "k", name: "acme_gateway", alias: null, preset: "sdd", suggestedPreset: null, gitWarning: null,
   specs: [{ id: 5, folder: "acme-142", issueKey: "ACME-142", instances, defaultIndex: 0, versionsBadge: null }],
 });
 

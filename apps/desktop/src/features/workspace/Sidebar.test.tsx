@@ -46,7 +46,7 @@ const s170: SpecSummary = {
   versionsBadge: null,
 };
 const projects: ProjectSummary[] = [
-  { id: 1, key: "/ws/p/.git", name: "acme_gateway", alias: null, preset: "exban", suggestedPreset: null, gitWarning: null, specs: [s142, s170] },
+  { id: 1, key: "/ws/p/.git", name: "acme_gateway", alias: null, preset: "sdd", suggestedPreset: null, gitWarning: null, specs: [s142, s170] },
 ];
 
 beforeEach(() => {

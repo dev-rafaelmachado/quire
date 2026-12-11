@@ -266,7 +266,7 @@ mod tests {
         ctx
     }
 
-    const FIXTURES_CONFIG: &str = "scan_paths = [\"ws/projects\"]\n[projects.acme_gateway]\npreset = \"exban\"\n[projects.acme_billing]\npreset = \"exban\"\n";
+    const FIXTURES_CONFIG: &str = "scan_paths = [\"ws/projects\"]\n[projects.acme_gateway]\npreset = \"sdd\"\n[projects.acme_billing]\npreset = \"sdd\"\n";
 
     fn app_on_fixtures(
         name: &str,
@@ -651,7 +651,7 @@ mod tests {
     #[test]
     fn triage_queue_filters_by_intersection_and_resolves_in_the_same_copy() {
         // QUE-01..03, QUE-06, R4 over IPC, with the v0.3 lab as a second scan path.
-        let config = "scan_paths = [\"ws/projects\", \"ws/lab\"]\n[projects.acme_gateway]\npreset = \"exban\"\n[projects.acme_billing]\npreset = \"exban\"\n[projects.acme_lab]\npreset = \"exban\"\n";
+        let config = "scan_paths = [\"ws/projects\", \"ws/lab\"]\n[projects.acme_gateway]\npreset = \"sdd\"\n[projects.acme_billing]\npreset = \"sdd\"\n[projects.acme_lab]\npreset = \"sdd\"\n";
         let (app, webview, _tmp) = app_on_fixtures_with("triage", config);
         scan_and_wait(&app, &webview);
         let all = json!({ "filter": { "projects": [], "kinds": [] } });
@@ -879,7 +879,7 @@ mod tests {
     #[test]
     fn references_over_ipc_stay_in_their_spec_and_list_citing_specs() {
         // REF-03..REF-05, REF-08 over IPC, with the v0.3 lab as a second scan path.
-        let config = "scan_paths = [\"ws/projects\", \"ws/lab\"]\n[projects.acme_gateway]\npreset = \"exban\"\n[projects.acme_billing]\npreset = \"exban\"\n[projects.acme_lab]\npreset = \"exban\"\n";
+        let config = "scan_paths = [\"ws/projects\", \"ws/lab\"]\n[projects.acme_gateway]\npreset = \"sdd\"\n[projects.acme_billing]\npreset = \"sdd\"\n[projects.acme_lab]\npreset = \"sdd\"\n";
         let (app, webview, _tmp) = app_on_fixtures_with("references", config);
         scan_and_wait(&app, &webview);
         let list = invoke(&webview, "list_projects", json!({})).unwrap();
@@ -1008,7 +1008,7 @@ mod tests {
         // LNT-04, LNT-05, LNT-08 over IPC, with the v0.3 lab as a second scan path.
         use std::sync::{Arc, Mutex};
         use tauri::Listener;
-        let config = "scan_paths = [\"ws/projects\", \"ws/lab\"]\n[projects.acme_gateway]\npreset = \"exban\"\n[projects.acme_billing]\npreset = \"exban\"\n[projects.acme_lab]\npreset = \"exban\"\n";
+        let config = "scan_paths = [\"ws/projects\", \"ws/lab\"]\n[projects.acme_gateway]\npreset = \"sdd\"\n[projects.acme_billing]\npreset = \"sdd\"\n[projects.acme_lab]\npreset = \"sdd\"\n";
         let (app, webview, tmp) = app_on_fixtures_with("lint", config);
         scan_and_wait(&app, &webview);
         let list = invoke(&webview, "list_projects", json!({})).unwrap();
@@ -1121,7 +1121,7 @@ mod tests {
     #[test]
     fn history_over_ipc_reads_the_lab_and_finds_task_commits() {
         // HIS-01..HIS-04 over IPC on the lab's real commits.
-        let config = "scan_paths = [\"ws/lab\"]\n[projects.acme_lab]\npreset = \"exban\"\n";
+        let config = "scan_paths = [\"ws/lab\"]\n[projects.acme_lab]\npreset = \"sdd\"\n";
         let (app, webview, tmp) = app_on_fixtures_with("history", config);
         scan_and_wait(&app, &webview);
         let list = invoke(&webview, "list_projects", json!({})).unwrap();
@@ -1211,7 +1211,7 @@ mod tests {
     #[test]
     fn a_missing_primary_file_is_created_from_the_template() {
         // NEW-02, NEW-03 over IPC on the lab: spec-12-collide only has spec.md.
-        let config = "scan_paths = [\"ws/lab\"]\n[projects.acme_lab]\npreset = \"exban\"\n";
+        let config = "scan_paths = [\"ws/lab\"]\n[projects.acme_lab]\npreset = \"sdd\"\n";
         let (app, webview, tmp) = app_on_fixtures_with("create", config);
         scan_and_wait(&app, &webview);
         let list = invoke(&webview, "list_projects", json!({})).unwrap();
@@ -1323,7 +1323,7 @@ mod tests {
     #[test]
     fn links_out_of_the_worktree_are_excluded_and_never_read() {
         use std::os::unix::fs::symlink;
-        let config = "scan_paths = [\"ws/lab\"]\n[projects.acme_lab]\npreset = \"exban\"\n";
+        let config = "scan_paths = [\"ws/lab\"]\n[projects.acme_lab]\npreset = \"sdd\"\n";
         let (app, webview, tmp) = app_on_fixtures_with("scope", config);
         let dir = tmp
             .path()
@@ -1412,7 +1412,7 @@ mod tests {
     #[test]
     fn external_links_open_only_by_a_choice_for_their_destination() {
         use std::os::unix::fs::symlink;
-        let config = "scan_paths = [\"ws/lab\"]\n[projects.acme_lab]\npreset = \"exban\"\n";
+        let config = "scan_paths = [\"ws/lab\"]\n[projects.acme_lab]\npreset = \"sdd\"\n";
         let (app, webview, tmp) = app_on_fixtures_with("external", config);
         let dir = tmp
             .path()
@@ -1830,7 +1830,7 @@ mod tests {
     #[test]
     fn checkbox_and_progress_without_the_watcher() {
         // Polling every 60 s: within this test, only the write itself can update the list.
-        let cfg = "scan_paths = [\"ws/projects\"]\npoll_interval_ms = 60000\n\n[watch]\nmode = \"poll\"\n\n[projects.acme_gateway]\npreset = \"exban\"\ntasks_checkbox = true\n\n[projects.acme_billing]\npreset = \"exban\"\n";
+        let cfg = "scan_paths = [\"ws/projects\"]\npoll_interval_ms = 60000\n\n[watch]\nmode = \"poll\"\n\n[projects.acme_gateway]\npreset = \"sdd\"\ntasks_checkbox = true\n\n[projects.acme_billing]\npreset = \"sdd\"\n";
         let (app, webview, _tmp) = app_on_fixtures_with("checkbox", cfg);
         scan_and_wait(&app, &webview);
         let (instance_id, dir) = acme_142(&webview);
@@ -2977,7 +2977,7 @@ mod tests {
     fn resume_keeps_recents_by_identity_and_follows_the_scan_paths() {
         // A2c over IPC: RES-01 (Continuar, count), RES-02 (preference), RES-03 (identity),
         // RES-05 (root removed), RES-06 (forgotten: empty), RES-07 (a patch keeps the recents).
-        let config = "scan_paths = [\"ws/projects\", \"ws/lab\"]\n[projects.acme_gateway]\npreset = \"exban\"\n[projects.acme_billing]\npreset = \"exban\"\n[projects.acme_lab]\npreset = \"exban\"\n";
+        let config = "scan_paths = [\"ws/projects\", \"ws/lab\"]\n[projects.acme_gateway]\npreset = \"sdd\"\n[projects.acme_billing]\npreset = \"sdd\"\n[projects.acme_lab]\npreset = \"sdd\"\n";
         let (app, webview, _tmp) = app_on_fixtures_with("resume", config);
         scan_and_wait(&app, &webview);
         let resume = || invoke(&webview, "get_resume", json!({})).unwrap();
@@ -3079,7 +3079,7 @@ mod tests {
                 "pollIntervalMs": 2000,
                 "theme": "light",
                 "projects": [
-                    { "name": "acme_gateway", "preset": "exban", "alias": "gateway", "issueUrlBase": "https://tracker.example/browse/" },
+                    { "name": "acme_gateway", "preset": "sdd", "alias": "gateway", "issueUrlBase": "https://tracker.example/browse/" },
                     { "name": "acme_billing", "preset": "generic", "alias": null, "issueUrlBase": null }
                 ]
             }}),
@@ -3157,7 +3157,7 @@ mod tests {
             .collect();
         assert_eq!(names, ["acme_billing", "acme_gateway"]);
         let gateway = &list[1];
-        assert_eq!(gateway["preset"], "exban");
+        assert_eq!(gateway["preset"], "sdd");
         let s170 = gateway["specs"]
             .as_array()
             .unwrap()

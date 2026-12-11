@@ -153,7 +153,7 @@ fn one_spec_per_signal_on_disk() {
         &d("waiting-ci").join("tasks.md"),
         "### Fase 1: Base\n- [ ] T1 (aguardando pipeline de CI): a\n",
     );
-    let config = config(&["acme-ledger"], "exban");
+    let config = config(&["acme-ledger"], "sdd");
     let mut index = Index::open_in_memory().unwrap();
     reconcile(&mut index, &ws, &config);
     let src = sources(&index, &config);
@@ -236,7 +236,7 @@ fn unreadable_files_are_reasons_with_a_cause() {
     fs::remove_file(linked.join("gates.jsonl")).unwrap();
     std::os::unix::fs::symlink(&outside, linked.join("gates.jsonl")).unwrap();
 
-    let config = config(&["acme-ledger"], "exban");
+    let config = config(&["acme-ledger"], "sdd");
     let mut index = Index::open_in_memory().unwrap();
     reconcile(&mut index, &ws, &config);
     for f in ["design.md", "gates.jsonl"] {
@@ -302,7 +302,7 @@ fn a_file_readable_again_is_read_again() {
     quiet_spec(&spec_dir(&repo, "other"), 2);
     let design = dir.join("design.md");
     write(&design, "# Design\n");
-    let config = config(&["acme-ledger"], "exban");
+    let config = config(&["acme-ledger"], "sdd");
     let mut index = Index::open_in_memory().unwrap();
     reconcile(&mut index, &ws, &config);
     let hash = |index: &Index| {
@@ -376,7 +376,7 @@ fn a_file_locked_without_other_change_is_noticed() {
     quiet_spec(&dir, 1);
     let design = dir.join("design.md");
     write(&design, "# Design\n");
-    let config = config(&["acme-ledger"], "exban");
+    let config = config(&["acme-ledger"], "sdd");
     let mut index = Index::open_in_memory().unwrap();
     reconcile(&mut index, &ws, &config);
     let mut triage = Triage::new();
@@ -405,7 +405,7 @@ fn acting_on_a_reason_resolves_it_in_the_same_copy() {
     quiet_spec(&dir, 1);
     let tasks = "### Fase 1: Base\n- [ ] T1: a\n- [ ] T2 (aguardando revisão): b\n";
     write(&dir.join("tasks.md"), tasks);
-    let config = config(&["acme-ledger"], "exban");
+    let config = config(&["acme-ledger"], "sdd");
     let mut index = Index::open_in_memory().unwrap();
     reconcile(&mut index, &ws, &config);
     let src = sources(&index, &config);
@@ -556,7 +556,7 @@ fn tec10_workspace() -> Workspace {
         &folder(REPOS - 1, SPECS - 1),
     ));
     let refs: Vec<&str> = names.iter().map(String::as_str).collect();
-    let config = config(&refs, "exban");
+    let config = config(&refs, "sdd");
     Workspace {
         _tmp: tmp,
         ws,

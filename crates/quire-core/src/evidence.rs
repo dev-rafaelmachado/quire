@@ -191,7 +191,7 @@ mod tests {
                 "{\"head\":\"abc1234ffff\",\"status\":\"pass\",\"level\":\"fase\"}\n{\"head\":\"0000000\",\"status\":\"fail\"}\nnot json\n",
             ),
         ]);
-        let chain = evidence_chain(dir.path(), &Preset::exban(), "TOK-01");
+        let chain = evidence_chain(dir.path(), &Preset::sdd(), "TOK-01");
         assert_eq!(chain.tasks.len(), 1);
         assert_eq!(
             (
@@ -215,26 +215,26 @@ mod tests {
     fn the_chain_says_where_it_stops() {
         let dir = spec(&[("tasks.md", TASKS)]);
         assert_eq!(
-            evidence_chain(dir.path(), &Preset::exban(), "TOK-09")
+            evidence_chain(dir.path(), &Preset::sdd(), "TOK-09")
                 .gap
                 .as_deref(),
             Some("no_task")
         );
         assert_eq!(
-            evidence_chain(dir.path(), &Preset::exban(), "TOK-02")
+            evidence_chain(dir.path(), &Preset::sdd(), "TOK-02")
                 .gap
                 .as_deref(),
             Some("no_commit")
         );
         assert_eq!(
-            evidence_chain(dir.path(), &Preset::exban(), "TOK-01")
+            evidence_chain(dir.path(), &Preset::sdd(), "TOK-01")
                 .gap
                 .as_deref(),
             Some("no_gate")
         );
         let empty = spec(&[]);
         assert_eq!(
-            evidence_chain(empty.path(), &Preset::exban(), "TOK-01")
+            evidence_chain(empty.path(), &Preset::sdd(), "TOK-01")
                 .gap
                 .as_deref(),
             Some("no_tasks_file")

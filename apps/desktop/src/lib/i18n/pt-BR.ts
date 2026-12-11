@@ -674,6 +674,7 @@ export const ptBR = {
     unknownLevel: "{scope}: nível desconhecido para {key} (\"{value}\")",
     unknownStateKey: "{scope}: chave de estado desconhecida \"{key}\"",
     invalidPhrase: "{scope}: frase inválida em {key} (\"{value}\")",
+    legacyPresetName: "{scope}.{key}: \"{value}\" é um nome antigo; use \"sdd\"",
     severity: { error: "erro", warning: "aviso", info: "informação", off: "desligado" },
     rule: {
       duplicateId: "{id} está definido mais de uma vez (a primeira na linha {first})",

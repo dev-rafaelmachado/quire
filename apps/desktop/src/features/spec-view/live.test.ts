@@ -21,10 +21,10 @@ const a = inst(1, "/ws/a/.specs/features/x");
 const b = inst(2, "/ws/b/.specs/features/x");
 const spec = (instances: InstanceSummary[]) => ({ id: 5, folder: "x", issueKey: null, instances, defaultIndex: 0, versionsBadge: null });
 const projects = (instances: InstanceSummary[]): ProjectSummary[] => [
-  { id: 1, key: "/ws/a/.git", name: "p", alias: null, preset: "exban", suggestedPreset: null, gitWarning: null, specs: instances.length ? [spec(instances)] : [] },
+  { id: 1, key: "/ws/a/.git", name: "p", alias: null, preset: "sdd", suggestedPreset: null, gitWarning: null, specs: instances.length ? [spec(instances)] : [] },
 ];
 const detail = (shown: InstanceSummary): SpecDetail => ({
-  project: { id: 1, name: "p", displayName: "p", preset: "exban", issueUrlBase: null },
+  project: { id: 1, name: "p", displayName: "p", preset: "sdd", issueUrlBase: null },
   spec: spec([shown]),
   instanceIndex: 0,
   files: [],

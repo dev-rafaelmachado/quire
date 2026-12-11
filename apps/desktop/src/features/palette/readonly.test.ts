@@ -112,7 +112,7 @@ const ipcCalls = (text: string) => new Set([...text.matchAll(/\bcommands\.(\w+)/
 
 const instance = (id: number, branch: string) => ({ id, path: `/w/${branch}`, repoRoot: "/r", branch, kind: "checkout" as const, mtimeMs: 1, sameAsDefault: false, contentHash: "h", title: "ACME-142 — Tokens de serviço", status: null, issueUrl: null, progress: null });
 const SPEC = { id: 1, folder: "acme-142-service-tokens", issueKey: "ACME-142", instances: [instance(10, "main"), instance(11, "feat/rotate")], defaultIndex: 0, versionsBadge: null };
-const PROJECTS: ProjectSummary[] = [{ id: 1, key: "k", name: "acme_gateway", alias: null, preset: "exban", suggestedPreset: null, gitWarning: null, specs: [SPEC] }];
+const PROJECTS: ProjectSummary[] = [{ id: 1, key: "k", name: "acme_gateway", alias: null, preset: "sdd", suggestedPreset: null, gitWarning: null, specs: [SPEC] }];
 const DETAIL = { spec: SPEC, instanceIndex: 0, tabs: ["spec.md", "design.md"], others: ["notes.md"], excluded: [], missingFiles: [], files: [] } as unknown as SpecDetail;
 const FORMAT = { bom: false, eol: "lf", mixed: false, finalNewline: true } as const;
 
