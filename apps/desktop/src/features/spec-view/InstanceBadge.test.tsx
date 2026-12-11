@@ -16,6 +16,7 @@ vi.mock("../../lib/ipc", () => ({
 
 const { InstanceBadge } = await import("./InstanceBadge");
 const { useSpecView } = await import("./store");
+const { tipOf } = await import("../../ui/tooltip.testing");
 
 const now = Date.now();
 const inst = (id: number, over: Partial<InstanceSummary>): InstanceSummary => ({
@@ -94,6 +95,21 @@ describe("instance switcher", () => {
     expect(useSpecView.getState().chosen).toEqual({ 7: 2 });
     await useSpecView.getState().open(7);
     expect(getSpec).toHaveBeenLastCalledWith(7, 2);
+  });
+
+  it("below 1100 px of header the branch takes 12ch, leaving the room to the spec name; the full name stays in the tooltip (T23)", () => {
+    useSpecView.setState({ detail: detail(0, three, null), specId: 7 });
+    render(<InstanceBadge />);
+    const trigger = screen.getByRole("button", { name: /Trocar instância/ });
+    const branch = within(trigger).getByText("feat/acme-170-rate-limit");
+    // 20ch from 1100 to 1200 px, 34ch from 1200 px, 12ch below 1100 px and 10ch below L2 (800 px);
+    // the header is the container. Tailwind writes the smaller `@max-*` last, so it wins.
+    expect(branch.className.split(" ")).toEqual(
+      expect.arrayContaining(["truncate", "max-w-[20ch]", "@max-[1100px]:max-w-[12ch]", "@max-[800px]:max-w-[10ch]", "@[1200px]:max-w-[34ch]"]),
+    );
+    const full = "Branch feat/acme-170-rate-limit em /ws/1/.specs/features/acme-170-rate-limit";
+    expect(trigger.getAttribute("aria-description")).toBe(full);
+    expect(tipOf(trigger)).toBe(full);
   });
 
   it("a spec with one instance has no badge and no switcher", () => {

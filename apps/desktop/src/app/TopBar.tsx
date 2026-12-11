@@ -95,8 +95,11 @@ export function TopBar({ crumbs, actions, onPreferences, onFind, navigation }: T
 /** The single search of the top bar (B2, FND-01): looks like a field and opens the palette
  *  (Ctrl+K), where specs, commands and the content are found. The full-screen search stays on
  *  Ctrl+Shift+F and in the palette. Narrow is the header's own width (it is the container), not
- *  the window's: at 150% zoom a 960 px window is 640 px CSS. Below L2 (800 px) it is an icon,
- *  still named and with the app's tooltip; the shortcut shows from 1040 px. */
+ *  the window's: at 150% zoom a 960 px window is 640 px CSS. It takes 18% of the header from
+ *  1100 px (its content box, the window minus 28 px) and 14% below, never under 140 px, so the
+ *  spec name keeps its room at 960 px and 100% (T23); below L2 (800 px) it is an icon, still
+ *  named and with the app's tooltip. The shortcut shows from 1100 px too, where the field is wide
+ *  enough for it and the placeholder; below, it is in the tooltip. */
 function FindField({ onFind }: { onFind: () => void }) {
   return (
     <button
@@ -107,13 +110,13 @@ function FindField({ onFind }: { onFind: () => void }) {
       aria-keyshortcuts={ariaKeys("palette")}
       onClick={onFind}
       {...tooltipProps(t("topbar.findTip", { keys: keysText("palette") }))}
-      className="inline-flex h-7 w-[clamp(140px,18cqw,280px)] flex-none items-center gap-2 rounded-[var(--radius-md)] border border-line bg-panel px-2 text-[12.5px] text-faint hover:border-line-strong hover:text-muted @max-[800px]:w-7 @max-[800px]:justify-center @max-[800px]:border-transparent @max-[800px]:bg-transparent @max-[800px]:px-0 @max-[800px]:text-muted @max-[800px]:hover:bg-raise @max-[800px]:hover:text-text"
+      className="inline-flex h-7 w-[clamp(140px,18cqw,280px)] flex-none @max-[1100px]:w-[clamp(140px,14cqw,280px)] items-center gap-2 rounded-[var(--radius-md)] border border-line bg-panel px-2 text-[12.5px] text-faint hover:border-line-strong hover:text-muted @max-[800px]:w-7 @max-[800px]:justify-center @max-[800px]:border-transparent @max-[800px]:bg-transparent @max-[800px]:px-0 @max-[800px]:text-muted @max-[800px]:hover:bg-raise @max-[800px]:hover:text-text"
     >
       <Search aria-hidden="true" className="size-4 flex-none" />
       <span data-find-text="" className="min-w-0 flex-1 truncate text-left @max-[800px]:hidden">
         {t("topbar.findPlaceholder")}
       </span>
-      <kbd data-find-keys="" className="hidden flex-none rounded-[var(--radius-sm)] border border-line px-1 font-code text-[11px] leading-4 font-medium @[1040px]:inline @max-[800px]:hidden">
+      <kbd data-find-keys="" className="hidden flex-none rounded-[var(--radius-sm)] border border-line px-1 font-code text-[11px] leading-4 font-medium @[1100px]:inline @max-[800px]:hidden">
         {shortcut("palette").combos[0]?.map(keyText).join(" ")}
       </kbd>
     </button>

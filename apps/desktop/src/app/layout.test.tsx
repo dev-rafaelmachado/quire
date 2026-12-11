@@ -128,6 +128,7 @@ const { pinDocument } = await import("../features/spec-view/scrollWithin");
 const { Shell } = await import("./Shell");
 const { L1, L2, resetColumns, settled, shortcutColumn, useColumns } = await import("./columns");
 const { TopBar } = await import("./TopBar");
+const { InstanceBadge } = await import("../features/spec-view/InstanceBadge");
 const { hideTooltip, TIP_DELAY, TooltipLayer } = await import("../ui");
 const { hover, tipOf } = await import("../ui/tooltip.testing");
 const zoomModule = await import("./zoom");
@@ -1210,5 +1211,90 @@ describe("adaptive layout (B7), review polish (T29)", () => {
     expect(trail.textContent).toContain("acme-142-service-tokens");
     // The wordmark leaves its room to the trail too; the icon stays.
     expect(classes(screen.getByText("Quire"))).toContain("@max-[800px]:sr-only");
+  });
+
+  /** The value a Tailwind utility takes at a container width, read from the element's classes as
+   *  Tailwind orders them: the bare class, then `@max-[N]` from the largest N down (the smallest
+   *  that applies wins), then `@[N]` from the smallest up. `@max-[N]` applies below N, `@[N]`
+   *  from N. Only the forms used in the top bar are read. */
+  function utilityAt(el: Element, utility: "w" | "max-w" | "display", container: number): string | null {
+    const picks: { order: number; value: string }[] = [];
+    for (const cls of el.className.split(" ")) {
+      const m = /^(?:@(max-)?\[(\d+)px\]:)?(.+)$/.exec(cls);
+      if (!m) continue;
+      const [, max, at, rest] = m as unknown as [string, string | undefined, string | undefined, string];
+      const value =
+        utility === "display"
+          ? /^(hidden|inline|flex|inline-flex)$/.exec(rest)?.[1]
+          : (new RegExp(`^${utility}-(\\[[^\\]]+\\]|\\d+)$`).exec(rest)?.[1] ?? undefined);
+      if (!value) continue;
+      if (at === undefined) picks.push({ order: 0, value });
+      else if (max && container < Number(at)) picks.push({ order: 1e5 - Number(at), value });
+      else if (!max && container >= Number(at)) picks.push({ order: 2e5 + Number(at), value });
+    }
+    return picks.sort((a, b) => a.order - b.order).at(-1)?.value ?? null;
+  }
+
+  /** A width value in px at a container width: `[12ch]` in the badge's mono 12 px (7.2 px per
+   *  ch), `[clamp(Apx,Bcqw,Cpx)]`, or a spacing step such as `7` (28 px). */
+  function pxOf(value: string, container: number): number {
+    const ch = /^\[(\d+)ch\]$/.exec(value);
+    if (ch) return Number(ch[1]) * 7.2;
+    const clamp = /^\[clamp\((\d+)px,(\d+)cqw,(\d+)px\)\]$/.exec(value);
+    if (clamp) return Math.min(Number(clamp[3]), Math.max(Number(clamp[1]), (Number(clamp[2]) * container) / 100));
+    return Number(value) * 4;
+  }
+
+  it("at 960 px and 100% the spec name shows whole: below 1100 px of header the badge's branch takes 12ch and the search 14% (T23)", () => {
+    useSpecView.setState({
+      detail: { ...detail, spec: { ...detail.spec, instances: [{ ...instance, branch: "feat/acme-170-rate-limit" }] } },
+    });
+    try {
+      render(
+        <header className="@container">
+          <TopBar crumbs={{ project: "acme_gateway", spec: "acme-142-service-tokens" }} actions={<InstanceBadge />} onFind={() => undefined} />
+        </header>,
+      );
+      const branch = screen.getByText("feat/acme-170-rate-limit");
+      const find = document.querySelector("[data-find-field]") as HTMLElement;
+      const keys = document.querySelector("[data-find-keys]") as HTMLElement;
+      // The model, with the widths measured in the app (WebKitGTK, 100%, T23f): the header's
+      // container is its content box, the window minus 28 px of padding. The side toggle, the
+      // brand, the arrows, the theme and preferences buttons, the right column's toggle and the
+      // eight 12 px gaps take 470 px; the badge is its branch plus 44 px (icon, gap, padding,
+      // border); "acme-142-service-tokens" needs 161.4 px; the branch needs 172.8 px (24ch).
+      const OTHERS = 470;
+      const SPEC = 161.4;
+      const at = (container: number) => {
+        const cap = utilityAt(branch, "max-w", container);
+        const badge = 44 + Math.min(172.8, pxOf(cap ?? "", container));
+        const search = pxOf(utilityAt(find, "w", container) ?? "", container);
+        return { cap, search, keys: utilityAt(keys, "display", container), trail: container - OTHERS - badge - search };
+      };
+      // 960 px at 100%: 932 px of header. Before T23f the branch took 20ch and the search 18%,
+      // which left the trail 106.3 px and cut the name to "acme-142-ser…"; now 191.6 px, as
+      // measured in the app, and the name is whole.
+      expect(at(932)).toMatchObject({ cap: "[12ch]", search: 140, keys: "hidden" });
+      expect(Math.abs(at(932).trail - 191.6)).toBeLessThan(1);
+      expect(at(932).trail).toBeGreaterThan(SPEC);
+      // 1120 px at 100%: 1092 px, still below 1100 px; the search is 14% (152.9 px), the shortcut
+      // stays in its tooltip, and the name and the project are whole (338.7 px in the app).
+      expect(at(1092)).toMatchObject({ cap: "[12ch]", keys: "hidden" });
+      expect(Math.abs(at(1092).search - 152.9)).toBeLessThan(1);
+      expect(Math.abs(at(1092).trail - 338.7)).toBeLessThan(1);
+      // From 1100 px of header nothing changed: 20ch, 18% and the shortcut, 34ch from 1200 px
+      // (1280 px at 100%: 225.4 px of search in the app).
+      expect(at(1100)).toMatchObject({ cap: "[20ch]", search: 198, keys: "inline" });
+      expect(at(1252).cap).toBe("[34ch]");
+      expect(Math.abs(at(1252).search - 225.4)).toBeLessThan(1);
+      // 960 px at 110% is 872.7 px CSS (844.7 of header): the name gets 104.8 px in the app
+      // (35.2 px before), still cut; the full name is in its tooltip.
+      expect(Math.abs(at(844.7).trail - 104.8)).toBeLessThan(1);
+      expect(at(844.7).trail).toBeLessThan(SPEC);
+      // Below L2 (640 px at 960 px and 150%) the compact layout is as before: 10ch, an icon.
+      expect(at(612)).toMatchObject({ cap: "[10ch]", search: 28, keys: "hidden" });
+    } finally {
+      useSpecView.setState({ detail: null });
+    }
   });
 });
