@@ -1990,23 +1990,30 @@ mod tests {
             "nothing may be created relative to the cwd"
         );
 
-        // Index: relative, or inside a watched .specs folder, stops the start.
+        // Index: relative, or inside a watched .specs folder, stops the start. The config is
+        // a file of the test, so the user's own config is never read.
+        let cfg = tmp.path().join("quire.toml");
+        std::fs::write(&cfg, "scan_paths = []\n").unwrap();
         let rel_index = PathBuf::from(&rel_dir).join("index.sqlite");
-        let err = state::AppState::from_env(None, Some(rel_index.into_os_string()))
-            .err()
-            .unwrap();
+        let err = state::AppState::from_env(
+            Some(cfg.clone().into_os_string()),
+            Some(rel_index.into_os_string()),
+        )
+        .err()
+        .unwrap();
         assert!(err.contains("absolute"), "{err}");
         let inside = tmp.path().join(".specs").join("index.sqlite");
-        let err = state::AppState::from_env(None, Some(inside.clone().into_os_string()))
-            .err()
-            .unwrap();
+        let err = state::AppState::from_env(
+            Some(cfg.clone().into_os_string()),
+            Some(inside.clone().into_os_string()),
+        )
+        .err()
+        .unwrap();
         assert!(err.contains(".specs"), "{err}");
         assert!(!Path::new(&rel_dir).exists());
         assert!(!inside.exists() && !tmp.path().join(".specs").exists());
 
         // Absolute paths work as before.
-        let cfg = tmp.path().join("quire.toml");
-        std::fs::write(&cfg, "scan_paths = []\n").unwrap();
         let state = state::AppState::from_env(
             Some(cfg.into_os_string()),
             Some(tmp.path().join("ok.sqlite").into_os_string()),
