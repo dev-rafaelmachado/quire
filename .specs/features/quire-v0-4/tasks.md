@@ -106,13 +106,24 @@ T12 → T32
 - [ ] Zoom: mostrar "Zoom N%" fixo na barra de status enquanto o zoom for diferente de 100%, com o aviso breve só para anunciar a mudança (muda a ZOM-05).
 - [ ] Painel de link externo: depois de "Permitir edição" o foco vai para o editor; avaliar se deve ir para "Fechar acesso".
 
+#### Para a v0.5: ressalvas da revisão visual da T33 e da A2b (`revisao-v0-4-T33-A2b.md`, 2026-12-11)
+
+> Não bloqueiam a v0.4. Na v0.4 entrou só o espaço entre as entradas de "Entradas do config.toml para revisar", que antes se liam como um parágrafo só.
+
+- [ ] A 960 px, "N avisos" e Ctrl+Shift+B não mostram nada, porque a coluna da direita fica escondida. Abrir a coluna (ou a gaveta) ao pedir os avisos. Consta como limite conhecido na nota da v0.4.0.
+- [ ] A 320 px, cada aviso do config quebra em 3 ou 4 linhas. Encurtar o texto ou mostrar o escopo e a chave numa linha própria.
+- [ ] A 960 px, o painel mostra dois botões X. Deixar um só.
+- [ ] Fila: "Comparar as duas" fica rente à barra de status a 960 px. Resolver com `scroll-padding-bottom` na lista.
+- [ ] Fila: a linha não tem chevron (›) indicando que abre algo.
+- [ ] Contraste do botão desabilitado (como "Marcar como visto" sem efeito) está baixo; levar ao mínimo de 3:1.
+
 ### Fase 5: Fechamento
 
 ```
 T27 → T28
 ```
 
-- [ ] T33: Renomear o preset estruturado embutido para `sdd`, aceitando o nome antigo como apelido interno (não aparece na interface nem na documentação), com teste do apelido (decisão do autor de 2026-12-11)
+- [x] T33: Renomear o preset estruturado embutido para `sdd`, aceitando o nome antigo como apelido interno (não aparece na interface nem na documentação), com teste do apelido (decisão do autor de 2026-12-11) (feito: apelido, herança em ordem de dependência e aviso neutro `legacy_preset_*`; aprovada pela Iris em `revisao-v0-4-T33-A2b.md`)
 - [ ] T27: Cenário integrado de triagem no CI, roteiro E2E, documentação e gate final. O roteiro inclui a janela de 960 px com zoom de 150% (cerca de 640 px CSS: painel e gaveta) e de 130% (cerca de 738 px CSS: painel e gaveta; o zoom anda em passos de 10%, então 125% não existe e 120% dá 800 px, exatamente no limite), para cobrir a gaveta do B7 (decisão do autor de 2026-12-10, em `design.md`), usando o zoom da T31, sem gancho. Inclui também uma conferência de 30 s com mouse de verdade, pedida pela Iris para fechar a T29: passar o mouse sobre o ✕ da vista do diff, uma aba, um `IconButton` e uma linha da fila; apertar Esc com um painel aberto; e conferir que a dica é a do app e não volta presa. E a fila da T32: marcar como visto e pular pelo botão e pelo atalho, desfazer, o grupo "Pulados (N)", um gate falho sem "Marcar como visto", e a volta de um item pulado quando surge algo novo nele (feito: cenário integrado no CI em `crates/quire-core/tests/triage_scenario.rs` e `apps/desktop/src-tauri/src/tests/triage_scenario.rs`, que achou e corrigiu dois bugs da triagem (a segunda ação no mesmo motivo respondia "gone"; arquivo legível de novo seguia "unreadable"); zero rede (`scripts/check-no-network.sh`) e Conventional Commits (`scripts/check-commits.sh`) no CI; USR-02 ligado no app; roteiro `docs/e2e.md` "## v0.4", README e CHANGELOG; gate final verde com build de release e .deb 0.4.0; abrir uma spec 20 vezes com o binário de release: "Watcher ativo" nas 20, nenhum "Watcher desligado" (`v0-4-review/T27/watcher-20x`). Falta: a parte ao vivo do roteiro com mouse de verdade e leitor de tela)
 - [ ] T28: Validação dos três pacotes da candidata (C6, autor)
 
