@@ -9,7 +9,7 @@ import { RefsContext, type RefsValue } from "../references/RefLink";
 import { useReferences } from "../references/store";
 import { ErrorText } from "../../ui";
 import { GatesPanel } from "../logs-view/GatesPanel";
-import { LogsError } from "../logs-view/LogsError";
+import { LogsError, LogsSkeleton } from "../logs-view/LogsError";
 import { LessonsAside, LessonsPanel } from "../logs-view/Lessons";
 import { useLogs } from "../logs-view/store";
 import { TaskDetailPanel } from "../tasks-view/TaskDetailPanel";
@@ -231,7 +231,10 @@ export function SpecView() {
   const logsGates = useLogs((s) => s.gates);
   const logsLessons = useLogs((s) => s.lessons);
   const loadLogs = useLogs((s) => s.load);
-  const logsError = useLogs((s) => s.error);
+  const logsMine = useLogs((s) => instanceId !== undefined && s.instanceId === instanceId);
+  const logsLoading = useLogs((s) => s.loading);
+  const logsError = useLogs((s) => (tab === "gates.jsonl" ? s.gatesError : tab === "lessons.jsonl" ? s.lessonsError : null));
+  const retryLogs = useLogs((s) => s.retry);
   const onLogs = tab === "gates.jsonl" || tab === "lessons.jsonl";
   const hasGates = detail?.tabs.includes("gates.jsonl") ?? false;
   const hasLessons = detail?.tabs.includes("lessons.jsonl") ?? false;
@@ -302,6 +305,19 @@ export function SpecView() {
     );
   }
 
+  if (detail && onLogs && (!logsMine || logsLoading)) {
+    // The file on its way: a skeleton with its shape, not the raw JSONL (UX-09, TSK-06).
+    return (
+      <>
+        {tabs}
+        <SpecHeader detail={detail} />
+        <div role="tabpanel" className="flex min-h-0 flex-1 flex-col">
+          <LogsSkeleton file={tab ?? ""} />
+        </div>
+      </>
+    );
+  }
+
   if (detail && onLogs && logsError && !(tab === "gates.jsonl" ? logsGates : logsLessons)) {
     // A file that exists but cannot be read is not "no gate recorded" (GAT-05).
     return (
@@ -309,7 +325,7 @@ export function SpecView() {
         {tabs}
         <SpecHeader detail={detail} />
         <div role="tabpanel" className="min-h-0 flex-1 overflow-y-auto px-6 py-4">
-          <LogsError file={tab} error={logsError} />
+          <LogsError file={tab ?? ""} error={logsError} onRetry={() => void retryLogs()} />
         </div>
       </>
     );

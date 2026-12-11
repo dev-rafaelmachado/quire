@@ -1,10 +1,10 @@
 // @vitest-environment jsdom
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { GateRun, GatesView } from "../../lib/ipc";
 import { GatesPanel } from "./GatesPanel";
 import { LessonCards, LessonsPanel } from "./Lessons";
-import { LogsError } from "./LogsError";
+import { LogsError, LogsSkeleton } from "./LogsError";
 import { useLogs } from "./store";
 
 const run = (over: Partial<GateRun>): GateRun => ({
@@ -90,6 +90,24 @@ describe("gates view", () => {
     render(<LogsError file="gates.jsonl" error={{ code: "io", message: "permission denied" }} />);
     expect(screen.getByRole("alert").textContent).toMatch(/^Gates ilegíveis: /);
     expect(screen.queryByText("Nenhum gate registrado.")).toBeNull();
+  });
+
+  it("an unreadable file says what still works and offers to read it again, in --warn (TSK-06)", () => {
+    const retry = vi.fn();
+    render(<LogsError file="gates.jsonl" error={{ code: "io", message: "permission denied" }} onRetry={retry} />);
+    const alert = screen.getByRole("alert");
+    expect(alert.textContent).toContain("O resto da spec continua aberto");
+    expect(alert.className).toContain("text-warn");
+    expect(alert.className).not.toContain("text-err");
+    expect(alert.querySelector("svg")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Tentar de novo" }));
+    expect(retry).toHaveBeenCalledOnce();
+  });
+
+  it("the gates on their way show a skeleton, not the raw file (TSK-06)", () => {
+    render(<LogsSkeleton file="gates.jsonl" />);
+    expect(screen.getByText("Carregando gates.jsonl…")).toBeTruthy();
+    expect(document.querySelector("[aria-busy='true']")).toBeTruthy();
   });
 });
 
