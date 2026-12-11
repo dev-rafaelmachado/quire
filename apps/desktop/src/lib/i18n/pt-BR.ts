@@ -9,6 +9,10 @@ export const ptBR = {
     preferences: "Preferências",
     themeToDark: "Usar tema escuro",
     themeToLight: "Usar tema claro",
+    find: "Buscar spec ou texto",
+    findPlaceholder: "Buscar spec ou texto…",
+    findTip: "Buscar spec ou texto (Ctrl+K)",
+    findKeys: "Ctrl K",
   },
   layout: {
     collapseSidebar: "Recolher barra lateral",
@@ -490,7 +494,6 @@ export const ptBR = {
     removeOrphan: "Remover {name}",
   },
   search: {
-    open: "Buscar nas specs (Ctrl+Shift+F)",
     title: "Buscar nas specs",
     close: "Fechar a busca",
     input: "Buscar no conteúdo das specs",
@@ -524,6 +527,7 @@ export const ptBR = {
     save: "Salvar o arquivo",
     home: "Ir para Precisa de mim",
     searchContent: "Buscar no conteúdo",
+    fullSearch: "Abrir a busca em tela cheia",
     theme: "Alternar tema claro/escuro",
     preferences: "Abrir preferências",
   },

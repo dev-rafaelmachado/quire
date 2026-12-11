@@ -10,12 +10,13 @@ interface TopBarProps {
   /** Instance badge (T20) and other actions. */
   actions?: ReactNode;
   onPreferences?: () => void;
-  onSearch?: () => void;
+  /** The search field (B2): opens the palette, which finds specs, commands and text. */
+  onFind?: () => void;
   /** Back and forward (REF-07); a direction is disabled when there is nowhere to go. */
   navigation?: { canBack: boolean; canForward: boolean; onBack: () => void; onForward: () => void };
 }
 
-export function TopBar({ crumbs, actions, onPreferences, onSearch, navigation }: TopBarProps) {
+export function TopBar({ crumbs, actions, onPreferences, onFind, navigation }: TopBarProps) {
   const theme = useTheme((s) => s.theme);
   const toggle = useTheme((s) => s.toggle);
   return (
@@ -68,7 +69,7 @@ export function TopBar({ crumbs, actions, onPreferences, onSearch, navigation }:
         <div className="flex-1" />
       )}
       {actions}
-      {onSearch ? <IconButton label={t("search.open")} tip={t("search.open")} icon={<Search className="size-4" />} onClick={onSearch} /> : null}
+      {onFind ? <FindField onFind={onFind} /> : null}
       <IconButton
         label={theme === "dark" ? t("topbar.themeToLight") : t("topbar.themeToDark")}
         tip={theme === "dark" ? t("topbar.themeToLight") : t("topbar.themeToDark")}
@@ -79,5 +80,33 @@ export function TopBar({ crumbs, actions, onPreferences, onSearch, navigation }:
         <IconButton label={t("prefs.open")} tip={t("prefs.open")} icon={<SlidersHorizontal className="size-4" />} onClick={onPreferences} />
       ) : null}
     </>
+  );
+}
+
+/** The single search of the top bar (B2, FND-01): looks like a field and opens the palette
+ *  (Ctrl+K), where specs, commands and the content are found. The full-screen search stays on
+ *  Ctrl+Shift+F and in the palette. Narrow is the header's own width (it is the container), not
+ *  the window's: at 150% zoom a 960 px window is 640 px CSS. Below L2 (800 px) it is an icon,
+ *  still named and with the app's tooltip; the shortcut shows from 1040 px. */
+function FindField({ onFind }: { onFind: () => void }) {
+  return (
+    <button
+      type="button"
+      data-find-field=""
+      aria-label={t("topbar.find")}
+      aria-haspopup="dialog"
+      aria-keyshortcuts="Control+K"
+      onClick={onFind}
+      {...tooltipProps(t("topbar.findTip"))}
+      className="inline-flex h-7 w-[clamp(140px,18cqw,280px)] flex-none items-center gap-2 rounded-[var(--radius-md)] border border-line bg-panel px-2 text-[12.5px] text-faint hover:border-line-strong hover:text-muted @max-[800px]:w-7 @max-[800px]:justify-center @max-[800px]:border-transparent @max-[800px]:bg-transparent @max-[800px]:px-0 @max-[800px]:text-muted @max-[800px]:hover:bg-raise @max-[800px]:hover:text-text"
+    >
+      <Search aria-hidden="true" className="size-4 flex-none" />
+      <span data-find-text="" className="min-w-0 flex-1 truncate text-left @max-[800px]:hidden">
+        {t("topbar.findPlaceholder")}
+      </span>
+      <kbd data-find-keys="" className="hidden flex-none rounded-[var(--radius-sm)] border border-line px-1 font-code text-[11px] leading-4 font-medium @[1040px]:inline @max-[800px]:hidden">
+        {t("topbar.findKeys")}
+      </kbd>
+    </button>
   );
 }

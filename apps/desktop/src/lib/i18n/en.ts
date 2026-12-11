@@ -11,6 +11,10 @@ export const en: Catalog = {
     preferences: "Preferences",
     themeToDark: "Use dark theme",
     themeToLight: "Use light theme",
+    find: "Search specs or text",
+    findPlaceholder: "Search specs or text…",
+    findTip: "Search specs or text (Ctrl+K)",
+    findKeys: "Ctrl K",
   },
   layout: {
     collapseSidebar: "Collapse sidebar",
@@ -492,7 +496,6 @@ export const en: Catalog = {
     removeOrphan: "Remove {name}",
   },
   search: {
-    open: "Search the specs (Ctrl+Shift+F)",
     title: "Search the specs",
     close: "Close search",
     input: "Search the content of the specs",
@@ -526,6 +529,7 @@ export const en: Catalog = {
     save: "Save the file",
     home: "Go to Needs me",
     searchContent: "Search the content",
+    fullSearch: "Open the full-screen search",
     theme: "Toggle light/dark theme",
     preferences: "Open preferences",
   },

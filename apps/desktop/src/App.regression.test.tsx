@@ -144,11 +144,17 @@ describe("unsaved text survives (regressions)", () => {
     expect(saveFile).not.toHaveBeenCalled();
   });
 
-  it("opening the search by Ctrl+Shift+F or the magnifier asks first; Cancelar keeps the editor", async () => {
+  it("opening the full-screen search by Ctrl+Shift+F or from the top bar's search asks first; Cancelar keeps the editor (FND-02)", async () => {
     const first = await editWithoutSaving();
     for (const open of [
       () => fireEvent.keyDown(window, { key: "F", ctrlKey: true, shiftKey: true }),
-      () => fireEvent.click(screen.getByRole("button", { name: "Buscar nas specs (Ctrl+Shift+F)" })),
+      () => {
+        // The top bar has one search field (B2); the full-screen search is a command of it.
+        fireEvent.click(screen.getByRole("button", { name: "Buscar spec ou texto" }));
+        const input = screen.getByRole("combobox", { name: "Comando, spec ou / para buscar no conteúdo" });
+        fireEvent.change(input, { target: { value: "tela cheia" } });
+        fireEvent.keyDown(input, { key: "Enter" });
+      },
     ]) {
       open();
       expect(screen.getByRole("alertdialog", { name: "Salvar as alterações em spec.md?" })).toBeTruthy();
