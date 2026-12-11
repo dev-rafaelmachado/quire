@@ -14,7 +14,7 @@ import { useWorkspace } from "../workspace/store";
 import { CONTENT_MIN, contentTerm, useContent } from "./content";
 import { rank } from "./fuzzy";
 import { type PaletteItem, paletteItems } from "./items";
-import { SEARCH_PREFIX, usePalette } from "./store";
+import { SEARCH_PREFIX, setPaletteOpener, usePalette } from "./store";
 
 const SHOWN = 50;
 /** Specs and commands kept above the snippets when the content is searched too (FND-02). */
@@ -126,6 +126,7 @@ export function Palette() {
   useEffect(() => {
     if (!open) return;
     opener.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    setPaletteOpener(opener.current);
     input.current?.focus();
   }, [open]);
   useEffect(() => setActive(0), [query]);

@@ -32,6 +32,8 @@ import { pinDocument } from "./features/spec-view/scrollWithin";
 import { useChangedUpdates } from "./features/seen/changes";
 import { QueueView } from "./features/queue/QueueView";
 import { installHomeKey } from "./features/queue/home";
+import { ShortcutSheet } from "./features/shortcuts/ShortcutSheet";
+import { installSheetKey } from "./features/shortcuts/store";
 import { OpenEmpty, ResumeCard, Starting } from "./features/resume/ResumeCard";
 import { keepNavigation, recordVisits } from "./features/resume/persist";
 import { cancelRestore, RESTORE_WAIT, restoreOnOpen, useResume } from "./features/resume/store";
@@ -117,6 +119,8 @@ export function App() {
   useEffect(() => installHomeKey(window), []);
   // Ctrl+=, Ctrl+-, Ctrl+0: the zoom of the app (ZOM-01).
   useEffect(() => installZoomKeys(window), []);
+  // `?` opens the shortcut sheet (B4c, KTS-03).
+  useEffect(() => installSheetKey(window), []);
   const canBack = useNavigation((s) => s.back.length > 0);
   const canForward = useNavigation((s) => s.forward.length > 0);
 
@@ -156,6 +160,8 @@ export function App() {
       status={<WorkspaceStatus />}
       overlays={
         <>
+          {/* Under the palette: Ctrl+K over the sheet stacks the palette on top. */}
+          <ShortcutSheet />
           <Palette />
           <UnsavedDialog />
           <ConflictDialog />
