@@ -300,6 +300,26 @@ describe("Ver o que mudou", () => {
     expect(document.querySelector("[data-tooltip]")).toBeNull();
   });
 
+  it("says why the comparison failed, in the app's language when the cause is the local state (T29r5)", async () => {
+    seenDiff.mockRejectedValueOnce({ code: "user_state_denied", message: "local state: cannot write seen.sqlite: no permission" });
+    open();
+    const alert = await screen.findByRole("alert");
+    expect(alert.textContent).toContain(`${t("changes.failed")} Estado local: seen.sqlite não foi gravado (sem permissão)`);
+    expect(alert.textContent).not.toContain(t("errors.user_state_denied"));
+    expect(alert.textContent).not.toContain("local state:");
+    expect(alert.querySelector("details")).toBeNull();
+  });
+
+  it("keeps any other backend cause as detail, shown under the translated message, not folded away (DEB-02)", async () => {
+    seenDiff.mockRejectedValueOnce({ code: "io", message: "Permission denied (os error 13)" });
+    open();
+    const alert = await screen.findByRole("alert");
+    expect(alert.textContent).toContain(`${t("changes.failed")} ${t("errors.io")}`);
+    const cause = screen.getByText("Permission denied (os error 13)");
+    expect(alert.contains(cause)).toBe(true);
+    expect(cause.closest("details")).toBeNull();
+  });
+
   it("closes on Esc and gives the focus back to the button that opened it", async () => {
     seenDiff.mockResolvedValue({ kind: "same", seenAt: SEEN });
     const button = open();

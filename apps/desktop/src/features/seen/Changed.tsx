@@ -5,8 +5,9 @@ import { CircleAlert, FileDiff, History, Loader2, X } from "lucide-react";
 import { useEffect, useMemo, useRef } from "react";
 import { DiffView } from "../../lib/diff/DiffView";
 import { t } from "../../lib/i18n";
-import type { CopyChanged, FileChanged, NoDiff, SeenDiff } from "../../lib/ipc";
-import { Button, ErrorText, IconButton, tooltipProps } from "../../ui";
+import { errorDetail, errorText } from "../../lib/i18n/errors";
+import type { CmdError, CopyChanged, FileChanged, NoDiff, SeenDiff } from "../../lib/ipc";
+import { Button, IconButton, tooltipProps } from "../../ui";
 import { useHistory } from "../history/store";
 import { formatWhen } from "../logs-view/format";
 import { ago } from "../spec-view/labels";
@@ -161,6 +162,22 @@ function Body({ result, name, instanceId }: { result: SeenDiff; name: string; in
   }
 }
 
+/** Why the comparison failed, not just its kind (T29r5). A local state failure reads in the
+ *  app's language (`errorDetail`) and is the message; any other backend text stays English, so
+ *  it is the detail under the translated message (DEB-02), shown rather than folded away. */
+function Failure({ error }: { error: CmdError }) {
+  const detail = error.message === "" ? null : errorDetail(error);
+  const translated = detail !== null && detail !== error.message;
+  return (
+    <span className="flex min-w-0 flex-col gap-0.5">
+      <span>
+        {t("changes.failed")} {translated ? detail : errorText(error)}
+      </span>
+      {detail !== null && !translated ? <span className="font-code text-xs break-all text-faint">{detail}</span> : null}
+    </span>
+  );
+}
+
 /** "Ver o que mudou" of one file: the version seen against the version now (CHG-02, CHG-03), the
  *  reason when there is no diff (CHG-04), and loading, empty and error states (CHG-05). Esc or
  *  the close button go back to the file. */
@@ -206,9 +223,7 @@ export function ChangesView() {
         ) : error ? (
           <div role="alert" className="flex flex-wrap items-center gap-2 text-[13px] text-warn">
             <CircleAlert aria-hidden="true" className="size-4 flex-none" />
-            <span>
-              {t("changes.failed")} <ErrorText error={error} />
-            </span>
+            <Failure error={error} />
             <Button className="h-7 px-2 text-[12px]" onClick={() => void useChanged.getState().retry()}>
               {t("changes.retry")}
             </Button>
