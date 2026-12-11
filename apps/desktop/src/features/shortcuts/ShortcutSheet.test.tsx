@@ -88,6 +88,43 @@ describe("shortcut sheet (KTS-03)", () => {
     expect(within(dialog.querySelector('[data-shortcut="queueSeen"]') as HTMLElement).getByText("Marcar como visto")).toBeTruthy();
   });
 
+  it("draws the four arrows as icons of the same size, and keeps the arrow as their text", () => {
+    // The embedded fonts have ↑ and ↓ but not ← and →: as characters, those two came from
+    // another font, smaller and lower (T18).
+    render(<App />);
+    act(() => openSheet(null));
+    const dialog = sheet() as HTMLElement;
+    const kbds = (id: string) => [...(dialog.querySelector(`[data-shortcut="${id}"]`)?.querySelectorAll("kbd") ?? [])];
+    const cases = [
+      ["sidebarMove", 0, "ArrowUp", "↑"],
+      ["sidebarMove", 1, "ArrowDown", "↓"],
+      ["sidebarCollapse", 0, "ArrowLeft", "←"],
+      ["sidebarExpand", 0, "ArrowRight", "→"],
+    ] as const;
+    for (const [id, at, token, arrow] of cases) {
+      const kbd = kbds(id)[at] as HTMLElement;
+      const icons = kbd.querySelectorAll("svg");
+      expect(icons.length).toBe(1);
+      const icon = icons[0] as SVGElement;
+      expect(icon.dataset.keyIcon).toBe(token);
+      expect(icon.getAttribute("aria-hidden")).toBe("true");
+      expect(icon.getAttribute("class")).toContain("size-[1em]");
+      // What is read is the arrow, in a text that is not drawn.
+      const hidden = kbd.querySelector(".sr-only") as HTMLElement;
+      expect(hidden.textContent).toBe(arrow);
+      expect(kbd.textContent).toBe(arrow);
+    }
+    // Every arrow icon has the same classes (but lucide's own name), so the same size and baseline.
+    const sizing = (s: Element) => [...s.classList].filter((c) => !c.startsWith("lucide-")).join(" ");
+    expect(new Set([...dialog.querySelectorAll("svg[data-key-icon]")].map(sizing)).size).toBe(1);
+    // A combination keeps its other keys as text.
+    const back = kbds("back")[0] as HTMLElement;
+    expect(back.textContent).toBe("Alt+←");
+    expect(back.querySelector("svg")?.dataset.keyIcon).toBe("ArrowLeft");
+    // Keys without an arrow have no icon.
+    expect(kbds("zoomIn").map((k) => k.querySelector("svg"))).toEqual([null, null]);
+  });
+
   it("traps Tab inside and Esc gives the focus back to what had it", () => {
     render(<App />);
     const opener = screen.getByRole("button", { name: "acme opener" });
