@@ -101,6 +101,16 @@ fn weights_follow_the_table() {
 }
 
 #[test]
+fn only_changed_is_cleared_by_seeing() {
+    let seeable: Vec<&str> = SignalKind::ALL
+        .iter()
+        .filter(|k| k.cleared_by_seen())
+        .map(|k| k.as_str())
+        .collect();
+    assert_eq!(seeable, ["changed"]);
+}
+
+#[test]
 fn quiet_copy_has_no_reason_and_nothing_unknown() {
     let c = quiet();
     assert!(signals(&c).is_empty());
