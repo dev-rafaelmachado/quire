@@ -2029,6 +2029,59 @@ mod tests {
     }
 
     #[test]
+    fn a_config_that_cannot_be_read_is_never_overwritten() {
+        // A config the app could not load opens with the defaults, so saving the preferences
+        // would replace the user's file with them. It stays as it is: a preset in a cycle, and
+        // a bad value in a key the save itself would rewrite (only the refusal guards that).
+        for original in [
+            "# my notes\nscan_paths = [\"~/work\"]\n\n[presets.mine]\nextends = \"mine\"\n",
+            "# my notes\nscan_paths = [\"~/work\"]\npoll_interval_ms = \"fast\"\n",
+        ] {
+            a_config_that_cannot_be_read_stays(original);
+        }
+    }
+
+    fn a_config_that_cannot_be_read_stays(original: &str) {
+        let tmp = tempfile::tempdir().unwrap();
+        let cfg = tmp.path().join("quire.toml");
+        std::fs::write(&cfg, original).unwrap();
+        let state = state::AppState::from_env(
+            Some(cfg.clone().into_os_string()),
+            Some(tmp.path().join("index.sqlite").into_os_string()),
+        )
+        .unwrap();
+        let (_app, webview) = app_with_state(state);
+        let view = invoke(&webview, "get_config", json!({})).unwrap();
+        let code = view["error"]["code"].clone();
+        assert!(code.is_string(), "{view}");
+        assert_eq!(view["editable"], false);
+        assert_eq!(
+            view["scanPaths"],
+            json!([]),
+            "the defaults are what the UI holds"
+        );
+
+        for settings in [
+            json!({ "scanPaths": [], "pollIntervalMs": 3000, "theme": null, "language": null, "projects": [] }),
+            json!({ "scanPaths": ["~/work"], "pollIntervalMs": 3000, "theme": "dark", "language": "en", "projects": [], "rememberSeen": false, "onOpen": "last-spec", "recents": 3 }),
+        ] {
+            let saved = invoke(&webview, "set_config", json!({ "settings": settings }));
+            assert_eq!(saved.unwrap_err()["code"], code);
+        }
+        assert_eq!(std::fs::read_to_string(&cfg).unwrap(), original);
+        let names: Vec<_> = std::fs::read_dir(tmp.path())
+            .unwrap()
+            .map(|e| e.unwrap().file_name())
+            .collect();
+        assert!(
+            !names
+                .iter()
+                .any(|n| n.to_string_lossy().starts_with("quire.toml") && n != "quire.toml"),
+            "no temporary or backup copy is left next to it: {names:?}"
+        );
+    }
+
+    #[test]
     fn local_state_lives_next_to_the_index_and_is_forgotten_on_request() {
         // A3a: USR-01, USR-06, USR-07.
         let tmp = tempfile::tempdir().unwrap();
