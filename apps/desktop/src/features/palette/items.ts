@@ -16,7 +16,10 @@ import { paletteOpener } from "./store";
 export interface PaletteItem {
   id: string;
   label: string;
+  /** A shortcut shown at the end of a command. */
   hint?: string;
+  /** The project of a spec, shown after its title and cut first when room is short (RL-17). */
+  place?: string;
   group: "spec" | "command";
   fields: ReadonlyArray<{ text: string; weight: number }>;
   run: () => void;
@@ -35,7 +38,7 @@ export function paletteItems(): PaletteItem[] {
         // Ids by identity (project key and folder): the recents survive a rebuilt index (RES-07).
         id: `spec:${p.key}::${s.folder}`,
         label: title ? `${key} ${title}` : key,
-        hint: p.alias ?? p.name,
+        place: p.alias ?? p.name,
         group: "spec",
         fields: [
           { text: key, weight: 2 },

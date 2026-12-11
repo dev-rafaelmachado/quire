@@ -13,6 +13,7 @@ import { specTitle } from "../workspace/model";
 import { useWorkspace } from "../workspace/store";
 import { CONTENT_MIN, contentTerm, useContent } from "./content";
 import { rank } from "./fuzzy";
+import { middleEllipsis } from "./middle";
 import { type PaletteItem, paletteItems } from "./items";
 import { SEARCH_PREFIX, setPaletteOpener, usePalette } from "./store";
 
@@ -27,7 +28,12 @@ export const FIND_FIELD = "[data-find-field]";
 interface Row {
   id: string;
   label: string;
+  /** A shortcut, short and shown whole. */
   hint?: string;
+  /** The project of a spec or the branch of a snippet: the title has priority, so this is cut
+   *  first, in the middle, to PLACE_MAX characters; the whole name is in the tooltip and in the
+   *  option's accessible name (RL-17). */
+  place?: string;
   snippet?: string;
   icon: "spec" | "command" | "hit";
   run: () => void;
@@ -47,7 +53,7 @@ interface Section {
 }
 
 function itemRows(query: string, items: PaletteItem[], recent: string[], limit: number): Row[] {
-  const toRow = (i: PaletteItem): Row => ({ id: i.id, label: i.label, ...(i.hint ? { hint: i.hint } : {}), icon: i.group, run: i.run });
+  const toRow = (i: PaletteItem): Row => ({ id: i.id, label: i.label, ...(i.hint ? { hint: i.hint } : {}), ...(i.place ? { place: i.place } : {}), icon: i.group, run: i.run });
   if (query.trim() === "") {
     const byId = new Map(items.map((i) => [i.id, i]));
     const first = recent.flatMap((id) => (byId.has(id) ? [byId.get(id) as PaletteItem] : []));
@@ -82,7 +88,7 @@ function contentSections(groups: SearchGroup[]): Section[] {
       rows: hits.map((h) => ({
         id: `hit:${g.specId}:${h.instanceId}:${h.file}:${h.line}`,
         label: h.heading ? `${h.file} · ${h.heading}` : h.file,
-        ...(h.branch ? { hint: h.branch } : {}),
+        ...(h.branch ? { place: h.branch } : {}),
         snippet: h.snippet,
         icon: "hit" as const,
         run: () => undefined,
@@ -95,6 +101,20 @@ function contentSections(groups: SearchGroup[]): Section[] {
 
 function countHits(results: SearchResults | null): number {
   return results ? results.groups.reduce((n, g) => n + g.hits.length, 0) : 0;
+}
+
+/** A project or branch beside a title (RL-17): never wider than PLACE_MAX characters, cut in the
+ *  middle, so the title keeps the room. A cut name shows whole in the app's tooltip, and the
+ *  accessible name reads it whole. */
+function Place({ name, className }: { name: string; className: string }) {
+  const shown = middleEllipsis(name);
+  if (shown === name) return <span className={`flex-none whitespace-nowrap ${className}`}>{name}</span>;
+  return (
+    <span data-place className={`flex-none whitespace-nowrap ${className}`} {...tooltipProps(name)}>
+      <span aria-hidden="true">{shown}</span>
+      <span className="sr-only">{name}</span>
+    </span>
+  );
 }
 
 /** Ctrl+K and the top bar's search field (B2): specs, commands and, after "/" or CONTENT_MIN
@@ -253,7 +273,7 @@ export function Palette() {
                     <>
                       <span className="flex-none font-code text-acc">{section.spec.key}</span>
                       <span className="min-w-0 truncate font-medium text-text">{section.spec.title}</span>
-                      <span className="min-w-0 shrink-[999] truncate text-faint">{section.spec.project}</span>
+                      <Place name={section.spec.project} className="text-faint" />
                     </>
                   ) : (
                     <span className="font-medium text-muted">{section.label}</span>
@@ -278,6 +298,7 @@ export function Palette() {
                     <span className="flex items-center gap-2 text-[13px]">
                       {row.icon === "spec" ? <FileText aria-hidden="true" className="size-3.5 flex-none text-faint" /> : null}
                       <span className="min-w-0 flex-1 truncate">{row.label}</span>
+                      {row.place ? <Place name={row.place} className="text-xs text-faint" /> : null}
                       {row.hint ? <span className="flex-none text-xs text-faint">{row.hint}</span> : null}
                     </span>
                     {row.snippet ? (
