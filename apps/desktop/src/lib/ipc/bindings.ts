@@ -145,14 +145,24 @@ export const commands = {
 	 *  The file `name` of the instance finished being shown with the version `fingerprint` (the
 	 *  shell checks it was the visible, active file of a focused window, with no unsaved buffer,
 	 *  conflict or dialog over it). The mark moves to that version only when the disk still holds
-	 *  it (SEEN-03). `origin` is `queue` when it was opened from "Precisa de mim": a changed file
-	 *  then keeps the pair V1→V2 before the mark moves (SEEN-01).
+	 *  it (SEEN-03). A changed file keeps the pair V1→V2 before the mark moves (SEEN-01), whatever
+	 *  `origin` says, so "Ver o que mudou" still has both texts after the mark moved (A3c).
 	 */
 	markSeen: (instanceId: number, name: string, fingerprint: string, origin: OpenOrigin, options?: InvokeOptions) => __TAURI_INVOKE<SeenOutcome_Serialize>("mark_seen", { instanceId, name, fingerprint, origin }, options),
 	/**  The "seen" state of each Markdown file of the instance. Empty when "lembrar o que vi" is off. */
 	seenStates: (instanceId: number, options?: InvokeOptions) => __TAURI_INVOKE<FileSeen[]>("seen_states", { instanceId }, options),
-	/**  The pair V1→V2 kept for the file while its spec copy is read, with both texts (T15). */
-	seenPair: (instanceId: number, name: string, options?: InvokeOptions) => __TAURI_INVOKE<SeenPair_Serialize | null>("seen_pair", { instanceId, name }, options),
+	/**
+	 *  "Ver o que mudou" for the file `name` of the instance: the text seen against the text now,
+	 *  from the pair V1→V2 when this reading kept one. Reads only (CHG-02); works for changes not
+	 *  committed (CHG-03); says why when there is no diff (CHG-04).
+	 */
+	seenDiff: (instanceId: number, name: string, options?: InvokeOptions) => __TAURI_INVOKE<SeenDiff_Serialize>("seen_diff", { instanceId, name }, options),
+	/**
+	 *  The copies with a Markdown file changed since it was seen (CHG-01): what the sidebar, the tabs
+	 *  and the queue mark "alterada". Files are hashed only when their size or modification time moved
+	 *  since the last call (CHG-07). Empty when "lembrar o que vi" is off.
+	 */
+	changedSummary: (options?: InvokeOptions) => __TAURI_INVOKE<CopyChanged_Serialize[]>("changed_summary", undefined, options),
 	/**
 	 *  "Marcar como não visto": the Markdown files of this copy of the spec lose their mark. Other
 	 *  copies keep theirs (SEEN-07). `None` when "lembrar o que vi" is off.
@@ -387,6 +397,31 @@ export type ConfigView_Serialize = {
 	rememberSeen: boolean,
 };
 
+/**  A copy of a spec with Markdown files whose disk version is not the one seen (CHG-01). */
+export type CopyChanged = CopyChanged_Serialize | CopyChanged_Deserialize;
+
+/**  A copy of a spec with Markdown files whose disk version is not the one seen (CHG-01). */
+export type CopyChanged_Deserialize = {
+	instanceId: number,
+	specId: number,
+	files: FileChanged_Deserialize[],
+	/**  Latest modification of those files (ms since the Unix epoch): "alterada há…". */
+	changedAt?: number | null,
+	/**  Oldest of their marks: "visto em…". */
+	seenAt?: number | null,
+};
+
+/**  A copy of a spec with Markdown files whose disk version is not the one seen (CHG-01). */
+export type CopyChanged_Serialize = {
+	instanceId: number,
+	specId: number,
+	files: FileChanged_Serialize[],
+	/**  Latest modification of those files (ms since the Unix epoch): "alterada há…". */
+	changedAt: number | null,
+	/**  Oldest of their marks: "visto em…". */
+	seenAt: number | null,
+};
+
 export type DetailField = {
 	name: string,
 	text: string,
@@ -479,6 +514,24 @@ export type Exclusion =
 "outside" | 
 /**  "link quebrado": the link points to nothing. */
 "broken";
+
+export type FileChanged = FileChanged_Serialize | FileChanged_Deserialize;
+
+export type FileChanged_Deserialize = {
+	name: string,
+	seenAt: number | null,
+	changedAt?: number | null,
+	/**  Why "Ver o que mudou" will have no diff (the text seen was not kept); `None` when it will. */
+	missing?: NoBase | null,
+};
+
+export type FileChanged_Serialize = {
+	name: string,
+	seenAt: number | null,
+	changedAt: number | null,
+	/**  Why "Ver o que mudou" will have no diff (the text seen was not kept); `None` when it will. */
+	missing: NoBase | null,
+};
 
 export type FileContent = FileContent_Serialize | FileContent_Deserialize;
 
@@ -889,6 +942,43 @@ export type Navigation_Serialize = {
 	layout: Layout_Serialize,
 };
 
+/**
+ *  Why a mark keeps only the fingerprint of the version seen: the "motivo" of "mudou, diff
+ *  indisponível" (CHG-04).
+ */
+export type NoBase = 
+/**  Marked without being shown: the first scan or "Marcar tudo como visto" ("nunca aberto"). */
+"unshown" | 
+/**  The version seen was over the per-file limit (SEEN-05). */
+"tooLarge" | 
+/**  The version seen was not UTF-8 text. */
+"notText" | 
+/**  Dropped, oldest first, to keep all texts under the budget ("base descartada"). */
+"evicted" | 
+/**  A mark from before the reason was recorded. */
+"unknown";
+
+/**  Why "Ver o que mudou" has no diff to show (CHG-04, CHG-05). */
+export type NoDiff = 
+/**  The file has no mark: never seen, or marked as not seen. */
+"unseen" | 
+/**  The version seen was never shown ("nunca aberto"): only its fingerprint is kept. */
+"unshown" | 
+/**  The version seen was over the per-file limit. */
+"tooLarge" | 
+/**  The version seen was not text. */
+"notText" | 
+/**  The text of the version seen was dropped to keep the budget ("base descartada"). */
+"evicted" | 
+/**  A mark from before the reason was recorded. */
+"unknown" | 
+/**  The version on disk is not text. */
+"currentNotText" | 
+/**  The file cannot be read now (SEEN-04). */
+"unreadable" | 
+/**  The file is gone. */
+"gone";
+
 /**  Category of a task note, in precedence order (the first one wins). */
 export type NoteCategory = 
 /**  Explicit block: the agent stopped. */
@@ -901,8 +991,10 @@ export type NoteCategory =
 "other";
 
 /**
- *  How the file was opened. Opening from the queue ("Precisa de mim") keeps the pair V1→V2
- *  before the mark moves (SEEN-01); any other way just moves the mark.
+ *  How the file was opened: from the queue ("Precisa de mim") or any other way. Both keep the
+ *  pair V1→V2 of a changed file before the mark moves: SEEN-01 asks it of the queue, and A3c
+ *  shows "alterada" in the sidebar and on the tab too, whose "Ver o que mudou" must survive
+ *  the mark that moves once the file is read (CHG-02).
  */
 export type OpenOrigin = "queue" | "direct";
 
@@ -1316,6 +1408,39 @@ export type SearchResults_Serialize = {
 	terms: string[],
 };
 
+/**  What "Ver o que mudou" shows for one file (CHG-02..CHG-05). Times in ms since the Unix epoch. */
+export type SeenDiff = SeenDiff_Serialize | SeenDiff_Deserialize;
+
+/**  What "Ver o que mudou" shows for one file (CHG-02..CHG-05). Times in ms since the Unix epoch. */
+export type SeenDiff_Deserialize = 
+/**  The text seen (`before`) and the text now (`after`). */
+{ kind: "ready"; before: string; after: string; seenAt: number | null; 
+/**  The mark already moved to `after` while this spec copy is read (the pair V1→V2). */
+fromPair: boolean; 
+/**  A later version reached the disk after `after` ("nova versão"). */
+newer: boolean } | 
+/**  The disk holds the version seen: "nada mudou". */
+{ kind: "same"; seenAt: number | null } | 
+/**  "Mudou, diff indisponível", and why (CHG-04). */
+{ kind: "unavailable"; reason: NoDiff; seenAt?: number | null } | 
+/**  "Lembrar o que vi" is off: nothing is compared. */
+{ kind: "off" };
+
+/**  What "Ver o que mudou" shows for one file (CHG-02..CHG-05). Times in ms since the Unix epoch. */
+export type SeenDiff_Serialize = 
+/**  The text seen (`before`) and the text now (`after`). */
+{ kind: "ready"; before: string; after: string; seenAt: number | null; 
+/**  The mark already moved to `after` while this spec copy is read (the pair V1→V2). */
+fromPair: boolean; 
+/**  A later version reached the disk after `after` ("nova versão"). */
+newer: boolean } | 
+/**  The disk holds the version seen: "nada mudou". */
+{ kind: "same"; seenAt: number | null } | 
+/**  "Mudou, diff indisponível", and why (CHG-04). */
+{ kind: "unavailable"; reason: NoDiff; seenAt: number | null } | 
+/**  "Lembrar o que vi" is off: nothing is compared. */
+{ kind: "off" };
+
 /**  What happened when the interface reported a file shown. */
 export type SeenOutcome = SeenOutcome_Serialize | SeenOutcome_Deserialize;
 
@@ -1333,37 +1458,6 @@ export type SeenOutcome_Serialize = {
 	shown: Shown | null,
 	/**  The pair V1→V2 of this file while its spec copy is read (SEEN-01, SEEN-02). */
 	pair: PairInfo | null,
-};
-
-/**  The pair V1→V2 with its texts, for "Ver o que mudou" (T15). Memory only. */
-export type SeenPair = SeenPair_Serialize | SeenPair_Deserialize;
-
-/**  The pair V1→V2 with its texts, for "Ver o que mudou" (T15). Memory only. */
-export type SeenPair_Deserialize = {
-	baseHash: string,
-	/**  Text of V1; `None` when only its fingerprint was kept ("diff indisponível"). */
-	base?: string | null,
-	/**  When V1 was seen, in milliseconds since the Unix epoch. */
-	baseSeenAt: number | null,
-	currentHash: string,
-	/**  Text of V2, the version shown when the pair was captured. */
-	current: string,
-	/**  A later version reached the disk while the pair was open: "nova versão" (SEEN-02). */
-	newer: boolean,
-};
-
-/**  The pair V1→V2 with its texts, for "Ver o que mudou" (T15). Memory only. */
-export type SeenPair_Serialize = {
-	baseHash: string,
-	/**  Text of V1; `None` when only its fingerprint was kept ("diff indisponível"). */
-	base: string | null,
-	/**  When V1 was seen, in milliseconds since the Unix epoch. */
-	baseSeenAt: number | null,
-	currentHash: string,
-	/**  Text of V2, the version shown when the pair was captured. */
-	current: string,
-	/**  A later version reached the disk while the pair was open: "nova versão" (SEEN-02). */
-	newer: boolean,
 };
 
 /**  State of a file against its mark, for the badges of A3c. */

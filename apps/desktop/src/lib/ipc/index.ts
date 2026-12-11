@@ -45,7 +45,8 @@ import type {
 export { commands, events } from "./bindings";
 export type { CmdError, Eol, FileKind, GateOutcome, NoteCategory, StatusTone, InstanceKind, ListFilter, PhaseState, ScanPhase, SettingsInput, TextFormat, StatusError, ExcludedFile, Exclusion } from "./bindings";
 export type { CliOpen_Serialize as CliOpen } from "./bindings";
-export type { Bulk, BulkAction, FileSeen, OpenOrigin, PairInfo, SeenState, Shown, SeenOutcome_Serialize as SeenOutcome, SeenPair_Serialize as SeenPair } from "./bindings";
+export type { Bulk, BulkAction, FileSeen, NoBase, NoDiff, OpenOrigin, PairInfo, SeenState, Shown, SeenOutcome_Serialize as SeenOutcome } from "./bindings";
+export type { CopyChanged_Serialize as CopyChanged, FileChanged_Serialize as FileChanged, SeenDiff_Serialize as SeenDiff } from "./bindings";
 export type { TargetKind, UsedKind, ChainTask, ChainValidation, LintCount, Problem, Rule, Severity, Commit, LogPage, ChangeStatus, Leak, LeakKind } from "./bindings";
 
 export type ConfigView = ConfigView_Serialize;

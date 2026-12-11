@@ -28,6 +28,7 @@ import { installNavigationKeys, useNavigation } from "./features/navigation/stor
 import { useProblemUpdates } from "./features/problems/store";
 import { ExportDialog } from "./features/export/ExportDialog";
 import { pinDocument } from "./features/spec-view/scrollWithin";
+import { useChangedUpdates } from "./features/seen/changes";
 
 export function App() {
   // Subscribing here re-renders the whole tree when the language changes (no restart).
@@ -81,6 +82,7 @@ export function App() {
   useCliNavigation();
   // Lint counts and the open copy's problems (LNT-04, LNT-05).
   useProblemUpdates();
+  useChangedUpdates();
   // Alt+←/→ and the mouse side buttons (REF-07).
   useEffect(() => installNavigationKeys(window), []);
   const canBack = useNavigation((s) => s.back.length > 0);

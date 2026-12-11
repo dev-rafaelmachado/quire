@@ -11,11 +11,13 @@ import { useHistory } from "../features/history/store";
 import { displayed } from "../features/spec-view/labels";
 import { useProblems } from "../features/problems/store";
 import { useReferences } from "../features/references/store";
+import { type DiffView, useChanged } from "../features/seen/changes";
 import { useSeen } from "../features/seen/store";
 import { useSpecView } from "../features/spec-view/store";
 import { useWorkspace } from "../features/workspace/store";
 import { guard, useUnsaved } from "../features/unsaved/store";
 import { devParam } from "../lib/devParams";
+import type { CopyChanged } from "../lib/ipc";
 import { setWindowTitle } from "../lib/window";
 
 /** A failed save shown in memory only (nothing is written): the file is read-only. */
@@ -187,6 +189,69 @@ function seenHook(): void {
   });
 }
 
+const CHANGED_DEMOS = ["changed", "changed-diff", "changed-nodiff", "changed-unshown", "changed-same", "changed-error", "changed-loading"] as const;
+type ChangedDemo = (typeof CHANGED_DEMOS)[number];
+
+const BEFORE = "# Demo\n\n## Problema\n\nO relatório leva 40 s para abrir.\n\n## Critérios\n\n- DEM-01: abre em até 2 s.\n";
+const AFTER = "# Demo\n\n## Problema\n\nO relatório leva 40 s para abrir em contas grandes.\n\n## Critérios\n\n- DEM-01: abre em até 2 s.\n- DEM-02: mostra o progresso enquanto carrega.\n";
+
+/** The view of a `?demo=changed-*`, in memory (CHG-02..CHG-05). */
+function changedView(demo: ChangedDemo, instanceId: number, name: string, seenAt: number): DiffView | null {
+  const base: DiffView = { instanceId, name, loading: false, result: null, error: null };
+  switch (demo) {
+    case "changed-diff":
+      return { ...base, result: { kind: "ready", before: BEFORE, after: AFTER, seenAt, fromPair: false, newer: false } };
+    case "changed-nodiff":
+      return { ...base, result: { kind: "unavailable", reason: "evicted", seenAt } };
+    case "changed-unshown":
+      return { ...base, result: { kind: "unavailable", reason: "unshown", seenAt } };
+    case "changed-same":
+      return { ...base, result: { kind: "same", seenAt } };
+    case "changed-error":
+      return { ...base, error: { code: "user_state_unavailable", message: "" } };
+    case "changed-loading":
+      return { ...base, loading: true };
+    case "changed":
+      return null;
+  }
+}
+
+/** `?demo=changed` and `?demo=changed-diff|nodiff|unshown|same|error|loading`: "alterada" on the
+ *  open file, on tasks.md and on another spec of the list, and the "Ver o que mudou" view in one
+ *  of its states. In memory only; the real summary that arrives later is replaced again. */
+function changedHook(): void {
+  const demo = devParam("demo");
+  if (!CHANGED_DEMOS.some((d) => d === demo)) return;
+  const which = demo as ChangedDemo;
+  const unsubscribe = useSpecView.subscribe((s) => {
+    if (!s.detail || s.doc === null || s.file === null) return;
+    const copy = displayed(s.detail);
+    if (!copy) return;
+    const name = s.file;
+    unsubscribe();
+    const now = Date.now();
+    const seenAt = now - 3 * 3600_000;
+    const files = [...new Set([name, "tasks.md"])].map((n, i) => ({ name: n, seenAt, changedAt: now - (12 + i * 30) * 60_000, missing: null }));
+    const summary: Record<number, CopyChanged> = { [copy.id]: { instanceId: copy.id, specId: s.detail.spec.id, files, changedAt: now - 12 * 60_000, seenAt } };
+    const other = useWorkspace
+      .getState()
+      .projects.flatMap((p) => p.specs)
+      .find((spec) => spec.id !== s.detail?.spec.id && spec.instances.length > 0);
+    const otherCopy = other?.instances[other.defaultIndex] ?? other?.instances[0];
+    if (other && otherCopy) summary[otherCopy.id] = { instanceId: otherCopy.id, specId: other.id, files: [{ name: "spec.md", seenAt, changedAt: now - 2 * 86_400_000, missing: "evicted" }], changedAt: now - 2 * 86_400_000, seenAt };
+    const apply = () => {
+      if (!useChanged.getState().byInstance[copy.id]) useChanged.setState({ byInstance: summary });
+    };
+    // After the spec settles: opening a copy closes the view.
+    setTimeout(() => {
+      apply();
+      useChanged.subscribe(apply);
+      const view = changedView(which, copy.id, name, seenAt);
+      if (view) useChanged.setState({ view });
+    }, 600);
+  });
+}
+
 let started = false;
 
 /** `?demo=conflict` and `?demo=notice`: an edit in memory and a pretend change on disk. Runs once
@@ -203,6 +268,7 @@ export function startDevHooks(): void {
   problemsHook();
   historyHook();
   seenHook();
+  changedHook();
   const demo = devParam("demo");
   if (demo !== "conflict" && demo !== "notice") return;
   const unsubscribe = useEditor.subscribe((s) => {

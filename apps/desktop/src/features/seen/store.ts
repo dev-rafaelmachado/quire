@@ -1,5 +1,6 @@
 import { create } from "zustand";
 import { asCmdError, type Bulk, type CmdError, commands, type OpenOrigin, type PairInfo } from "../../lib/ipc";
+import { useChanged } from "./changes";
 
 /** What the bar under the strip says after an action of the "Visto" menu. */
 export type SeenMessage =
@@ -14,7 +15,7 @@ export type SeenMessage =
   | { kind: "failed"; error: CmdError };
 
 /** The pair V1→V2 of a file on screen, as reported by the last mark (SEEN-01, SEEN-02). The
- *  texts stay in the backend (`commands.seenPair`) until "Ver o que mudou" asks for them. */
+ *  texts stay in the backend (`commands.seenDiff`) until "Ver o que mudou" asks for them. */
 export interface ShownPair {
   instanceId: number;
   name: string;
@@ -41,6 +42,12 @@ interface SeenStoreState {
   reset: () => void;
 }
 
+/** The marks moved: the "alterada" list asks again. A bulk action also ends what this visit kept. */
+function refreshChanged(bulk: boolean): void {
+  if (bulk) useChanged.getState().forgetRecent();
+  void useChanged.getState().load();
+}
+
 export const useSeen = create<SeenStoreState>((set, get) => {
   const bulk = async (run: () => Promise<Bulk | null>) => {
     if (get().busy) return;
@@ -48,6 +55,7 @@ export const useSeen = create<SeenStoreState>((set, get) => {
     try {
       const done = await run();
       set({ message: done ? { kind: "done", bulk: done } : { kind: "off" } });
+      if (done) refreshChanged(true);
     } catch (e) {
       set({ message: { kind: "failed", error: asCmdError(e) } });
     } finally {
@@ -67,6 +75,8 @@ export const useSeen = create<SeenStoreState>((set, get) => {
         const same = prev !== null && pair !== null && prev.instanceId === instanceId && prev.name === name && prev.info.baseHash === pair.info.baseHash;
         if (pair) set({ pair, newerDismissed: same ? get().newerDismissed : false });
         else if (prev && prev.instanceId === instanceId && prev.name === name) set({ pair: null });
+        // The mark moved: the file is no longer "alterada" in the list (CHG-01).
+        if (out.shown?.kind === "marked") refreshChanged(false);
       } catch {
         // SEEN-08: the backend already put the failure in the status bar; nothing else stops.
       }
@@ -80,6 +90,7 @@ export const useSeen = create<SeenStoreState>((set, get) => {
       try {
         const undone = await commands.undoSeen(m.bulk.token);
         set({ message: { kind: undone ? "undone" : "undoGone" } });
+        if (undone) refreshChanged(true);
       } catch (e) {
         set({ message: { kind: "failed", error: asCmdError(e) } });
       } finally {
