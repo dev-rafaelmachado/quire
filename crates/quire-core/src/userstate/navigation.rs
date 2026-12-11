@@ -1,6 +1,12 @@
-//! `navigation.json`: where the reader was (recent specs, the last one, filters, collapsed
-//! projects) and the columns they chose to collapse. Small; replaced as a whole through a temporary file, `fsync` and `rename`, so a
-//! failed write leaves the previous version (USR-01, USR-08).
+//! `navigation.json`: where the reader was (recent specs by identity, filters, collapsed
+//! projects, recent palette items) and the columns they chose to collapse. Small; replaced as a
+//! whole through a temporary file, `fsync` and `rename`, so a failed write leaves the previous
+//! version (USR-01, USR-08).
+//!
+//! Version 2 (A2c) keeps each recent by its identity (R3: project, spec folder, copy), never by
+//! an index row, so it survives a rebuilt index (RES-03). A version 1 file is migrated in place
+//! when opened: its layout, filters and collapsed projects stay; its recents and last spec were
+//! never written by the app and hold no identity, so they are dropped.
 
 use std::collections::BTreeMap;
 use std::fs;
@@ -12,23 +18,44 @@ use serde::{Deserialize, Serialize};
 use super::{Recreated, UserStateError, create_private, make_private, remove_if_present, sync_dir};
 
 pub const FILE: &str = "navigation.json";
-/// Version of the file's format; another value is read as unknown and starts over (USR-05).
-const VERSION: u32 = 1;
+/// Version of the file's format; another value is read as unknown and starts over (USR-05),
+/// except version 1, migrated.
+const VERSION: u32 = 2;
 
-/// What `navigation.json` keeps. The lists hold keys the app chooses (spec keys, project
-/// names); A3b fills them.
+/// What `navigation.json` keeps.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(default, rename_all = "camelCase")]
 pub struct Navigation {
-    /// Most recent first.
-    pub recents: Vec<String>,
-    pub last_spec: Option<String>,
+    /// Specs opened, most recent first, one per spec (A2c). The first is "Continuar".
+    pub recents: Vec<Recent>,
+    /// Filters of the interface by name (`sidebar.text`, `queue.kind`…), as the app writes them.
     pub filters: BTreeMap<String, String>,
+    /// Keys of the projects collapsed in the sidebar (the project identity, not its row).
     pub collapsed: Vec<String>,
+    /// Recent items of the palette, most recent first, by ids that survive a rebuilt index.
+    pub palette: Vec<String>,
     /// Columns collapsed by an explicit click (LAY-05). A narrow window shows them as panels
     /// without writing here. Absent in files written before it, read as both shown.
     pub layout: Layout,
+}
+
+/// A spec the reader opened, by identity (R3) and with the tab they were on (RES-01, RES-03).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+#[serde(default, rename_all = "camelCase")]
+pub struct Recent {
+    /// Project key (git common dir).
+    pub project: String,
+    /// Spec folder.
+    pub spec: String,
+    /// Path of the copy (instance) opened.
+    pub copy: String,
+    /// File (tab) shown; none for the spec's first file.
+    pub file: Option<String>,
+    /// When it was opened, in milliseconds since the Unix epoch.
+    #[cfg_attr(feature = "specta", specta(type = f64))]
+    pub at: i64,
 }
 
 /// Which columns of the window the reader collapsed on purpose (LAY-05).
@@ -40,11 +67,82 @@ pub struct Layout {
     pub right_collapsed: bool,
 }
 
+/// What the interface may replace in one write; `None` keeps the field. Recents are not here:
+/// only a visit moves them (A2c), so a write of the layout never loses one.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+#[serde(default, rename_all = "camelCase")]
+pub struct NavigationPatch {
+    pub filters: Option<BTreeMap<String, String>>,
+    pub collapsed: Option<Vec<String>>,
+    pub palette: Option<Vec<String>>,
+    pub layout: Option<Layout>,
+}
+
+/// Most palette items kept.
+pub const PALETTE_KEPT: usize = 8;
+
+impl Navigation {
+    /// `self` with what `patch` sets replaced.
+    pub fn patched(&self, patch: NavigationPatch) -> Self {
+        let mut next = self.clone();
+        if let Some(f) = patch.filters {
+            next.filters = f;
+        }
+        if let Some(c) = patch.collapsed {
+            next.collapsed = c;
+        }
+        if let Some(p) = patch.palette {
+            next.palette = p.into_iter().take(PALETTE_KEPT).collect();
+        }
+        if let Some(l) = patch.layout {
+            next.layout = l;
+        }
+        next
+    }
+}
+
+/// The version 1 format, read only to migrate it.
+#[derive(Default, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+struct V1 {
+    filters: BTreeMap<String, String>,
+    collapsed: Vec<String>,
+    layout: Layout,
+}
+
+impl From<V1> for Navigation {
+    fn from(v: V1) -> Self {
+        Self {
+            filters: v.filters,
+            collapsed: v.collapsed,
+            layout: v.layout,
+            ..Self::default()
+        }
+    }
+}
+
+#[derive(Deserialize)]
+struct Version {
+    version: u32,
+}
+
 #[derive(Serialize, Deserialize)]
 struct OnDisk {
     version: u32,
     #[serde(flatten)]
     navigation: Navigation,
+}
+
+/// How the file read when opened.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Loaded {
+    /// Current version, or no file yet.
+    Current,
+    /// Version 1, converted.
+    Migrated,
+    /// Damaged or of an unknown version.
+    Recreated,
 }
 
 /// The file in its folder. Holds no handle: each save replaces the file.
@@ -62,11 +160,19 @@ impl NavigationStore {
             dir: dir.to_path_buf(),
         };
         store.remove_temps();
-        let (navigation, recreated) = store.load();
-        if recreated.is_some() {
+        let (navigation, loaded) = store.load();
+        match loaded {
+            Loaded::Current => {}
             // Starting over: a failure here leaves the damaged file, read as empty again.
-            let _ = store.save(&Navigation::default());
+            Loaded::Recreated => {
+                let _ = store.save(&Navigation::default());
+            }
+            // Migrated in place; a failure here migrates again at the next start.
+            Loaded::Migrated => {
+                let _ = store.save(&navigation);
+            }
         }
+        let recreated = (loaded == Loaded::Recreated).then_some(Recreated { file: FILE });
         (store, navigation, recreated)
     }
 
@@ -74,16 +180,24 @@ impl NavigationStore {
         self.dir.join(FILE)
     }
 
-    fn load(&self) -> (Navigation, Option<Recreated>) {
-        let recreated = Some(Recreated { file: FILE });
+    fn load(&self) -> (Navigation, Loaded) {
         let bytes = match fs::read(self.path()) {
             Ok(b) => b,
-            Err(e) if e.kind() == io::ErrorKind::NotFound => return (Navigation::default(), None),
-            Err(_) => return (Navigation::default(), recreated),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => {
+                return (Navigation::default(), Loaded::Current);
+            }
+            Err(_) => return (Navigation::default(), Loaded::Recreated),
         };
-        match serde_json::from_slice::<OnDisk>(&bytes) {
-            Ok(d) if d.version == VERSION => (d.navigation, None),
-            _ => (Navigation::default(), recreated),
+        match serde_json::from_slice::<Version>(&bytes).map(|v| v.version) {
+            Ok(VERSION) => match serde_json::from_slice::<OnDisk>(&bytes) {
+                Ok(d) => (d.navigation, Loaded::Current),
+                Err(_) => (Navigation::default(), Loaded::Recreated),
+            },
+            Ok(1) => match serde_json::from_slice::<V1>(&bytes) {
+                Ok(v1) => (v1.into(), Loaded::Migrated),
+                Err(_) => (Navigation::default(), Loaded::Recreated),
+            },
+            _ => (Navigation::default(), Loaded::Recreated),
         }
     }
 
@@ -174,10 +288,25 @@ mod tests {
 
     fn sample() -> Navigation {
         Navigation {
-            recents: vec!["acme/acme-7".into(), "acme/acme-3".into()],
-            last_spec: Some("acme/acme-7".into()),
-            filters: BTreeMap::from([("triage".into(), "blocked".into())]),
-            collapsed: vec!["beta".into()],
+            recents: vec![
+                Recent {
+                    project: "/home/dev/acme/acme_billing/.git".into(),
+                    spec: "acme-7-invoice-retry".into(),
+                    copy: "/home/dev/acme/acme_billing/.specs/features/acme-7-invoice-retry".into(),
+                    file: Some("tasks.md".into()),
+                    at: 1_700_000_000_000,
+                },
+                Recent {
+                    project: "/home/dev/acme/acme_billing/.git".into(),
+                    spec: "acme-3-ledger".into(),
+                    copy: "/home/dev/acme/acme_billing/.specs/features/acme-3-ledger".into(),
+                    file: None,
+                    at: 1_690_000_000_000,
+                },
+            ],
+            filters: BTreeMap::from([("queue.kind".into(), "blocked".into())]),
+            collapsed: vec!["/home/dev/acme/acme_portal/.git".into()],
+            palette: vec!["command:theme".into()],
             layout: Layout {
                 sidebar_collapsed: true,
                 right_collapsed: false,
@@ -238,6 +367,36 @@ mod tests {
     }
 
     #[test]
+    fn a_version_1_file_is_migrated_in_place_keeping_layout_filters_and_collapsed() {
+        // RES-03/RES-07: the v1 recents held no identity and are dropped; the rest stays.
+        let (_tmp, store) = store();
+        fs::write(
+            store.path(),
+            "{\"version\": 1, \"recents\": [\"acme/acme-7\"], \"lastSpec\": \"acme/acme-7\", \"filters\": {\"queue.kind\": \"blocked\"}, \"collapsed\": [\"beta\"], \"layout\": {\"sidebarCollapsed\": true}}",
+        )
+        .unwrap();
+        let (_, nav, recreated) = NavigationStore::open(&store.dir);
+        assert_eq!(recreated, None);
+        assert!(nav.recents.is_empty());
+        assert!(nav.palette.is_empty());
+        assert_eq!(nav.filters["queue.kind"], "blocked");
+        assert_eq!(nav.collapsed, ["beta"]);
+        assert_eq!(
+            nav.layout,
+            Layout {
+                sidebar_collapsed: true,
+                right_collapsed: false
+            }
+        );
+        // Written back as version 2 at once.
+        let on_disk: serde_json::Value =
+            serde_json::from_slice(&fs::read(store.path()).unwrap()).unwrap();
+        assert_eq!(on_disk["version"], 2);
+        assert!(on_disk.get("lastSpec").is_none());
+        assert_eq!(NavigationStore::open(&store.dir).1, nav);
+    }
+
+    #[test]
     fn a_file_written_before_the_layout_reads_with_both_columns_shown() {
         let (_tmp, store) = store();
         fs::write(
@@ -247,14 +406,32 @@ mod tests {
         .unwrap();
         let (_, nav, recreated) = NavigationStore::open(&store.dir);
         assert_eq!(recreated, None);
-        assert_eq!(nav.recents, ["acme/acme-7"]);
+        assert_eq!(nav.collapsed, ["beta"]);
         assert_eq!(nav.layout, Layout::default());
+    }
+
+    #[test]
+    fn a_patch_replaces_only_what_it_sets_and_never_the_recents() {
+        let nav = sample();
+        let next = nav.patched(NavigationPatch {
+            layout: Some(Layout::default()),
+            palette: Some((0..12).map(|i| format!("tab:{i}")).collect()),
+            ..NavigationPatch::default()
+        });
+        assert_eq!(next.recents, nav.recents);
+        assert_eq!(next.filters, nav.filters);
+        assert_eq!(next.collapsed, nav.collapsed);
+        assert_eq!(next.layout, Layout::default());
+        assert_eq!(next.palette.len(), PALETTE_KEPT);
+        assert_eq!(nav.patched(NavigationPatch::default()), nav);
     }
 
     #[test]
     fn a_damaged_file_or_an_unknown_version_starts_over_empty() {
         for text in [
-            "{\"version\": 1, \"recents\": [".to_owned(),
+            "{\"version\": 2, \"recents\": [".to_owned(),
+            "{\"version\": 2, \"recents\": [\"acme/acme-7\"]}".to_owned(),
+            "{\"version\": 1, \"layout\": 3}".to_owned(),
             "\u{0}\u{1}binary".to_owned(),
             "{\"version\": 99, \"recents\": [\"acme/acme-7\"]}".to_owned(),
             "[]".to_owned(),
@@ -285,6 +462,8 @@ mod tests {
         .unwrap();
         store.forget().unwrap();
         let (_, nav, recreated) = NavigationStore::open(&store.dir);
+        // RES-06: forgotten, the recents start empty.
+        assert!(nav.recents.is_empty());
         assert_eq!((nav, recreated), (Navigation::default(), None));
         assert_eq!(names(&store.dir), [FILE]);
         assert!(!fs::read_to_string(store.path()).unwrap().contains("acme"));

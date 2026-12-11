@@ -60,6 +60,8 @@ const config: ConfigView = {
   scanPathStatus: [],
   editable: true,
   rememberSeen: true,
+  onOpen: "home",
+  recents: 8,
 };
 
 function target(kind: RefTarget["kind"], extra: Partial<RefTarget> = {}): RefTarget {

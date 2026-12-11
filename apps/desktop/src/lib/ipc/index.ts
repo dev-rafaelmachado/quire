@@ -53,6 +53,12 @@ import type {
   WaitingView_Serialize,
   UnrecognizedView_Serialize,
   ScanPathStatus_Serialize,
+  NavigationPatch_Deserialize,
+  Recent_Serialize,
+  ResumeView_Serialize,
+  ResumeItem_Serialize,
+  ResumeCopy_Serialize,
+  ResumeTarget_Serialize,
 } from "./bindings";
 
 export { commands, events } from "./bindings";
@@ -60,6 +66,7 @@ export type { CmdError, Eol, FileKind, GateOutcome, NoteCategory, StatusTone, In
 export type { CliOpen_Serialize as CliOpen } from "./bindings";
 export type { Bulk, BulkAction, FileSeen, NoBase, NoDiff, OpenOrigin, PairInfo, SeenState, Shown, SeenOutcome_Serialize as SeenOutcome } from "./bindings";
 export type { CopyChanged_Serialize as CopyChanged, FileChanged_Serialize as FileChanged, SeenDiff_Serialize as SeenDiff } from "./bindings";
+export type { OnOpenView } from "./bindings";
 export type { SignalKind, QueueFilter, UnknownCause, ReasonTarget, CopyIdentity, ProjectOption, KindOption, ScanPathError } from "./bindings";
 export type { TargetKind, UsedKind, ChainTask, ChainValidation, LintCount, Problem, Rule, Severity, Commit, LogPage, ChangeStatus, Leak, LeakKind } from "./bindings";
 
@@ -113,6 +120,12 @@ export type DivergenceView = DivergenceView_Serialize;
 export type WaitingView = WaitingView_Serialize;
 export type UnrecognizedView = UnrecognizedView_Serialize;
 export type ScanPathStatus = ScanPathStatus_Serialize;
+export type NavigationPatch = NavigationPatch_Deserialize;
+export type Recent = Recent_Serialize;
+export type ResumeView = ResumeView_Serialize;
+export type ResumeItem = ResumeItem_Serialize;
+export type ResumeCopy = ResumeCopy_Serialize;
+export type ResumeTarget = ResumeTarget_Serialize;
 
 /** Narrows a rejected command promise to the typed error the Rust side returns. */
 export function asCmdError(e: unknown): CmdError {

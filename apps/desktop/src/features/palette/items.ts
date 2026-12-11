@@ -28,7 +28,8 @@ export function paletteItems(): PaletteItem[] {
       const title = s.issueKey ? specTitle(s) : null;
       const key = s.issueKey ?? s.folder;
       items.push({
-        id: `spec:${s.id}`,
+        // Ids by identity (project key and folder): the recents survive a rebuilt index (RES-07).
+        id: `spec:${p.key}::${s.folder}`,
         label: title ? `${key} ${title}` : key,
         hint: p.alias ?? p.name,
         group: "spec",
@@ -68,7 +69,7 @@ export function paletteItems(): PaletteItem[] {
     for (const i of detail.spec.instances) {
       if (i.id === shown?.id) continue;
       const branch = i.branch ?? t("specView.detached");
-      items.push(command(`instance:${i.id}`, t("palette.instance", { branch, worktree: worktreeName(i) }), () => guard(() => view.switchInstance(i.id))));
+      items.push(command(`instance:${i.path}`, t("palette.instance", { branch, worktree: worktreeName(i) }), () => guard(() => view.switchInstance(i.id))));
     }
   }
   const editor = useEditor.getState();

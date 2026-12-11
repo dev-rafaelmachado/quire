@@ -11,6 +11,7 @@ mod history_view;
 mod lint_view;
 mod live;
 mod references;
+mod resume_view;
 mod search;
 mod state;
 mod triage_view;
@@ -69,7 +70,10 @@ fn specta_builder() -> tauri_specta::Builder<Rt> {
             user_state::forget_seen::<Rt>,
             user_state::forget_navigation::<Rt>,
             user_state::get_navigation,
-            user_state::set_navigation::<Rt>,
+            user_state::update_navigation::<Rt>,
+            resume_view::get_resume,
+            resume_view::record_visit::<Rt>,
+            resume_view::forget_recent::<Rt>,
             user_state::get_user_state_status,
             user_state::mark_seen::<Rt>,
             user_state::seen_states,
@@ -1726,8 +1730,13 @@ mod tests {
         assert_eq!(info["warning"], Value::Null);
         assert_eq!(info["budgetBytes"], 64 * 1024 * 1024);
 
-        let nav = json!({ "recents": ["acme/a"], "lastSpec": "acme/a", "filters": { "status": "open" }, "collapsed": [], "layout": { "sidebarCollapsed": true, "rightCollapsed": false } });
-        invoke(&webview, "set_navigation", json!({ "navigation": nav })).unwrap();
+        let nav = json!({ "recents": [], "filters": { "sidebar.status": "done" }, "collapsed": ["/home/dev/acme/acme_billing/.git"], "palette": ["command:theme"], "layout": { "sidebarCollapsed": true, "rightCollapsed": false } });
+        invoke(
+            &webview,
+            "update_navigation",
+            json!({ "patch": { "filters": nav["filters"], "collapsed": nav["collapsed"], "palette": nav["palette"], "layout": nav["layout"] } }),
+        )
+        .unwrap();
         assert_eq!(invoke(&webview, "get_navigation", json!({})).unwrap(), nav);
         assert!(dir.join("navigation.json").exists());
         let info = invoke(&webview, "forget_navigation", json!({})).unwrap();
@@ -2529,6 +2538,97 @@ mod tests {
         cli_delivery::deliver(app.handle(), parse(&app, &["open", "NOPE-1"], &ws));
         assert_eq!(take(), json!({ "kind": "notFound", "query": "NOPE-1" }));
         assert_eq!(take(), Value::Null, "taking clears it");
+    }
+
+    #[test]
+    fn resume_keeps_recents_by_identity_and_follows_the_scan_paths() {
+        // A2c over IPC: RES-01 (Continuar, count), RES-02 (preference), RES-03 (identity),
+        // RES-05 (root removed), RES-06 (forgotten: empty), RES-07 (a patch keeps the recents).
+        let config = "scan_paths = [\"ws/projects\", \"ws/lab\"]\n[projects.acme_gateway]\npreset = \"exban\"\n[projects.acme_billing]\npreset = \"exban\"\n[projects.acme_lab]\npreset = \"exban\"\n";
+        let (app, webview, _tmp) = app_on_fixtures_with("resume", config);
+        scan_and_wait(&app, &webview);
+        let resume = || invoke(&webview, "get_resume", json!({})).unwrap();
+        // Nothing opened yet: "Ainda não há recentes".
+        assert_eq!(resume()["items"], json!([]));
+        assert_eq!(resume()["onOpen"], "home");
+
+        let list = invoke(&webview, "list_projects", json!({})).unwrap();
+        let lab = instance_at(&list, "lab/acme_lab/.specs/features/spec-11-defects");
+        let (gateway, _) = acme_142(&webview);
+        let visit = |id: &Value, file: Value| {
+            invoke(
+                &webview,
+                "record_visit",
+                json!({ "instanceId": id, "file": file }),
+            )
+            .unwrap();
+        };
+        visit(&json!(lab), json!("tasks.md"));
+        visit(&gateway, Value::Null);
+        visit(&json!(lab), json!("spec.md"));
+        let view = resume();
+        let items = view["items"].as_array().unwrap();
+        assert_eq!(items.len(), 2, "{view}");
+        let first = &items[0];
+        assert_eq!(first["spec"], "spec-11-defects");
+        assert_eq!(first["file"], "spec.md");
+        assert_eq!(first["projectName"], "acme_lab");
+        assert_eq!(first["target"]["state"], "available");
+        assert_eq!(first["target"]["found"]["copy"]["instanceId"], json!(lab));
+        // Kept by identity, not by row: the file holds paths and folders only.
+        let nav = invoke(&webview, "get_navigation", json!({})).unwrap();
+        let kept = &nav["recents"][0];
+        assert!(kept.get("instanceId").is_none() && kept.get("specId").is_none());
+        assert!(
+            kept["copy"]
+                .as_str()
+                .unwrap()
+                .replace('\\', "/")
+                .ends_with("spec-11-defects")
+        );
+
+        // A write of the layout or the filters never loses a recent.
+        invoke(
+            &webview,
+            "update_navigation",
+            json!({ "patch": { "layout": { "sidebarCollapsed": true, "rightCollapsed": false } } }),
+        )
+        .unwrap();
+        assert_eq!(resume()["items"].as_array().unwrap().len(), 2);
+
+        // A gone index row is ignored.
+        visit(&json!(999_999), Value::Null);
+        assert_eq!(resume()["items"].as_array().unwrap().len(), 2);
+
+        // Preferences: what opens and how many are shown.
+        let set = |extra: Value| {
+            let mut settings = json!({ "scanPaths": ["ws/projects"], "pollIntervalMs": 3000, "theme": null, "language": null, "projects": [] });
+            for (k, v) in extra.as_object().unwrap() {
+                settings[k] = v.clone();
+            }
+            invoke(&webview, "set_config", json!({ "settings": settings }))
+        };
+        assert_eq!(
+            set(json!({ "recents": 0 })).unwrap_err()["code"],
+            "recents_range"
+        );
+        let saved = set(json!({ "onOpen": "last-spec", "recents": 1 })).unwrap();
+        assert_eq!(
+            (saved["onOpen"].clone(), saved["recents"].clone()),
+            (json!("last-spec"), json!(1))
+        );
+        scan_and_wait(&app, &webview);
+        // RES-05: the lab root left the scan paths; its recent is gone from the list, and the
+        // gateway one shows within the count of 1.
+        let view = resume();
+        let items = view["items"].as_array().unwrap();
+        assert_eq!(items.len(), 1, "{view}");
+        assert_eq!(items[0]["spec"], "acme-142-service-tokens");
+        assert_eq!(view["onOpen"], "last-spec");
+
+        // RES-06: with the state forgotten, the recents start empty.
+        invoke(&webview, "forget_navigation", json!({})).unwrap();
+        assert_eq!(resume()["items"], json!([]));
     }
 
     #[test]

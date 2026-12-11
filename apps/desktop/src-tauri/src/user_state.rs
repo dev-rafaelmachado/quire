@@ -22,8 +22,8 @@ use quire_core::triage::ChangedInput;
 use quire_core::userstate::reading::{self, Pair};
 use quire_core::userstate::{
     self, Bulk, ChangeStats, ChangeTracker, CopyChanges, DiffSource, Disk, Failure, Limits,
-    Navigation, NavigationStore, NoBase, NoDiff, OpenOrigin, PairInfo, Reading, SeenKey, SeenState,
-    SeenStore, Shown, UserStateError, changes, navigation, seen,
+    Navigation, NavigationPatch, NavigationStore, NoBase, NoDiff, OpenOrigin, PairInfo, Reading,
+    SeenKey, SeenState, SeenStore, Shown, UserStateError, changes, navigation, seen,
 };
 use serde::{Deserialize, Serialize};
 use specta::Type;
@@ -306,15 +306,41 @@ impl UserState {
         }
     }
 
+    #[cfg(test)]
     fn save_navigation(&self, next: Navigation) -> Result<(), UserStateError> {
+        self.change_navigation(|nav| {
+            *nav = next;
+            true
+        })
+    }
+
+    /// The navigation kept between sessions (empty when its folder could not be made).
+    pub(crate) fn navigation(&self) -> Navigation {
+        lock(&self.navigation)
+            .as_ref()
+            .map(|(_, n)| n.clone())
+            .unwrap_or_default()
+    }
+
+    /// Applies `change` to the navigation and writes it when `change` says it moved. On a
+    /// failed write the navigation in memory stays as it was on disk.
+    pub(crate) fn change_navigation(
+        &self,
+        change: impl FnOnce(&mut Navigation) -> bool,
+    ) -> Result<(), UserStateError> {
         let mut slot = lock(&self.navigation);
-        let Some((store, nav)) = slot.as_mut() else {
+        if slot.is_none() {
             userstate::ensure_dir(&self.dir)?;
-            let (store, _, _) = NavigationStore::open(&self.dir);
-            store.save(&next)?;
-            *slot = Some((store, next));
+            let (store, nav, _) = NavigationStore::open(&self.dir);
+            *slot = Some((store, nav));
+        }
+        let Some((store, nav)) = slot.as_mut() else {
             return Ok(());
         };
+        let mut next = nav.clone();
+        if !change(&mut next) {
+            return Ok(());
+        }
         store.save(&next)?;
         *nav = next;
         Ok(())
@@ -330,7 +356,7 @@ fn remember_seen(state: &AppState) -> bool {
 }
 
 /// Records the outcome of a write and tells the status bar when its warning changed.
-fn report<R: Runtime, T>(
+pub(crate) fn report<R: Runtime, T>(
     app: &AppHandle<R>,
     state: &AppState,
     result: Result<T, UserStateError>,
@@ -766,21 +792,25 @@ pub async fn forget_navigation<R: Runtime>(
 #[tauri::command]
 #[specta::specta]
 pub async fn get_navigation(state: State<'_, AppState>) -> Result<Navigation, CmdError> {
-    Ok(lock(&state.user_state.navigation)
-        .as_ref()
-        .map(|(_, n)| n.clone())
-        .unwrap_or_default())
+    Ok(state.user_state.navigation())
 }
 
-/// Replaces the navigation kept between sessions (atomic write).
+/// Replaces what `patch` sets of the navigation kept between sessions (atomic write). The
+/// recents move only with a visit (`record_visit`), so a write of the layout never loses one.
 #[tauri::command]
 #[specta::specta]
-pub async fn set_navigation<R: Runtime>(
+pub async fn update_navigation<R: Runtime>(
     app: AppHandle<R>,
     state: State<'_, AppState>,
-    navigation: Navigation,
+    patch: NavigationPatch,
 ) -> Result<(), CmdError> {
-    report(&app, &state, state.user_state.save_navigation(navigation))
+    let result = state.user_state.change_navigation(|nav| {
+        let next = nav.patched(patch);
+        let changed = next != *nav;
+        *nav = next;
+        changed
+    });
+    report(&app, &state, result)
 }
 
 /// The status bar part, for a window that opens after a warning was sent.
@@ -814,7 +844,7 @@ mod tests {
         // Nothing to keep yet: the navigation file appears with the first save.
         assert!(!dir.join(navigation::FILE).exists());
         let nav = Navigation {
-            last_spec: Some("acme/a".into()),
+            collapsed: vec!["/home/dev/acme/acme_billing/.git".into()],
             ..Navigation::default()
         };
         us.save_navigation(nav.clone()).unwrap();

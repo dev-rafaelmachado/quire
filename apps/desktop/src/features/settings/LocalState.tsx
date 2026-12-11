@@ -5,6 +5,7 @@ import { formatNumber, t } from "../../lib/i18n";
 import { asCmdError, type CmdError, commands } from "../../lib/ipc";
 import type { UserStateInfo } from "../../lib/ipc";
 import { Button, ErrorText } from "../../ui";
+import { useResume } from "../resume/store";
 import { useChanged } from "../seen/changes";
 
 /** Bytes as KB/MB with the locale's separators (1 MB = 1024 KB, as the limits are set). */
@@ -57,6 +58,9 @@ export function LocalState({ rememberSeen, onRememberSeen, editable }: { remembe
         // No mark is left: nothing is "alterada" any more (A3c).
         useChanged.getState().forgetRecent();
         void useChanged.getState().load();
+      } else {
+        // No recent is left: the home screen says so (RES-06).
+        void useResume.getState().load();
       }
       setOutcome({ kind: "done", message: t(which === "seen" ? "prefs.forgotSeen" : "prefs.forgotState") });
     } catch (e) {

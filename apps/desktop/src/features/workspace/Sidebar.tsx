@@ -75,7 +75,7 @@ function SpecRow({ spec, selected, highlighted, onSelect }: { spec: SpecSummary;
 }
 
 function ProjectGroup({ project }: { project: ProjectSummary }) {
-  const collapsed = useWorkspace((s) => Boolean(s.collapsed[project.id]));
+  const collapsed = useWorkspace((s) => Boolean(s.collapsed[project.key]));
   const toggle = useWorkspace((s) => s.toggleProject);
   const selectedSpecId = useWorkspace((s) => s.selectedSpecId);
   const highlight = useWorkspace((s) => s.highlight);
@@ -88,7 +88,7 @@ function ProjectGroup({ project }: { project: ProjectSummary }) {
         type="button"
         aria-expanded={!collapsed}
         aria-label={collapsed ? t("sidebar.expand", { name }) : t("sidebar.collapse", { name })}
-        onClick={() => toggle(project.id)}
+        onClick={() => toggle(project.key)}
         className="flex h-8 w-full items-center gap-2 px-3 text-[13px] font-semibold hover:bg-panel"
       >
         {collapsed ? (

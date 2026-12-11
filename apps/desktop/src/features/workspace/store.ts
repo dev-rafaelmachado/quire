@@ -18,7 +18,8 @@ interface WorkspaceState {
   storage: StatusError | null;
   text: string;
   status: StatusFilter;
-  collapsed: Readonly<Record<number, true>>;
+  /** Projects collapsed in the sidebar, by key (the identity that survives a rebuilt index). */
+  collapsed: Readonly<Record<string, true>>;
   selectedSpecId: number | null;
   /** The preferences screen is open in the center column (T23). */
   prefsOpen: boolean;
@@ -32,7 +33,7 @@ interface WorkspaceState {
   setPick: (pick: { query: string; specIds: number[] } | null) => void;
   setText: (text: string) => void;
   setStatus: (status: StatusFilter) => void;
-  toggleProject: (id: number) => void;
+  toggleProject: (key: string) => void;
   select: (specId: number | null) => void;
   /** Lists from the cache (fast, IDX-03), then scans in the background (DSC-04). */
   init: () => Promise<void>;
@@ -64,6 +65,8 @@ export function settingsWithPreset(config: ConfigView, projectName: string, pres
     language: config.language,
     projects,
     rememberSeen: config.rememberSeen,
+    onOpen: config.onOpen,
+    recents: config.recents,
   };
 }
 
@@ -103,11 +106,11 @@ export const useWorkspace = create<WorkspaceState>((set, get) => ({
   setPick: (pick) => set({ pick }),
   setText: (text) => set({ text }),
   setStatus: (status) => set({ status }),
-  toggleProject: (id) =>
+  toggleProject: (key) =>
     set(({ collapsed }) => {
       const next = { ...collapsed };
-      if (next[id]) delete next[id];
-      else next[id] = true;
+      if (next[key]) delete next[key];
+      else next[key] = true;
       return { collapsed: next };
     }),
   select: (selectedSpecId) => set({ selectedSpecId, prefsOpen: false }),

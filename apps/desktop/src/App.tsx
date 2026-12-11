@@ -29,6 +29,10 @@ import { ExportDialog } from "./features/export/ExportDialog";
 import { pinDocument } from "./features/spec-view/scrollWithin";
 import { useChangedUpdates } from "./features/seen/changes";
 import { QueueView } from "./features/queue/QueueView";
+import { OpenEmpty, ResumeCard } from "./features/resume/ResumeCard";
+import { keepNavigation, recordVisits } from "./features/resume/persist";
+import { cancelRestore, restoreOnOpen, useResume } from "./features/resume/store";
+import { devParam } from "./lib/devParams";
 
 export function App() {
   // Subscribing here re-renders the whole tree when the language changes (no restart).
@@ -45,9 +49,23 @@ export function App() {
   const searchOpen = useSearch((s) => s.open);
   const selected = findSelected(projects, selectedSpecId);
 
+  const blank = useResume((s) => s.blank);
+
   useEffect(() => {
-    void init();
+    // `?open=` is a request like the command line's: it comes before "Ao abrir" (RES-02).
+    if (devParam("open") !== null) cancelRestore();
+    void init().then(() => restoreOnOpen());
   }, [init]);
+  // Filters, collapsed projects and palette recents as they were left; each visit is recorded
+  // (RES-01, RES-07).
+  useEffect(() => {
+    void keepNavigation();
+    return recordVisits();
+  }, []);
+  // "Ao abrir: Vazio" lasts until the reader goes somewhere.
+  useEffect(() => {
+    if ((selectedSpecId !== null || prefsOpen || searchOpen) && useResume.getState().blank) useResume.setState({ blank: false });
+  }, [selectedSpecId, prefsOpen, searchOpen]);
   // The window never scrolls as a whole, whatever asked it to (RL-08).
   useEffect(() => pinDocument(), []);
   useLiveUpdates();
@@ -116,7 +134,7 @@ export function App() {
       main={
         <>
           <Notice />
-          {searchOpen ? <SearchPanel /> : showPrefs ? <Preferences config={config} /> : selected ? <SpecView /> : <QueueView />}
+          {searchOpen ? <SearchPanel /> : showPrefs ? <Preferences config={config} /> : selected ? <SpecView /> : blank ? <OpenEmpty /> : <QueueView before={<ResumeCard />} />}
         </>
       }
       right={selected && right.kind && !showPrefs && !searchOpen ? <SpecRight /> : undefined}

@@ -272,6 +272,23 @@ function queueHook(): void {
   });
 }
 
+/** `?demo=resume|resume-empty|resume-gone`: "Continuar" and the recents above the queue, fed by
+ *  synthetic data in memory (A2c): eight recents; none ("Ainda não há recentes"); or a last spec
+ *  whose copy is gone, with the other copies of the same spec offered. The queue below is the
+ *  synthetic one of `?demo=queue` (empty with no recents). */
+function resumeHook(): void {
+  const demo = devParam("demo");
+  if (demo !== "resume" && demo !== "resume-empty" && demo !== "resume-gone") return;
+  void Promise.all([import("../features/resume/demo"), import("../features/resume/store"), import("../features/queue/demo"), import("../features/queue/store")]).then(
+    ([resume, { setResumeSource, useResume }, queue, { setQueueSource, useQueue }]) => {
+      setResumeSource(resume.demoSource(demo));
+      setQueueSource(queue.demoSource(demo === "resume-empty" ? "queueempty" : "queue"));
+      void useResume.getState().load();
+      void useQueue.getState().load();
+    },
+  );
+}
+
 let started = false;
 
 /** `?demo=conflict` and `?demo=notice`: an edit in memory and a pretend change on disk. Runs once
@@ -290,6 +307,7 @@ export function startDevHooks(): void {
   seenHook();
   changedHook();
   queueHook();
+  resumeHook();
   const demo = devParam("demo");
   if (demo !== "conflict" && demo !== "notice") return;
   const unsubscribe = useEditor.subscribe((s) => {

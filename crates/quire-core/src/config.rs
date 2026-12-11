@@ -51,6 +51,41 @@ impl WatchMode {
     }
 }
 
+/// What the app shows when it opens without a target from the command line (A2c, RES-02).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum OnOpen {
+    /// The home screen ("Continuar" and the queue).
+    #[default]
+    Home,
+    /// The last spec opened, when it is still there; the home screen otherwise.
+    LastSpec,
+    /// Nothing open.
+    Empty,
+}
+
+impl OnOpen {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Home => "home",
+            Self::LastSpec => "last-spec",
+            Self::Empty => "empty",
+        }
+    }
+
+    pub fn parse(s: &str) -> Option<Self> {
+        match s {
+            "home" => Some(Self::Home),
+            "last-spec" => Some(Self::LastSpec),
+            "empty" => Some(Self::Empty),
+            _ => None,
+        }
+    }
+}
+
+/// Recent specs shown on the home screen by default (RES-01) and the range allowed.
+pub const DEFAULT_RECENTS: u32 = 8;
+pub const RECENTS_RANGE: std::ops::RangeInclusive<u32> = 1..=20;
+
 /// UI theme saved in `config.toml` (T23). Dark is the default.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Theme {
@@ -97,6 +132,10 @@ pub struct Config {
     /// `remember_seen`: keep what the reader saw between sessions (USR-06). On by default;
     /// off, nothing is written to `seen.sqlite`.
     pub remember_seen: bool,
+    /// `on_open`: what opens with the app (RES-02). Home by default.
+    pub on_open: OnOpen,
+    /// `recents`: how many recent specs the home screen shows (RES-01). 8 by default.
+    pub recents: u32,
     presets: BTreeMap<String, Preset>,
 }
 
@@ -123,6 +162,8 @@ impl Default for Config {
             lint: LintSettings::default(),
             state: StateSettings::default(),
             remember_seen: true,
+            on_open: OnOpen::Home,
+            recents: DEFAULT_RECENTS,
             presets: builtin_presets(),
         }
     }
@@ -149,6 +190,8 @@ struct RawConfig {
     theme: Option<Spanned<String>>,
     language: Option<String>,
     remember_seen: Option<bool>,
+    on_open: Option<Spanned<String>>,
+    recents: Option<Spanned<i64>>,
 }
 
 #[derive(Deserialize)]
@@ -375,9 +418,37 @@ impl Config {
                 }
             }),
         };
+        let on_open = match &raw.on_open {
+            None => OnOpen::default(),
+            Some(o) => OnOpen::parse(o.get_ref()).ok_or_else(|| {
+                invalid(
+                    text,
+                    o.span(),
+                    format!(
+                        "on_open must be \"home\", \"last-spec\" or \"empty\", got \"{}\"",
+                        o.get_ref()
+                    ),
+                )
+            })?,
+        };
+        let recents = match &raw.recents {
+            None => DEFAULT_RECENTS,
+            Some(n) => u32::try_from(*n.get_ref())
+                .ok()
+                .filter(|n| RECENTS_RANGE.contains(n))
+                .ok_or_else(|| {
+                    invalid(
+                        text,
+                        n.span(),
+                        format!("recents must be between 1 and 20, got {}", n.get_ref()),
+                    )
+                })?,
+        };
         Ok(Self {
             theme,
             lint,
+            on_open,
+            recents,
             state,
             language: raw.language.filter(|l| !l.trim().is_empty()),
             remember_seen: raw.remember_seen.unwrap_or(true),
@@ -485,6 +556,10 @@ pub struct Settings {
     pub projects: Vec<(String, ProjectConfig)>,
     /// Written only when off: the default needs no key.
     pub remember_seen: bool,
+    /// Written only when not the home screen.
+    pub on_open: OnOpen,
+    /// Written only when not the default (8).
+    pub recents: u32,
 }
 
 /// Sets `key` to `value`, keeping the comments around an existing entry (they belong to the
@@ -597,6 +672,15 @@ pub fn save_settings(path: &Path, settings: &Settings) -> Result<Config, ConfigE
         remove_keeping_comments(root, "remember_seen");
     } else {
         put(root, "remember_seen", false);
+    }
+    match settings.on_open {
+        OnOpen::Home => remove_keeping_comments(root, "on_open"),
+        other => put(root, "on_open", other.as_str()),
+    }
+    if settings.recents == DEFAULT_RECENTS {
+        remove_keeping_comments(root, "recents");
+    } else {
+        put(root, "recents", i64::from(settings.recents));
     }
     if !root.contains_key("projects") {
         let mut t = toml_edit::Table::new();
@@ -844,6 +928,8 @@ preset = "team"
                 ),
             ],
             remember_seen: true,
+            on_open: OnOpen::Home,
+            recents: DEFAULT_RECENTS,
         };
         let c = save_settings(&path, &settings).unwrap();
         let text = fs::read_to_string(&path).unwrap();
@@ -888,6 +974,8 @@ preset = "team"
             language: Some("en".into()),
             projects: vec![],
             remember_seen: true,
+            on_open: OnOpen::Home,
+            recents: DEFAULT_RECENTS,
         };
         let c = save_settings(&path, &settings).unwrap();
         let text = fs::read_to_string(&path).unwrap();
@@ -927,6 +1015,8 @@ preset = "team"
             language: None,
             projects: vec![("a".into(), c.projects["a"].clone())],
             remember_seen: true,
+            on_open: OnOpen::Home,
+            recents: DEFAULT_RECENTS,
         };
         save_settings(&path, &settings).unwrap();
         let text = fs::read_to_string(&path).unwrap();
@@ -965,6 +1055,8 @@ preset = "team"
             language: None,
             projects: vec![("a".into(), c.projects["a"].clone())],
             remember_seen: true,
+            on_open: OnOpen::Home,
+            recents: DEFAULT_RECENTS,
         };
         let c = save_settings(&path, &settings).unwrap();
         let text = fs::read_to_string(&path).unwrap();
@@ -977,6 +1069,59 @@ preset = "team"
         assert!(!c.remember_seen);
         assert!(text.contains("remember_seen = false"), "{text}");
         assert!(Config::parse("remember_seen = \"no\"\n").is_err());
+    }
+
+    #[test]
+    fn res_02_on_open_and_recents_default_and_are_written_only_when_changed() {
+        let c = Config::parse("").unwrap();
+        assert_eq!((c.on_open, c.recents), (OnOpen::Home, 8));
+        let c = Config::parse("on_open = \"last-spec\"\nrecents = 12\n").unwrap();
+        assert_eq!((c.on_open, c.recents), (OnOpen::LastSpec, 12));
+        assert_eq!(
+            Config::parse("on_open = \"empty\"\n").unwrap().on_open,
+            OnOpen::Empty
+        );
+        for bad in [
+            "on_open = \"queue\"\n",
+            "recents = 0\n",
+            "recents = 21\n",
+            "recents = -1\n",
+        ] {
+            assert!(
+                matches!(
+                    Config::parse(bad),
+                    Err(ConfigError::Invalid { line: 1, .. })
+                ),
+                "{bad}"
+            );
+        }
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("config.toml");
+        fs::write(&path, "# open\non_open = \"empty\"\nrecents = 4\n").unwrap();
+        let mut settings = Settings {
+            scan_paths: vec![],
+            poll_interval_ms: 3000,
+            theme: None,
+            language: None,
+            projects: vec![],
+            remember_seen: true,
+            on_open: OnOpen::Home,
+            recents: DEFAULT_RECENTS,
+        };
+        let c = save_settings(&path, &settings).unwrap();
+        let text = fs::read_to_string(&path).unwrap();
+        assert_eq!((c.on_open, c.recents), (OnOpen::Home, 8));
+        assert!(
+            !text.contains("on_open") && !text.contains("recents"),
+            "{text}"
+        );
+        settings.on_open = OnOpen::LastSpec;
+        settings.recents = 10;
+        let c = save_settings(&path, &settings).unwrap();
+        let text = fs::read_to_string(&path).unwrap();
+        assert_eq!((c.on_open, c.recents), (OnOpen::LastSpec, 10));
+        assert!(text.contains("on_open = \"last-spec\""), "{text}");
+        assert!(text.contains("recents = 10"), "{text}");
     }
 
     #[test]
@@ -999,6 +1144,8 @@ preset = "team"
                 },
             )],
             remember_seen: true,
+            on_open: OnOpen::Home,
+            recents: DEFAULT_RECENTS,
         };
         assert!(save_settings(&path, &bad).is_err());
         assert_eq!(fs::read_to_string(&path).unwrap(), "scan_paths = []\n");

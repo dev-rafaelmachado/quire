@@ -137,8 +137,20 @@ export const commands = {
 	forgetNavigation: (options?: InvokeOptions) => __TAURI_INVOKE<UserStateInfo_Serialize>("forget_navigation", undefined, options),
 	/**  The navigation kept between sessions. */
 	getNavigation: (options?: InvokeOptions) => __TAURI_INVOKE<Navigation_Serialize>("get_navigation", undefined, options),
-	/**  Replaces the navigation kept between sessions (atomic write). */
-	setNavigation: (navigation: Navigation_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<null>("set_navigation", { navigation }, options),
+	/**
+	 *  Replaces what `patch` sets of the navigation kept between sessions (atomic write). The
+	 *  recents move only with a visit (`record_visit`), so a write of the layout never loses one.
+	 */
+	updateNavigation: (patch: NavigationPatch_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<null>("update_navigation", { patch }, options),
+	/**  "Continuar" and the recents (RES-01), found by identity in the index now (RES-03). */
+	getResume: (options?: InvokeOptions) => __TAURI_INVOKE<ResumeView_Serialize>("get_resume", undefined, options),
+	/**
+	 *  The reader is on `file` of the copy `instance_id`: it becomes the first recent, by identity
+	 *  (RES-03). Nothing is written when it already was. A copy the index no longer has is ignored.
+	 */
+	recordVisit: (instanceId: number, file: string | null, options?: InvokeOptions) => __TAURI_INVOKE<null>("record_visit", { instanceId, file }, options),
+	/**  "Remover dos recentes": the reader's choice for a recent that is no longer there (RES-04). */
+	forgetRecent: (project: string, spec: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("forget_recent", { project, spec }, options),
 	/**  The status bar part, for a window that opens after a warning was sent. */
 	getUserStateStatus: (options?: InvokeOptions) => __TAURI_INVOKE<UserStateStatus_Serialize>("get_user_state_status", undefined, options),
 	/**
@@ -387,6 +399,10 @@ export type ConfigView_Deserialize = {
 	editable: boolean,
 	/**  Keep what was seen between sessions (USR-06). */
 	rememberSeen: boolean,
+	/**  What opens with the app (RES-02). */
+	onOpen: OnOpenView,
+	/**  Recent specs shown on the home screen (RES-01). */
+	recents: number,
 };
 
 export type ConfigView_Serialize = {
@@ -407,6 +423,10 @@ export type ConfigView_Serialize = {
 	editable: boolean,
 	/**  Keep what was seen between sessions (USR-06). */
 	rememberSeen: boolean,
+	/**  What opens with the app (RES-02). */
+	onOpen: OnOpenView,
+	/**  Recent specs shown on the home screen (RES-01). */
+	recents: number,
 };
 
 /**  A copy of a spec with Markdown files whose disk version is not the one seen (CHG-01). */
@@ -978,22 +998,47 @@ export type LogPage = {
 	shallow: boolean,
 };
 
-/**
- *  What `navigation.json` keeps. The lists hold keys the app chooses (spec keys, project
- *  names); A3b fills them.
- */
+/**  What `navigation.json` keeps. */
 export type Navigation = Navigation_Serialize | Navigation_Deserialize;
 
 /**
- *  What `navigation.json` keeps. The lists hold keys the app chooses (spec keys, project
- *  names); A3b fills them.
+ *  What the interface may replace in one write; `None` keeps the field. Recents are not here:
+ *  only a visit moves them (A2c), so a write of the layout never loses one.
  */
+export type NavigationPatch = NavigationPatch_Serialize | NavigationPatch_Deserialize;
+
+/**
+ *  What the interface may replace in one write; `None` keeps the field. Recents are not here:
+ *  only a visit moves them (A2c), so a write of the layout never loses one.
+ */
+export type NavigationPatch_Deserialize = {
+	filters?: { [key in string]: string } | null,
+	collapsed?: string[] | null,
+	palette?: string[] | null,
+	layout?: Layout_Deserialize | null,
+};
+
+/**
+ *  What the interface may replace in one write; `None` keeps the field. Recents are not here:
+ *  only a visit moves them (A2c), so a write of the layout never loses one.
+ */
+export type NavigationPatch_Serialize = {
+	filters: { [key in string]: string } | null,
+	collapsed: string[] | null,
+	palette: string[] | null,
+	layout: Layout_Serialize | null,
+};
+
+/**  What `navigation.json` keeps. */
 export type Navigation_Deserialize = {
-	/**  Most recent first. */
-	recents?: string[],
-	lastSpec?: string | null,
+	/**  Specs opened, most recent first, one per spec (A2c). The first is "Continuar". */
+	recents?: Recent_Deserialize[],
+	/**  Filters of the interface by name (`sidebar.text`, `queue.kind`…), as the app writes them. */
 	filters?: { [key in string]: string },
+	/**  Keys of the projects collapsed in the sidebar (the project identity, not its row). */
 	collapsed?: string[],
+	/**  Recent items of the palette, most recent first, by ids that survive a rebuilt index. */
+	palette?: string[],
 	/**
 	 *  Columns collapsed by an explicit click (LAY-05). A narrow window shows them as panels
 	 *  without writing here. Absent in files written before it, read as both shown.
@@ -1001,16 +1046,16 @@ export type Navigation_Deserialize = {
 	layout?: Layout_Deserialize,
 };
 
-/**
- *  What `navigation.json` keeps. The lists hold keys the app chooses (spec keys, project
- *  names); A3b fills them.
- */
+/**  What `navigation.json` keeps. */
 export type Navigation_Serialize = {
-	/**  Most recent first. */
-	recents: string[],
-	lastSpec: string | null,
+	/**  Specs opened, most recent first, one per spec (A2c). The first is "Continuar". */
+	recents: Recent_Serialize[],
+	/**  Filters of the interface by name (`sidebar.text`, `queue.kind`…), as the app writes them. */
 	filters: { [key in string]: string },
+	/**  Keys of the projects collapsed in the sidebar (the project identity, not its row). */
 	collapsed: string[],
+	/**  Recent items of the palette, most recent first, by ids that survive a rebuilt index. */
+	palette: string[],
 	/**
 	 *  Columns collapsed by an explicit click (LAY-05). A narrow window shows them as panels
 	 *  without writing here. Absent in files written before it, read as both shown.
@@ -1065,6 +1110,9 @@ export type NoteCategory =
 "ci" | 
 /**  Anything else, shown as text only. */
 "other";
+
+/**  "Ao abrir" (RES-02): the home screen, the last spec, or nothing. */
+export type OnOpenView = "home" | "last-spec" | "empty";
 
 /**
  *  How the file was opened: from the queue ("Precisa de mim") or any other way. Both keep the
@@ -1393,6 +1441,37 @@ export type ReasonTarget = {
 	key: string,
 };
 
+/**  A spec the reader opened, by identity (R3) and with the tab they were on (RES-01, RES-03). */
+export type Recent = Recent_Serialize | Recent_Deserialize;
+
+/**  A spec the reader opened, by identity (R3) and with the tab they were on (RES-01, RES-03). */
+export type Recent_Deserialize = {
+	/**  Project key (git common dir). */
+	project?: string,
+	/**  Spec folder. */
+	spec?: string,
+	/**  Path of the copy (instance) opened. */
+	copy?: string,
+	/**  File (tab) shown; none for the spec's first file. */
+	file?: string | null,
+	/**  When it was opened, in milliseconds since the Unix epoch. */
+	at?: number | null,
+};
+
+/**  A spec the reader opened, by identity (R3) and with the tab they were on (RES-01, RES-03). */
+export type Recent_Serialize = {
+	/**  Project key (git common dir). */
+	project: string,
+	/**  Spec folder. */
+	spec: string,
+	/**  Path of the copy (instance) opened. */
+	copy: string,
+	/**  File (tab) shown; none for the spec's first file. */
+	file: string | null,
+	/**  When it was opened, in milliseconds since the Unix epoch. */
+	at: number | null,
+};
+
 export type RefTarget = RefTarget_Serialize | RefTarget_Deserialize;
 
 export type RefTarget_Deserialize = {
@@ -1512,6 +1591,96 @@ export type ResolvedRef_Serialize = {
 	line: number,
 	col: number,
 	target: RefTarget_Serialize,
+};
+
+/**  A copy found in the index, with what the card shows of its spec. */
+export type ResumeCopy = ResumeCopy_Serialize | ResumeCopy_Deserialize;
+
+/**  A copy found in the index, with what the card shows of its spec. */
+export type ResumeCopy_Deserialize = {
+	copy: CopyRef_Deserialize,
+	title?: string | null,
+	issueKey?: string | null,
+};
+
+/**  A copy found in the index, with what the card shows of its spec. */
+export type ResumeCopy_Serialize = {
+	copy: CopyRef_Serialize,
+	title: string | null,
+	issueKey: string | null,
+};
+
+/**  One recent spec (RES-01). */
+export type ResumeItem = ResumeItem_Serialize | ResumeItem_Deserialize;
+
+/**  One recent spec (RES-01). */
+export type ResumeItem_Deserialize = {
+	/**  Project key (git common dir), spec folder and copy path: the identity kept (R3). */
+	project: string,
+	spec: string,
+	copy: string,
+	/**  Name shown for the project: its alias or name, or the folder of its key once gone. */
+	projectName: string,
+	/**  Tab last shown; none for the first file. */
+	file?: string | null,
+	at: number | null,
+	target: ResumeTarget_Deserialize,
+};
+
+/**  One recent spec (RES-01). */
+export type ResumeItem_Serialize = {
+	/**  Project key (git common dir), spec folder and copy path: the identity kept (R3). */
+	project: string,
+	spec: string,
+	copy: string,
+	/**  Name shown for the project: its alias or name, or the folder of its key once gone. */
+	projectName: string,
+	/**  Tab last shown; none for the first file. */
+	file: string | null,
+	at: number | null,
+	target: ResumeTarget_Serialize,
+};
+
+/**  Where a recent is now. */
+export type ResumeTarget = ResumeTarget_Serialize | ResumeTarget_Deserialize;
+
+/**  Where a recent is now. */
+export type ResumeTarget_Deserialize = { state: "available"; found: ResumeCopy_Deserialize } | 
+/**
+ *  "Não está mais disponível" (RES-04): only copies of the same spec in the same project,
+ *  for the reader to choose.
+ */
+{ state: "gone"; alternatives: ResumeCopy_Deserialize[] };
+
+/**  Where a recent is now. */
+export type ResumeTarget_Serialize = { state: "available"; found: ResumeCopy_Serialize } | 
+/**
+ *  "Não está mais disponível" (RES-04): only copies of the same spec in the same project,
+ *  for the reader to choose.
+ */
+{ state: "gone"; alternatives: ResumeCopy_Serialize[] };
+
+/**  The home screen's "Continuar" (RES-01) and what opens with the app (RES-02). */
+export type ResumeView = ResumeView_Serialize | ResumeView_Deserialize;
+
+/**  The home screen's "Continuar" (RES-01) and what opens with the app (RES-02). */
+export type ResumeView_Deserialize = {
+	/**
+	 *  Most recent first, at most `config.recents`; recents outside the scan paths are left out
+	 *  (RES-05). Empty after the state is forgotten (RES-06).
+	 */
+	items: ResumeItem_Deserialize[],
+	onOpen: OnOpenView,
+};
+
+/**  The home screen's "Continuar" (RES-01) and what opens with the app (RES-02). */
+export type ResumeView_Serialize = {
+	/**
+	 *  Most recent first, at most `config.recents`; recents outside the scan paths are left out
+	 *  (RES-05). Empty after the state is forgotten (RES-06).
+	 */
+	items: ResumeItem_Serialize[],
+	onOpen: OnOpenView,
 };
 
 /**  The rules of LNT-02, with stable names. */
@@ -1795,6 +1964,10 @@ export type SettingsInput_Deserialize = {
 	projects: ProjectConfigView_Deserialize[],
 	/**  Absent keeps what `config.toml` has. */
 	rememberSeen?: boolean | null,
+	/**  Absent keeps what `config.toml` has. */
+	onOpen?: OnOpenView | null,
+	/**  1 to 20; absent keeps what `config.toml` has. */
+	recents?: number | null,
 };
 
 /**  What the preferences screen saves (T23). */
@@ -1806,6 +1979,10 @@ export type SettingsInput_Serialize = {
 	projects: ProjectConfigView_Serialize[],
 	/**  Absent keeps what `config.toml` has. */
 	rememberSeen: boolean | null,
+	/**  Absent keeps what `config.toml` has. */
+	onOpen: OnOpenView | null,
+	/**  1 to 20; absent keeps what `config.toml` has. */
+	recents: number | null,
 };
 
 /**  How much a problem matters (LNT-03). `Off` silences a rule. */

@@ -47,6 +47,8 @@ const config: ConfigView = {
   scanPathStatus: [],
   editable: true,
   rememberSeen: true,
+  onOpen: "home",
+  recents: 8,
 };
 const TEXT: Record<string, string> = { "spec.md": "# ACME-142 — Tokens de serviço\n\nCorpo da spec.\n", "tasks.md": "# Tarefas\n\n- [ ] T1\n" };
 let leaks: unknown[] = [];

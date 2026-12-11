@@ -60,6 +60,8 @@ const config: ConfigView = {
   scanPathStatus: [],
   editable: true,
   rememberSeen: true,
+  onOpen: "home",
+  recents: 8,
 };
 const called: string[] = [];
 const handlers: Record<string, (...a: unknown[]) => unknown> = {
