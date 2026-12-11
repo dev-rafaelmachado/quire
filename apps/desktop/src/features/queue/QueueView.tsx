@@ -8,6 +8,7 @@ import { ago } from "../spec-view/labels";
 import { guard } from "../unsaved/store";
 import { useWorkspace } from "../workspace/store";
 import { copyLabel, groupId, type GroupRow, isFiltered, kindLabel, reasonText, type Row, rowsOf, specFolder, specName, type WaitingRow, waitingRows } from "./model";
+import { ProjectMenu } from "./ProjectMenu";
 import { useQueue } from "./store";
 
 // ERR-02: a failure is `--err` with an ✕-like icon and a word; a person waiting is the blue
@@ -23,9 +24,6 @@ const LOOK: Readonly<Record<SignalKind, { tone: Tone; Icon: typeof X }>> = {
   "done-without-gate": { tone: "neutral", Icon: ShieldQuestion },
   changed: { tone: "neutral", Icon: FilePen },
 };
-
-const control =
-  "h-[30px] min-w-0 rounded-[var(--radius-md)] border border-line-strong bg-bg px-2.5 text-[12.5px] text-text outline-none focus-visible:border-acc";
 
 /** Where a row's copy is: the spec folder first, never squeezed by the rest and cut at its end
  *  only when it alone is wider than the card; then the copy, which gives way first. The whole
@@ -87,7 +85,7 @@ function openPreferences() {
   guard(() => useWorkspace.getState().setPrefsOpen(true));
 }
 
-function Filters({ view, projectRef }: { view: View; projectRef: RefObject<HTMLSelectElement | null> }) {
+function Filters({ view, projectRef }: { view: View; projectRef: RefObject<HTMLButtonElement | null> }) {
   const filter = useQueue((s) => s.filter);
   const setFilter = useQueue((s) => s.setFilter);
   const clear = useQueue((s) => s.clearFilters);
@@ -107,24 +105,7 @@ function Filters({ view, projectRef }: { view: View; projectRef: RefObject<HTMLS
   return (
     <div className="mt-5 flex flex-col gap-2">
       <div role="group" aria-label={t("queue.filters")} className="flex flex-wrap items-center gap-x-4 gap-y-2">
-        <label className="flex items-center gap-2 text-xs text-muted">
-          {t("queue.project")}
-          <select
-            ref={projectRef}
-            aria-keyshortcuts="/"
-            className={control}
-            value={project}
-            onChange={(e) => setFilter({ ...filter, projects: e.target.value ? [e.target.value] : [] })}
-          >
-            <option value="">{t("queue.allProjects")}</option>
-            {view.projects.map((p) => (
-              <option key={p.key} value={p.key}>
-                {t("queue.projectOption", { label: p.label, n: p.count })}
-              </option>
-            ))}
-            {project && !view.projects.some((p) => p.key === project) ? <option value={project}>{project}</option> : null}
-          </select>
-        </label>
+        <ProjectMenu projects={view.projects} value={project} onChange={(p) => setFilter({ ...filter, projects: p ? [p] : [] })} buttonRef={projectRef} />
         <Segmented<SignalKind | "all">
           label={t("queue.kind")}
           options={options}
@@ -397,7 +378,7 @@ function List({ view, now }: { view: View; now: number }) {
   );
 }
 
-function Body({ view, projectRef }: { view: View; projectRef: RefObject<HTMLSelectElement | null> }) {
+function Body({ view, projectRef }: { view: View; projectRef: RefObject<HTMLButtonElement | null> }) {
   const filter = useQueue((s) => s.filter);
   const clear = useQueue((s) => s.clearFilters);
   const now = Date.now();
@@ -457,7 +438,7 @@ export function QueueView({ before }: { before?: ReactNode }) {
   const error = useQueue((s) => s.error);
   const config = useWorkspace((s) => s.config);
   const scroller = useRef<HTMLDivElement>(null);
-  const projectRef = useRef<HTMLSelectElement>(null);
+  const projectRef = useRef<HTMLButtonElement>(null);
 
   useEffect(() => {
     void useQueue.getState().load();

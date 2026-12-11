@@ -35,6 +35,15 @@ function found(view: View, kind: string, specId = 77, instanceId = 78): ReasonRe
   return { resolution: { kind: "found", origin: reason.signal.origin }, specId, instanceId };
 }
 
+function projectButton(): HTMLElement {
+  return screen.getByRole("button", { name: /^Projeto / });
+}
+
+function pickProject(name: RegExp): void {
+  fireEvent.click(projectButton());
+  fireEvent.click(screen.getByRole("menuitemradio", { name }));
+}
+
 function rows(): HTMLElement[] {
   return within(screen.getByRole("list", { name: /Motivos/ })).getAllByRole("button");
 }
@@ -159,7 +168,7 @@ describe("Precisa de mim (A2b)", () => {
     const uninstall = installNavigationKeys(window);
     const { unmount } = render(<QueueView />);
     await screen.findByRole("heading", { name: /Repetir cobrança/ });
-    fireEvent.change(screen.getByRole("combobox", { name: "Projeto" }), { target: { value: "acme_billing" } });
+    pickProject(/^acme_billing/);
     await waitFor(() => expect(triageQueue).toHaveBeenLastCalledWith({ projects: ["acme_billing"], kinds: [] }));
     await waitFor(() => expect(rows()).toHaveLength(3));
     const [first, second] = rows() as [HTMLElement, HTMLElement];
@@ -181,7 +190,7 @@ describe("Precisa de mim (A2b)", () => {
     fireEvent.keyDown(window, { key: "ArrowLeft", altKey: true });
     await waitFor(() => expect(useWorkspace.getState().selectedSpecId).toBeNull());
     render(<QueueView />);
-    expect((screen.getByRole("combobox", { name: "Projeto" }) as HTMLSelectElement).value).toBe("acme_billing");
+    expect(projectButton().textContent).toContain("acme_billing");
     expect(document.activeElement?.getAttribute("aria-label")).toContain("Erro de estrutura");
     uninstall();
   });
@@ -189,7 +198,7 @@ describe("Precisa de mim (A2b)", () => {
   it("combines the project and kind filters, shows them as chips and clears them (QUE-03)", async () => {
     render(<QueueView />);
     await screen.findByRole("heading", { name: /Repetir cobrança/ });
-    fireEvent.change(screen.getByRole("combobox", { name: "Projeto" }), { target: { value: "acme_billing" } });
+    pickProject(/^acme_billing/);
     await waitFor(() => expect(rows()).toHaveLength(3));
     fireEvent.click(screen.getByRole("radio", { name: /Gate falhou/ }));
     await waitFor(() => expect(triageQueue).toHaveBeenLastCalledWith({ projects: ["acme_billing"], kinds: ["gate-failed"] }));
@@ -204,6 +213,51 @@ describe("Precisa de mim (A2b)", () => {
     fireEvent.click(within(screen.getByRole("group", { name: "Filtros ativos" })).getByRole("button", { name: "Limpar filtros" }));
     await waitFor(() => expect(triageQueue).toHaveBeenLastCalledWith(NO_FILTER));
     await waitFor(() => expect(screen.queryByRole("group", { name: "Filtros ativos" })).toBeNull());
+  });
+
+  it("picks the project from an app-drawn menu, by keyboard as well (QUE-03)", async () => {
+    render(<QueueView />);
+    await screen.findByRole("heading", { name: /Repetir cobrança/ });
+    expect(screen.queryByRole("combobox")).toBeNull();
+    const button = projectButton();
+    // The name says the field and its value; the menu is a popup of the button.
+    expect(button.getAttribute("aria-labelledby")?.split(" ").map((id) => document.getElementById(id)?.textContent).join(" ")).toBe("Projeto Todos os projetos");
+    expect(button.getAttribute("aria-haspopup")).toBe("menu");
+    expect(button.getAttribute("aria-expanded")).toBe("false");
+    // `/` goes to it from anywhere but a text field.
+    fireEvent.keyDown(document.body, { key: "/" });
+    expect(document.activeElement).toBe(button);
+    // ↓ opens on the checked item.
+    fireEvent.keyDown(button, { key: "ArrowDown" });
+    const menu = screen.getByRole("menu", { name: "Projeto" });
+    expect(button.getAttribute("aria-expanded")).toBe("true");
+    expect(button.getAttribute("aria-controls")).toBe(menu.id);
+    const items = within(menu).getAllByRole("menuitemradio");
+    expect(items.map((i) => i.textContent)).toEqual(["Todos os projetos", "acme_billing (2)", "acme_portal (2)", "acme_infra (2)"]);
+    expect(items[0]?.getAttribute("aria-checked")).toBe("true");
+    expect(document.activeElement).toBe(items[0]);
+    // Esc closes and gives the focus back, picking nothing.
+    fireEvent.keyDown(items[0] as HTMLElement, { key: "Escape" });
+    expect(screen.queryByRole("menu")).toBeNull();
+    expect(document.activeElement).toBe(button);
+    // ↑ opens on the last; the arrows move; Enter (a click on a button) picks.
+    fireEvent.keyDown(button, { key: "ArrowUp" });
+    const again = within(screen.getByRole("menu")).getAllByRole("menuitemradio");
+    expect(document.activeElement).toBe(again[3]);
+    fireEvent.keyDown(again[3] as HTMLElement, { key: "ArrowUp" });
+    expect(document.activeElement).toBe(again[2]);
+    fireEvent.click(again[2] as HTMLElement);
+    await waitFor(() => expect(triageQueue).toHaveBeenLastCalledWith({ projects: ["acme_portal"], kinds: [] }));
+    expect(screen.queryByRole("menu")).toBeNull();
+    expect(document.activeElement).toBe(button);
+    await waitFor(() => expect(button.textContent).toContain("acme_portal"));
+    // Reopened, the checked project has the focus; a click outside closes it.
+    fireEvent.click(button);
+    const checked = within(screen.getByRole("menu")).getByRole("menuitemradio", { checked: true });
+    expect(checked.textContent).toBe("acme_portal (2)");
+    expect(document.activeElement).toBe(checked);
+    fireEvent.pointerDown(document.body);
+    expect(screen.queryByRole("menu")).toBeNull();
   });
 
   describe("tells its states apart (QUE-04)", () => {
@@ -292,7 +346,7 @@ describe("Precisa de mim (A2b)", () => {
       "ACME-101 Repetir cobrança de fatura: Gate falhou, review, linha 14 de gates.jsonl, na cópia feat/invoice-retry · acme_billing-wt/invoice-retry, há 1 hora",
     );
     fireEvent.keyDown(list[0] as HTMLElement, { key: "/" });
-    expect(document.activeElement).toBe(screen.getByRole("combobox", { name: "Projeto" }));
+    expect(document.activeElement).toBe(projectButton());
   });
 
   it("a reason gone from its copy warns, refreshes and opens nothing (R4)", async () => {
