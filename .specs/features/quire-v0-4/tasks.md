@@ -78,7 +78,7 @@ T19   T20   T21   T22   T23   T31
 T12 → T32
 ```
 
-- [ ] T16: Faixa de estado no topo da spec (A4) (28a0f70: f147f8c a d2f07ab; TEC-10 dentro do orçamento; capturas em `v0-4-review/T16`) (aprovada com ressalvas pela Iris, `revisao-v0-4-T16-T20.md`; ressalvas em bb6a586 e 6503e52: título da próxima task, "progresso indisponível neste projeto", altura a 150% e 200% e ações no "···" a 640 px CSS; aguardando reconferência)
+- [ ] T16: Faixa de estado no topo da spec (A4) (28a0f70: f147f8c a d2f07ab; TEC-10 dentro do orçamento; capturas em `v0-4-review/T16`) (aprovada com ressalvas pela Iris, `revisao-v0-4-T16-T20.md`; ressalvas em bb6a586, 6503e52 e 21c99cd: título da próxima task, "progresso indisponível neste projeto", altura a 150% e 200%, ações no "···" a 640 px CSS e o título cedendo antes de a faixa quebrar linha; capturas em `v0-4-review/T16/rodada2`; aguardando reconferência)
 - [ ] T17: Tasks mais ágeis e sem painel vazio (B3). **Prioridade da pré-revisão do lote 1:** a 960 px o chip da nota reduz o título da tarefa a 3–5 caracteres; o título vem primeiro (chip abaixo dele ou com largura máxima) (59015b7: 02cbaeb a 3f8a923; capturas em `v0-4-review/T17`, aguardando a Iris)
 - [ ] T18: Teclado nas tasks e folha de atalhos (B4c). A folha inclui os atalhos do zoom (T31), da barra lateral (T20) e da fila (T32) (5b40a78: 2107d15 a 0ecc732; demo `?demo=shortcuts`; capturas da folha pendentes)
 - [ ] T19: Busca única na barra superior (B2) (41a6dee: b67a308 a d47f4d7; N = 3; capturas em `v0-4-review/T19`, aguardando a Iris)
