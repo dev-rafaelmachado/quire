@@ -138,7 +138,7 @@ function Filters({ view, projectRef }: { view: View; projectRef: RefObject<HTMLS
           {chips.map((c) => (
             <span key={c.key} className="inline-flex h-7 items-center gap-0.5 rounded-[var(--radius-xl)] bg-acc-bg pr-0.5 pl-2.5 text-xs font-medium text-acc">
               {c.label}
-              <IconButton label={t("queue.removeFilter", { label: c.label })} icon={<X className="size-3" />} onClick={c.remove} className="size-6 text-acc" />
+              <IconButton label={t("queue.removeFilter", { label: c.label })} icon={<X className="size-3" />} onClick={c.remove} tip={t("queue.removeFilter", { label: c.label })} className="size-6 text-acc" />
             </span>
           ))}
           <Button variant="ghost" className="h-7" onClick={clear}>
@@ -209,7 +209,7 @@ function NoticeBar() {
           t(notice.kind === "gone" ? "queue.gone" : "queue.ambiguous")
         )}
       </span>
-      <IconButton label={t("queue.dismiss")} icon={<X className="size-3.5" />} onClick={dismiss} className="size-6" />
+      <IconButton label={t("queue.dismiss")} icon={<X className="size-3.5" />} onClick={dismiss} tip={t("queue.dismiss")} className="size-6" />
     </div>
   );
 }
@@ -273,7 +273,7 @@ function GroupRows({ group, item, now }: { group: QueueGroupView; item: (id: str
                 <div key={copies[0]?.path ?? i} className="flex flex-wrap items-center gap-1.5">
                   <span className="text-muted">{t("queue.version", { n: i + 1 })}</span>
                   {copies.map((c) => (
-                    <Button key={c.path} className="h-6" onClick={() => openCopy(c)} title={c.path}>
+                    <Button key={c.path} className="h-6" onClick={() => openCopy(c)} {...tooltipProps(c.path)}>
                       {t("queue.openCopy", { copy: copyLabel(c) })}
                     </Button>
                   ))}
@@ -335,7 +335,7 @@ function Unrecognized({ view }: { view: View }) {
           <li key={u.copy.path} className="flex flex-wrap items-baseline gap-x-2">
             <span className="font-medium">{specName(u)}</span>
             <span className="text-muted">{u.projectLabel}</span>
-            <span className="font-code text-xs text-muted" title={u.copy.path}>
+            <span className="font-code text-xs text-muted" {...tooltipProps(u.copy.path)}>
               {copyLabel(u.copy)}
             </span>
             <span className="text-xs text-faint">{u.causes.map((c) => t(`queue.causes.${c}`)).join(", ")}</span>

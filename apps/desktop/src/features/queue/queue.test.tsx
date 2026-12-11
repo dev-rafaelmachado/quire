@@ -98,6 +98,34 @@ describe("Precisa de mim (A2b)", () => {
     expect(tipOf(gate)).toBe("/home/dev/acme/acme_billing-wt/invoice-retry/specs/ACME-101-invoice-retry");
   });
 
+  it("uses the app tooltip, never a native title, on every row, button and path", async () => {
+    const filter = { projects: ["acme_infra"], kinds: [] };
+    const view = queue(filter);
+    const metrics = view.groups.find((g) => g.spec === "ACME-322-queue-metrics") as View["groups"][number];
+    const divergence = metrics.divergence as NonNullable<View["groups"][number]["divergence"]>;
+    // Without a pair the versions are listed, one button per copy.
+    triageQueue.mockResolvedValue({ ...view, groups: view.groups.map((g) => (g === metrics ? { ...g, divergence: { ...divergence, pair: null } } : g)) });
+    useQueue.setState({ filter, notice: { kind: "gone" }, expanded: { [`acme_infra\u0000ACME-322-queue-metrics`]: true }, waitingOpen: true });
+    const { container } = render(<QueueView />);
+    await screen.findByRole("heading", { name: /Métricas da fila/ });
+    expect(container.querySelectorAll("[title]")).toHaveLength(0);
+    expect(tipOf(screen.getByRole("button", { name: "Remover filtro acme_infra" }))).toBe("Remover filtro acme_infra");
+    expect(tipOf(screen.getByRole("button", { name: "Fechar aviso" }))).toBe("Fechar aviso");
+    const [main] = divergence.versions[0] ?? [];
+    expect(tipOf(screen.getAllByRole("button", { name: /^Abrir / })[0] as HTMLElement)).toBe(main?.path);
+    cleanup();
+
+    // The rest of the screen: what waits for something else, and the unknown states.
+    triageQueue.mockImplementation(async (f: QueueFilter) => queue(f));
+    useQueue.setState({ filter: NO_FILTER, view: null, notice: null });
+    const all = render(<QueueView />);
+    const waiting = await screen.findByRole("button", { name: /tarefa T3 espera outra coisa/ });
+    expect(all.container.querySelectorAll("[title]")).toHaveLength(0);
+    expect(tipOf(waiting)).toBe("/home/dev/acme/acme_portal/specs/ACME-230-session-audit");
+    const unknown = screen.getByText("sem summary.md, sem tasks.md").closest("li") as HTMLElement;
+    expect(tipOf(within(unknown).getByText("main · acme_billing"))).toBe("/home/dev/acme/acme_billing/specs/ACME-099-legacy-notes");
+  });
+
   it("names tasks waiting on the author with their note, short and cut at the end", () => {
     const g = queue().groups.find((x) => x.spec === "ACME-310-backup-rotation") as View["groups"][number];
     const [row] = rowsOf(g);

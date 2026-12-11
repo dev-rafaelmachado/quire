@@ -103,7 +103,7 @@ function ProjectGroup({ project }: { project: ProjectSummary }) {
           {name}
         </span>
         {project.gitWarning ? (
-          <span role="img" aria-label={gitWarning} title={gitWarning} className="inline-flex">
+          <span role="img" aria-label={gitWarning} {...tooltipProps(gitWarning)} className="inline-flex">
             <AlertTriangle aria-hidden="true" className="size-3.5 text-warn" />
           </span>
         ) : null}
@@ -158,7 +158,7 @@ function PresetSuggestion({ project, preset }: { project: ProjectSummary; preset
       >
         {t("sidebar.usePreset", { preset })}
       </button>
-      <IconButton label={t("sidebar.dismissSuggestion")} icon={<X className="size-3.5" />} onClick={() => dismiss(project.id)} className="size-6 text-acc" />
+      <IconButton label={t("sidebar.dismissSuggestion")} icon={<X className="size-3.5" />} onClick={() => dismiss(project.id)} tip={t("sidebar.dismissSuggestion")} className="size-6 text-acc" />
     </div>
   );
 }
@@ -166,10 +166,10 @@ function PresetSuggestion({ project, preset }: { project: ProjectSummary; preset
 function HighlightBar({ count, query }: { count: number; query: string }) {
   const setHighlight = useWorkspace((s) => s.setHighlight);
   return (
-    <div role="status" className="mx-3 mt-1 flex items-center gap-2 rounded-[var(--radius-md)] bg-acc-bg px-2.5 py-1.5 text-xs text-acc" title={query}>
+    <div role="status" className="mx-3 mt-1 flex items-center gap-2 rounded-[var(--radius-md)] bg-acc-bg px-2.5 py-1.5 text-xs text-acc" {...tooltipProps(query)}>
       <GitBranch aria-hidden="true" className="size-3.5 flex-none" />
       <span className="flex-1">{t("cli.highlight", { n: count })}</span>
-      <IconButton label={t("cli.clearHighlight")} icon={<X className="size-3.5" />} onClick={() => setHighlight(null)} className="size-6 text-acc" />
+      <IconButton label={t("cli.clearHighlight")} icon={<X className="size-3.5" />} onClick={() => setHighlight(null)} tip={t("cli.clearHighlight")} className="size-6 text-acc" />
     </div>
   );
 }

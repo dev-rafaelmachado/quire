@@ -91,7 +91,20 @@ describe("Sidebar", () => {
     const warning = screen.getByRole("img", {
       name: "Sem identidade git, projeto agrupado pelo nome da pasta: folder is not inside a git repository",
     });
-    expect(warning.getAttribute("title")).toBe(warning.getAttribute("aria-label"));
+    expect(tipOf(warning)).toBe(warning.getAttribute("aria-label"));
+  });
+
+  it("uses the app tooltip, never a native title, on the suggestion and the highlight bar", () => {
+    useWorkspace.setState({
+      projects: [{ ...projects[0]!, suggestedPreset: "acme_preset", gitWarning: "folder is not inside a git repository" }],
+      highlight: { specIds: [142], query: "acme_branch" },
+    });
+    render(<Sidebar />);
+    expect(tipOf(screen.getByRole("img", { name: /Sem identidade git/ }))).toMatch(/folder is not inside a git repository/);
+    expect(tipOf(screen.getByRole("button", { name: "Dispensar sugestão" }))).toBe("Dispensar sugestão");
+    expect(tipOf(screen.getByRole("button", { name: "Limpar destaque" }))).toBe("Limpar destaque");
+    expect(tipOf(screen.getByRole("button", { name: "Limpar destaque" }).closest("[role=status]") as HTMLElement)).toBe("acme_branch");
+    useWorkspace.setState({ highlight: null });
   });
 
   it("filters by text and by status", () => {
