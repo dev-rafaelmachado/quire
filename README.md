@@ -111,14 +111,14 @@ Before anything is written, Quire looks for paths of your machine in the content
 Download the `.deb` or the `.AppImage` from the [releases page](https://github.com/dev-rafaelmachado/quire/releases).
 
 ```bash
-sudo apt install ./Quire_0.3.0_amd64.deb      # installs /usr/bin/quire and a menu entry
+sudo apt install ./Quire_0.4.0_amd64.deb      # installs /usr/bin/quire and a menu entry
 ```
 
 For the AppImage, make it executable and put it on your `PATH` as `quire`:
 
 ```bash
-chmod +x Quire_0.3.0_amd64.AppImage
-mkdir -p ~/.local/bin && mv Quire_0.3.0_amd64.AppImage ~/.local/bin/quire
+chmod +x Quire_0.4.0_amd64.AppImage
+mkdir -p ~/.local/bin && mv Quire_0.4.0_amd64.AppImage ~/.local/bin/quire
 ```
 
 Quire needs WebKitGTK 4.1 (`libwebkit2gtk-4.1`), present on current desktop distributions.
@@ -140,7 +140,7 @@ It installs `quire-cli.exe` next to `quire.exe` and a `bin\quire.cmd` that it ad
 Each release also carries `quire-cli-<version>-x86_64-unknown-linux-gnu.tar.gz`: a single `quire` binary that runs only `quire lint`, without WebKit or GTK, for CI runners and servers. It needs only the base system libraries and glibc 2.35 or newer (Ubuntu 22.04, Debian 12, Fedora 36 and later). Called with anything that opens the app (`quire`, `quire .`, `quire open …`), it says that it only carries the lint and exits with 1.
 
 ```bash
-VERSION=0.3.0
+VERSION=0.4.0
 base=https://github.com/dev-rafaelmachado/quire/releases/download/v$VERSION
 file=quire-cli-$VERSION-x86_64-unknown-linux-gnu.tar.gz
 curl -fsSL -O "$base/$file" -O "$base/$file.sha256"
@@ -153,7 +153,7 @@ In GitHub Actions:
 ```yaml
 - name: Lint the specs
   run: |
-    VERSION=0.3.0
+    VERSION=0.4.0
     base=https://github.com/dev-rafaelmachado/quire/releases/download/v$VERSION
     file=quire-cli-$VERSION-x86_64-unknown-linux-gnu.tar.gz
     curl -fsSL -O "$base/$file" -O "$base/$file.sha256"
