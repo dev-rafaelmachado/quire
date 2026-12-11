@@ -52,6 +52,9 @@ let initRun: Promise<void> | null = null;
 let pendingOpen: string | null =
   devParam("open");
 let reloadTimer: ReturnType<typeof setTimeout> | null = null;
+/** `watch://status` events received so far: an answer of `getWatchStatus` asked before the
+ *  last of them may be older than it. */
+let watchEvents = 0;
 /** `?sidebarFilter=<text>` starts with that text filter, over the one kept (screenshots of the
  *  filtered and empty sidebar, KSB-03). */
 export const URL_SIDEBAR_FILTER = devParam("sidebarFilter");
@@ -141,12 +144,15 @@ export const useWorkspace = create<WorkspaceState>((set, get) => ({
   },
   init: () => {
     initRun ??= (async () => {
-      await events.scanProgress.listen((e) => {
-        set({ scan: e.payload });
-        // The watcher follows the index; its status changes when a scan ends.
-        if (e.payload.phase === "done") void commands.getWatchStatus().then((watch) => set({ watch }));
+      // The watcher's state comes from `watch://status`, sent after each scan round once the
+      // watcher follows the index. Asking for it when the scan reports "done" read it before
+      // that round had restarted the watcher, and the answer could arrive after the event and
+      // put "Watcher desligado" back for good.
+      await events.scanProgress.listen((e) => set({ scan: e.payload }));
+      await events.watchStatus.listen((e) => {
+        watchEvents += 1;
+        set({ watch: e.payload });
       });
-      await events.watchStatus.listen((e) => set({ watch: e.payload }));
       await events.userStateStatus.listen((e) => set({ storage: e.payload.warning }));
       // Batches of the reconciliation arrive quickly; reload at most every 150 ms.
       await events.specsChanged.listen(() => {
@@ -160,7 +166,10 @@ export const useWorkspace = create<WorkspaceState>((set, get) => ({
         const config = await commands.getConfig();
         applyConfiguredTheme(config.theme);
         applyConfiguredLanguage(config.language);
-        set({ config, watch: await commands.getWatchStatus(), storage: (await commands.getUserStateStatus()).warning });
+        // An answer read before an event that arrived since is older than it: keep the event.
+        const seen = watchEvents;
+        const watch = await commands.getWatchStatus();
+        set({ config, storage: (await commands.getUserStateStatus()).warning, ...(watchEvents === seen ? { watch } : {}) });
       } catch (e) {
         set({ error: asCmdError(e) });
       }

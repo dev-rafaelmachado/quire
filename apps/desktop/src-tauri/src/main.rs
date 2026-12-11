@@ -2370,6 +2370,36 @@ mod tests {
     }
 
     #[test]
+    fn a_watcher_that_cannot_read_the_index_says_why_and_starts_on_the_retry() {
+        // Screenshot rigs saw "Watcher desligado" with no reason: a watcher that could not
+        // read the repositories from the index gave up silently until the next scan.
+        let (app, webview, _tmp) = app_on_fixtures("watcher-busy");
+        let state = app.state::<state::AppState>();
+        state.live.fail_next_watcher_read();
+        scan_and_wait(&app, &webview);
+        let status = invoke(&webview, "get_watch_status", json!({})).unwrap();
+        assert_eq!(status["repos"], 0, "{status}");
+        assert_eq!(status["error"]["code"], "index_busy", "{status}");
+        assert!(
+            status["error"]["message"]
+                .as_str()
+                .unwrap()
+                .contains("locked"),
+            "{status}"
+        );
+        assert_eq!(live::busy_streak(app.handle()), 1);
+        wait_for(
+            "the watcher to start on the retry",
+            Duration::from_secs(5),
+            || {
+                let status = invoke(&webview, "get_watch_status", json!({})).unwrap();
+                status["error"] == Value::Null && status["repos"].as_u64().unwrap() > 0
+            },
+        );
+        assert_eq!(live::busy_streak(app.handle()), 0);
+    }
+
+    #[test]
     fn watcher_keeps_the_index_and_ui_in_line_with_the_disk() {
         use tauri::Listener;
         let (app, webview, tmp) = app_on_fixtures("watch");
