@@ -1,23 +1,53 @@
 // The shortcut sheet (B4c, KTS-03): every entry of the catalog, by area, in the language in use.
 // A modal dialog: the focus starts on its scrollable body, Tab stays inside, Esc (or the close
 // button, or a click outside) closes it and gives the focus back to what had it.
-import { Keyboard, X } from "lucide-react";
+import { ArrowDown, ArrowLeft, ArrowRight, ArrowUp, Keyboard, type LucideIcon, X } from "lucide-react";
 import { Fragment, type KeyboardEvent as ReactKeyboardEvent, useEffect, useId, useLayoutEffect, useRef } from "react";
 import { t } from "../../lib/i18n";
 import { hideTooltip, IconButton } from "../../ui";
-import { byArea, comboText, keysText, type ShortcutEntry, type ShortcutId } from "./catalog";
+import { byArea, type Combo, comboText, keysText, keyText, type ShortcutEntry, type ShortcutId } from "./catalog";
 import { closeSheet, useSheet } from "./store";
 
 const TABBABLE = 'button:not([disabled]), a[href], input:not([disabled]), [tabindex]:not([tabindex="-1"])';
 
-function Keys({ entry }: { entry: ShortcutEntry }) {
-  const combos = entry.range ? [keysText(entry.id as ShortcutId)] : entry.combos.map(comboText);
+// The embedded fonts are latin subsets: they have ↑ and ↓ but not ← and →, which came from a
+// system font, smaller and lower. The sheet draws the four arrows as icons of the same size;
+// the character stays in the text (hidden), so it is still what a screen reader reads. The icon
+// is 1em (its arrow about as tall as the font's ↑), centered where ↑ was, and takes the width of
+// one character of the code font (0.6em), so the keys keep their size.
+const ARROWS: Readonly<Record<string, LucideIcon>> = { ArrowUp, ArrowDown, ArrowLeft, ArrowRight };
+
+function Token({ token }: { token: string }) {
+  const Icon = ARROWS[token];
+  if (!Icon) return <>{keyText(token)}</>;
   return (
     <>
-      {combos.map((text, i) => (
+      <span className="sr-only">{keyText(token)}</span>
+      <Icon aria-hidden="true" data-key-icon={token} className="-mx-[0.2em] inline-block size-[1em] align-[-0.15em]" strokeWidth={2.25} />
+    </>
+  );
+}
+
+function Combination({ combo }: { combo: Combo }) {
+  return combo.map((token, i) => (
+    <Fragment key={token}>
+      {i > 0 ? "+" : null}
+      <Token token={token} />
+    </Fragment>
+  ));
+}
+
+function Keys({ entry }: { entry: ShortcutEntry }) {
+  // A run (`Ctrl+1…5`) is text; the others are drawn key by key, for the arrows.
+  const combos: { text: string; combo?: Combo }[] = entry.range ? [{ text: keysText(entry.id as ShortcutId) }] : entry.combos.map((combo) => ({ text: comboText(combo), combo }));
+  return (
+    <>
+      {combos.map(({ text, combo }, i) => (
         <Fragment key={text}>
           {i > 0 ? <span className="text-[12px] text-faint">{t("shortcuts.sheet.or")}</span> : null}
-          <kbd className="rounded-[var(--radius-sm)] border border-line bg-raise px-1.5 font-code text-[11.5px] leading-5 font-medium whitespace-nowrap">{text}</kbd>
+          <kbd className="rounded-[var(--radius-sm)] border border-line bg-raise px-1.5 font-code text-[11.5px] leading-5 font-medium whitespace-nowrap">
+            {combo ? <Combination combo={combo} /> : text}
+          </kbd>
         </Fragment>
       ))}
     </>
