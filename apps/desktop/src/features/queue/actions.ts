@@ -8,14 +8,15 @@ import { create } from "zustand";
 import { t } from "../../lib/i18n";
 import type { QueueView, SignalKind } from "../../lib/ipc";
 import { useSeen } from "../seen/store";
+import { ariaKeys } from "../shortcuts/catalog";
 import { type GroupRow, kindLabel, reasonText, rowsOf, specName } from "./model";
 import { useQueue } from "./store";
 
 /** The keys of the focused row, as written for `aria-keyshortcuts` (QAC-06). Plain letters, so
  *  they never meet ↑/↓, Enter, `/`, Alt+←, Alt+Home, Ctrl+1…5, Ctrl+[ ], Ctrl+B, Ctrl+Shift+B,
  *  Ctrl+K or the zoom keys; they only act on a focused row, never while typing. */
-export const SEEN_KEY = "V";
-export const SKIP_KEY = "P";
+export const SEEN_KEY = ariaKeys("queueSeen");
+export const SKIP_KEY = ariaKeys("queueSkip");
 
 /** What a skip remembers of a row: every signal it had, as the core keyed it. A reason's key
  *  hashes all the signal says (kind, copy, origin, detail and date: the gate record, the file's

@@ -7,6 +7,7 @@ import { useEditor } from "../editor/store";
 import { HitNotice } from "../search/HitNotice";
 import { Snippet } from "../search/Snippet";
 import { useSearch } from "../search/store";
+import { keysText } from "../shortcuts/catalog";
 import { useSpecView } from "../spec-view/store";
 import { specTitle } from "../workspace/model";
 import { useWorkspace } from "../workspace/store";
@@ -211,7 +212,7 @@ export function Palette() {
     : list.length === 0 && !error
       ? slash && !searching
         ? t("palette.searchHint")
-        : `${t("palette.nothing")} ${t("palette.nothingHint")}`
+        : `${t("palette.nothing")} ${t("palette.nothingHint", { keys: keysText("fullSearch") })}`
       : searching && !slash && results !== null && countHits(results) === 0
         ? t("palette.noContent")
         : term === null && query.trim() !== ""

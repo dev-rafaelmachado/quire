@@ -5,6 +5,7 @@
 // Only an explicit click on collapse is kept (`navigation.json`, LAY-05); a narrow window shows
 // the panels without touching the preference, and an open panel lives in memory only.
 import { create } from "zustand";
+import { ariaKeys, keysText } from "../features/shortcuts/catalog";
 import { commands, type Navigation } from "../lib/ipc";
 
 /** Right column becomes an overlay panel below this width (design.md, B7). */
@@ -20,8 +21,8 @@ export type Column = "side" | "right";
  *  take Ctrl+Alt+letter for their own bindings. Ctrl+B is free in CodeMirror off macOS, and
  *  the handler prevents WebKitGTK's "toggle bold" in editable content. */
 export const SHORTCUTS: Readonly<Record<Column, { keys: string; aria: string }>> = {
-  side: { keys: "Ctrl+B", aria: "Control+B" },
-  right: { keys: "Ctrl+Shift+B", aria: "Control+Shift+B" },
+  side: { keys: keysText("sidebar"), aria: ariaKeys("sidebar") },
+  right: { keys: keysText("rightColumn"), aria: ariaKeys("rightColumn") },
 };
 
 /** Which column a key event toggles, if any. */

@@ -4,6 +4,7 @@ import { t } from "../../lib/i18n";
 import type { ProjectOption } from "../../lib/ipc";
 import { cx } from "../../ui";
 import { useRovingFocus } from "../../ui/roving";
+import { ariaKeys } from "../shortcuts/catalog";
 
 /** The "all projects" item; a project key is never empty. */
 const ALL = "";
@@ -69,7 +70,7 @@ export function ProjectMenu({
         aria-expanded={open}
         aria-controls={open ? menuId : undefined}
         aria-labelledby={`${labelId} ${valueId}`}
-        aria-keyshortcuts="/"
+        aria-keyshortcuts={ariaKeys("queueFilter")}
         onClick={() => {
           setStart("checked");
           setOpen((o) => !o);

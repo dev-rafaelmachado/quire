@@ -3,6 +3,7 @@ import { t } from "../../lib/i18n";
 import { errorText } from "../../lib/i18n/errors";
 import { Button, Chip, SaveFailure, Segmented, tooltipProps } from "../../ui";
 import { useConflict } from "../conflict/store";
+import { keysText } from "../shortcuts/catalog";
 import { confirmLeave } from "../unsaved/store";
 import { displayed, worktreeName } from "../spec-view/labels";
 import { useSpecView } from "../spec-view/store";
@@ -66,7 +67,7 @@ export function EditBar() {
         <div className="flex-1" />
         {editing ? (
           // The tooltip sits on a wrapper: a disabled button gets no pointer events.
-          <span className="inline-flex" {...tooltipProps(t("editor.saveShortcut"))}>
+          <span className="inline-flex" {...tooltipProps(t("editor.saveShortcut", { keys: keysText("save") }))}>
             <Button
               onClick={() => void save()}
               disabled={!dirty || saving}

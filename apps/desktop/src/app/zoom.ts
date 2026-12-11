@@ -7,6 +7,7 @@
 // `window.innerWidth`, which the webview already reports in zoomed CSS pixels (ZOM-06): nothing
 // here touches `columns.ts`.
 import { create } from "zustand";
+import { ariaKeys, keysText } from "../features/shortcuts/catalog";
 import { commands } from "../lib/ipc";
 
 /** Range and step, in percent; the same as `quire_core::userstate::navigation` (ZOM-02). */
@@ -20,11 +21,11 @@ export const NOTICE_MS = 2000;
 /** What a zoom shortcut asks for. */
 export type ZoomStep = "in" | "out" | "reset";
 
-/** Keys shown in tooltips and `aria-keyshortcuts`. */
+/** Keys shown in tooltips and `aria-keyshortcuts`, from the shortcut catalog. */
 export const ZOOM_SHORTCUTS: Readonly<Record<ZoomStep, { keys: string; aria: string }>> = {
-  in: { keys: "Ctrl+=", aria: "Control+= Control+Plus" },
-  out: { keys: "Ctrl+-", aria: "Control+-" },
-  reset: { keys: "Ctrl+0", aria: "Control+0" },
+  in: { keys: keysText("zoomIn"), aria: ariaKeys("zoomIn") },
+  out: { keys: keysText("zoomOut"), aria: ariaKeys("zoomOut") },
+  reset: { keys: keysText("zoomReset"), aria: ariaKeys("zoomReset") },
 };
 
 /** `percent` when it is a zoom the app offers (in range and on a step), else 100%. */

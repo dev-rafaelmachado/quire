@@ -6,6 +6,7 @@ import { errorText } from "../../lib/i18n/errors";
 import { InlineMd } from "../../lib/markdown/InlineMd";
 import { asCmdError, type CmdError, commands, type ConfigView, type OnOpenView, type ProjectSummary } from "../../lib/ipc";
 import { Button, Chip, ErrorDetail, ErrorText, IconButton, Segmented } from "../../ui";
+import { keysText } from "../shortcuts/catalog";
 import { useWorkspace } from "../workspace/store";
 import { LocalState } from "./LocalState";
 import { ZoomControl } from "./ZoomControl";
@@ -298,7 +299,7 @@ export function Preferences({ config }: { config: ConfigView }) {
             <div className="flex min-w-0 flex-col gap-1">
               <ZoomControl describedBy="prefs-zoom-hint" />
               <p id="prefs-zoom-hint" className="m-0 text-[12px] text-muted">
-                {t("prefs.zoomHint")}
+                {t("prefs.zoomHint", { in: keysText("zoomIn"), out: keysText("zoomOut"), reset: keysText("zoomReset") })}
               </p>
             </div>
           </div>
