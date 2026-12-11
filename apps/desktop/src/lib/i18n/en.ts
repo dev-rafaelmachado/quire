@@ -260,6 +260,7 @@ export const en: Catalog = {
     loading: "Loading tasks…",
     loadFailed: "Could not read the tasks: {reason}",
     loadFailedHint: "tasks.md is still shown below as text; the other tabs work.",
+    gatesUnreadable: "Gates unreadable: {reason}.",
     gatesUnreadableHint: "The tasks are still here, without the gate result.",
     retry: "Try again",
     closeDetail: "Close detail",

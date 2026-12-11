@@ -351,7 +351,7 @@ function GatesNotice() {
     <div role="alert" className="flex flex-none flex-wrap items-center gap-2 border-b border-line px-6 py-2 text-[12.5px] text-warn">
       <FileQuestion aria-hidden="true" className="size-4 flex-none" />
       <span className="min-w-0">
-        {t("logs.unreadable", { reason: errorText(error) })} <span className="text-muted">{t("tasks.gatesUnreadableHint")}</span>
+        {t("tasks.gatesUnreadable", { reason: errorText(error) })} <span className="text-muted">{t("tasks.gatesUnreadableHint")}</span>
       </span>
       <Button onClick={() => void reload()} icon={<RotateCw aria-hidden="true" className="size-3.5" />} className="h-7 px-2 text-[12px]">
         {t("tasks.retry")}

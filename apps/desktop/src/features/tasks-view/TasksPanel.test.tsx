@@ -10,6 +10,7 @@ import { defaultExpanded } from "./model";
 import type { GateRun, NoteCategory, SpecStatus } from "../../lib/ipc";
 import { useSpecStatus } from "../spec-status/store";
 import { scrollWithin } from "../spec-view/scrollWithin";
+import { en } from "../../lib/i18n/en";
 
 vi.mock("../spec-view/scrollWithin", async (actual) => ({ ...(await actual<typeof import("../spec-view/scrollWithin")>()), scrollWithin: vi.fn() }));
 
@@ -331,6 +332,14 @@ describe("gate of a task row (TSK-02)", () => {
     expect(alert.className).not.toContain("text-err");
     expect(within(alert).getByRole("button", { name: "Tentar de novo" })).toBeTruthy();
     expect(row("T4")).toBeTruthy();
+  });
+
+  it("ends the reason with a full stop before the hint, in both languages (T23)", () => {
+    useTasks.setState({ gatesError: { code: "io", message: "permission denied" } });
+    render(<TasksPanel view={view} />);
+    expect(screen.getByRole("alert").textContent).toContain("Gates ilegíveis: erro ao ler o arquivo. As tarefas continuam aqui, sem o resultado do gate.");
+    expect(en.tasks.gatesUnreadable).toBe("Gates unreadable: {reason}.");
+    expect(`${en.tasks.gatesUnreadable.replace("{reason}", en.errors.io)} ${en.tasks.gatesUnreadableHint}`).toMatch(/\. The tasks are still here/);
   });
 });
 

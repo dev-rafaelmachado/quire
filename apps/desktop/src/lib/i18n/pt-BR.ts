@@ -258,6 +258,7 @@ export const ptBR = {
     loading: "Carregando tarefas…",
     loadFailed: "Não foi possível ler as tarefas: {reason}",
     loadFailedHint: "O tasks.md continua abaixo como texto; as outras abas funcionam.",
+    gatesUnreadable: "Gates ilegíveis: {reason}.",
     gatesUnreadableHint: "As tarefas continuam aqui, sem o resultado do gate.",
     retry: "Tentar de novo",
     closeDetail: "Fechar detalhe",
