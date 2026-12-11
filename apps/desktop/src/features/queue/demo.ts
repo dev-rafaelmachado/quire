@@ -1,11 +1,15 @@
 // `?demo=queue` (development builds only): a synthetic "Precisa de mim" queue held in memory,
 // for screenshots and for looking at every kind of reason without a lab on disk. Nothing reaches
 // the backend; opening a reason answers "gone", since these specs do not exist.
-import type { CopyRef, KindOption, ProjectOption, QueueFilter, QueueGroupView, QueueReason, QueueView, Signal, SignalKind, UnrecognizedView, WaitingView } from "../../lib/ipc";
+import type { CopyRef, KindOption, ProjectOption, QueueFilter, QueueGroupView, QueueReason, QueueView, ScanProgress, Signal, SignalKind, UnrecognizedView, WaitingView } from "../../lib/ipc";
+import { useWorkspace } from "../workspace/store";
 import { WEIGHT } from "./model";
-import type { QueueSource } from "./store";
+import { type QueueSource, setQueueSource, useQueue } from "./store";
 
-export type QueueDemo = "queue" | "queuepartial" | "queueempty" | "queueroot";
+export type QueueDemo = "queue" | "queuepartial" | "queueempty" | "queueroot" | "queueloading";
+
+/** The specs `queueloading` says it found so far. */
+export const LOADING_FOUND = 17;
 
 const HOUR = 3_600_000;
 const ROOT = "/home/dev/acme";
@@ -29,10 +33,11 @@ function copy(project: string, spec: string, worktree: string | null, branch: st
   };
 }
 
-function reason(kind: SignalKind, c: CopyRef, origin: Signal["origin"], hoursAgo: number, now: number): QueueReason {
+function reason(kind: SignalKind, c: CopyRef, origin: Signal["origin"], hoursAgo: number, now: number, detail: string | null = null): QueueReason {
+  const at = origin.kind === "task" || origin.kind === "changed" ? `${hoursAgo}-${origin.kind === "task" ? origin.id : origin.file}` : hoursAgo;
   return {
-    key: `demo-${kind}-${c.instanceId}-${hoursAgo}`,
-    signal: { kind, copy: c.identity, origin, detail: null, at: now - hoursAgo * HOUR },
+    key: `demo-${kind}-${c.instanceId}-${at}`,
+    signal: { kind, copy: c.identity, origin, detail, at: now - hoursAgo * HOUR },
   };
 }
 
@@ -75,8 +80,9 @@ function demoGroups(now: number): QueueGroupView[] {
       reason("blocked", blocked, { kind: "blockers", line: 21, text: "Aguardando o esquema novo do fornecedor" }, 26, now),
     ]),
     group(review, "ACME-310 Rotação de backups", "ACME-310", [
-      reason("awaiting-review", review, { kind: "task", id: "T4", line: 37, requirements: ["BKP-02"] }, 2, now),
-      reason("awaiting-review", review, { kind: "task", id: "T6", line: 51, requirements: ["BKP-04"] }, 2, now),
+      reason("awaiting-review", review, { kind: "task", id: "T4", line: 37, requirements: ["BKP-02"] }, 2, now, "aguardando revisão de código"),
+      reason("awaiting-review", review, { kind: "task", id: "T6", line: 51, requirements: ["BKP-04"] }, 2, now, "aguardando teste manual"),
+      reason("changed", review, { kind: "changed", file: "spec.md" }, 30, now),
     ]),
     group(mainCopy, "ACME-322 Métricas da fila", "ACME-322", [], {
       weight: WEIGHT.diverged,
@@ -86,6 +92,9 @@ function demoGroups(now: number): QueueGroupView[] {
     }),
     group(done, "ACME-215 Envio de avatar", "ACME-215", [
       reason("done-without-gate", done, { kind: "task", id: "T9", line: 64, requirements: [] }, 72, now),
+      reason("changed", done, { kind: "changed", file: "design.md" }, 48, now),
+      reason("changed", done, { kind: "changed", file: "tasks.md" }, 50, now),
+      reason("changed", done, { kind: "changed", file: "requirements/acme-avatar-limits.md" }, 52, now),
     ]),
   ];
 }
@@ -150,7 +159,24 @@ export function demoView(demo: QueueDemo, filter: QueueFilter, now = Date.now())
 
 export function demoSource(demo: QueueDemo): QueueSource {
   return {
-    queue: async (filter) => demoView(demo, filter),
+    // `queueloading`: the queue never answers, so the skeleton stays.
+    queue: demo === "queueloading" ? () => new Promise<QueueView>(() => undefined) : async (filter) => demoView(demo, filter),
     resolve: async () => ({ resolution: { kind: "gone" }, specId: null, instanceId: null }),
   };
+}
+
+const LOADING_SCAN: ScanProgress = { phase: "scanning", found: LOADING_FOUND, processed: 0, total: 0, errors: [], message: null, code: null };
+
+/** `?demo=queueloading`: the queue being built, for as long as the page is open: skeleton cards
+ *  and "Montando a fila… 17 specs encontradas até agora". A real scan round would end it, so the
+ *  pretend scan is put back on every update. Returns what stops it (tests). */
+export function holdQueueLoading(): () => void {
+  setQueueSource(demoSource("queueloading"));
+  useQueue.setState({ view: null, answered: false, error: null });
+  void useQueue.getState().load();
+  const apply = (s: ReturnType<typeof useWorkspace.getState>) => {
+    if (s.scan?.phase !== "scanning" || s.scan.found !== LOADING_FOUND) useWorkspace.setState({ scan: LOADING_SCAN });
+  };
+  apply(useWorkspace.getState());
+  return useWorkspace.subscribe(apply);
 }

@@ -188,6 +188,29 @@ fn one_case_per_signal() {
     }
 }
 
+/// "Aguardando você" covers code review and manual tests alike: each signal carries its task's
+/// note as written, so the queue can tell them apart.
+#[test]
+fn awaiting_review_carries_the_note() {
+    let mut c = quiet();
+    c.tasks = tasks(
+        "### Fase 1: Base\n- [ ] T1 (aguardando revisão de código): a\n- [ ] T2 (aguardando teste manual): b\n",
+    );
+    let s = signals(&c);
+    let notes: Vec<_> = s
+        .iter()
+        .filter(|s| s.kind == SignalKind::AwaitingReview)
+        .map(|s| s.detail.as_deref())
+        .collect();
+    assert_eq!(
+        notes,
+        [
+            Some("aguardando revisão de código"),
+            Some("aguardando teste manual")
+        ]
+    );
+}
+
 #[test]
 fn origins_carry_what_r4_needs() {
     let mut c = quiet();

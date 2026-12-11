@@ -95,6 +95,11 @@ export function copyLabel(copy: CopyRef): string {
   return copy.branch ? t("queue.copy", { branch: copy.branch, worktree }) : worktree;
 }
 
+/** The spec folder of a copy, the part of its path that names it ("ACME-101-invoice-retry"). */
+export function specFolder(copy: CopyRef): string {
+  return copy.relPath.split("/").filter(Boolean).pop() ?? copy.identity.spec;
+}
+
 export function kindLabel(kind: SignalKind): string {
   return t(`queue.kinds.${kind}`);
 }
@@ -102,6 +107,17 @@ export function kindLabel(kind: SignalKind): string {
 /** The spec as the queue names it: the title, else the folder. */
 export function specName(g: { title: string | null; spec: string }): string {
   return g.title ?? g.spec;
+}
+
+/** Longest note shown on a row; the rest is in the task itself. */
+export const NOTE_MAX = 60;
+
+/** The notes of the tasks as written (the core's `detail`), once each, cut at the end. */
+export function taskNote(reasons: readonly QueueReason[]): string | null {
+  const notes = [...new Set(reasons.map((r) => r.signal.detail?.trim() ?? "").filter((n) => n !== ""))];
+  if (notes.length === 0) return null;
+  const text = notes.join("; ");
+  return text.length > NOTE_MAX ? `${text.slice(0, NOTE_MAX - 1).trimEnd()}…` : text;
 }
 
 /** What a row says besides its kind: the line, the file, the text of the blocker. */
@@ -125,10 +141,17 @@ export function reasonText(row: GroupRow): string {
       return t("queue.detail.blockers", { text: o.text });
     case "task": {
       const ids = row.reasons.map((r) => (r.signal.origin.kind === "task" ? r.signal.origin.id : "")).filter(Boolean);
-      return t("queue.detail.tasks", { n: ids.length, ids: ids.join(", ") });
+      const tasks = t("queue.detail.tasks", { n: ids.length, ids: ids.join(", ") });
+      // "Aguardando você" covers review and manual tests alike: the note says which.
+      const note = row.kind === "awaiting-review" ? taskNote(row.reasons) : null;
+      return note ? t("queue.detail.tasksNote", { tasks, note }) : tasks;
     }
-    case "changed":
-      return t("queue.detail.changed", { n });
+    case "changed": {
+      // The file itself, never a count alone: "design.md", "design.md e mais 2".
+      const files = [...new Set(row.reasons.map((r) => (r.signal.origin.kind === "changed" ? r.signal.origin.file : "")).filter(Boolean))];
+      const [file = o.file] = files;
+      return files.length > 1 ? t("queue.detail.changedMore", { file, n: files.length - 1 }) : file;
+    }
     case "compare":
       return "";
   }

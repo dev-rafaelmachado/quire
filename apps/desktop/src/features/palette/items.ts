@@ -8,6 +8,7 @@ import { guard } from "../unsaved/store";
 import { specTitle } from "../workspace/model";
 import { useWorkspace } from "../workspace/store";
 import { remember } from "../navigation/store";
+import { goHome, HOME_SHORTCUT } from "../queue/home";
 
 export interface PaletteItem {
   id: string;
@@ -79,6 +80,7 @@ export function paletteItems(): PaletteItem[] {
     items.push(command("mode:split", t("palette.mode", { mode: t("editor.split") }), () => useEditor.getState().setMode("split")));
     if (editor.mode !== "read") items.push(command("save", t("palette.save"), () => void useEditor.getState().save(), "Ctrl+S"));
   }
+  items.push(command("home", t("palette.home"), goHome, HOME_SHORTCUT.keys));
   items.push(command("search", t("palette.searchContent"), () => undefined, "/"));
   items.push(command("theme", t("palette.theme"), () => useTheme.getState().toggle()));
   items.push(

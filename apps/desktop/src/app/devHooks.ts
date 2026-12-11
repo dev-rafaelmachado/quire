@@ -259,14 +259,19 @@ function changedHook(): void {
   });
 }
 
-/** `?demo=queue|queuepartial|queueempty|queueroot`: the "Precisa de mim" home screen fed by a
- *  synthetic queue in memory (A2b): a failed gate, an unreadable file, a blocker, tasks awaiting
- *  a person, copies diverging across worktrees, a task done without a gate; `queuepartial` adds an
- *  unreadable root, `queueempty` a verified empty queue, `queueroot` no readable root. */
+/** `?demo=queue|queuepartial|queueempty|queueroot|queueloading`: the "Precisa de mim" home screen
+ *  fed by a synthetic queue in memory (A2b): a failed gate, an unreadable file, a blocker, tasks
+ *  awaiting a person, copies diverging across worktrees, a task done without a gate; `queuepartial`
+ *  adds an unreadable root, `queueempty` a verified empty queue, `queueroot` no readable root, and
+ *  `queueloading` keeps the queue being built (skeleton cards and the specs found so far). */
 function queueHook(): void {
   const demo = devParam("demo");
-  if (demo !== "queue" && demo !== "queuepartial" && demo !== "queueempty" && demo !== "queueroot") return;
-  void Promise.all([import("../features/queue/demo"), import("../features/queue/store")]).then(([{ demoSource }, { setQueueSource, useQueue }]) => {
+  if (demo !== "queue" && demo !== "queuepartial" && demo !== "queueempty" && demo !== "queueroot" && demo !== "queueloading") return;
+  void Promise.all([import("../features/queue/demo"), import("../features/queue/store")]).then(([{ demoSource, holdQueueLoading }, { setQueueSource, useQueue }]) => {
+    if (demo === "queueloading") {
+      holdQueueLoading();
+      return;
+    }
     setQueueSource(demoSource(demo));
     void useQueue.getState().load();
   });

@@ -1,13 +1,14 @@
 import { Ban, ChevronDown, ChevronRight, CircleCheck, CircleX, Clock, FilePen, FileX, FolderX, GitCompare, RefreshCw, Settings, ShieldQuestion, TriangleAlert, UserRound, X } from "lucide-react";
 import { type ReactNode, type RefObject, useEffect, useLayoutEffect, useRef } from "react";
 import { t } from "../../lib/i18n";
-import { events, type QueueGroupView, type QueueView as View, type SignalKind } from "../../lib/ipc";
-import { Button, Chip, ErrorText, IconButton, Segmented, type SegmentOption, type Tone, cx } from "../../ui";
+import { type CopyRef, events, type QueueGroupView, type QueueView as View, type SignalKind } from "../../lib/ipc";
+import { Button, Chip, ErrorText, IconButton, Segmented, type SegmentOption, type Tone, cx, tooltipProps } from "../../ui";
 import { type ItemProps, useRovingFocus } from "../../ui/roving";
 import { ago } from "../spec-view/labels";
 import { guard } from "../unsaved/store";
 import { useWorkspace } from "../workspace/store";
-import { copyLabel, groupId, type GroupRow, isFiltered, kindLabel, reasonText, type Row, rowsOf, specName, type WaitingRow, waitingRows } from "./model";
+import { copyLabel, groupId, type GroupRow, isFiltered, kindLabel, reasonText, type Row, rowsOf, specFolder, specName, type WaitingRow, waitingRows } from "./model";
+import { ProjectMenu } from "./ProjectMenu";
 import { useQueue } from "./store";
 
 // ERR-02: a failure is `--err` with an ✕-like icon and a word; a person waiting is the blue
@@ -24,8 +25,18 @@ const LOOK: Readonly<Record<SignalKind, { tone: Tone; Icon: typeof X }>> = {
   changed: { tone: "neutral", Icon: FilePen },
 };
 
-const control =
-  "h-[30px] min-w-0 rounded-[var(--radius-md)] border border-line-strong bg-bg px-2.5 text-[12.5px] text-text outline-none focus-visible:border-acc";
+/** Where a row's copy is: the spec folder first, never squeezed by the rest and cut at its end
+ *  only when it alone is wider than the card; then the copy, which gives way first. The whole
+ *  path is the row's tooltip. */
+function CopyLine({ copy, lead }: { copy: CopyRef; lead?: string | null }) {
+  return (
+    <span data-copy-line className="flex min-w-0 gap-1.5 pl-0.5 font-code text-xs text-muted">
+      {lead ? <span className="min-w-0 truncate">{lead}</span> : <span className="max-w-full flex-none truncate">{specFolder(copy)}</span>}
+      <span aria-hidden="true">·</span>
+      <span className="min-w-0 truncate">{copyLabel(copy)}</span>
+    </span>
+  );
+}
 
 function KindChip({ kind }: { kind: SignalKind }) {
   const { tone, Icon } = LOOK[kind];
@@ -74,7 +85,7 @@ function openPreferences() {
   guard(() => useWorkspace.getState().setPrefsOpen(true));
 }
 
-function Filters({ view, projectRef }: { view: View; projectRef: RefObject<HTMLSelectElement | null> }) {
+function Filters({ view, projectRef }: { view: View; projectRef: RefObject<HTMLButtonElement | null> }) {
   const filter = useQueue((s) => s.filter);
   const setFilter = useQueue((s) => s.setFilter);
   const clear = useQueue((s) => s.clearFilters);
@@ -94,24 +105,7 @@ function Filters({ view, projectRef }: { view: View; projectRef: RefObject<HTMLS
   return (
     <div className="mt-5 flex flex-col gap-2">
       <div role="group" aria-label={t("queue.filters")} className="flex flex-wrap items-center gap-x-4 gap-y-2">
-        <label className="flex items-center gap-2 text-xs text-muted">
-          {t("queue.project")}
-          <select
-            ref={projectRef}
-            aria-keyshortcuts="/"
-            className={control}
-            value={project}
-            onChange={(e) => setFilter({ ...filter, projects: e.target.value ? [e.target.value] : [] })}
-          >
-            <option value="">{t("queue.allProjects")}</option>
-            {view.projects.map((p) => (
-              <option key={p.key} value={p.key}>
-                {t("queue.projectOption", { label: p.label, n: p.count })}
-              </option>
-            ))}
-            {project && !view.projects.some((p) => p.key === project) ? <option value={project}>{project}</option> : null}
-          </select>
-        </label>
+        <ProjectMenu projects={view.projects} value={project} onChange={(p) => setFilter({ ...filter, projects: p ? [p] : [] })} buttonRef={projectRef} />
         <Segmented<SignalKind | "all">
           label={t("queue.kind")}
           options={options}
@@ -125,7 +119,7 @@ function Filters({ view, projectRef }: { view: View; projectRef: RefObject<HTMLS
           {chips.map((c) => (
             <span key={c.key} className="inline-flex h-7 items-center gap-0.5 rounded-[var(--radius-xl)] bg-acc-bg pr-0.5 pl-2.5 text-xs font-medium text-acc">
               {c.label}
-              <IconButton label={t("queue.removeFilter", { label: c.label })} icon={<X className="size-3" />} onClick={c.remove} className="size-6 text-acc" />
+              <IconButton label={t("queue.removeFilter", { label: c.label })} icon={<X className="size-3" />} onClick={c.remove} tip={t("queue.removeFilter", { label: c.label })} className="size-6 text-acc" />
             </span>
           ))}
           <Button variant="ghost" className="h-7" onClick={clear}>
@@ -196,9 +190,16 @@ function NoticeBar() {
           t(notice.kind === "gone" ? "queue.gone" : "queue.ambiguous")
         )}
       </span>
-      <IconButton label={t("queue.dismiss")} icon={<X className="size-3.5" />} onClick={dismiss} className="size-6" />
+      <IconButton label={t("queue.dismiss")} icon={<X className="size-3.5" />} onClick={dismiss} tip={t("queue.dismiss")} className="size-6" />
     </div>
   );
+}
+
+/** The whole path of the copy a row is about; a divergence names its copies already. */
+function rowTip(row: Row): string | undefined {
+  if (row.type === "reason") return row.copy.path;
+  if (row.type === "waiting") return row.item.copy.path;
+  return undefined;
 }
 
 function RowButton({ row, item, children, label }: { row: Row; item: ItemProps; children: ReactNode; label: string }) {
@@ -217,6 +218,7 @@ function RowButton({ row, item, children, label }: { row: Row; item: ItemProps; 
       aria-busy={opening || undefined}
       data-row={row.id}
       onClick={() => void open(row)}
+      {...tooltipProps(rowTip(row))}
       className="flex w-full flex-col gap-0.5 rounded-[var(--radius-md)] px-3 py-2 text-left hover:bg-raise focus-visible:bg-raise"
     >
       {children}
@@ -240,11 +242,7 @@ function GroupRows({ group, item, now }: { group: QueueGroupView; item: (id: str
               <span className="flex-none text-xs text-muted">{when(row.at, now)}</span>
             </span>
             {row.type === "reason" ? (
-              <span className="flex min-w-0 gap-1.5 pl-0.5 font-code text-xs text-muted" title={row.copy.path}>
-                <span className="min-w-0 truncate">{row.copy.relPath}</span>
-                <span aria-hidden="true">·</span>
-                <span className="flex-none">{copyLabel(row.copy)}</span>
-              </span>
+              <CopyLine copy={row.copy} />
             ) : (
               <span className="pl-0.5 text-xs text-muted">{row.divergence.pair ? t("queue.compare") : t("queue.choose")}</span>
             )}
@@ -256,7 +254,7 @@ function GroupRows({ group, item, now }: { group: QueueGroupView; item: (id: str
                 <div key={copies[0]?.path ?? i} className="flex flex-wrap items-center gap-1.5">
                   <span className="text-muted">{t("queue.version", { n: i + 1 })}</span>
                   {copies.map((c) => (
-                    <Button key={c.path} className="h-6" onClick={() => openCopy(c)} title={c.path}>
+                    <Button key={c.path} className="h-6" onClick={() => openCopy(c)} {...tooltipProps(c.path)}>
                       {t("queue.openCopy", { copy: copyLabel(c) })}
                     </Button>
                   ))}
@@ -296,11 +294,7 @@ function WaitingSection({ rows, item }: { rows: WaitingRow[]; item: (id: string)
                     <span className="min-w-0 flex-1 truncate text-[13px]">{specName(row.item)}</span>
                     <span className="flex-none text-xs text-muted">{row.item.projectLabel}</span>
                   </span>
-                  <span className="flex min-w-0 gap-1.5 pl-0.5 font-code text-xs text-muted" title={row.item.copy.path}>
-                    {row.item.note ? <span className="min-w-0 truncate">{row.item.note}</span> : <span className="min-w-0 truncate">{row.item.copy.relPath}</span>}
-                    <span aria-hidden="true">·</span>
-                    <span className="flex-none">{copyLabel(row.item.copy)}</span>
-                  </span>
+                  <CopyLine copy={row.item.copy} lead={row.item.note} />
                 </RowButton>
               </li>
             ))}
@@ -322,7 +316,7 @@ function Unrecognized({ view }: { view: View }) {
           <li key={u.copy.path} className="flex flex-wrap items-baseline gap-x-2">
             <span className="font-medium">{specName(u)}</span>
             <span className="text-muted">{u.projectLabel}</span>
-            <span className="font-code text-xs text-muted" title={u.copy.path}>
+            <span className="font-code text-xs text-muted" {...tooltipProps(u.copy.path)}>
               {copyLabel(u.copy)}
             </span>
             <span className="text-xs text-faint">{u.causes.map((c) => t(`queue.causes.${c}`)).join(", ")}</span>
@@ -384,7 +378,7 @@ function List({ view, now }: { view: View; now: number }) {
   );
 }
 
-function Body({ view, projectRef }: { view: View; projectRef: RefObject<HTMLSelectElement | null> }) {
+function Body({ view, projectRef }: { view: View; projectRef: RefObject<HTMLButtonElement | null> }) {
   const filter = useQueue((s) => s.filter);
   const clear = useQueue((s) => s.clearFilters);
   const now = Date.now();
@@ -444,7 +438,7 @@ export function QueueView({ before }: { before?: ReactNode }) {
   const error = useQueue((s) => s.error);
   const config = useWorkspace((s) => s.config);
   const scroller = useRef<HTMLDivElement>(null);
-  const projectRef = useRef<HTMLSelectElement>(null);
+  const projectRef = useRef<HTMLButtonElement>(null);
 
   useEffect(() => {
     void useQueue.getState().load();

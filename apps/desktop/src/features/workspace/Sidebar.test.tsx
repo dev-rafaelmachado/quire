@@ -1,7 +1,9 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { InstanceSummary, ProjectSummary, SpecSummary } from "../../lib/ipc";
+import { tipOf } from "../../ui/tooltip.testing";
+import { QUEUE_LOCATION, useNavigation } from "../navigation/store";
 import { Sidebar } from "./Sidebar";
 import { useWorkspace } from "./store";
 
@@ -89,7 +91,20 @@ describe("Sidebar", () => {
     const warning = screen.getByRole("img", {
       name: "Sem identidade git, projeto agrupado pelo nome da pasta: folder is not inside a git repository",
     });
-    expect(warning.getAttribute("title")).toBe(warning.getAttribute("aria-label"));
+    expect(tipOf(warning)).toBe(warning.getAttribute("aria-label"));
+  });
+
+  it("uses the app tooltip, never a native title, on the suggestion and the highlight bar", () => {
+    useWorkspace.setState({
+      projects: [{ ...projects[0]!, suggestedPreset: "acme_preset", gitWarning: "folder is not inside a git repository" }],
+      highlight: { specIds: [142], query: "acme_branch" },
+    });
+    render(<Sidebar />);
+    expect(tipOf(screen.getByRole("img", { name: /Sem identidade git/ }))).toMatch(/folder is not inside a git repository/);
+    expect(tipOf(screen.getByRole("button", { name: "Dispensar sugestão" }))).toBe("Dispensar sugestão");
+    expect(tipOf(screen.getByRole("button", { name: "Limpar destaque" }))).toBe("Limpar destaque");
+    expect(tipOf(screen.getByRole("button", { name: "Limpar destaque" }).closest("[role=status]") as HTMLElement)).toBe("acme_branch");
+    useWorkspace.setState({ highlight: null });
   });
 
   it("filters by text and by status", () => {
@@ -115,5 +130,30 @@ describe("Sidebar", () => {
     expect(useWorkspace.getState().selectedSpecId).toBe(2);
     fireEvent.click(screen.getByRole("button", { name: "Recolher acme_gateway" }));
     expect(screen.queryByText("Limite de taxa")).toBeNull();
+  });
+
+  it("starts with 'Precisa de mim', selected while the queue shows, and a spec opened from it is a step back (A2b)", () => {
+    useNavigation.setState({ back: [], forward: [] });
+    render(<Sidebar />);
+    const entry = screen.getByRole("button", { name: "Precisa de mim" });
+    // First stop of the keyboard in the sidebar, a real button with its shortcut.
+    const first = [...document.querySelectorAll<HTMLElement>("button, input")][0];
+    expect(first).toBe(entry);
+    expect(entry.getAttribute("aria-current")).toBe("page");
+    expect(entry.getAttribute("aria-keyshortcuts")).toBe("Alt+Home");
+    expect(tipOf(entry)).toBe("Precisa de mim (Alt+Home)");
+    fireEvent.click(screen.getByText("Limite de taxa"));
+    expect(useWorkspace.getState().selectedSpecId).toBe(2);
+    expect(entry.getAttribute("aria-current")).toBeNull();
+    // The queue it left is where Alt+← and the back arrow go.
+    expect(useNavigation.getState().back).toEqual([QUEUE_LOCATION]);
+    fireEvent.click(entry);
+    expect(useWorkspace.getState().selectedSpecId).toBeNull();
+    expect(entry.getAttribute("aria-current")).toBe("page");
+    // Neither the preferences nor the search count as the queue.
+    act(() => useWorkspace.setState({ prefsOpen: true }));
+    expect(screen.getByRole("button", { name: "Precisa de mim" }).getAttribute("aria-current")).toBeNull();
+    fireEvent.click(entry);
+    expect(useWorkspace.getState().prefsOpen).toBe(false);
   });
 });
