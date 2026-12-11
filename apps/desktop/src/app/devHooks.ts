@@ -301,6 +301,15 @@ function queueHook(): void {
   });
 }
 
+/** `?demo=queueactions|queuenoseen|queueskipped|queueannounce`: the queue of `?demo=queue` with
+ *  the T32 row actions in view: a changed row focused (actions shown), the failed gate focused
+ *  with why it cannot be marked as seen, "Pulados (2)" open, and "Marcada como vista: …". */
+function queueActionsHook(): void {
+  const demo = devParam("demo");
+  if (demo !== "queueactions" && demo !== "queuenoseen" && demo !== "queueskipped" && demo !== "queueannounce") return;
+  void import("../features/queue/actionsDemo").then(({ startQueueActionsDemo }) => startQueueActionsDemo(demo));
+}
+
 /** `?demo=resume|resume-empty|resume-gone`: "Continuar" and the recents above the queue, fed by
  *  synthetic data in memory (A2c): eight recents; none ("Ainda não há recentes"); or a last spec
  *  whose copy is gone, with the other copies of the same spec offered. The queue below is the
@@ -400,6 +409,7 @@ export function startDevHooks(): void {
   changedHook();
   queueHook();
   resumeHook();
+  queueActionsHook();
   specStatusHook();
   const demo = devParam("demo");
   if (demo !== "conflict" && demo !== "notice") return;
