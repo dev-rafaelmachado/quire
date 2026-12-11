@@ -134,6 +134,20 @@ describe("status strip", () => {
     expect(next.closest("[data-status-item=next]")!.className).toBe(ITEM);
   });
 
+  it("says in plain words that the project has no progress to show, never the preset's jargon (BAR-01)", async () => {
+    const selectTab = vi.fn(async (_tab: string) => undefined);
+    useSpecView.setState({ selectTab });
+    show(read({ tasks: { kind: "notApplicable" } }), lint(0, 0));
+    expect(items().map((i) => i.dataset["statusItem"])).toEqual(["progress", "gate", "problems"]);
+    const progress = screen.getByRole("button", { name: "progresso indisponível neste projeto" });
+    expect(progress.textContent).toBe("progresso indisponível neste projeto");
+    expect(tipOf(progress)).toBe("Neste projeto o tasks.md é texto livre: o Quire não conta as tarefas nem aponta a próxima.");
+    expect(strip().textContent).not.toMatch(/fases|preset/);
+    expect(tipOf(progress)).not.toMatch(/fases|preset/);
+    fireEvent.click(progress);
+    await waitFor(() => expect(selectTab).toHaveBeenLastCalledWith("tasks.md"));
+  });
+
   it("says concluído when nothing is pending, with an icon and a word (BAR-01)", () => {
     show(read({ tasks: { kind: "read", done: 8, total: 8, next: null } }), lint(0, 0));
     const done = screen.getByRole("button", { name: "Todas as tarefas concluídas. Abrir o tasks.md" });
