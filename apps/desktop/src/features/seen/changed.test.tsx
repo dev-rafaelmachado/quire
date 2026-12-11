@@ -237,6 +237,10 @@ describe("Ver o que mudou", () => {
     seenDiff.mockReturnValue(new Promise(() => undefined));
     open();
     expect((await screen.findByRole("status")).textContent).toBe(t("changes.loading"));
+    // With the app's spinner beside it, hidden from screen readers.
+    const spinner = screen.getByRole("status").querySelector("svg");
+    expect(spinner?.getAttribute("class")).toContain("animate-spin");
+    expect(spinner?.getAttribute("aria-hidden")).toBe("true");
   });
 
   it("says nothing changed, with a way back (CHG-05)", async () => {

@@ -1,7 +1,7 @@
 // "O que mudou desde o visto" on screen (A3c): the "alterada" line of a spec in the list, the
 // strip over a changed file with "Ver o que mudou" (CHG-01), and the view of the diff, which only
 // reads: no mark moves and nothing is consumed (CHG-02).
-import { CircleAlert, FileDiff, History, X } from "lucide-react";
+import { CircleAlert, FileDiff, History, Loader2, X } from "lucide-react";
 import { useEffect, useMemo, useRef } from "react";
 import { DiffView } from "../../lib/diff/DiffView";
 import { t } from "../../lib/i18n";
@@ -199,7 +199,8 @@ export function ChangesView() {
       </header>
       <div className="min-h-0 min-w-0 flex-1 overflow-y-auto px-8 py-6">
         {loading ? (
-          <p role="status" className="m-0 text-[13px] text-muted">
+          <p role="status" className="m-0 flex items-center gap-2 text-[13px] text-muted">
+            <Loader2 aria-hidden="true" className="size-4 flex-none animate-spin text-faint" />
             {t("changes.loading")}
           </p>
         ) : error ? (
