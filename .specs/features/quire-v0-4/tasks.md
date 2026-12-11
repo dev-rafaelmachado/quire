@@ -117,6 +117,15 @@ T12 → T32
 - [ ] Fila: a linha não tem chevron (›) indicando que abre algo.
 - [ ] Contraste do botão desabilitado (como "Marcar como visto" sem efeito) está baixo; levar ao mínimo de 3:1.
 
+#### Para a v0.5: ressalvas do teste de usuário do Wayne em `0ba1249` (`teste-usuario-v0-4-wayne-0ba1249.md`, 2026-12-11)
+
+> Não bloqueiam a v0.4. O risco de salvar as Preferências por cima de uma config que o app não leu foi verificado: o app recusa o salvamento e as Preferências ficam desabilitadas; o teste `a_config_that_cannot_be_read_is_never_overwritten` cobre um preset em ciclo e um valor inválido numa chave que o próprio salvamento reescreveria.
+
+- [ ] Config inválida mal explicada: o app abre vazio com "Nenhuma pasta de busca configurada" e a causa real fica só na linha laranja. Mostrar a causa no lugar do estado vazio, com o caminho do arquivo e a linha.
+- [ ] A recusa do `QUIRE_INDEX` (caminho relativo ou dentro de `.specs`) só aparece no terminal, em inglês, sem janela. Mostrar numa janela, traduzida.
+- [ ] O lint mostra códigos internos em inglês ("outside_repo", "does not resolve") para um link que existe. Traduzir e explicar o motivo.
+- [ ] Contagem divergente: o cabeçalho diz "3 versões" e a fila diz "2 versões entre 3 cópias". Usar a mesma contagem e as mesmas palavras nos dois.
+
 ### Fase 5: Fechamento
 
 ```
