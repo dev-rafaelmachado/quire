@@ -6,7 +6,7 @@ import { t, useLocale } from "../../lib/i18n";
 import { asCmdError, type CmdError, commands, type Leak, type SpecDetail } from "../../lib/ipc";
 import { slug } from "../../lib/markdown/pipeline";
 import { displayed } from "../spec-view/labels";
-import { buildExport, type ExportMeta } from "./build";
+import { buildExport, type ExportMeta, type OmittedImage } from "./build";
 import { appDeps } from "./deps";
 import { mountPrint } from "./print";
 
@@ -24,6 +24,8 @@ interface ExportState {
   files: ExportChoice[];
   phase: Phase;
   leaks: Leak[];
+  /** Images left out of the last build, with the reason (C4b, SCU-03). */
+  omitted: OmittedImage[];
   saved: string | null;
   error: CmdError | null;
   /** How long the last build took, for EXP-07. */
@@ -73,6 +75,8 @@ function metaOf(detail: SpecDetail): ExportMeta {
       contents: t("export.contents"),
       image: t("export.image"),
       diagramError: t("export.diagramError"),
+      imageOmitted: t("export.imageOmitted"),
+      reason: { outside: t("export.reason.outside"), broken: t("export.reason.broken") },
     },
   };
 }
@@ -109,6 +113,7 @@ export const useExport = create<ExportState>((set, get) => {
     files: [],
     phase: "choose",
     leaks: [],
+    omitted: [],
     saved: null,
     error: null,
     lastBuildMs: null,
@@ -116,19 +121,19 @@ export const useExport = create<ExportState>((set, get) => {
     show: (detail) => {
       detailOf = detail;
       html = null;
-      set({ open: true, instanceId: displayed(detail)?.id ?? null, files: exportChoices(detail), phase: "choose", leaks: [], saved: null, error: null });
+      set({ open: true, instanceId: displayed(detail)?.id ?? null, files: exportChoices(detail), phase: "choose", leaks: [], omitted: [], saved: null, error: null });
     },
     toggle: (name) => set((s) => ({ files: s.files.map((f) => (f.name === name ? { ...f, checked: !f.checked } : f)) })),
     close: () => {
       html = null;
-      set({ open: false, phase: "choose", leaks: [], saved: null, error: null });
+      set({ open: false, phase: "choose", leaks: [], omitted: [], saved: null, error: null });
     },
     run: async (asked = "html") => {
       format = asked;
       const { instanceId, files } = get();
       const detail = detailOf;
       if (instanceId === null || !detail) return;
-      set({ phase: "building", error: null, leaks: [], saved: null });
+      set({ phase: "building", error: null, leaks: [], omitted: [], saved: null });
       try {
         const t0 = performance.now();
         const chosen = [];
@@ -136,8 +141,9 @@ export const useExport = create<ExportState>((set, get) => {
           const content = await commands.readFile(instanceId, f.name);
           if (content?.text !== null && content?.text !== undefined) chosen.push({ name: f.name, text: content.text });
         }
-        html = await buildExport(chosen, metaOf(detail), appDeps(instanceId));
-        set({ lastBuildMs: Math.round(performance.now() - t0), lastBytes: new TextEncoder().encode(html).length });
+        const omitted: OmittedImage[] = [];
+        html = await buildExport(chosen, metaOf(detail), appDeps(instanceId), omitted);
+        set({ omitted, lastBuildMs: Math.round(performance.now() - t0), lastBytes: new TextEncoder().encode(html).length });
         const leaks = await commands.exportCheck(instanceId, html);
         if (Array.isArray(leaks) && leaks.length > 0) set({ phase: "leaks", leaks });
         else await save();

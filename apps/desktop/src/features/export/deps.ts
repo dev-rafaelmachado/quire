@@ -8,6 +8,10 @@ export function appDeps(instanceId: number): ExportDeps {
   return {
     mermaid: (code) => renderMermaidForExport(code, UI_FONT),
     highlight: (code, lang) => highlightLight(code, lang),
-    image: (name) => commands.exportImage(instanceId, name).catch(() => null),
+    image: (name) =>
+      commands
+        .exportImage(instanceId, name)
+        .then((r) => (r.kind === "embedded" ? r.url : r.kind === "omitted" ? { omitted: r.reason } : null))
+        .catch(() => null),
   };
 }

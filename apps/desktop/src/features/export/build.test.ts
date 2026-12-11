@@ -4,7 +4,7 @@ import { cpSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync }
 import { homedir, tmpdir, userInfo } from "node:os";
 import { join, resolve } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
-import { buildExport, type ExportDeps, type ExportMeta, sanitizeSvg, sizeSvg } from "./build";
+import { buildExport, type ExportDeps, type ExportMeta, type OmittedImage, sanitizeSvg, sizeSvg } from "./build";
 
 const REPO = resolve(__dirname, "../../../../..");
 const TEMPLATE = join(REPO, "fixtures/templates/acme_gateway/.specs/features/acme-142-service-tokens");
@@ -19,7 +19,14 @@ const meta: ExportMeta = {
   project: "acme_gateway",
   date: "18/11/2026",
   lang: "pt-BR",
-  labels: { exportedOn: "Exportado em", contents: "Arquivos", image: "imagem", diagramError: "Diagrama inválido" },
+  labels: {
+    exportedOn: "Exportado em",
+    contents: "Arquivos",
+    image: "imagem",
+    diagramError: "Diagrama inválido",
+    imageOmitted: "imagem omitida",
+    reason: { outside: "fora da worktree", broken: "link quebrado" },
+  },
 };
 
 /** A Mermaid stand-in that tries every trick the sanitizer must remove. */
@@ -97,6 +104,38 @@ describe("HTML export", () => {
     expect(html).toContain("[imagem: fora (b.png)]");
     expect(html).toContain('<figure class="mermaid"><svg');
     expect(html).toContain('class="shiki"');
+  });
+
+  it("leaves external and broken images out with the reason and lists them (SCU-03, SCU-04)", async () => {
+    const asked: string[] = [];
+    const withLinks: ExportDeps = {
+      ...deps,
+      image: async (name) => {
+        asked.push(name);
+        if (name === "diagrama-externo.png") return { omitted: "outside" };
+        if (name === "imagem-quebrada.png") return { omitted: "broken" };
+        return deps.image(name);
+      },
+    };
+    const omitted: OmittedImage[] = [];
+    const html = await buildExport(
+      [
+        { name: "spec.md", text: "# Spec\n\n![Fluxo](diagrama-externo.png)\n\n![](imagem-quebrada.png)\n\n![Interno](diagrama.png)\n\n![Fluxo](diagrama-externo.png)\n" },
+        { name: "design.md", text: "# Design\n\n![Fluxo](diagrama-externo.png)\n" },
+      ],
+      meta,
+      withLinks,
+      omitted,
+    );
+    expect(html).toContain("[imagem omitida: Fluxo (diagrama-externo.png) — fora da worktree]");
+    expect(html).toContain("[imagem omitida: imagem-quebrada.png — link quebrado]");
+    expect(html).toContain('src="data:image/png;base64,iVBORw0KGgo="');
+    expect(omitted).toEqual([
+      { file: "spec.md", image: "diagrama-externo.png", reason: "outside" },
+      { file: "spec.md", image: "imagem-quebrada.png", reason: "broken" },
+      { file: "design.md", image: "diagrama-externo.png", reason: "outside" },
+    ]);
+    expect(asked).toContain("diagrama-externo.png");
   });
 
   it("rewrites links: exported files become anchors, others the file name, http stays (EXP-03)", async () => {

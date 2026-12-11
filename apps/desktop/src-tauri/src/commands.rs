@@ -708,8 +708,14 @@ pub async fn read_file(
     name: String,
 ) -> Result<FileContent, CmdError> {
     let info = instance(&state, instance_id)?;
-    let bytes =
-        read_known(&info, &name)?.ok_or_else(|| err("gone", format!("{name} was removed")))?;
+    // C4b: an excluded link is read only through the user's choice for its destination.
+    let bytes = crate::external::read_spec_file(
+        &state.external,
+        &info,
+        &name,
+        crate::external::Access::Read,
+    )?
+    .ok_or_else(|| err("gone", format!("{name} was removed")))?;
     let size = bytes.len() as u64;
     let fingerprint = quire_core::fingerprint::Fingerprint::of_bytes(&bytes).token();
     let looks_binary = bytes.iter().take(8192).any(|b| *b == 0);

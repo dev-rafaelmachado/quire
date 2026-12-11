@@ -4,6 +4,8 @@
 
 use std::path::{Path, PathBuf};
 
+use quire_core::index::InstanceInfo;
+use quire_core::scope::Exclusion;
 use quire_core::write;
 use serde::Serialize;
 use tauri::{AppHandle, Runtime, State};
@@ -427,15 +429,33 @@ pub async fn export_print<R: Runtime>(window: tauri::WebviewWindow<R>) -> Result
     window.print().map_err(|e| err("print_unavailable", e))
 }
 
-/// An image of the spec folder as a `data:` URL, for the export (TD-33); `None` for anything
-/// that is not a known image of the folder or is larger than 2 MB.
+/// An image of the spec folder for the export (TD-33).
+#[derive(Debug, Clone, Serialize, specta::Type)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+pub enum ExportImage {
+    /// The image as a `data:` URL.
+    Embedded { url: String },
+    /// A link out of the worktree, or a broken one: left out of the export without reading
+    /// its target, with the reason (C4b, SCU-03, SCU-04). A choice made to read it in the app
+    /// does not extend to the export.
+    Omitted { reason: Exclusion },
+    /// Not a known image of the folder, unreadable, or larger than 2 MB.
+    Unavailable,
+}
+
+/// An image of the spec folder, for the export (TD-33).
 #[tauri::command]
 #[specta::specta]
 pub async fn export_image(
     state: State<'_, AppState>,
     instance_id: u32,
     name: String,
-) -> Result<Option<String>, CmdError> {
+) -> Result<ExportImage, CmdError> {
+    let info = crate::commands::instance(&state, instance_id)?;
+    Ok(image_of(&info, &name))
+}
+
+fn image_of(info: &InstanceInfo, name: &str) -> ExportImage {
     let mime = match name
         .rsplit('.')
         .next()
@@ -447,16 +467,30 @@ pub async fn export_image(
         Some("gif") => "image/gif",
         Some("webp") => "image/webp",
         Some("svg") => "image/svg+xml",
-        _ => return Ok(None),
+        _ => return ExportImage::Unavailable,
     };
-    let info = crate::commands::instance(&state, instance_id)?;
-    let Ok(Some(bytes)) = crate::commands::read_known(&info, &name) else {
-        return Ok(None);
+    if !info.files.iter().any(|f| f.0 == name) {
+        // Only the link is looked at, never its target.
+        let single = Path::new(name).components().count() == 1;
+        let excluded = if single {
+            quire_core::scan::list(&info.repo_root, &info.path).excluded
+        } else {
+            Vec::new()
+        };
+        return match excluded.into_iter().find(|(n, _)| n == name) {
+            Some((_, reason)) => ExportImage::Omitted { reason },
+            None => ExportImage::Unavailable,
+        };
+    }
+    let Ok(Some(bytes)) = crate::commands::read_known(info, name) else {
+        return ExportImage::Unavailable;
     };
     if bytes.len() > 2 * 1024 * 1024 {
-        return Ok(None);
+        return ExportImage::Unavailable;
     }
-    Ok(Some(format!("data:{mime};base64,{}", base64(&bytes))))
+    ExportImage::Embedded {
+        url: format!("data:{mime};base64,{}", base64(&bytes)),
+    }
 }
 
 /// Standard base64 with padding (RFC 4648), for the few bytes of an image.

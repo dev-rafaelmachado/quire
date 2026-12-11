@@ -1,0 +1,159 @@
+// The panel of a link C4a left out of the spec (C4b, SCU-01 to SCU-04): where the link is, where
+// it leads, and what the session allows for that destination. Nothing of the destination is
+// read before "Abrir para leitura"; editing needs "Permitir edição" for the same destination.
+// The backend keeps and checks the choice (SCU-05): these buttons only ask for it.
+import { ArrowRight, CornerDownLeft, Eye, FileQuestion, Link2Off, Lock, LockOpen, Pencil, SquareArrowOutUpRight } from "lucide-react";
+import type { ReactNode } from "react";
+import { t } from "../../lib/i18n";
+import type { Access, ExternalLink } from "../../lib/ipc";
+import { Button, cx, ErrorText } from "../../ui";
+import { useEditor } from "../editor/store";
+import { guard } from "../unsaved/store";
+import { displayed } from "./labels";
+import { useSpecView } from "./store";
+
+type Shown = "closed" | Access;
+
+function shownAccess(link: ExternalLink): Shown {
+  return link.access ?? "closed";
+}
+
+const ICON = "size-4 flex-none";
+
+function title(link: ExternalLink): { icon: ReactNode; text: string } {
+  switch (link.state) {
+    case "external":
+      return { icon: <SquareArrowOutUpRight aria-hidden="true" className={cx(ICON, "text-warn")} />, text: t("specView.external.title") };
+    case "broken":
+      return { icon: <Link2Off aria-hidden="true" className={cx(ICON, "text-warn")} />, text: t("specView.external.brokenTitle") };
+    case "notAFile":
+      return { icon: <FileQuestion aria-hidden="true" className={cx(ICON, "text-muted")} />, text: t("specView.external.notAFileTitle") };
+    case "internal":
+      return { icon: <CornerDownLeft aria-hidden="true" className={cx(ICON, "text-muted")} />, text: t("specView.external.internalTitle") };
+  }
+}
+
+function note(link: ExternalLink): string {
+  if (link.state === "broken") return t(link.changed ? "specView.external.changedNoteBroken" : "specView.external.brokenNote");
+  if (link.state === "notAFile") return t("specView.external.notAFileNote");
+  if (link.state === "internal") return t("specView.external.internalNote");
+  if (link.changed) return t("specView.external.changedNote");
+  const access = shownAccess(link);
+  if (access === "read") return t(link.editable ? "specView.external.readNote" : "specView.external.editOnlyMarkdown");
+  if (access === "edit") return t("specView.external.editNote");
+  return t("specView.external.closedNote");
+}
+
+function stateText(access: Shown): string {
+  if (access === "read") return t("specView.external.state.read");
+  if (access === "edit") return t("specView.external.state.edit");
+  return t("specView.external.state.closed");
+}
+
+function stateIcon(access: Shown): ReactNode {
+  if (access === "read") return <Eye aria-hidden="true" className="size-3.5 flex-none" />;
+  if (access === "edit") return <LockOpen aria-hidden="true" className="size-3.5 flex-none" />;
+  return <Lock aria-hidden="true" className="size-3.5 flex-none" />;
+}
+
+/** The link shown in the center column, with its choices. `compact` is the strip above the
+ *  editor: same facts, no "open" actions. */
+export function ExternalLinkPanel({ compact = false }: { compact?: boolean }) {
+  const link = useSpecView((s) => s.link);
+  const error = useSpecView((s) => s.linkError);
+  const busy = useSpecView((s) => s.linkBusy);
+  if (!link) return null;
+  const head = title(link);
+  const access = shownAccess(link);
+  const external = link.state === "external";
+
+  const openRead = () => void useSpecView.getState().chooseLink("read");
+  const allowEdit = async () => {
+    const spec = useSpecView.getState();
+    const instance = spec.detail ? displayed(spec.detail) : undefined;
+    if (!(await spec.chooseLink("edit")) || !instance) return;
+    // The editor asks the backend again: the lock goes away only for the destination allowed.
+    const editor = useEditor.getState();
+    await editor.load(instance.id, link.name);
+    if (useEditor.getState().buffer?.locked === null) editor.setMode("edit");
+  };
+  const revoke = () =>
+    guard(async () => {
+      const spec = useSpecView.getState();
+      const instance = spec.detail ? displayed(spec.detail) : undefined;
+      await spec.revokeLink();
+      const editor = useEditor.getState();
+      editor.setMode("read");
+      if (instance) await editor.load(instance.id, link.name);
+    });
+
+  return (
+    <section
+      aria-label={t("specView.external.label", { name: link.name })}
+      className={cx(
+        "flex flex-none flex-col gap-2 border-b border-line bg-warn-bg/40",
+        compact ? "px-6 py-2" : "px-6 py-4",
+      )}
+    >
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+        <h2 className="m-0 flex items-center gap-2 text-[14px] font-semibold">
+          {head.icon}
+          {head.text}
+        </h2>
+        {external ? (
+          <span className="inline-flex items-center gap-1.5 rounded-[var(--radius-md)] bg-raise px-2 py-0.5 text-[12px] text-text">
+            {stateIcon(access)}
+            {t("specView.external.stateLabel", { state: stateText(access) })}
+          </span>
+        ) : null}
+      </div>
+      <dl className="m-0 grid grid-cols-[max-content_1fr] gap-x-3 gap-y-0.5 text-[12.5px]">
+        <dt className="text-muted">{t("specView.external.origin")}</dt>
+        <dd className="m-0 font-code break-all">{link.origin}</dd>
+        {link.destination ? (
+          <>
+            <dt className="flex items-center gap-1 text-muted">
+              <ArrowRight aria-hidden="true" className="size-3 flex-none" />
+              {t("specView.external.destination")}
+            </dt>
+            <dd className="m-0 font-code break-all">{link.destination}</dd>
+          </>
+        ) : null}
+        {!compact && (!link.destination || link.written !== link.destination) ? (
+          <>
+            <dt className="text-muted">{t("specView.external.written")}</dt>
+            <dd className="m-0 font-code break-all">{link.written ?? t("specView.external.unknown")}</dd>
+          </>
+        ) : null}
+      </dl>
+      <p role="note" className={cx("m-0 text-[12.5px]", link.changed || link.state === "broken" ? "text-warn" : "text-muted")}>
+        {note(link)}
+      </p>
+      {/* A repointed link has no access: the choice starts over for the new destination. */}
+      {external ? (
+        <div className="flex flex-wrap gap-2">
+          {access === "closed" ? (
+            <Button icon={<Eye aria-hidden="true" className="size-4" />} disabled={busy} onClick={openRead}>
+              {t("specView.external.openRead")}
+            </Button>
+          ) : null}
+          {access === "read" && link.editable ? (
+            <Button icon={<Pencil aria-hidden="true" className="size-4" />} disabled={busy} onClick={() => void allowEdit()}>
+              {t("specView.external.allowEdit")}
+            </Button>
+          ) : null}
+          {access !== "closed" ? (
+            <Button variant="ghost" icon={<Lock aria-hidden="true" className="size-4" />} disabled={busy} onClick={revoke}>
+              {t("specView.external.revoke")}
+            </Button>
+          ) : null}
+        </div>
+      ) : null}
+      {error ? (
+        <p role="alert" className="m-0 text-[12.5px] text-warn">
+          {t("specView.external.failed")} <ErrorText error={error} />
+        </p>
+      ) : null}
+    </section>
+  );
+}

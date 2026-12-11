@@ -38,11 +38,8 @@ export const commands = {
 	 *  (never the folder) for the message.
 	 */
 	exportSave: (html: string, suggestedName: string, options?: InvokeOptions) => __TAURI_INVOKE<string | null>("export_save", { html, suggestedName }, options),
-	/**
-	 *  An image of the spec folder as a `data:` URL, for the export (TD-33); `None` for anything
-	 *  that is not a known image of the folder or is larger than 2 MB.
-	 */
-	exportImage: (instanceId: number, name: string, options?: InvokeOptions) => __TAURI_INVOKE<string | null>("export_image", { instanceId, name }, options),
+	/**  An image of the spec folder, for the export (TD-33). */
+	exportImage: (instanceId: number, name: string, options?: InvokeOptions) => __TAURI_INVOKE<ExportImage>("export_image", { instanceId, name }, options),
 	/**
 	 *  Opens the system's print dialog for the page, whose print container holds the export
 	 *  (EXP-05, TD-34). The PDF is written by that dialog ("Imprimir em arquivo", "Salvar como
@@ -86,6 +83,19 @@ export const commands = {
 	toggleTask: (instanceId: number, taskId: string, line: number, done: boolean, base: string, options?: InvokeOptions) => __TAURI_INVOKE<TasksView_Serialize>("toggle_task", { instanceId, taskId, line, done, base }, options),
 	/**  Temporary files of the write pipeline left in the spec folder by a crash (SAV-10). */
 	orphanTemps: (instanceId: number, options?: InvokeOptions) => __TAURI_INVOKE<string[]>("orphan_temps", { instanceId }, options),
+	/**
+	 *  The link `name` of the spec folder that C4a left out: origin, written target, destination
+	 *  and what the session allows, without reading the destination (SCU-01, SCU-04).
+	 */
+	externalLink: (instanceId: number, name: string, options?: InvokeOptions) => __TAURI_INVOKE<ExternalLink_Serialize>("external_link", { instanceId, name }, options),
+	/**
+	 *  The user's choice for one link (SCU-01, SCU-02): open it for reading, or allow editing it
+	 *  (which includes reading). `token` is the destination the user was shown; when the link
+	 *  leads elsewhere now, the choice is refused with `external_changed`.
+	 */
+	allowExternal: (instanceId: number, name: string, access: Access, token: string, options?: InvokeOptions) => __TAURI_INVOKE<ExternalLink_Serialize>("allow_external", { instanceId, name, access, token }, options),
+	/**  Closes what was allowed for the link `name`; reading and editing need a new choice. */
+	revokeExternal: (instanceId: number, name: string, options?: InvokeOptions) => __TAURI_INVOKE<ExternalLink_Serialize>("revoke_external", { instanceId, name }, options),
 	/**  Removes one of them, on an explicit click (SAV-10). */
 	removeOrphanTemp: (instanceId: number, name: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("remove_orphan_temp", { instanceId, name }, options),
 	/**
@@ -231,6 +241,9 @@ export const events = {
 };
 
 /* Types */
+/**  What the user allowed for one external destination. Editing includes reading. */
+export type Access = "read" | "edit";
+
 /**  The `Bloqueios` field of a spec (STA-14). */
 export type Blockers = Blockers_Serialize | Blockers_Deserialize;
 
@@ -619,6 +632,62 @@ export type Exclusion =
 /**  "link quebrado": the link points to nothing. */
 "broken";
 
+/**  An image of the spec folder for the export (TD-33). */
+export type ExportImage = 
+/**  The image as a `data:` URL. */
+{ kind: "embedded"; url: string } | 
+/**
+ *  A link out of the worktree, or a broken one: left out of the export without reading
+ *  its target, with the reason (C4b, SCU-03, SCU-04). A choice made to read it in the app
+ *  does not extend to the export.
+ */
+{ kind: "omitted"; reason: Exclusion } | 
+/**  Not a known image of the folder, unreadable, or larger than 2 MB. */
+{ kind: "unavailable" };
+
+/**  A link of the spec folder that C4a left out, as the UI shows it (SCU-01). */
+export type ExternalLink = ExternalLink_Serialize | ExternalLink_Deserialize;
+
+/**  A link of the spec folder that C4a left out, as the UI shows it (SCU-01). */
+export type ExternalLink_Deserialize = {
+	name: string,
+	/**  The link, relative to the worktree root. */
+	origin: string,
+	/**  The target as written in the link, if it can be read. */
+	written?: string | null,
+	state: LinkState,
+	/**  Resolved absolute path of the destination; only for `External`. */
+	destination?: string | null,
+	/**  Token of the destination shown, sent back with a choice; only for `External`. */
+	token?: string | null,
+	/**  What the session allows for this destination. */
+	access?: Access | null,
+	/**  A choice was made for another destination: the link was pointed elsewhere (SCU-02). */
+	changed: boolean,
+	/**  Markdown that the editor could open, once editing is allowed. */
+	editable: boolean,
+};
+
+/**  A link of the spec folder that C4a left out, as the UI shows it (SCU-01). */
+export type ExternalLink_Serialize = {
+	name: string,
+	/**  The link, relative to the worktree root. */
+	origin: string,
+	/**  The target as written in the link, if it can be read. */
+	written: string | null,
+	state: LinkState,
+	/**  Resolved absolute path of the destination; only for `External`. */
+	destination: string | null,
+	/**  Token of the destination shown, sent back with a choice; only for `External`. */
+	token: string | null,
+	/**  What the session allows for this destination. */
+	access: Access | null,
+	/**  A choice was made for another destination: the link was pointed elsewhere (SCU-02). */
+	changed: boolean,
+	/**  Markdown that the editor could open, once editing is allowed. */
+	editable: boolean,
+};
+
 export type FileChanged = FileChanged_Serialize | FileChanged_Deserialize;
 
 export type FileChanged_Deserialize = {
@@ -979,6 +1048,17 @@ export type LessonsView_Serialize = {
 	skipped: number,
 	skippedLines: number[],
 };
+
+/**  What the link says and where it leads, without reading the destination. */
+export type LinkState = 
+/**  Leads to a regular file out of the worktree. */
+"external" | 
+/**  Points to nothing; the target is never touched (SCU-04). */
+"broken" | 
+/**  Leads out of the worktree to a folder or a special file: nothing to open. */
+"notAFile" | 
+/**  Leads inside the worktree now; the next scan lists it as a file of the spec. */
+"internal";
 
 /**  The lint of these copies changed; the UI asks again (LNT-05). */
 export type LintChanged = {

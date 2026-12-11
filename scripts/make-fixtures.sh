@@ -79,6 +79,19 @@ if [ "$unix_only" = 1 ]; then
   printf '# Alvo do link\n\nEste arquivo é editado pelo link formato-link.md.\n' > "$bl/docs/link-alvo.md"
   ln -s ../../../docs/link-alvo.md "$fmt/formato-link.md"
   printf '# Formato: somente leitura\n\nSalvar tem de oferecer uma cópia.\n' > "$fmt/formato-somente-leitura.md"
+  # Links out of the worktree (C4b, T22): `shared/` is outside every repo and scan path. The
+  # spec lists them under "outros" and reads them only after an explicit choice; the broken
+  # ones point to names that do not exist and must never be created.
+  ext="$out/shared/acme_shared"
+  mkdir -p "$ext"
+  printf '# Notas compartilhadas\n\nArquivo fictício fora da worktree, aberto pelo link notas-externas.md.\n\n- Estornos parciais seguem a regra BILL-40.\n' > "$ext/notas-compartilhadas.md"
+  printf '\211\120\116\107\015\012\032\012\000\000\000\015\111\110\104\122\000\000\000\040\000\000\000\040\010\002\000\000\000\374\030\355\243\000\000\000\052\111\104\101\124\170\332\143\320\316\331\100\123\304\060\152\301\250\005\243\026\214\132\060\152\301\250\005\243\026\214\132\060\152\301\250\005\243\026\014\025\013\000\210\267\034\114\236\115\044\133\000\000\000\000\111\105\116\104\256\102\140\202' > "$ext/diagrama.png"
+  ln -s ../../../../../shared/acme_shared/notas-compartilhadas.md "$fmt/notas-externas.md"
+  ln -s ../../../../../shared/acme_shared/diagrama.png "$fmt/diagrama-externo.png"
+  ln -s ../../../../../shared/acme_shared/nao-existe.md "$fmt/link-quebrado.md"
+  ln -s ../../../../../shared/acme_shared/nao-existe.png "$fmt/imagem-quebrada.png"
+  # Export (SCU-03): both images are left out by default, each with its reason.
+  printf '# Anexos\n\nDiagrama de fora da worktree:\n\n![Diagrama compartilhado](diagrama-externo.png)\n\nImagem de link quebrado:\n\n![Captura](imagem-quebrada.png)\n' > "$fmt/anexos.md"
 fi
 g init -q "$bl"
 g -C "$bl" add -A
@@ -114,7 +127,8 @@ g -C "$lab" add -A
 commit "2026-01-18T09:00:00Z" "$lab" "docs(specs): record task hashes"
 
 # --- deterministic mtimes ----------------------------------------------------------------
-find "$out" -name .git -prune -o -exec touch -t 202601101000 {} +
+# Links are skipped: `touch` follows them, and would create the target of a broken one.
+find "$out" -name .git -prune -o ! -type l -exec touch -t 202601101000 {} +
 find "$wt/.specs/features/acme-170-rate-limit" -type f -exec touch -t 202601121500 {} +
 
 echo "fixtures ready in $out"

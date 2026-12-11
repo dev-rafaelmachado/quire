@@ -149,6 +149,189 @@ pub fn read_to_string(worktree: &Path, path: &Path) -> Option<String> {
         .and_then(|b| String::from_utf8(b).ok())
 }
 
+/// What a link says, as written in it, read from the link itself: the target is never touched
+/// (SCU-01, SCU-04). `None` when `path` is not a link.
+pub fn link_text(path: &Path) -> Option<PathBuf> {
+    fs::read_link(path).ok()
+}
+
+/// The identity of a file: device and inode on Unix, the hash of volume serial and file index
+/// on Windows (the identity `same-file` compares).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+struct FileId(u64, u64);
+
+/// Identity of the file `path` leads to, and whether it is a regular file. On Unix only the
+/// metadata is read, so a FIFO is never opened.
+#[cfg(unix)]
+fn path_id(path: &Path) -> io::Result<(FileId, bool)> {
+    use std::os::unix::fs::MetadataExt;
+    let m = fs::metadata(path)?;
+    Ok((FileId(m.dev(), m.ino()), m.is_file()))
+}
+
+#[cfg(not(unix))]
+fn path_id(path: &Path) -> io::Result<(FileId, bool)> {
+    let m = fs::metadata(path)?;
+    if !m.is_file() {
+        return Ok((FileId(0, 0), false));
+    }
+    Ok((handle_id(&Handle::from_path(path)?), true))
+}
+
+#[cfg(unix)]
+fn file_id(file: &File) -> io::Result<FileId> {
+    use std::os::unix::fs::MetadataExt;
+    let m = file.metadata()?;
+    Ok(FileId(m.dev(), m.ino()))
+}
+
+#[cfg(not(unix))]
+fn file_id(file: &File) -> io::Result<FileId> {
+    Ok(handle_id(&Handle::from_file(file.try_clone()?)?))
+}
+
+#[cfg(not(unix))]
+fn handle_id(h: &Handle) -> FileId {
+    use std::hash::{Hash, Hasher};
+    let mut s = std::collections::hash_map::DefaultHasher::new();
+    h.hash(&mut s);
+    FileId(s.finish(), 0)
+}
+
+/// The file a link of the worktree leads to when it leads out of the worktree (C4b): its
+/// resolved path plus its identity. A choice made for one destination (open for reading, allow
+/// editing) holds only while the link leads to this same file (SCU-02, C4a-4).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Destination {
+    /// The resolved path, absolute.
+    pub path: PathBuf,
+    id: FileId,
+}
+
+impl Destination {
+    /// A short stable token of path and identity. The UI sends it back with a choice, so the
+    /// backend refuses a choice made while looking at another destination.
+    pub fn token(&self) -> String {
+        use std::hash::{Hash, Hasher};
+        let mut s = std::collections::hash_map::DefaultHasher::new();
+        self.path.hash(&mut s);
+        self.id.hash(&mut s);
+        format!("{:016x}", s.finish())
+    }
+}
+
+/// Why an external destination cannot be used.
+#[derive(Debug, thiserror::Error)]
+pub enum ExternalError {
+    /// The path resolves inside the worktree: no choice applies, the normal rules do.
+    #[error("the file is inside the worktree")]
+    NotExternal,
+    #[error("the link points to a missing file")]
+    Broken,
+    #[error("the file does not exist")]
+    Missing,
+    /// The link leads to a folder or a special file; only regular files are offered.
+    #[error("the link does not lead to a regular file")]
+    NotAFile,
+    /// The link now leads somewhere else than the destination that was chosen (SCU-02).
+    #[error("the link now points to another file")]
+    Repointed,
+    #[error(transparent)]
+    Io(#[from] io::Error),
+}
+
+impl ExternalError {
+    /// Stable code for the UI.
+    pub fn code(&self) -> &'static str {
+        match self {
+            Self::NotExternal => "not_external",
+            Self::Broken => "broken_link",
+            Self::Missing => "missing",
+            Self::NotAFile => "not_a_file",
+            Self::Repointed => "external_changed",
+            Self::Io(_) => "io",
+        }
+    }
+}
+
+/// Where the link `path` leads, when that is a regular file out of `worktree`. Nothing of the
+/// destination is opened: only its path is resolved and its metadata read (SCU-01). A broken
+/// link is reported without touching its target (SCU-04).
+pub fn destination(worktree: &Path, path: &Path) -> Result<Destination, ExternalError> {
+    let root = worktree
+        .canonicalize()
+        .map_err(|_| ExternalError::Missing)?;
+    let real = match path.canonicalize() {
+        Ok(real) => real,
+        Err(_) if fs::symlink_metadata(path).is_ok() => return Err(ExternalError::Broken),
+        Err(_) => return Err(ExternalError::Missing),
+    };
+    if real.starts_with(&root) {
+        return Err(ExternalError::NotExternal);
+    }
+    let (id, regular) = match path_id(&real) {
+        Ok(found) => found,
+        // Removed between the resolution and the metadata: the link is broken now.
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Err(ExternalError::Broken),
+        Err(e) => return Err(e.into()),
+    };
+    if !regular {
+        return Err(ExternalError::NotAFile);
+    }
+    Ok(Destination { path: real, id })
+}
+
+/// Opens the external file `path` leads to, only when it is still `chosen` (SCU-01, SCU-02):
+/// same resolved path, same identity, before and after the open. A link pointed elsewhere, even
+/// to a file inside the worktree, is `Repointed`; the choice no longer applies.
+pub fn open_chosen(
+    worktree: &Path,
+    path: &Path,
+    chosen: &Destination,
+) -> Result<File, ExternalError> {
+    open_chosen_with(worktree, path, chosen, || {})
+}
+
+/// `open_chosen` with a hook between the open and the second check; the swap tests use it.
+fn open_chosen_with(
+    worktree: &Path,
+    path: &Path,
+    chosen: &Destination,
+    between: impl FnOnce(),
+) -> Result<File, ExternalError> {
+    let same = |worktree: &Path| match destination(worktree, path) {
+        Ok(now) if now == *chosen => Ok(()),
+        Ok(_) | Err(ExternalError::NotExternal | ExternalError::NotAFile) => {
+            Err(ExternalError::Repointed)
+        }
+        Err(e) => Err(e),
+    };
+    same(worktree)?;
+    let file = match File::open(&chosen.path) {
+        Ok(f) => f,
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Err(ExternalError::Repointed),
+        Err(e) => return Err(e.into()),
+    };
+    between();
+    if file_id(&file)? != chosen.id {
+        return Err(ExternalError::Repointed);
+    }
+    same(worktree)?;
+    Ok(file)
+}
+
+/// The bytes of the external file `path` leads to, only when it is still `chosen`.
+pub fn read_chosen(
+    worktree: &Path,
+    path: &Path,
+    chosen: &Destination,
+) -> Result<Vec<u8>, ExternalError> {
+    let mut file = open_chosen(worktree, path, chosen)?;
+    let mut bytes = Vec::new();
+    file.read_to_end(&mut bytes)?;
+    Ok(bytes)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -324,6 +507,167 @@ mod tests {
             link(&dir.join(next), &l);
         });
         assert!(matches!(r, Err(ScopeError::Changed)));
+    }
+
+    /// SCU-01, SCU-04, SCU-05 (core): an internal link has no external destination; an external
+    /// one has its destination resolved without being read, and is read only through the
+    /// choice; a broken one has its own error and its target is not created.
+    #[cfg(unix)]
+    #[test]
+    fn external_destinations_are_resolved_and_read_only_when_chosen() {
+        let t = tree();
+        let dir = t.work.join(".specs/features/a");
+        link(&dir.join("inside.md"), &dir.join("internal.md"));
+        link(&t.away.join("outside.md"), &dir.join("external.md"));
+        link(&dir.join("nothing.md"), &dir.join("broken.md"));
+
+        assert!(matches!(
+            destination(&t.work, &dir.join("internal.md")),
+            Err(ExternalError::NotExternal)
+        ));
+        assert!(matches!(
+            destination(&t.work, &dir.join("inside.md")),
+            Err(ExternalError::NotExternal)
+        ));
+
+        let d = destination(&t.work, &dir.join("external.md")).unwrap();
+        assert_eq!(d.path, t.away.join("outside.md").canonicalize().unwrap());
+        assert_eq!(d.token(), d.clone().token());
+        assert_eq!(
+            link_text(&dir.join("external.md")).unwrap(),
+            t.away.join("outside.md")
+        );
+        // The plain read still refuses it: only the chosen read opens it.
+        assert!(matches!(
+            read(&t.work, &dir.join("external.md")),
+            Err(ScopeError::Outside)
+        ));
+        assert_eq!(
+            read_chosen(&t.work, &dir.join("external.md"), &d).unwrap(),
+            b"outside"
+        );
+
+        assert!(matches!(
+            destination(&t.work, &dir.join("broken.md")),
+            Err(ExternalError::Broken)
+        ));
+        assert_eq!(
+            link_text(&dir.join("broken.md")).unwrap(),
+            dir.join("nothing.md")
+        );
+        assert!(!dir.join("nothing.md").exists());
+        assert!(matches!(
+            destination(&t.work, &dir.join("gone.md")),
+            Err(ExternalError::Missing)
+        ));
+        // A folder out of the worktree is not offered.
+        link(&t.away, &dir.join("folder"));
+        assert!(matches!(
+            destination(&t.work, &dir.join("folder")),
+            Err(ExternalError::NotAFile)
+        ));
+    }
+
+    /// SCU-02 (core): a choice is for one destination. Repointing the link to another external
+    /// file, to a file inside, or replacing the destination file (new identity at the same
+    /// path) makes it invalid; a broken link stays broken.
+    #[cfg(unix)]
+    #[test]
+    fn a_choice_does_not_follow_a_repointed_link() {
+        let t = tree();
+        let dir = t.work.join(".specs/features/a");
+        let l = dir.join("external.md");
+        link(&t.away.join("outside.md"), &l);
+        fs::write(t.away.join("other.md"), "other").unwrap();
+        let chosen = destination(&t.work, &l).unwrap();
+
+        let repoint = |to: &Path| {
+            fs::remove_file(&l).unwrap();
+            link(to, &l);
+        };
+        repoint(&t.away.join("other.md"));
+        assert_ne!(destination(&t.work, &l).unwrap().token(), chosen.token());
+        assert!(matches!(
+            read_chosen(&t.work, &l, &chosen),
+            Err(ExternalError::Repointed)
+        ));
+        repoint(&dir.join("inside.md"));
+        assert!(matches!(
+            read_chosen(&t.work, &l, &chosen),
+            Err(ExternalError::Repointed)
+        ));
+        repoint(&t.away.join("missing.md"));
+        assert!(matches!(
+            read_chosen(&t.work, &l, &chosen),
+            Err(ExternalError::Broken)
+        ));
+
+        // Same path, another file: the identity tells them apart.
+        repoint(&t.away.join("outside.md"));
+        assert!(read_chosen(&t.work, &l, &chosen).is_ok());
+        // Written before the old one goes, so the inode cannot be reused.
+        fs::write(t.away.join("replacement.md"), "new").unwrap();
+        fs::rename(t.away.join("replacement.md"), t.away.join("outside.md")).unwrap();
+        assert!(matches!(
+            read_chosen(&t.work, &l, &chosen),
+            Err(ExternalError::Repointed)
+        ));
+    }
+
+    /// The link is repointed between the open and the second check: the chosen read refuses it.
+    #[cfg(unix)]
+    #[test]
+    fn a_chosen_read_swapped_after_the_open_is_refused() {
+        let t = tree();
+        let dir = t.work.join(".specs/features/a");
+        let l = dir.join("external.md");
+        link(&t.away.join("outside.md"), &l);
+        fs::write(t.away.join("other.md"), "other").unwrap();
+        let chosen = destination(&t.work, &l).unwrap();
+        let r = open_chosen_with(&t.work, &l, &chosen, || {
+            fs::remove_file(&l).unwrap();
+            link(&t.away.join("other.md"), &l);
+        });
+        assert!(matches!(r, Err(ExternalError::Repointed)));
+    }
+
+    /// SCU-05 on Windows: a junction out of the worktree gives an external destination read only
+    /// through the choice; a junction inside has none; a re-pointed junction voids the choice.
+    #[cfg(windows)]
+    #[test]
+    fn junction_destinations_follow_the_same_policy() {
+        let t = tree();
+        let dir = t.work.join(".specs/features/a");
+        junction(&t.away, &dir.join("assets"));
+        let p = dir.join("assets").join("outside.md");
+        let chosen = destination(&t.work, &p).unwrap();
+        assert!(matches!(read(&t.work, &p), Err(ScopeError::Outside)));
+        assert_eq!(read_chosen(&t.work, &p, &chosen).unwrap(), b"outside");
+
+        fs::create_dir_all(t.work.join("shared")).unwrap();
+        fs::write(t.work.join("shared/outside.md"), "note").unwrap();
+        junction(&t.work.join("shared"), &dir.join("shared"));
+        assert!(matches!(
+            destination(&t.work, &dir.join("shared").join("outside.md")),
+            Err(ExternalError::NotExternal)
+        ));
+
+        fs::remove_dir(dir.join("assets")).unwrap();
+        fs::create_dir_all(t.away.join("elsewhere")).unwrap();
+        fs::write(t.away.join("elsewhere/outside.md"), "elsewhere").unwrap();
+        junction(&t.away.join("elsewhere"), &dir.join("assets"));
+        assert!(matches!(
+            read_chosen(&t.work, &p, &chosen),
+            Err(ExternalError::Repointed)
+        ));
+
+        fs::create_dir_all(t.away.join("gone")).unwrap();
+        junction(&t.away.join("gone"), &dir.join("dangling"));
+        fs::remove_dir(t.away.join("gone")).unwrap();
+        assert!(matches!(
+            destination(&t.work, &dir.join("dangling").join("x.md")),
+            Err(ExternalError::Missing | ExternalError::Broken)
+        ));
     }
 
     /// SCP-06 on Windows: a junction that leads out of the worktree makes its files outside;

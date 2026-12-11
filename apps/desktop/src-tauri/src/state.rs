@@ -27,6 +27,8 @@ pub struct AppState {
     pub history: crate::history_view::HistoryCalls,
     /// Navigation and "seen" kept between sessions, next to the index (A3a).
     pub user_state: crate::user_state::UserState,
+    /// Choices for links out of the worktree, for this session only (C4b).
+    pub external: crate::external::Grants,
 }
 
 impl AppState {
@@ -93,6 +95,7 @@ impl AppState {
             triage: crate::triage_view::TriageState::default(),
             history: crate::history_view::HistoryCalls::default(),
             user_state,
+            external: crate::external::Grants::default(),
         })
     }
 }
