@@ -13,7 +13,7 @@ vi.mock("../../lib/ipc", () => ({
   },
 }));
 
-const { StatusStrip, ITEM, NEXT_TITLE } = await import("./StatusStrip");
+const { StatusStrip, ITEM, NEXT_ITEM, NEXT_TITLE, NEXT_TITLE_TEXT } = await import("./StatusStrip");
 const { SpecHeader } = await import("./SpecHeader");
 const { useSpecStatus } = await import("./store");
 const { useProblems } = await import("../problems/store");
@@ -126,13 +126,63 @@ describe("status strip", () => {
     expect(within(next).getByText("Próxima T8").className).toContain("flex-none");
     // The title is what shrinks: it truncates, may shrink to nothing and never grows past a cap.
     const title = within(next).getByText(long);
-    expect(title.className).toBe(NEXT_TITLE);
-    expect(NEXT_TITLE).toContain("truncate");
-    expect(NEXT_TITLE).toContain("min-w-0");
-    expect(NEXT_TITLE).toMatch(/max-w-\[\d+ch\]/);
+    expect(title.className).toBe(NEXT_TITLE_TEXT);
+    expect(NEXT_TITLE_TEXT).toContain("truncate");
+    expect(NEXT_TITLE_TEXT).toMatch(/max-w-\[\d+ch\]/);
+    expect(title.parentElement!.className).toBe(NEXT_TITLE);
     expect(tipOf(next)).toBe(`T8: ${long}`);
-    // The item keeps its fixed height and still wraps as a whole unit.
-    expect(next.closest("[data-status-item=next]")!.className).toBe(ITEM);
+    // The item keeps the fixed height of the others.
+    expect(next.closest("[data-status-item=next]")!.className).toBe(NEXT_ITEM);
+    expect(NEXT_ITEM).toContain("h-6");
+  });
+
+  // jsdom has no layout: these two pin the CSS that makes the browser do it (measured in the app,
+  // WebKitGTK, at 960x700 in 100%, 150% and 200%: rodada2/README.md of the T16 review).
+  it("lets the next task's title give way before any item wraps (T16 review, round 2)", () => {
+    const long = "Medir o limite por cliente no acme_gateway";
+    show(read({ tasks: { kind: "read", done: 5, total: 9, next: { id: "T6", title: long, line: 40 } } }), lint(1, 2));
+    const item = strip().querySelector<HTMLElement>("[data-status-item=next]")!;
+    const classes = item.className.split(" ");
+    // The line breaks on the item's width without the title: `basis-0` and no `min-w-0`, so its
+    // floor is its min-content ("Próxima T6", which never breaks)...
+    expect(classes).toContain("basis-0");
+    expect(classes).not.toContain("min-w-0");
+    expect(within(item).getByText("Próxima T6").className.split(" ")).toEqual(expect.arrayContaining(["flex-none", "whitespace-nowrap"]));
+    // ...where the title counts for nothing: its box is a grid column of minmax(0, max-content).
+    const box = item.querySelector<HTMLElement>("[data-next-title]")!;
+    expect(box.className.split(" ")).toEqual(expect.arrayContaining(["grid", "min-w-0", "grid-cols-[minmax(0,max-content)]"]));
+    // Then the item takes what is left of the line, up to its natural width (title included);
+    // it is the only item that grows, so the free space goes to the title first.
+    expect(classes).toEqual(expect.arrayContaining(["grow", "max-w-[max-content]"]));
+    for (const other of items().filter((i) => i !== item)) {
+      expect(other.className).toBe(ITEM);
+      expect(other.className).toContain("flex-none");
+      expect(other.className).not.toMatch(/\bgrow\b/);
+    }
+    // Hidden or cut, the title stays whole in the tooltip and in the accessible name.
+    const button = within(item).getByRole("button", { name: `Próxima tarefa: T6, ${long}. Abrir no tasks.md` });
+    expect(tipOf(button)).toBe(`T6: ${long}`);
+    // The skeleton of the item follows the same rule, so it wraps like the item does (BAR-03).
+    cleanup();
+    show(null, null);
+    const skeleton = strip().querySelector<HTMLElement>("[data-status-item=next]")!;
+    expect(skeleton.className).toBe(NEXT_ITEM);
+    expect(skeleton.querySelector("[data-next-title]")!.className).toBe(NEXT_TITLE);
+  });
+
+  it("wraps the items only when they do not fit even without the title (T16 review, round 2)", () => {
+    show(read(), lint(1, 2));
+    // The strip wraps whole items (BAR-06)...
+    expect(strip().className.split(" ")).toEqual(expect.arrayContaining(["flex", "flex-wrap"]));
+    const [progress, next, gate, problems] = items();
+    // ...and the line-breaking width of "next" is its floor, not its natural width: a long title
+    // never sends an item to the next line. "Próxima T8" and the other items stay whole: their
+    // texts never shrink to an ellipsis to keep the line.
+    expect(next!.className).toContain("basis-0");
+    for (const item of [progress, gate, problems]) expect(item!.className).toContain("flex-none");
+    expect(within(next!).getByText("Próxima T8").className).toContain("flex-none");
+    // Wrapped or not, every item keeps the 24 px box (BAR-03).
+    for (const item of items()) expect(item.className).toContain("h-6");
   });
 
   it("says in plain words that the project has no progress to show, never the preset's jargon (BAR-01)", async () => {
@@ -193,7 +243,8 @@ describe("status strip", () => {
     expect(strip().getAttribute("aria-busy")).toBe("true");
     const loading = items();
     expect(loading.map((i) => i.dataset["statusItem"])).toEqual(["progress", "next", "gate", "problems"]);
-    expect(loading.every((i) => i.hasAttribute("data-loading") && i.className === ITEM)).toBe(true);
+    const box = (i: HTMLElement) => (i.dataset["statusItem"] === "next" ? NEXT_ITEM : ITEM);
+    expect(loading.every((i) => i.hasAttribute("data-loading") && i.className === box(i))).toBe(true);
     const boxBefore = strip().className;
     // Only the lint is still on its way: the other items are there, the problems keep a skeleton.
     act(() => useSpecStatus.setState({ status: read() }));
@@ -201,7 +252,7 @@ describe("status strip", () => {
     act(() => useProblems.setState({ report: lint(0, 1) }));
     const loaded = items();
     expect(loaded.map((i) => i.dataset["statusItem"])).toEqual(["progress", "next", "gate", "problems"]);
-    expect(loaded.every((i) => !i.hasAttribute("data-loading") && i.className === ITEM)).toBe(true);
+    expect(loaded.every((i) => !i.hasAttribute("data-loading") && i.className === box(i))).toBe(true);
     expect(strip().className).toBe(boxBefore);
     expect(strip().hasAttribute("aria-busy")).toBe(false);
     // The item box has a fixed height; what is inside never sets it.
@@ -248,7 +299,8 @@ describe("status strip", () => {
     expect(hash.className).toContain("truncate");
     // Items wrap as whole units and shrink inside, never cut at the edge.
     expect(strip().className).toContain("flex-wrap");
-    for (const item of items()) expect(item.className).toContain("max-w-full");
+    // "next" has no cap of its own: its floor is "Próxima T8" and its title shrinks to nothing.
+    for (const item of items()) expect(item.className).toContain(item.dataset["statusItem"] === "next" ? "max-w-[max-content]" : "max-w-full");
     // The app's tooltip only.
     expect(strip().querySelector("[title]")).toBeNull();
   });
@@ -323,8 +375,12 @@ describe("spec header in a narrow strip (T16 review)", () => {
   // jsdom has no layout: the strip, its items and its actions get the widths of a real one.
   let stripWidth = 900;
   let itemWidth = 120;
+  // The width the next task's title takes on screen: "next" is `itemWidth` plus this.
+  let titleWidth = 0;
   const observers: ResizeObserverCallback[] = [];
   const widthOf = (el: Element): number => {
+    if (el.matches("[data-next-title]")) return titleWidth;
+    if (el.matches("[data-status-item=next]")) return itemWidth + titleWidth;
     if (el.matches("[data-status-item]")) return itemWidth;
     if (el.querySelector("[data-more-menu]")) return 28;
     if (el.querySelector("[data-seen-menu]")) return 70;
@@ -334,6 +390,7 @@ describe("spec header in a narrow strip (T16 review)", () => {
   beforeEach(() => {
     stripWidth = 900;
     itemWidth = 120;
+    titleWidth = 0;
     observers.length = 0;
     vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockImplementation(function (this: HTMLElement) {
       return this.hasAttribute("data-status-strip") ? stripWidth : 0;
@@ -390,6 +447,27 @@ describe("spec header in a narrow strip (T16 review)", () => {
     itemWidth = 140;
     act(() => useProblems.setState({ report: lint(1, 2) }));
     await waitFor(() => expect(screen.queryByRole("button", { name: /Visto/ })).toBeNull());
+  });
+
+  it("counts the items without the next task's title: the title gives way before Visto and Metadados fold (T16 review, round 2)", async () => {
+    useSpecStatus.setState({ instanceId: 9, status: read(), error: null });
+    useProblems.setState({ instanceId: 9, report: lint(0, 0), error: null });
+    // The title takes 180 px on screen; without it, the 4 items and the actions need 663 px.
+    titleWidth = 180;
+    stripWidth = 663;
+    render(<SpecHeader detail={detail()} />);
+    expect(screen.getByRole("button", { name: "Visto: marcar esta spec ou o projeto" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Ocultar os metadados da spec" })).toBeTruthy();
+    // A longer or shorter title (the next task changed) never moves the actions in or out of "···".
+    titleWidth = 40;
+    act(() => useSpecStatus.setState({ status: read({ tasks: { kind: "read", done: 7, total: 8, next: { id: "T8", title: "Medir", line: 40 } } }) }));
+    resizeStrip(663);
+    expect(screen.getByRole("button", { name: /Visto/ })).toBeTruthy();
+    // They fold only when even the items without the title leave them no room.
+    resizeStrip(662);
+    expect(screen.queryByRole("button", { name: /Visto/ })).toBeNull();
+    expect(screen.queryByRole("button", { name: /metadados/ })).toBeNull();
+    expect(screen.getByRole("button", { name: "Mais ações" })).toBeTruthy();
   });
 
   it("puts the Visto actions and the metadata toggle in ··· with the same keyboard (T16 review)", async () => {

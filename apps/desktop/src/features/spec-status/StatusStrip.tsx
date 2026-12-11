@@ -16,29 +16,54 @@ import { useSpecStatus } from "./store";
 // never moves the text under it while it loads (BAR-03). Items wrap as whole units on a narrow
 // window and shrink to an ellipsis inside, never cut at the edge (BAR-06).
 export const ITEM = "flex h-6 min-w-0 max-w-full flex-none items-center";
+/** "Próxima Txx" and the next task's title. The title is the least important text of the strip
+ *  and gives way first (T16 review, round 2): the item enters the line with its width without the
+ *  title (`basis-0` and its min-content, where the title counts for nothing), so the line breaks
+ *  only when the items do not fit even without it; then it grows into what is left of the line, up
+ *  to its natural width (`max-content`, title included). The free space goes to the title before
+ *  the gap that pushes the actions to the right end. Its floor, "Próxima Txx", stays whole and is
+ *  far narrower than the narrowest strip. Same height as the others (BAR-03). */
+export const NEXT_ITEM = "flex h-6 max-w-[max-content] grow basis-0 items-center";
 const BODY = "inline-flex h-6 min-w-0 max-w-full items-center gap-1.5 rounded-[var(--radius-sm)] px-1 text-[12px] text-muted";
 const ACTION = cx(BODY, "hover:bg-raise hover:text-text focus-visible:bg-raise");
 const ICON = "size-3.5 flex-none";
-/** The next task's title: the part of the strip that shrinks first, never wider than about
- *  24 characters, so it ends in an ellipsis instead of pushing the other items to a new line. */
-export const NEXT_TITLE = "min-w-0 max-w-[24ch] truncate";
+/** The box of the next task's title: a one-column grid of `minmax(0, max-content)`, so its
+ *  min-content width is 0 (the item's floor is "Próxima Txx") and its max-content width is the
+ *  title's, at most about 24 characters. It shrinks down to nothing, before any item wraps. */
+export const NEXT_TITLE = "grid min-w-0 grid-cols-[minmax(0,max-content)] overflow-hidden";
+/** The title itself, cut with an ellipsis; the whole title is in the tooltip and the name. */
+export const NEXT_TITLE_TEXT = "max-w-[24ch] truncate";
 
 export type StripItem = "progress" | "next" | "gate" | "problems";
 
 /** A grey bar about as wide as the item it stands for, so the items wrap the same way before
- *  and after they load (BAR-03). */
+ *  and after they load (BAR-03). The next task's bar has a fixed part for "Próxima Txx" and a
+ *  part for the title that gives way first, like the title does. */
 function Skeleton({ item, width }: { item: StripItem; width: string }) {
+  const bar = "block h-3 animate-pulse rounded bg-raise";
+  if (item === "next") {
+    return (
+      <div data-status-item={item} data-loading="" className={NEXT_ITEM}>
+        <span aria-hidden="true" className="flex min-w-0 items-center gap-1.5 px-1">
+          <span className={cx(bar, "w-20 flex-none")} />
+          <span data-next-title="" className={NEXT_TITLE}>
+            <span className={cx(bar, "max-w-full", width)} />
+          </span>
+        </span>
+      </div>
+    );
+  }
   return (
     <div data-status-item={item} data-loading="" className={ITEM}>
-      <span aria-hidden="true" className={cx("mx-1 block h-3 animate-pulse rounded bg-raise", width)} />
+      <span aria-hidden="true" className={cx("mx-1", bar, width)} />
     </div>
   );
 }
 
 /** One item: a button when it leads somewhere, plain text otherwise; the tooltip is the app's. */
-function Item({ item, label, tip, onClick, children }: { item: StripItem; label: string; tip: string; onClick?: (() => void) | undefined; children: ReactNode }) {
+function Item({ item, label, tip, onClick, box = ITEM, children }: { item: StripItem; label: string; tip: string; onClick?: (() => void) | undefined; box?: string; children: ReactNode }) {
   return (
-    <div data-status-item={item} className={ITEM}>
+    <div data-status-item={item} className={box}>
       {onClick ? (
         <button type="button" className={ACTION} aria-label={label} {...tooltipProps(tip)} onClick={onClick}>
           {children}
@@ -105,12 +130,12 @@ function TasksItems({ tasks, canOpen }: { tasks: TasksStatus; canOpen: boolean }
             <span className="truncate tabular-nums">{t("statusStrip.progress", { done, total, n: total })}</span>
           </Item>
           {next ? (
-            <Item item="next" label={t("statusStrip.nextLabel", { id: next.id, title: next.title })} tip={`${next.id}: ${next.title}`} onClick={go && (() => go(next.id))}>
+            <Item item="next" box={NEXT_ITEM} label={t("statusStrip.nextLabel", { id: next.id, title: next.title })} tip={`${next.id}: ${next.title}`} onClick={go && (() => go(next.id))}>
               <CircleDot aria-hidden="true" className={cx(ICON, "text-acc")} />
-              <span className="flex-none">{t("statusStrip.next", { id: next.id })}</span>
+              <span className="flex-none whitespace-nowrap">{t("statusStrip.next", { id: next.id })}</span>
               {next.title ? (
                 <span data-next-title="" className={NEXT_TITLE}>
-                  {next.title}
+                  <span className={NEXT_TITLE_TEXT}>{next.title}</span>
                 </span>
               ) : null}
             </Item>
@@ -248,8 +273,8 @@ export function StatusStrip({ instanceId, tabs, children }: { instanceId: number
       ) : status === null ? (
         <>
           <Skeleton item="progress" width="w-26" />
-          <Skeleton item="next" width="w-56" />
-          <Skeleton item="gate" width="w-48" />
+          <Skeleton item="next" width="w-32" />
+          <Skeleton item="gate" width="w-40" />
         </>
       ) : (
         <>
