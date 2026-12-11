@@ -65,6 +65,9 @@ export function ExternalLinkPanel({ compact = false }: { compact?: boolean }) {
   const head = title(link);
   const access = shownAccess(link);
   const external = link.state === "external";
+  // A choice refused because the link now leads elsewhere: the note already says so ("O link
+  // passou a apontar…"), so it is the one message, announced as the answer to the click.
+  const repointed = error !== null && link.changed && (error.code === "external_changed" || error.code === "broken_link");
 
   // Each choice reloads the editor (the store asks the backend again), so its lock and reason
   // follow the access: the lock goes away only for the destination allowed.
@@ -119,7 +122,7 @@ export function ExternalLinkPanel({ compact = false }: { compact?: boolean }) {
           </>
         ) : null}
       </dl>
-      <p role="note" className={cx("m-0 text-[12.5px]", link.changed || link.state === "broken" ? "text-warn" : "text-muted")}>
+      <p role={repointed ? "alert" : "note"} className={cx("m-0 text-[12.5px]", link.changed || link.state === "broken" ? "text-warn" : "text-muted")}>
         {note(link)}
       </p>
       {/* A repointed link has no access: the choice starts over for the new destination. */}
@@ -142,7 +145,7 @@ export function ExternalLinkPanel({ compact = false }: { compact?: boolean }) {
           ) : null}
         </div>
       ) : null}
-      {error ? (
+      {error && !repointed ? (
         <p role="alert" className="m-0 text-[12.5px] text-warn">
           {t("specView.external.failed")} <ErrorText error={error} />
         </p>

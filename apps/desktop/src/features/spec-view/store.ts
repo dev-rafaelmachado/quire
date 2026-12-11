@@ -342,9 +342,10 @@ export const useSpecView = create<SpecViewState>((set, get) => ({
       return true;
     } catch (e) {
       if (get().file !== file) return false;
-      set({ linkError: asCmdError(e), linkBusy: false });
-      // The link may lead elsewhere now: show the destination it has (SCU-02).
+      // The link may lead elsewhere now: show the destination it has (SCU-02), then the refusal,
+      // so the panel tells it once, with the link as it is now.
       await loadLink(instance.id, file, true);
+      if (get().file === file) set({ linkError: asCmdError(e), linkBusy: false });
       return false;
     }
   },

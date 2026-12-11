@@ -212,11 +212,13 @@ describe("links out of the worktree", () => {
     // Repointed on disk; the panel still shows the first destination.
     leads[EXTERNAL] = { destination: SECOND, token: "tok-2" };
     fireEvent.click(within(panel).getByRole("button", { name: "Permitir edição" }));
+    // One message, not two: the note on the changed link answers the click.
     const alert = await within(panel).findByRole("alert");
-    expect(alert.textContent).toContain("A escolha não foi aplicada:");
-    expect(alert.textContent).toContain("a escolha feita não vale para o novo destino");
+    expect(alert.textContent).toContain("O link passou a apontar para outro arquivo");
+    expect(within(panel).getAllByRole("alert")).toHaveLength(1);
+    expect(within(panel).queryByRole("note")).toBeNull();
+    expect(within(panel).queryByText(/A escolha não foi aplicada/)).toBeNull();
     expect(await within(panel).findByText(SECOND)).toBeTruthy();
-    expect(within(panel).getByRole("note").textContent).toContain("O link passou a apontar para outro arquivo");
     expect(within(panel).getByText("Acesso: Fechado")).toBeTruthy();
     expect(useEditor.getState().mode).toBe("read");
     expect(screen.queryByText("Notas externas")).toBeNull();
