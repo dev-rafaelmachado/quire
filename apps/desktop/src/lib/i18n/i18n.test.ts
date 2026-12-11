@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it } from "vitest";
 import { formatWhen } from "../../features/logs-view/format";
-import { errorText } from "./errors";
+import { errorDetail, errorText } from "./errors";
 import { en } from "./en";
 import { formatNumber, setLocale, t } from "./index";
 import { ptBR } from "./pt-BR";
@@ -105,5 +105,19 @@ describe("backend errors (DEB-02)", () => {
 
   it("unknown codes fall back to a generic message", () => {
     expect(errorText({ code: "weird" })).toBe("Erro inesperado");
+  });
+
+  it("a local state failure has its detail in the app's language, with the file by its spec path (T14)", () => {
+    const denied = {
+      code: "user_state_denied",
+      message: "local state: cannot write seen.sqlite for /tmp/ws/external/acme-170/acme_gateway::.specs/features/acme-142-service-tokens/notes.md: no permission",
+    };
+    expect(errorDetail(denied)).toBe("Estado local: seen.sqlite não foi gravado para .specs/features/acme-142-service-tokens/notes.md (sem permissão)");
+    expect(errorDetail(denied)).not.toContain("/tmp/");
+    expect(errorDetail({ code: "user_state_full", message: "local state: cannot write navigation.json: disk full" })).toBe("Estado local: navigation.json não foi gravado (disco cheio)");
+    setLocale("en");
+    expect(errorDetail(denied)).toBe("Local state: seen.sqlite was not written for .specs/features/acme-142-service-tokens/notes.md (no permission)");
+    // Any other detail stays the backend text.
+    expect(errorDetail({ code: "path_not_found", message: "path does not exist: /x" })).toBe("path does not exist: /x");
   });
 });

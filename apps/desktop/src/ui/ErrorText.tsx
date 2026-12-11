@@ -1,17 +1,18 @@
 import { CircleX } from "lucide-react";
 import type { ReactNode } from "react";
-import { errorText } from "../lib/i18n/errors";
+import { errorDetail, errorText } from "../lib/i18n/errors";
 import { cx } from "./cx";
 import { t } from "../lib/i18n";
 import type { CmdError } from "../lib/ipc";
 
-/** The backend text of an error (English), folded away: it is detail, never the message. */
+/** The backend text of an error, folded away: it is detail, never the message. English, except
+ *  where `errorDetail` reads it in the app's language. */
 export function ErrorDetail({ error }: { error: CmdError }) {
   if (!error.message) return null;
   return (
     <details className="inline-block align-top">
       <summary className="ml-1 cursor-pointer text-faint underline decoration-dotted">{t("errors.details")}</summary>
-      <span className="block font-code text-xs break-all text-faint">{error.message}</span>
+      <span className="block font-code text-xs break-all text-faint">{errorDetail(error)}</span>
     </details>
   );
 }
