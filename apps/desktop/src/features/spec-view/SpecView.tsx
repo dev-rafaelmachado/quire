@@ -15,6 +15,7 @@ import { useLogs } from "../logs-view/store";
 import { TaskDetailPanel } from "../tasks-view/TaskDetailPanel";
 import { TasksPanel } from "../tasks-view/TasksPanel";
 import { useTasks } from "../tasks-view/store";
+import { TasksLoadError, TasksSkeleton, useTasksSurface } from "../tasks-view/states";
 import { EditBar } from "../editor/EditBar";
 import { SplitView } from "../editor/SplitView";
 import { useEditor } from "../editor/store";
@@ -224,6 +225,7 @@ export function SpecView() {
   const loadTasks = useTasks((s) => s.load);
   const instanceId = detail ? displayed(detail)?.id : undefined;
   const onTasks = tab === "tasks.md";
+  const tasksSurface = useTasksSurface(instanceId);
   useEffect(() => {
     if (onTasks && instanceId !== undefined) void loadTasks(instanceId);
   }, [onTasks, instanceId, loadTasks]);
@@ -346,7 +348,22 @@ export function SpecView() {
     );
   }
 
-  if (detail && onTasks && tasksView?.structured) {
+  if (detail && onTasks && tasksSurface === "loading") {
+    // The tasks on their way: a skeleton with their shape, not the raw markdown that the phases
+    // would replace a moment later (UX-09, TSK-06).
+    return (
+      <>
+        {tabs}
+        {orphans}
+        <SpecHeader detail={detail} />
+        <div role="tabpanel" className="flex min-h-0 flex-1 flex-col">
+          <TasksSkeleton />
+        </div>
+      </>
+    );
+  }
+
+  if (detail && onTasks && tasksSurface === "structured" && tasksView) {
     return (
       <>
         {tabs}
@@ -374,6 +391,8 @@ export function SpecView() {
       {detail ? <SpecHeader detail={detail} /> : null}
       {detail ? <SeenBar instanceId={instanceId} file={file} /> : null}
       {detail ? <ChangedBar instanceId={instanceId} file={file} /> : null}
+      {/* The phases could not be read: say so above the markdown, which still works. */}
+      {detail && onTasks && tasksSurface === "error" ? <TasksLoadError /> : null}
       {detail && content ? <SeenMarker instanceId={instanceId} name={content.name === file ? file : null} fingerprint={content.fingerprint} /> : null}
       <div ref={scroller} role="tabpanel" tabIndex={-1} className="min-h-0 flex-1 overflow-y-auto focus-visible:outline-none">
         {/* Centered with the guide's maximum widths, so an ultrawide window keeps a readable line
@@ -409,14 +428,16 @@ export function useRightColumn(): { kind: "tasks" | "lessons" | "outline" | "ref
   const comparing = useCompare((s) => s.open);
   const changes = useChanged((s) => s.view !== null);
   const hasOutline = useSpecView((s) => s.outline.length > 0);
-  const structured = useTasks((s) => s.view?.structured ?? false);
+  const instanceId = useSpecView((s) => (s.detail ? displayed(s.detail)?.id : undefined));
+  const surface = useTasksSurface(instanceId);
+  const tasksColumn = surface === "structured" || surface === "loading";
   const lessons = useLogs((s) => s.lessons);
   // Editar and Dividir use the whole width; the outline navigates the Ler view.
   const editing = useEditor((s) => s.mode !== "read" && s.buffer !== null && s.buffer.locked === null);
   if (editing || history || comparing || changes) return { kind: null, width: 248 };
   if (panel) return { kind: "references", width: 320 };
   if (problems) return { kind: "problems", width: 320 };
-  if (tab === "tasks.md") return { kind: structured ? "tasks" : hasOutline ? "outline" : null, width: structured ? 320 : 248 };
+  if (tab === "tasks.md") return { kind: tasksColumn ? "tasks" : hasOutline ? "outline" : null, width: tasksColumn ? 320 : 248 };
   if (tab === "gates.jsonl") return { kind: lessons ? "lessons" : null, width: 320 };
   if (tab === "lessons.jsonl") return { kind: null, width: 248 };
   return { kind: hasOutline ? "outline" : null, width: 248 };
