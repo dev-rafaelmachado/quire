@@ -8,6 +8,7 @@ import { ScanFooter } from "./ScanFooter";
 import { guard } from "../unsaved/store";
 import { useWorkspace } from "./store";
 import { ProblemBadge } from "../problems/ProblemsPanel";
+import { SpecChanged } from "../seen/Changed";
 
 const STATE_LABEL = {
   complete: "specState.complete",
@@ -68,6 +69,7 @@ function SpecRow({ spec, selected, highlighted, onSelect }: { spec: SpecSummary;
           </>
         ) : null}
       </span>
+      <SpecChanged instanceIds={spec.instances.map((i) => i.id)} />
     </button>
   );
 }

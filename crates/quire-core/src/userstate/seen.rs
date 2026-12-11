@@ -23,8 +23,9 @@ pub const FILE: &str = "seen.sqlite";
 const MARKER: &str = "seen.forget";
 /// Files SQLite may keep next to the database.
 const COMPANIONS: [&str; 3] = ["-journal", "-wal", "-shm"];
-/// Version of the schema (`PRAGMA user_version`); another value starts over (USR-05).
-const VERSION: i64 = 1;
+/// Version of the schema (`PRAGMA user_version`); another value starts over (USR-05), except
+/// version 1, which only lacks the `missing` column and is brought up to date in place.
+const VERSION: i64 = 2;
 
 const SCHEMA: &str = "
 CREATE TABLE seen (
@@ -32,7 +33,8 @@ CREATE TABLE seen (
     hash     TEXT NOT NULL,
     seen_at  INTEGER NOT NULL,
     base     TEXT,
-    base_len INTEGER NOT NULL DEFAULT 0
+    base_len INTEGER NOT NULL DEFAULT 0,
+    missing  TEXT
 );
 ";
 
@@ -59,6 +61,66 @@ pub struct SeenEntry {
     pub hash: String,
     pub seen_at: i64,
     pub base: Option<String>,
+    /// Why `base` is `None` (A3c, CHG-04); `None` while the text is kept. A mark written with
+    /// no text and no reason counts as never shown.
+    pub missing: Option<NoBase>,
+}
+
+/// Why a mark keeps only the fingerprint of the version seen: the "motivo" of "mudou, diff
+/// indisponível" (CHG-04).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+#[serde(rename_all = "camelCase")]
+pub enum NoBase {
+    /// Marked without being shown: the first scan or "Marcar tudo como visto" ("nunca aberto").
+    Unshown,
+    /// The version seen was over the per-file limit (SEEN-05).
+    TooLarge,
+    /// The version seen was not UTF-8 text.
+    NotText,
+    /// Dropped, oldest first, to keep all texts under the budget ("base descartada").
+    Evicted,
+    /// A mark from before the reason was recorded.
+    Unknown,
+}
+
+impl NoBase {
+    fn code(self) -> &'static str {
+        match self {
+            Self::Unshown => "unshown",
+            Self::TooLarge => "large",
+            Self::NotText => "binary",
+            Self::Evicted => "evicted",
+            Self::Unknown => "unknown",
+        }
+    }
+
+    fn from_code(code: Option<&str>) -> Self {
+        match code {
+            Some("unshown") => Self::Unshown,
+            Some("large") => Self::TooLarge,
+            Some("binary") => Self::NotText,
+            Some("evicted") => Self::Evicted,
+            _ => Self::Unknown,
+        }
+    }
+
+    /// The reason stored next to a base that is (`Some`) or is not kept.
+    fn of(base: Option<&str>, missing: Option<Self>) -> Option<Self> {
+        match base {
+            Some(_) => None,
+            None => Some(missing.unwrap_or(Self::Unshown)),
+        }
+    }
+}
+
+/// A mark without its text: what the badges of A3c need (cheap to read for every file).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MarkInfo {
+    pub hash: String,
+    pub seen_at: i64,
+    /// `None` when the text of the version seen is kept (a diff is possible).
+    pub missing: Option<NoBase>,
 }
 
 /// What a mark did.
@@ -164,13 +226,18 @@ impl SeenStore {
     pub fn get(&self, identity: &str) -> Result<Option<SeenEntry>, UserStateError> {
         self.conn()?
             .query_row(
-                "SELECT hash, seen_at, base FROM seen WHERE identity = ?1",
+                "SELECT hash, seen_at, base, missing FROM seen WHERE identity = ?1",
                 [identity],
                 |r| {
+                    let base: Option<String> = r.get(2)?;
+                    let missing: Option<String> = r.get(3)?;
                     Ok(SeenEntry {
+                        missing: base
+                            .is_none()
+                            .then(|| NoBase::from_code(missing.as_deref())),
                         hash: r.get(0)?,
                         seen_at: r.get(1)?,
-                        base: r.get(2)?,
+                        base,
                     })
                 },
             )
@@ -178,9 +245,38 @@ impl SeenStore {
             .map_err(|e| UserStateError::from_sql(FILE, &e).about(identity))
     }
 
+    /// The marks of `identities` without their texts, in the same order (`None` where there
+    /// is none). One prepared statement for all: the cost of the A3c badges (TEC-10).
+    pub fn marks(&self, identities: &[String]) -> Result<Vec<Option<MarkInfo>>, UserStateError> {
+        let conn = self.conn()?;
+        let fail = |e: rusqlite::Error| UserStateError::from_sql(FILE, &e);
+        let mut stmt = conn
+            .prepare_cached(
+                "SELECT hash, seen_at, base IS NOT NULL, missing FROM seen WHERE identity = ?1",
+            )
+            .map_err(fail)?;
+        identities
+            .iter()
+            .map(|identity| {
+                stmt.query_row([identity], |r| {
+                    let kept: bool = r.get(2)?;
+                    let missing: Option<String> = r.get(3)?;
+                    Ok(MarkInfo {
+                        hash: r.get(0)?,
+                        seen_at: r.get(1)?,
+                        missing: (!kept).then(|| NoBase::from_code(missing.as_deref())),
+                    })
+                })
+                .optional()
+                .map_err(|e| UserStateError::from_sql(FILE, &e).about(identity))
+            })
+            .collect()
+    }
+
     /// Marks `identity` as seen at `hash`, keeping `base` as the text of the next diff when it
     /// fits the limits, then drops the oldest bases over the budget. All in one transaction:
-    /// a failure (disk full, no permission) leaves the store as it was (USR-08).
+    /// a failure (disk full, no permission) leaves the store as it was (USR-08). `base` is
+    /// `None` when the version shown is not text.
     pub fn mark(
         &mut self,
         identity: &str,
@@ -196,17 +292,25 @@ impl SeenStore {
             identity: Some(identity.to_owned()),
         })?;
         let kept = base.filter(|b| b.len() as u64 <= limits.max_file_bytes);
+        let missing = match (base, kept) {
+            (_, Some(_)) => None,
+            (Some(_), None) => Some(NoBase::TooLarge),
+            (None, _) => Some(NoBase::NotText),
+        };
         let tx = conn.transaction().map_err(fail)?;
         tx.execute(
-            "INSERT INTO seen (identity, hash, seen_at, base, base_len) VALUES (?1, ?2, ?3, ?4, ?5)
+            "INSERT INTO seen (identity, hash, seen_at, base, base_len, missing)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6)
              ON CONFLICT (identity) DO UPDATE SET hash = excluded.hash,
-                 seen_at = excluded.seen_at, base = excluded.base, base_len = excluded.base_len",
+                 seen_at = excluded.seen_at, base = excluded.base, base_len = excluded.base_len,
+                 missing = excluded.missing",
             params![
                 identity,
                 hash,
                 seen_at,
                 kept,
-                kept.map_or(0, |b| b.len() as i64)
+                kept.map_or(0, |b| b.len() as i64),
+                missing.map(NoBase::code)
             ],
         )
         .map_err(fail)?;
@@ -236,8 +340,8 @@ impl SeenStore {
         {
             let mut insert = tx
                 .prepare(
-                    "INSERT OR IGNORE INTO seen (identity, hash, seen_at, base, base_len)
-                     VALUES (?1, ?2, ?3, NULL, 0)",
+                    "INSERT OR IGNORE INTO seen (identity, hash, seen_at, base, base_len, missing)
+                     VALUES (?1, ?2, ?3, NULL, 0, 'unshown')",
                 )
                 .map_err(fail)?;
             for (identity, hash) in files {
@@ -288,18 +392,24 @@ impl SeenStore {
                         .base
                         .as_deref()
                         .filter(|b| b.len() as u64 <= limits.max_file_bytes);
+                    let missing = if entry.base.is_some() && kept.is_none() {
+                        Some(NoBase::TooLarge)
+                    } else {
+                        NoBase::of(kept, entry.missing)
+                    };
                     tx.execute(
-                        "INSERT INTO seen (identity, hash, seen_at, base, base_len)
-                         VALUES (?1, ?2, ?3, ?4, ?5)
+                        "INSERT INTO seen (identity, hash, seen_at, base, base_len, missing)
+                         VALUES (?1, ?2, ?3, ?4, ?5, ?6)
                          ON CONFLICT (identity) DO UPDATE SET hash = excluded.hash,
                              seen_at = excluded.seen_at, base = excluded.base,
-                             base_len = excluded.base_len",
+                             base_len = excluded.base_len, missing = excluded.missing",
                         params![
                             identity,
                             entry.hash,
                             entry.seen_at,
                             kept,
-                            kept.map_or(0, |b| b.len() as i64)
+                            kept.map_or(0, |b| b.len() as i64),
+                            missing.map(NoBase::code)
                         ],
                     )
                     .map_err(about)?;
@@ -421,7 +531,7 @@ fn connect_existing(path: &Path) -> Option<Connection> {
     let version: i64 = conn
         .pragma_query_value(None, "user_version", |r| r.get(0))
         .ok()?;
-    if version != VERSION {
+    if version != VERSION && version != 1 {
         return None;
     }
     let check: String = conn
@@ -430,7 +540,15 @@ fn connect_existing(path: &Path) -> Option<Connection> {
     if check != "ok" {
         return None;
     }
-    conn.prepare("SELECT identity, hash, seen_at, base, base_len FROM seen LIMIT 0")
+    if version == 1 {
+        // v0.4 A3a: the marks stay; the bases dropped so far get the reason `Unknown`.
+        conn.execute_batch(&format!(
+            "BEGIN; ALTER TABLE seen ADD COLUMN missing TEXT;
+             PRAGMA user_version = {VERSION}; COMMIT;"
+        ))
+        .ok()?;
+    }
+    conn.prepare("SELECT identity, hash, seen_at, base, base_len, missing FROM seen LIMIT 0")
         .ok()?;
     Some(conn)
 }
@@ -461,7 +579,7 @@ fn evict(tx: &Transaction<'_>, budget: u64) -> rusqlite::Result<Vec<String>> {
     }
     for identity in &dropped {
         tx.execute(
-            "UPDATE seen SET base = NULL, base_len = 0 WHERE identity = ?1",
+            "UPDATE seen SET base = NULL, base_len = 0, missing = 'evicted' WHERE identity = ?1",
             [identity],
         )?;
     }
@@ -521,7 +639,8 @@ mod tests {
             Some(SeenEntry {
                 hash: "h2".into(),
                 seen_at: 20,
-                base: Some("v2".into())
+                base: Some("v2".into()),
+                missing: None
             })
         );
         assert_eq!(s.get("acme/a/tasks.md").unwrap(), None);
@@ -585,6 +704,77 @@ mod tests {
         // Seeing a again makes b the oldest.
         s.mark("a.md", "ha", Some("aaaaaaaaaa"), 4).unwrap();
         assert_eq!(s.get("b.md").unwrap().unwrap().base, None);
+    }
+
+    #[test]
+    fn chg_04_a_mark_without_text_keeps_why() {
+        let (_tmp, dir) = fresh();
+        let limits = Limits {
+            max_file_bytes: 10,
+            budget_bytes: 15,
+        };
+        let (mut s, _) = SeenStore::open(&dir, limits).unwrap();
+        let why = |s: &SeenStore, id: &str| s.get(id).unwrap().unwrap().missing;
+        s.mark("large.md", "h", Some("0123456789A"), 1).unwrap();
+        s.mark("binary.md", "h", None, 1).unwrap();
+        s.mark_first_seen(&[("unshown.md", "h")], 1).unwrap();
+        s.mark("old.md", "h", Some("aaaaaaaaaa"), 2).unwrap();
+        s.mark("new.md", "h", Some("bbbbbbbbbb"), 3).unwrap();
+        assert_eq!(why(&s, "large.md"), Some(NoBase::TooLarge));
+        assert_eq!(why(&s, "binary.md"), Some(NoBase::NotText));
+        assert_eq!(why(&s, "unshown.md"), Some(NoBase::Unshown));
+        assert_eq!(why(&s, "old.md"), Some(NoBase::Evicted));
+        assert_eq!(why(&s, "new.md"), None);
+        // "Marcar tudo como visto" writes no text: never shown. Its undo puts the reason back.
+        let fixed = SeenEntry {
+            hash: "h2".into(),
+            seen_at: 4,
+            base: None,
+            missing: None,
+        };
+        s.apply(&[("new.md".into(), Some(fixed))]).unwrap();
+        assert_eq!(why(&s, "new.md"), Some(NoBase::Unshown));
+        let evicted = s.get("old.md").unwrap();
+        s.apply(&[("old.md".into(), None)]).unwrap();
+        s.apply(&[("old.md".into(), evicted)]).unwrap();
+        assert_eq!(why(&s, "old.md"), Some(NoBase::Evicted));
+        // The light read says the same, without the texts.
+        let ids = [
+            "new.md".to_owned(),
+            "none.md".to_owned(),
+            "large.md".to_owned(),
+        ];
+        let marks = s.marks(&ids).unwrap();
+        assert_eq!(marks[0].as_ref().unwrap().hash, "h2");
+        assert_eq!(marks[1], None);
+        assert_eq!(marks[2].as_ref().unwrap().missing, Some(NoBase::TooLarge));
+    }
+
+    #[test]
+    fn a_version_1_store_is_brought_up_to_date_and_keeps_its_marks() {
+        let (_tmp, dir) = fresh();
+        {
+            let conn = Connection::open(dir.join(FILE)).unwrap();
+            conn.execute_batch(
+                "CREATE TABLE seen (identity TEXT PRIMARY KEY, hash TEXT NOT NULL,
+                     seen_at INTEGER NOT NULL, base TEXT, base_len INTEGER NOT NULL DEFAULT 0);
+                 INSERT INTO seen VALUES ('a.md', 'ha', 1, 'texto', 5), ('b.md', 'hb', 2, NULL, 0);
+                 PRAGMA user_version = 1;",
+            )
+            .unwrap();
+        }
+        let (s, recreated) = open(&dir);
+        assert_eq!(recreated, None);
+        let a = s.get("a.md").unwrap().unwrap();
+        assert_eq!((a.base.as_deref(), a.missing), (Some("texto"), None));
+        assert_eq!(
+            s.get("b.md").unwrap().unwrap().missing,
+            Some(NoBase::Unknown)
+        );
+        drop(s);
+        let (s, recreated) = open(&dir);
+        assert_eq!(recreated, None);
+        assert_eq!(s.usage().unwrap().marks, 2);
     }
 
     #[test]
@@ -715,7 +905,8 @@ mod tests {
             Some(SeenEntry {
                 hash: "h1".into(),
                 seen_at: 1,
-                base: Some("primeira".into())
+                base: Some("primeira".into()),
+                missing: None
             })
         );
     }

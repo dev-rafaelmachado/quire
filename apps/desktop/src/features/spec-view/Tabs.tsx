@@ -1,11 +1,11 @@
 import { ChevronDown, FilePlus, FolderOpen } from "lucide-react";
 import { type RefObject, useEffect, useId, useRef, useState } from "react";
 import { t } from "../../lib/i18n";
-import type { SpecDetail } from "../../lib/ipc";
+import type { FileChanged, SpecDetail } from "../../lib/ipc";
 import { cx } from "../../ui";
 import { type SelectResult, useRovingFocus } from "../../ui/roving";
 import { type TabCommand, useTabShortcuts } from "../../ui/shortcuts";
-import { displayed, tabLabel } from "./labels";
+import { ago, displayed, tabLabel } from "./labels";
 import { OTHERS, type TabCounts } from "./store";
 
 function count(file: string, detail: SpecDetail, counts: TabCounts): string | null {
@@ -24,6 +24,8 @@ interface TabsProps {
   tab: string | null;
   /** File with unsaved changes in the editor (EDT-06). */
   unsaved?: string | null;
+  /** Files of the copy on screen that changed since the reader saw them (CHG-01). */
+  changed?: Readonly<Record<string, FileChanged>>;
   /** May answer `false` (or a promise of it) when the switch was cancelled (KBD-03). */
   onSelect: (tab: string) => SelectResult;
 }
@@ -31,6 +33,20 @@ interface TabsProps {
 /** Unsaved mark of a tab; the tab's accessible name says it too. */
 function Dot() {
   return <span aria-hidden="true" className="size-1.5 flex-none rounded-full bg-warn" />;
+}
+
+/** "Alterada" mark of a tab; the tab's accessible name says it too (CHG-01). */
+function ChangedMark() {
+  return <span aria-hidden="true" data-changed-tab className="size-1.5 flex-none rounded-full bg-acc" />;
+}
+
+/** Accessible name and tooltip of a main tab, with its unsaved and "alterada" marks. */
+export function tabNames(file: string, unsaved: boolean, changed: FileChanged | undefined, now = Date.now()): { label: string | undefined; title: string } {
+  const name = tabLabel(file);
+  if (!changed) return { label: unsaved ? t("editor.unsavedTab", { name }) : undefined, title: name };
+  const when = ago(changed.changedAt ?? null, now, t);
+  const label = unsaved ? `${t("editor.unsavedTab", { name })}; ${t("changes.badge")} ${when}` : t("changes.tab", { name, ago: when });
+  return { label, title: t("changes.tabTitle", { name, ago: when }) };
 }
 
 /** Scroll position that shows a tab at `left`..`left + width` in a strip, with a margin for the
@@ -184,7 +200,7 @@ function MoreTabs({ hidden, tab, name, onPick }: { hidden: string[]; tab: string
 /** One tab per primary file that exists, the missing Markdown ones (NEW-01), then "outros"
  *  (VIW-01). One tab stop, arrows, Home and End; selection follows focus (KBD-01). Ctrl+1…5,
  *  Ctrl+[ and Ctrl+] switch tabs while this is the active component (KBD-02). */
-export function Tabs({ detail, counts, tab, unsaved = null, onSelect }: TabsProps) {
+export function Tabs({ detail, counts, tab, unsaved = null, changed, onSelect }: TabsProps) {
   const othersUnsaved = unsaved !== null && detail.others.includes(unsaved);
   // Links out of the worktree and broken links are listed under "outros", never opened (C4a).
   const extra = detail.others.length + detail.excluded.length;
@@ -240,6 +256,7 @@ export function Tabs({ detail, counts, tab, unsaved = null, onSelect }: TabsProp
         <div ref={strip} role="tablist" aria-label={t("specView.tabsLabel")} className="relative flex h-[41px] items-center gap-0.5 overflow-x-auto border-b border-line px-4 [scrollbar-width:none]">
           {detail.tabs.map((file) => {
             const n = count(file, detail, counts);
+            const names = tabNames(file, unsaved === file, changed?.[file]);
             return (
               <button
                 key={file}
@@ -247,8 +264,8 @@ export function Tabs({ detail, counts, tab, unsaved = null, onSelect }: TabsProp
                 role="tab"
                 data-tab={file}
                 aria-selected={tab === file}
-                aria-label={unsaved === file ? t("editor.unsavedTab", { name: tabLabel(file) }) : undefined}
-                title={tabLabel(file)}
+                aria-label={names.label}
+                title={names.title}
                 {...roving.item(file)}
                 onClick={() => void roving.select(file)}
                 data-cut={cut.has(file) || undefined}
@@ -256,6 +273,7 @@ export function Tabs({ detail, counts, tab, unsaved = null, onSelect }: TabsProp
               >
                 <span className="min-w-0 truncate">{tabLabel(file)}</span>
                 {n !== null ? <span className="font-code text-xs text-faint">{n}</span> : null}
+                {changed?.[file] ? <ChangedMark /> : null}
                 {unsaved === file ? <Dot /> : null}
               </button>
             );

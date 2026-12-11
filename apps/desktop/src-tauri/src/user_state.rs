@@ -6,6 +6,11 @@
 //! The "seen" mark (A3b) moves here: the interface reports a file it finished showing, with the
 //! fingerprint of the version shown, and the mark moves to that version only when the disk still
 //! holds it (SEEN-03). The rules live in `quire_core::userstate::reading`.
+//!
+//! "O que mudou desde o visto" (A3c) reads here too: which copies have a Markdown file whose
+//! disk version is not the one seen (`changed_summary`, kept cheap by a `ChangeTracker` that
+//! hashes only files whose size or mtime moved), and the two texts of "Ver o que mudou"
+//! (`seen_diff`), which never moves a mark nor consumes a base (CHG-02).
 
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard, PoisonError};
@@ -13,8 +18,9 @@ use std::sync::{Mutex, MutexGuard, PoisonError};
 use quire_core::index::InstanceInfo;
 use quire_core::userstate::reading::{self, Pair};
 use quire_core::userstate::{
-    self, Bulk, Disk, Failure, Limits, Navigation, NavigationStore, OpenOrigin, PairInfo, Reading,
-    SeenKey, SeenState, SeenStore, Shown, UserStateError, navigation, seen,
+    self, Bulk, ChangeStats, ChangeTracker, CopyChanges, DiffSource, Disk, Failure, Limits,
+    Navigation, NavigationStore, NoBase, NoDiff, OpenOrigin, PairInfo, Reading, SeenKey, SeenState,
+    SeenStore, Shown, UserStateError, changes, navigation, seen,
 };
 use serde::{Deserialize, Serialize};
 use specta::Type;
@@ -37,6 +43,8 @@ pub struct UserState {
     seen: Mutex<Option<SeenStore>>,
     /// Pairs V1→V2 and the undo of the session (memory only). Locked after `seen`.
     reading: Mutex<Reading>,
+    /// What each file hashed to at its last size and mtime (A3c, CHG-07). Locked after `seen`.
+    changes: Mutex<ChangeTracker>,
     /// Last failure of a write, shown in the status bar until a write succeeds.
     warning: Mutex<Option<StatusError>>,
 }
@@ -102,6 +110,7 @@ impl UserState {
             navigation: Mutex::new(None),
             seen: Mutex::new(None),
             reading: Mutex::new(Reading::new()),
+            changes: Mutex::new(ChangeTracker::new()),
             warning: Mutex::new(None),
         };
         if let Err(e) = userstate::ensure_dir(dir) {
@@ -179,6 +188,7 @@ impl UserState {
         let mut slot = lock(&self.seen);
         // The pairs hold texts seen and the undo holds marks: neither outlives a forget.
         lock(&self.reading).clear();
+        lock(&self.changes).clear();
         match slot.as_mut() {
             Some(store) => store.forget(),
             // Never opened: opening finishes any forget left halfway, then starts over.
@@ -237,8 +247,26 @@ impl UserState {
         })
     }
 
+    #[cfg(test)]
     pub(crate) fn pair(&self, key: &SeenKey) -> Option<Pair> {
         lock(&self.reading).pair(key).cloned()
+    }
+
+    /// The copies of `infos` with a file changed since seen, and what that cost (CHG-01, CHG-07).
+    pub(crate) fn changes(
+        &self,
+        infos: &[InstanceInfo],
+    ) -> Result<(Vec<CopyChanges>, ChangeStats), UserStateError> {
+        self.with_seen(|store, _| {
+            let mut tracker = lock(&self.changes);
+            let copies = tracker.scan(store, infos)?;
+            Ok((copies, tracker.take_stats()))
+        })
+    }
+
+    /// The two sides of "Ver o que mudou" for `key`; reads only (CHG-02).
+    pub(crate) fn diff(&self, key: &SeenKey, disk: &Disk) -> Result<DiffSource, UserStateError> {
+        self.with_seen(|store, reading| changes::diff_source(reading, store, key, disk))
     }
 
     pub(crate) fn unmark(&self, keys: &[SeenKey]) -> Result<Bulk, UserStateError> {
@@ -362,27 +390,118 @@ pub struct FileSeen {
     pub state: SeenState,
 }
 
-/// The pair V1→V2 with its texts, for "Ver o que mudou" (T15). Memory only.
+/// A copy of a spec with Markdown files whose disk version is not the one seen (CHG-01).
 #[derive(Debug, Clone, Serialize, Type)]
 #[serde(rename_all = "camelCase")]
-pub struct SeenPair {
-    pub base_hash: String,
-    /// Text of V1; `None` when only its fingerprint was kept ("diff indisponível").
-    pub base: Option<String>,
-    /// When V1 was seen, in milliseconds since the Unix epoch.
-    pub base_seen_at: f64,
-    pub current_hash: String,
-    /// Text of V2, the version shown when the pair was captured.
-    pub current: String,
-    /// A later version reached the disk while the pair was open: "nova versão" (SEEN-02).
-    pub newer: bool,
+pub struct CopyChanged {
+    pub instance_id: u32,
+    pub spec_id: u32,
+    pub files: Vec<FileChanged>,
+    /// Latest modification of those files (ms since the Unix epoch): "alterada há…".
+    pub changed_at: Option<f64>,
+    /// Oldest of their marks: "visto em…".
+    pub seen_at: Option<f64>,
+}
+
+#[derive(Debug, Clone, Serialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct FileChanged {
+    pub name: String,
+    pub seen_at: f64,
+    pub changed_at: Option<f64>,
+    /// Why "Ver o que mudou" will have no diff (the text seen was not kept); `None` when it will.
+    pub missing: Option<NoBase>,
+}
+
+/// What "Ver o que mudou" shows for one file (CHG-02..CHG-05). Times in ms since the Unix epoch.
+#[derive(Debug, Clone, PartialEq, Serialize, Type)]
+#[serde(
+    tag = "kind",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase"
+)]
+pub enum SeenDiff {
+    /// The text seen (`before`) and the text now (`after`).
+    Ready {
+        before: String,
+        after: String,
+        seen_at: f64,
+        /// The mark already moved to `after` while this spec copy is read (the pair V1→V2).
+        from_pair: bool,
+        /// A later version reached the disk after `after` ("nova versão").
+        newer: bool,
+    },
+    /// The disk holds the version seen: "nada mudou".
+    Same { seen_at: f64 },
+    /// "Mudou, diff indisponível", and why (CHG-04).
+    Unavailable {
+        reason: NoDiff,
+        seen_at: Option<f64>,
+    },
+    /// "Lembrar o que vi" is off: nothing is compared.
+    Off,
+}
+
+#[allow(clippy::cast_precision_loss)]
+fn ms(t: i64) -> f64 {
+    t as f64
+}
+
+fn u(v: i64) -> u32 {
+    u32::try_from(v).unwrap_or(u32::MAX)
+}
+
+impl From<DiffSource> for SeenDiff {
+    fn from(d: DiffSource) -> Self {
+        match d {
+            DiffSource::Ready {
+                before,
+                after,
+                seen_at,
+                from_pair,
+                newer,
+            } => Self::Ready {
+                before,
+                after,
+                seen_at: ms(seen_at),
+                from_pair,
+                newer,
+            },
+            DiffSource::Same { seen_at } => Self::Same {
+                seen_at: ms(seen_at),
+            },
+            DiffSource::Unavailable { reason, seen_at } => Self::Unavailable {
+                reason,
+                seen_at: seen_at.map(ms),
+            },
+        }
+    }
+}
+
+fn copy_changed(c: &CopyChanges, spec_id: i64) -> CopyChanged {
+    CopyChanged {
+        instance_id: u(c.instance_id),
+        spec_id: u(spec_id),
+        files: c
+            .files
+            .iter()
+            .map(|f| FileChanged {
+                name: f.name.clone(),
+                seen_at: ms(f.seen_at),
+                changed_at: f.changed_at.map(ms),
+                missing: f.missing,
+            })
+            .collect(),
+        changed_at: c.changed_at().map(ms),
+        seen_at: c.seen_at().map(ms),
+    }
 }
 
 /// The file `name` of the instance finished being shown with the version `fingerprint` (the
 /// shell checks it was the visible, active file of a focused window, with no unsaved buffer,
 /// conflict or dialog over it). The mark moves to that version only when the disk still holds
-/// it (SEEN-03). `origin` is `queue` when it was opened from "Precisa de mim": a changed file
-/// then keeps the pair V1→V2 before the mark moves (SEEN-01).
+/// it (SEEN-03). A changed file keeps the pair V1→V2 before the mark moves (SEEN-01), whatever
+/// `origin` says, so "Ver o que mudou" still has both texts after the mark moved (A3c).
 #[tauri::command]
 #[specta::specta]
 pub async fn mark_seen<R: Runtime>(
@@ -447,27 +566,72 @@ pub async fn seen_states(
         .collect())
 }
 
-/// The pair V1→V2 kept for the file while its spec copy is read, with both texts (T15).
+/// The copies with a Markdown file changed since it was seen (CHG-01): what the sidebar, the tabs
+/// and the queue mark "alterada". Files are hashed only when their size or modification time moved
+/// since the last call (CHG-07). Empty when "lembrar o que vi" is off.
 #[tauri::command]
 #[specta::specta]
-pub async fn seen_pair(
+pub async fn changed_summary(state: State<'_, AppState>) -> Result<Vec<CopyChanged>, CmdError> {
+    if !remember_seen(&state) {
+        return Ok(vec![]);
+    }
+    let infos: Vec<InstanceInfo> = {
+        let index = lock(&state.index);
+        let ids: Vec<i64> = index
+            .list()
+            .map_err(|e| err("index", e))?
+            .iter()
+            .flat_map(|p| &p.specs)
+            .flat_map(|s| &s.instances)
+            .map(|i| i.id)
+            .collect();
+        let mut out = Vec::with_capacity(ids.len());
+        for id in ids {
+            if let Some(info) = index.instance_info(id).map_err(|e| err("index", e))? {
+                out.push(info);
+            }
+        }
+        out
+    };
+    let (copies, _stats) = state
+        .user_state
+        .changes(&infos)
+        .map_err(|e| err(e.code(), &e))?;
+    let spec_of: std::collections::HashMap<i64, i64> =
+        infos.iter().map(|i| (i.id, i.spec_id)).collect();
+    Ok(copies
+        .iter()
+        .filter(|c| c.changed())
+        .map(|c| copy_changed(c, spec_of.get(&c.instance_id).copied().unwrap_or_default()))
+        .collect())
+}
+
+/// "Ver o que mudou" for the file `name` of the instance: the text seen against the text now,
+/// from the pair V1→V2 when this reading kept one. Reads only (CHG-02); works for changes not
+/// committed (CHG-03); says why when there is no diff (CHG-04).
+#[tauri::command]
+#[specta::specta]
+pub async fn seen_diff(
     state: State<'_, AppState>,
     instance_id: u32,
     name: String,
-) -> Result<Option<SeenPair>, CmdError> {
+) -> Result<SeenDiff, CmdError> {
+    if !remember_seen(&state) {
+        return Ok(SeenDiff::Off);
+    }
     let info = instance(&state, instance_id)?;
-    Ok(state
+    if !reading::eligible(&name) {
+        return Ok(SeenDiff::Unavailable {
+            reason: NoDiff::Unseen,
+            seen_at: None,
+        });
+    }
+    let disk = disk_of(&info, &name);
+    state
         .user_state
-        .pair(&key_of(&info, &name))
-        .map(|p| SeenPair {
-            base_hash: p.base_hash,
-            base: p.base,
-            #[allow(clippy::cast_precision_loss)]
-            base_seen_at: p.base_seen_at as f64,
-            current_hash: p.current_hash,
-            current: p.current,
-            newer: p.newer.is_some(),
-        }))
+        .diff(&key_of(&info, &name), &disk)
+        .map(SeenDiff::from)
+        .map_err(|e| err(e.code(), &e))
 }
 
 /// "Marcar como não visto": the Markdown files of this copy of the spec lose their mark. Other

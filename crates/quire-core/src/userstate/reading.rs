@@ -6,9 +6,10 @@
 //! buffer or a version hidden by a conflict is never kept (SEEN-03).
 //!
 //! The [`Reading`] holds what lives only in memory for the session: the pair V1→V2 captured
-//! when a changed file is opened from the queue (SEEN-01, SEEN-02), and the undo of the last
-//! "Marcar como não visto" / "Marcar tudo como visto" (SEEN-07). "Esquecer o que vi" clears
-//! both (USR-06).
+//! when a changed file is shown (SEEN-01, SEEN-02; from the queue, and since A3c from the
+//! sidebar or a tab too, so "Ver o que mudou" outlives the mark that moved), and the undo of
+//! the last "Marcar como não visto" / "Marcar tudo como visto" (SEEN-07). "Esquecer o que vi"
+//! clears both (USR-06).
 //!
 //! The key of a mark is the identity of R3: the copy (worktree root, which belongs to one
 //! project), the spec folder inside it and the file. One copy never marks another.
@@ -19,7 +20,7 @@ use std::path::Path;
 use crate::fingerprint::Fingerprint;
 
 use super::UserStateError;
-use super::seen::{SeenEntry, SeenStore};
+use super::seen::{NoBase, SeenEntry, SeenStore};
 
 /// Only the spec's Markdown files are "seen"; `gates.jsonl`, `lessons.jsonl` and every other
 /// file keep neither a fingerprint nor a text (SEEN-06, E2).
@@ -68,8 +69,10 @@ impl SeenKey {
     }
 }
 
-/// How the file was opened. Opening from the queue ("Precisa de mim") keeps the pair V1→V2
-/// before the mark moves (SEEN-01); any other way just moves the mark.
+/// How the file was opened: from the queue ("Precisa de mim") or any other way. Both keep the
+/// pair V1→V2 of a changed file before the mark moves: SEEN-01 asks it of the queue, and A3c
+/// shows "alterada" in the sidebar and on the tab too, whose "Ver o que mudou" must survive
+/// the mark that moves once the file is read (CHG-02).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
 #[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(rename_all = "camelCase")]
@@ -128,6 +131,8 @@ pub struct Pair {
     pub base_hash: String,
     /// Text of V1; `None` when only its fingerprint was kept ("diff indisponível").
     pub base: Option<String>,
+    /// Why `base` is `None` (CHG-04).
+    pub base_missing: Option<NoBase>,
     pub base_seen_at: i64,
     /// Fingerprint and text of V2, the version shown when the pair was captured.
     pub current_hash: String,
@@ -240,15 +245,16 @@ impl Reading {
 
     /// The file `key` finished being shown with the version whose fingerprint is `shown`;
     /// `disk` is what is on disk now. Moves the mark to that version (text kept within the
-    /// limits) and, when opened from the queue over a changed file, first captures the pair
-    /// V1→V2 (SEEN-01). A pair already open is never replaced (SEEN-02).
+    /// limits) and, over a changed file, first captures the pair V1→V2 (SEEN-01, whatever
+    /// the `origin`: see [`OpenOrigin`]). A pair already open is never replaced (SEEN-02).
     pub fn shown(
         &mut self,
         store: &mut SeenStore,
         key: &SeenKey,
         disk: &Disk,
         shown: &str,
-        origin: OpenOrigin,
+        // Kept for the callers (the queue of T12 says where it came from); it no longer decides.
+        _origin: OpenOrigin,
         now: i64,
     ) -> Result<Shown, UserStateError> {
         // Pairs belong to the reading of one spec copy.
@@ -274,8 +280,7 @@ impl Reading {
         let identity = key.identity();
         let text = std::str::from_utf8(bytes).ok();
         let before = store.get(&identity)?;
-        if origin == OpenOrigin::Queue
-            && !self.pairs.contains_key(key)
+        if !self.pairs.contains_key(key)
             && let Some(v1) = before.as_ref().filter(|e| e.hash != hash)
             && let Some(current) = text
         {
@@ -284,6 +289,7 @@ impl Reading {
                 Pair {
                     base_hash: v1.hash.clone(),
                     base: v1.base.clone(),
+                    base_missing: v1.missing,
                     base_seen_at: v1.seen_at,
                     current_hash: hash.clone(),
                     current: current.to_owned(),
@@ -352,6 +358,7 @@ impl Reading {
                             hash,
                             seen_at: now,
                             base: None,
+                            missing: Some(NoBase::Unshown),
                         };
                         changes.push((id.clone(), Some(mark)));
                     }
@@ -496,17 +503,37 @@ mod tests {
     }
 
     #[test]
-    fn seen_01_opening_another_way_moves_the_mark_without_a_pair() {
+    fn chg_02_opening_from_the_sidebar_also_keeps_the_pair_before_the_mark_moves() {
         let (_t, mut s) = store(Limits::default());
         let mut r = Reading::new();
         let k = key("main", "spec.md");
         show(&mut r, &mut s, &k, V1, OpenOrigin::Direct, 1);
         show(&mut r, &mut s, &k, V2, OpenOrigin::Direct, 2);
-        assert!(r.pair(&k).is_none());
-        // From the queue, a file never seen has no V1: no pair either.
-        let other = key("main", "design.md");
-        show(&mut r, &mut s, &other, V1, OpenOrigin::Queue, 3);
-        assert!(r.pair(&other).is_none());
+        let pair = r.pair(&k).unwrap();
+        assert_eq!(
+            (pair.base.as_deref(), pair.current.as_str()),
+            (Some(V1), V2)
+        );
+        assert_eq!(s.get(&k.identity()).unwrap().unwrap().hash, fp(V2));
+        // A file never seen has no V1: no pair, from anywhere.
+        for (file, origin) in [
+            ("design.md", OpenOrigin::Queue),
+            ("tasks.md", OpenOrigin::Direct),
+        ] {
+            let other = key("main", file);
+            show(&mut r, &mut s, &other, V1, origin, 3);
+            assert!(r.pair(&other).is_none(), "{file}");
+        }
+        // A V1 kept only by its fingerprint gives a pair that says why there is no diff.
+        let first = key("main", "summary.md");
+        s.mark_first_seen(&[(&first.identity(), &fp(V1))], 4)
+            .unwrap();
+        show(&mut r, &mut s, &first, V2, OpenOrigin::Direct, 5);
+        let pair = r.pair(&first).unwrap();
+        assert_eq!(
+            (pair.base.as_deref(), pair.base_missing),
+            (None, Some(NoBase::Unshown))
+        );
     }
 
     #[test]
@@ -752,7 +779,8 @@ mod tests {
             Some(SeenEntry {
                 hash: fp(V1),
                 seen_at: 1,
-                base: Some(V1.into())
+                base: Some(V1.into()),
+                missing: None
             })
         );
         assert_eq!(

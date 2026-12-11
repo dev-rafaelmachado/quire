@@ -72,7 +72,8 @@ fn specta_builder() -> tauri_specta::Builder<Rt> {
             user_state::get_user_state_status,
             user_state::mark_seen::<Rt>,
             user_state::seen_states,
-            user_state::seen_pair,
+            user_state::seen_diff,
+            user_state::changed_summary,
             user_state::mark_spec_unseen::<Rt>,
             user_state::mark_project_seen::<Rt>,
             user_state::undo_seen::<Rt>,
@@ -1659,21 +1660,52 @@ mod tests {
         assert_eq!(mark(&v1["fingerprint"], "direct")["shown"]["kind"], "stale");
         assert_eq!(state_of("spec.md"), "changed");
 
+        // A3c: the copy is "alterada" and "Ver o que mudou" shows V1→V2, without consuming it.
+        let diff = || {
+            invoke(
+                &webview,
+                "seen_diff",
+                json!({ "instanceId": id, "name": "spec.md" }),
+            )
+            .unwrap()
+        };
+        let changed = invoke(&webview, "changed_summary", json!({})).unwrap();
+        let this = changed
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|c| c["instanceId"] == id)
+            .unwrap();
+        assert_eq!(this["files"][0]["name"], "spec.md", "{changed}");
+        assert!(this["changedAt"].as_f64().unwrap() > 0.0);
+        let before = diff();
+        assert_eq!(before["kind"], "ready", "{before}");
+        assert_eq!(before["before"], v1_text);
+        assert_eq!(before["after"], v2_text);
+        assert_eq!(before["fromPair"], false);
+        assert_eq!(diff(), before, "reading the diff consumes nothing (CHG-02)");
+
         // Opened from the queue: the pair V1→V2 is kept, then the mark moves (SEEN-01).
         let v2 = read("spec.md");
         let out = mark(&v2["fingerprint"], "queue");
         assert_eq!(out["shown"]["kind"], "marked");
         assert_eq!(out["pair"]["base"], true);
         assert_eq!(out["pair"]["newer"], false);
-        let pair = invoke(
-            &webview,
-            "seen_pair",
-            json!({ "instanceId": id, "name": "spec.md" }),
-        )
-        .unwrap();
-        assert_eq!(pair["base"], v1_text);
-        assert_eq!(pair["current"], v2_text);
+        let pair = diff();
+        assert_eq!(pair["kind"], "ready", "{pair}");
+        assert_eq!(pair["before"], v1_text);
+        assert_eq!(pair["after"], v2_text);
+        assert_eq!(pair["fromPair"], true);
         assert_eq!(state_of("spec.md"), "seen");
+        let changed = invoke(&webview, "changed_summary", json!({})).unwrap();
+        assert!(
+            changed
+                .as_array()
+                .unwrap()
+                .iter()
+                .all(|c| c["instanceId"] != id),
+            "{changed}"
+        );
 
         // A JSONL file is never marked (SEEN-06).
         let gates = invoke(
@@ -1727,16 +1759,14 @@ mod tests {
         assert_eq!(state_of("design.md"), "unseen");
         assert_eq!(state_of("spec.md"), "seen");
 
-        // "Esquecer o que vi" drops the pair too.
+        // "Esquecer o que vi" drops the pair too: the file is unseen, nothing to compare.
         invoke(&webview, "forget_seen", json!({})).unwrap();
-        let pair = invoke(
-            &webview,
-            "seen_pair",
-            json!({ "instanceId": id, "name": "spec.md" }),
-        )
-        .unwrap();
-        assert_eq!(pair, Value::Null);
+        let none = diff();
+        assert_eq!(none["kind"], "unavailable", "{none}");
+        assert_eq!(none["reason"], "unseen");
         assert_eq!(state_of("spec.md"), "unseen");
+        let changed = invoke(&webview, "changed_summary", json!({})).unwrap();
+        assert_eq!(changed, json!([]));
     }
 
     fn invoke(

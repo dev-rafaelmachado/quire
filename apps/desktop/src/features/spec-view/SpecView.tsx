@@ -43,6 +43,8 @@ import { scrollWithin } from "./scrollWithin";
 import { SeenBar } from "../seen/SeenBar";
 import { SeenMarker } from "../seen/marker";
 import { useSeen } from "../seen/store";
+import { ChangedBar, ChangesView, useChangedFiles } from "../seen/Changed";
+import { useChanged } from "../seen/changes";
 
 const NO_REFS: ResolvedRef[] = [];
 
@@ -52,12 +54,19 @@ export function SpecView() {
   const tab = useSpecView((s) => s.tab);
   const historyOpen = useHistory((s) => s.open);
   const compareOpen = useCompare((s) => s.open);
+  const changesOpen = useChanged((s) => s.view !== null);
   const shownInstance = detail ? displayed(detail)?.id : undefined;
   // Another tab, copy or spec leaves the history; its running git calls are cancelled (HIS-06).
   useEffect(() => {
     if (useHistory.getState().open) useHistory.getState().close();
     if (useCompare.getState().open) useCompare.getState().close();
+    if (useChanged.getState().view) useChanged.getState().close();
   }, [tab, shownInstance]);
+  // The copy on screen: a file of it that the mark leaves keeps its "alterada" until another copy.
+  useEffect(() => {
+    useChanged.getState().setReading(shownInstance ?? null);
+  }, [shownInstance]);
+  const changedTabs = useChangedFiles(shownInstance);
   // The "seen" notices and the pair belong to the spec copy they came from (SEEN-01).
   const seenKey = `${detail?.spec.id ?? ""}\u0000${shownInstance ?? ""}`;
   useEffect(() => {
@@ -231,7 +240,7 @@ export function SpecView() {
   const boundaryKey = `${instanceId ?? ""}\u0000${tab ?? ""}\u0000${file ?? ""}`;
   const reload = useCallback(() => void useSpecView.getState().refresh(), []);
   const orphans = detail && instanceId !== undefined ? <OrphanNotice instanceId={instanceId} version={detail} /> : null;
-  const tabs = detail ? <Tabs detail={detail} counts={counts} tab={tab} unsaved={unsaved} onSelect={(next) => confirmLeave(() => selectTab(next))} /> : null;
+  const tabs = detail ? <Tabs detail={detail} counts={counts} tab={tab} unsaved={unsaved} changed={changedTabs} onSelect={(next) => confirmLeave(() => selectTab(next))} /> : null;
   const editing = mode !== "read" && buffer !== null && buffer.name === file && buffer.locked === null && buffer.format !== null;
   if (detail && editing && file !== null) {
     return (
@@ -246,6 +255,15 @@ export function SpecView() {
             <SplitView key={`${buffer.instanceId}\u0000${file}`} name={file} header={detail.headerFiles.includes(file)} preview={mode === "split"} />
           </TabBoundary>
         </div>
+      </>
+    );
+  }
+
+  if (detail && changesOpen) {
+    return (
+      <>
+        {tabs}
+        <ChangesView />
       </>
     );
   }
@@ -314,6 +332,7 @@ export function SpecView() {
         {orphans}
         <EditBar />
         <SeenBar instanceId={instanceId} file={file} />
+        <ChangedBar instanceId={instanceId} file={file} />
         <SeenMarker instanceId={instanceId} name={content?.name === file ? file : null} fingerprint={content?.fingerprint ?? null} />
         <div role="tabpanel" className="flex min-h-0 flex-1 flex-col">
           <TabBoundary resetKey={boundaryKey} name="tasks.md" text={content?.text} onReload={reload}>
@@ -332,6 +351,7 @@ export function SpecView() {
       {file !== null ? <EditBar /> : null}
       {detail && tab !== OTHERS ? <MetaStrip detail={detail} /> : null}
       {detail ? <SeenBar instanceId={instanceId} file={file} /> : null}
+      {detail ? <ChangedBar instanceId={instanceId} file={file} /> : null}
       {detail && content ? <SeenMarker instanceId={instanceId} name={content.name === file ? file : null} fingerprint={content.fingerprint} /> : null}
       <div ref={scroller} role="tabpanel" tabIndex={-1} className="min-h-0 flex-1 overflow-y-auto focus-visible:outline-none">
         {/* Centered with the guide's maximum widths, so an ultrawide window keeps a readable line
@@ -365,12 +385,13 @@ export function useRightColumn(): { kind: "tasks" | "lessons" | "outline" | "ref
   const problems = useProblems((s) => s.open);
   const history = useHistory((s) => s.open);
   const comparing = useCompare((s) => s.open);
+  const changes = useChanged((s) => s.view !== null);
   const hasOutline = useSpecView((s) => s.outline.length > 0);
   const structured = useTasks((s) => s.view?.structured ?? false);
   const lessons = useLogs((s) => s.lessons);
   // Editar and Dividir use the whole width; the outline navigates the Ler view.
   const editing = useEditor((s) => s.mode !== "read" && s.buffer !== null && s.buffer.locked === null);
-  if (editing || history || comparing) return { kind: null, width: 248 };
+  if (editing || history || comparing || changes) return { kind: null, width: 248 };
   if (panel) return { kind: "references", width: 320 };
   if (problems) return { kind: "problems", width: 320 };
   if (tab === "tasks.md") return { kind: structured ? "tasks" : hasOutline ? "outline" : null, width: structured ? 320 : 248 };
