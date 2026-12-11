@@ -532,9 +532,20 @@ pub struct StateSettings {
 
 /// Value of the first `Bloqueios` item of the `## Onde parou` list, as written.
 fn blockers_field(summary: &str) -> Option<String> {
+    blockers_item(summary).map(|(_, value)| value)
+}
+
+/// 1-based line of the `Bloqueios` item that [`StateVocabulary::blockers`] reads, if any: the
+/// origin a `blocked` reason of the triage opens (R4).
+pub fn blockers_line(summary: &str) -> Option<usize> {
+    blockers_item(summary).map(|(line, _)| line)
+}
+
+/// Line and value of the first `Bloqueios` item of the `## Onde parou` list.
+fn blockers_item(summary: &str) -> Option<(usize, String)> {
     let mut inside = false;
     let mut fence = false;
-    for line in summary.lines() {
+    for (i, line) in summary.lines().enumerate() {
         let t = line.trim();
         if t.starts_with("```") || t.starts_with("~~~") {
             fence = !fence;
@@ -555,7 +566,7 @@ fn blockers_field(summary: &str) -> Option<String> {
             continue;
         }
         if let Some(value) = field_value(t) {
-            return Some(value.to_owned());
+            return Some((i + 1, value.to_owned()));
         }
     }
     None
