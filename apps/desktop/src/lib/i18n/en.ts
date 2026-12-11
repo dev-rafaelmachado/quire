@@ -1034,6 +1034,7 @@ export const en: Catalog = {
       space: "Space",
     },
     tasks: {
+      toggleTip: "Check or uncheck",
       done: "{id} checked as done.",
       undone: "{id} unchecked.",
       next: "Next pending: {id}.",

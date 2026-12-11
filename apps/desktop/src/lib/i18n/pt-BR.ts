@@ -1032,6 +1032,7 @@ export const ptBR = {
       space: "Espaço",
     },
     tasks: {
+      toggleTip: "Marcar ou desmarcar",
       done: "{id} marcada como feita.",
       undone: "{id} desmarcada.",
       next: "Próxima pendente: {id}.",
