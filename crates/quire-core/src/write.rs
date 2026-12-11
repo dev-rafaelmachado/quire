@@ -6,7 +6,16 @@
 //! (SAV-01, SAV-02). Text keeps its format: BOM, line endings and final newline (SAV-03), and
 //! the file keeps its permissions (SAV-04); a symbolic link keeps pointing to the file that
 //! received the content (SAV-05). Two checkpoints, right before the temporary file and right
-//! before the rename, let the caller refuse the write when the disk changed (CNF-03, T13).
+//! before the rename, let the caller refuse the write when the disk changed (CNF-03, T13). When
+//! another program holds the file and the rename is retried (SAV-08), the second checkpoint runs
+//! again right before each new attempt (C3, RTY-04): an edit that lands during the wait is a
+//! conflict, never overwritten.
+//!
+//! The checks narrow the race, they do not close it: between the last check and the rename
+//! there is still a short window (one fingerprint read plus one rename call) in which another
+//! writer can change the file, and the rename then replaces that change. The file system offers
+//! no "rename only if the content is still X", so no write here promises absolute protection
+//! against any writer (RTY-05; also in `docs/e2e.md`, "Conflito com o agente").
 
 use std::fs::{self, File, OpenOptions};
 use std::io::Write;
@@ -249,6 +258,15 @@ pub(crate) trait Fs {
     /// The kind of file system holding `path` (SAV-11).
     fn fs_class(&self, path: &Path) -> FsClass {
         crate::fs_kind::classify(path)
+    }
+    /// Whether `e`, returned by `rename`, means another program holds the file (SAV-08).
+    fn in_use(&self, e: &std::io::Error) -> bool {
+        in_use(e)
+    }
+    /// The wait between two attempts to replace a file another program holds (SAV-08). Tests
+    /// replace it to act "during the wait" without a clock (RTY-05).
+    fn pause(&self, d: Duration) {
+        std::thread::sleep(d);
     }
 }
 
@@ -548,13 +566,15 @@ fn fill_and_place(
     })?;
     // Closed before the rename: Windows refuses to move a file some handles keep open.
     drop(file);
-    // 6. Second check, right before the rename.
-    guard.check(Checkpoint::BeforeRename, dest)?;
-    // 7. Replace, retrying while another program holds the file (Windows, SAV-08); or create
-    // without ever replacing (conflict copy, re-creation).
+    // 6 and 7. Second check right before the rename, then replace, retrying while another
+    // program holds the file (Windows, SAV-08) with the check again before every attempt
+    // (RTY-04); or create without ever replacing (conflict copy, re-creation).
     match expect {
-        Expect::Existing | Expect::Replace => rename_with_retry(fs_ops, tmp, dest),
-        Expect::Absent => create_new_name(fs_ops, tmp, dest, bytes),
+        Expect::Existing | Expect::Replace => replace_with_retry(fs_ops, tmp, dest, guard),
+        Expect::Absent => {
+            guard.check(Checkpoint::BeforeRename, dest)?;
+            create_new_name(fs_ops, tmp, dest, bytes)
+        }
     }
 }
 
@@ -614,6 +634,8 @@ fn create_new_name(
 
 /// The conflict check of both checkpoints (CNF-03, TD-13): the disk must still hold exactly the
 /// content the caller loaded, compared by size and hash of the raw bytes, never by `mtime`.
+/// A file another program holds so that it cannot even be read is reported as `InUse`, so the
+/// retry of the replacement waits for it instead of failing (RTY-03).
 pub struct Unchanged(pub Fingerprint);
 
 impl Guard for Unchanged {
@@ -621,6 +643,7 @@ impl Guard for Unchanged {
         match Fingerprint::of(target) {
             Ok(Some(disk)) if disk == self.0 => Ok(()),
             Ok(disk) => Err(WriteError::Conflict { disk }),
+            Err(e) if in_use(&e) => Err(WriteError::InUse),
             Err(e) => Err(WriteError::Io {
                 step: Step::Resolve,
                 message: e.to_string(),
@@ -740,6 +763,9 @@ pub fn save_conflict_copy(
 
 /// Total wait for a file held by another program before giving up (SAV-08).
 const IN_USE_WAIT: Duration = Duration::from_secs(1);
+/// The first pause between two attempts; each next one doubles, up to `MAX_PAUSE`.
+const FIRST_PAUSE: Duration = Duration::from_millis(10);
+const MAX_PAUSE: Duration = Duration::from_millis(200);
 
 fn in_use(e: &std::io::Error) -> bool {
     // ERROR_ACCESS_DENIED (5) and ERROR_SHARING_VIOLATION (32) while another handle has the
@@ -747,26 +773,49 @@ fn in_use(e: &std::io::Error) -> bool {
     cfg!(windows) && matches!(e.raw_os_error(), Some(5 | 32 | 33))
 }
 
-fn rename_with_retry(fs_ops: &dyn Fs, tmp: &Path, dest: &Path) -> Result<(), WriteError> {
-    let start = std::time::Instant::now();
-    let mut pause = Duration::from_millis(10);
+/// Steps 6 and 7 for a file that is replaced: the second check of the guard, then the rename.
+/// While another program holds the file (SAV-08), both run again after a pause, so the disk is
+/// checked immediately before **each** attempt (C3, RTY-04): an edit that lands while Quire
+/// waits is a conflict and stays on disk (RTY-01); a release without one ends in exactly one
+/// rename (RTY-02); a file still held after `IN_USE_WAIT` of pauses is `InUse` (RTY-03). A
+/// guard that cannot read the held file answers `InUse` too, and the attempt waits like a
+/// refused rename: Quire never renames without a check that passed.
+///
+/// The wait is the sum of the pauses, not a clock, so the number of attempts is fixed and the
+/// tests that replace [`Fs::pause`] are deterministic (RTY-05).
+///
+/// Residual window: nothing stops another writer between the check that passed and the rename
+/// right after it; that change is replaced. The window is one fingerprint read plus one rename
+/// call, and the module documentation explains why it cannot be closed.
+fn replace_with_retry(
+    fs_ops: &dyn Fs,
+    tmp: &Path,
+    dest: &Path,
+    guard: &dyn Guard,
+) -> Result<(), WriteError> {
+    let mut waited = Duration::ZERO;
+    let mut pause = FIRST_PAUSE;
     loop {
-        match fs_ops.rename(tmp, dest) {
-            Ok(()) => return Ok(()),
-            Err(e) if in_use(&e) => {
-                if start.elapsed() >= IN_USE_WAIT {
-                    return Err(WriteError::InUse);
+        match guard.check(Checkpoint::BeforeRename, dest) {
+            Ok(()) => match fs_ops.rename(tmp, dest) {
+                Ok(()) => return Ok(()),
+                Err(e) if fs_ops.in_use(&e) => {}
+                Err(e) => {
+                    return Err(WriteError::Io {
+                        step: Step::Rename,
+                        message: e.to_string(),
+                    });
                 }
-                std::thread::sleep(pause);
-                pause = (pause * 2).min(Duration::from_millis(200));
-            }
-            Err(e) => {
-                return Err(WriteError::Io {
-                    step: Step::Rename,
-                    message: e.to_string(),
-                });
-            }
+            },
+            Err(WriteError::InUse) => {}
+            Err(e) => return Err(e),
         }
+        if waited >= IN_USE_WAIT {
+            return Err(WriteError::InUse);
+        }
+        fs_ops.pause(pause);
+        waited += pause;
+        pause = (pause * 2).min(MAX_PAUSE);
     }
 }
 
@@ -1637,6 +1686,336 @@ mod tests {
         assert!(waited < IN_USE_WAIT * 3, "{waited:?}");
         assert_eq!(fs::read(&f).unwrap(), b"agent");
         assert!(leftovers(d.path()).is_empty());
+    }
+
+    // ---------------------------------------------------------------- retries (C3, T21)
+
+    /// What happened, in order, during one save with a held file.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    enum Ev {
+        Check(Checkpoint),
+        Rename,
+        Pause,
+    }
+    use Ev::{Pause, Rename};
+    const TEMP: Ev = Ev::Check(Checkpoint::BeforeTemp);
+    const CHECK: Ev = Ev::Check(Checkpoint::BeforeRename);
+
+    /// Marks the "in use" refusals injected by [`Held`]: Linux never refuses a rename for that.
+    #[derive(Debug)]
+    struct InjectedInUse;
+    impl std::fmt::Display for InjectedInUse {
+        fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            f.write_str("injected: the file is in use")
+        }
+    }
+    impl std::error::Error for InjectedInUse {}
+
+    /// The real file system while another program holds the file (RTY-05): the first `refusals`
+    /// renames are refused as "in use", and `during_wait` runs at each pause, with its index,
+    /// instead of sleeping. Real refusals (Windows) are recognized as well.
+    struct Held<'a> {
+        refusals: std::cell::Cell<usize>,
+        during_wait: std::cell::RefCell<Box<dyn FnMut(usize) + 'a>>,
+        log: &'a std::cell::RefCell<Vec<Ev>>,
+        renamed: std::cell::Cell<usize>,
+        waited: std::cell::Cell<Duration>,
+    }
+    impl<'a> Held<'a> {
+        fn new(
+            refusals: usize,
+            log: &'a std::cell::RefCell<Vec<Ev>>,
+            during_wait: impl FnMut(usize) + 'a,
+        ) -> Self {
+            Self {
+                refusals: std::cell::Cell::new(refusals),
+                during_wait: std::cell::RefCell::new(Box::new(during_wait)),
+                log,
+                renamed: std::cell::Cell::new(0),
+                waited: std::cell::Cell::new(Duration::ZERO),
+            }
+        }
+    }
+    impl Fs for Held<'_> {
+        fn create_new(&self, path: &Path) -> std::io::Result<File> {
+            RealFs.create_new(path)
+        }
+        fn write_all(&self, file: &mut File, bytes: &[u8]) -> std::io::Result<()> {
+            RealFs.write_all(file, bytes)
+        }
+        fn set_permissions(&self, path: &Path, perm: fs::Permissions) -> std::io::Result<()> {
+            RealFs.set_permissions(path, perm)
+        }
+        fn sync(&self, file: &File) -> std::io::Result<()> {
+            RealFs.sync(file)
+        }
+        fn rename(&self, from: &Path, to: &Path) -> std::io::Result<()> {
+            self.log.borrow_mut().push(Rename);
+            let left = self.refusals.get();
+            if left > 0 {
+                self.refusals.set(left - 1);
+                return Err(std::io::Error::other(InjectedInUse));
+            }
+            RealFs.rename(from, to)?;
+            self.renamed.set(self.renamed.get() + 1);
+            Ok(())
+        }
+        fn hard_link(&self, from: &Path, to: &Path) -> std::io::Result<()> {
+            RealFs.hard_link(from, to)
+        }
+        fn sync_dir(&self, dir: &Path) -> std::io::Result<()> {
+            RealFs.sync_dir(dir)
+        }
+        fn same_owner(&self, ours: &Path, theirs: &Path) -> std::io::Result<bool> {
+            RealFs.same_owner(ours, theirs)
+        }
+        fn fs_class(&self, _: &Path) -> FsClass {
+            FsClass::Local
+        }
+        fn in_use(&self, e: &std::io::Error) -> bool {
+            e.get_ref().is_some_and(|i| i.is::<InjectedInUse>()) || in_use(e)
+        }
+        fn pause(&self, d: Duration) {
+            let n = self.log.borrow().iter().filter(|e| **e == Pause).count();
+            self.log.borrow_mut().push(Pause);
+            self.waited.set(self.waited.get() + d);
+            (self.during_wait.borrow_mut())(n);
+        }
+    }
+
+    /// Logs every check into the same log as [`Held`], then runs `inner`.
+    struct Logged<'a> {
+        log: &'a std::cell::RefCell<Vec<Ev>>,
+        inner: &'a dyn Guard,
+    }
+    impl Guard for Logged<'_> {
+        fn check(&self, at: Checkpoint, target: &Path) -> Result<(), WriteError> {
+            self.log.borrow_mut().push(Ev::Check(at));
+            self.inner.check(at, target)
+        }
+    }
+
+    /// A spec file as the editor loaded it, and the base of that load.
+    fn loaded(d: &tempfile::TempDir) -> (PathBuf, Fingerprint) {
+        let f = d.path().join("spec.md");
+        fs::write(&f, b"# loaded\n").unwrap();
+        let base = Fingerprint::of(&f).unwrap().unwrap();
+        (f, base)
+    }
+
+    /// The guard of `save_over`: inside the worktree and unchanged since `base`.
+    fn save_over_with(
+        fs_ops: &Held<'_>,
+        worktree: &Path,
+        target: &Path,
+        bytes: &[u8],
+        base: Fingerprint,
+    ) -> Result<Fingerprint, WriteError> {
+        let unchanged = Unchanged(base);
+        let within = Within {
+            worktree,
+            inner: &unchanged,
+        };
+        let logged = Logged {
+            log: fs_ops.log,
+            inner: &within,
+        };
+        save_with(fs_ops, target, bytes, Expect::Existing, &logged)
+    }
+
+    #[test]
+    fn rty01_an_edit_during_the_wait_is_a_conflict_and_stays_on_disk() {
+        let d = tmpdir();
+        let (f, base) = loaded(&d);
+        let log = std::cell::RefCell::new(Vec::new());
+        // First attempt refused; the agent writes while Quire waits; then the file is released.
+        let held = Held::new(1, &log, |_| {
+            fs::write(&f, b"# agent wrote during the wait\n").unwrap()
+        });
+        let r = save_over_with(&held, d.path(), &f, b"# mine\n", base);
+        let agent = Fingerprint::of_bytes(b"# agent wrote during the wait\n");
+        assert!(
+            matches!(&r, Err(WriteError::Conflict { disk: Some(disk) }) if *disk == agent),
+            "{r:?}"
+        );
+        // The code the editor turns into the conflict dialog, with its buffer kept.
+        assert_eq!(r.unwrap_err().code(), "write_conflict");
+        assert_eq!(fs::read(&f).unwrap(), b"# agent wrote during the wait\n");
+        assert_eq!(held.renamed.get(), 0);
+        assert_eq!(*log.borrow(), [TEMP, CHECK, Rename, Pause, CHECK]);
+        assert!(leftovers(d.path()).is_empty());
+    }
+
+    #[test]
+    fn rty02_a_release_without_an_edit_replaces_exactly_once() {
+        let d = tmpdir();
+        let (f, base) = loaded(&d);
+        let log = std::cell::RefCell::new(Vec::new());
+        let held = Held::new(2, &log, |_| {});
+        let fp = save_over_with(&held, d.path(), &f, b"# mine\n", base).unwrap();
+        assert_eq!(fp, Fingerprint::of_bytes(b"# mine\n"));
+        assert_eq!(fs::read(&f).unwrap(), b"# mine\n");
+        assert_eq!(held.renamed.get(), 1);
+        assert_eq!(
+            *log.borrow(),
+            [
+                TEMP, CHECK, Rename, Pause, CHECK, Rename, Pause, CHECK, Rename
+            ]
+        );
+        assert!(leftovers(d.path()).is_empty());
+    }
+
+    #[test]
+    fn rty03_a_file_held_for_good_is_still_in_use() {
+        let d = tmpdir();
+        let (f, base) = loaded(&d);
+        let log = std::cell::RefCell::new(Vec::new());
+        let held = Held::new(usize::MAX, &log, |_| {});
+        let r = save_over_with(&held, d.path(), &f, b"# mine\n", base);
+        assert_eq!(r, Err(WriteError::InUse));
+        // The same code and message as before T21.
+        assert_eq!(WriteError::InUse.code(), "write_in_use");
+        assert_eq!(
+            WriteError::InUse.to_string(),
+            "the file is in use by another program"
+        );
+        assert_eq!(fs::read(&f).unwrap(), b"# loaded\n");
+        assert_eq!(held.renamed.get(), 0);
+        assert!(leftovers(d.path()).is_empty());
+        // About one second of pauses (10+20+40+80+160+4x200 ms), then it gives up: 10 attempts.
+        let waited = held.waited.get();
+        assert!(
+            waited >= IN_USE_WAIT && waited < IN_USE_WAIT * 2,
+            "{waited:?}"
+        );
+        let log = log.borrow();
+        let renames = log.iter().filter(|e| **e == Rename).count();
+        let pauses = log.iter().filter(|e| **e == Pause).count();
+        assert_eq!((renames, pauses), (10, 9));
+        // Every attempt came right after a check (RTY-04).
+        for (i, e) in log.iter().enumerate() {
+            if *e == Rename {
+                assert_eq!(log[i - 1], CHECK, "attempt at {i}");
+            }
+        }
+    }
+
+    #[test]
+    fn rty03_a_file_held_so_it_cannot_be_read_is_in_use_and_never_renamed() {
+        // A guard that cannot read the held file answers `InUse`: the save waits like a refused
+        // rename and gives up with the same error, without a rename the check did not clear.
+        struct Unreadable;
+        impl Guard for Unreadable {
+            fn check(&self, at: Checkpoint, _: &Path) -> Result<(), WriteError> {
+                match at {
+                    Checkpoint::BeforeTemp => Ok(()),
+                    Checkpoint::BeforeRename => Err(WriteError::InUse),
+                }
+            }
+        }
+        let d = tmpdir();
+        let (f, _) = loaded(&d);
+        let log = std::cell::RefCell::new(Vec::new());
+        let held = Held::new(0, &log, |_| {});
+        let r = save_with(
+            &held,
+            &f,
+            b"# mine\n",
+            Expect::Existing,
+            &Logged {
+                log: &log,
+                inner: &Unreadable,
+            },
+        );
+        assert_eq!(r, Err(WriteError::InUse));
+        assert!(!log.borrow().contains(&Rename));
+        assert!(held.waited.get() >= IN_USE_WAIT);
+        assert_eq!(fs::read(&f).unwrap(), b"# loaded\n");
+        assert!(leftovers(d.path()).is_empty());
+    }
+
+    #[test]
+    fn rty04_the_disk_is_checked_right_before_each_attempt() {
+        // The agent writes during the k-th wait: the check of the attempt after it catches the
+        // edit, whatever the number of refusals before.
+        for k in 0..5 {
+            let d = tmpdir();
+            let (f, base) = loaded(&d);
+            let log = std::cell::RefCell::new(Vec::new());
+            let held = Held::new(k + 1, &log, |n| {
+                if n == k {
+                    fs::write(&f, b"# agent\n").unwrap();
+                }
+            });
+            let r = save_over_with(&held, d.path(), &f, b"# mine\n", base);
+            assert!(matches!(r, Err(WriteError::Conflict { .. })), "{k}: {r:?}");
+            assert_eq!(fs::read(&f).unwrap(), b"# agent\n", "{k}");
+            assert_eq!(held.renamed.get(), 0, "{k}");
+            let mut expected = vec![TEMP];
+            for _ in 0..=k {
+                expected.extend([CHECK, Rename, Pause]);
+            }
+            expected.push(CHECK);
+            assert_eq!(*log.borrow(), expected, "{k}");
+            assert!(leftovers(d.path()).is_empty(), "{k}");
+        }
+        // An edit that puts back the loaded bytes is no conflict (content, not mtime).
+        let d = tmpdir();
+        let (f, base) = loaded(&d);
+        let log = std::cell::RefCell::new(Vec::new());
+        let held = Held::new(1, &log, |_| fs::write(&f, b"# loaded\n").unwrap());
+        save_over_with(&held, d.path(), &f, b"# mine\n", base).unwrap();
+        assert_eq!(fs::read(&f).unwrap(), b"# mine\n");
+        assert_eq!(held.renamed.get(), 1);
+    }
+
+    /// RTY-01, RTY-02 and RTY-05 with the native lock of Windows: another handle holds the file
+    /// without FILE_SHARE_DELETE, so the real rename is refused; during the first wait the holder
+    /// writes through its handle (or not) and closes it. Runs only on Windows (CI).
+    #[cfg(windows)]
+    #[test]
+    fn rty05_a_native_lock_released_during_the_wait() {
+        use std::os::windows::fs::OpenOptionsExt;
+        const FILE_SHARE_READ: u32 = 0x1;
+        for agent_writes in [true, false] {
+            let d = tmpdir();
+            let (f, base) = loaded(&d);
+            let holder = OpenOptions::new()
+                .read(true)
+                .write(true)
+                .share_mode(FILE_SHARE_READ)
+                .open(&f)
+                .unwrap();
+            let slot = std::cell::RefCell::new(Some(holder));
+            let log = std::cell::RefCell::new(Vec::new());
+            let held = Held::new(0, &log, |_| {
+                if let Some(mut h) = slot.borrow_mut().take() {
+                    if agent_writes {
+                        h.set_len(0).unwrap();
+                        h.write_all(b"# agent\n").unwrap();
+                        h.sync_all().unwrap();
+                    }
+                }
+            });
+            let r = save_over_with(&held, d.path(), &f, b"# mine\n", base);
+            drop(slot.borrow_mut().take());
+            // The first rename really was refused by the lock.
+            assert_eq!(
+                log.borrow()[..4],
+                [TEMP, CHECK, Rename, Pause],
+                "{agent_writes}"
+            );
+            if agent_writes {
+                assert!(matches!(r, Err(WriteError::Conflict { .. })), "{r:?}");
+                assert_eq!(fs::read(&f).unwrap(), b"# agent\n");
+                assert_eq!(held.renamed.get(), 0);
+            } else {
+                assert_eq!(r, Ok(Fingerprint::of_bytes(b"# mine\n")));
+                assert_eq!(fs::read(&f).unwrap(), b"# mine\n");
+                assert_eq!(held.renamed.get(), 1);
+            }
+            assert!(leftovers(d.path()).is_empty(), "{agent_writes}");
+        }
     }
 
     /// C4a, SCP-02 and SCP-03: a link that leads out of the worktree is never written through,
