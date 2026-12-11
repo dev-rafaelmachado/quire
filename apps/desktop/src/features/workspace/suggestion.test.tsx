@@ -47,6 +47,8 @@ describe("preset suggestion (DEB-03)", () => {
         { name: "acme_billing", preset: "exban", alias: null, issueUrlBase: null },
       ],
       rememberSeen: true,
+      onOpen: "home",
+      recents: 8,
     });
   });
 

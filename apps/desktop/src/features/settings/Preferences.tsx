@@ -3,7 +3,7 @@ import { type FormEvent, useState } from "react";
 import { useTheme } from "../../app/theme";
 import { isLocale, t } from "../../lib/i18n";
 import { errorText } from "../../lib/i18n/errors";
-import { asCmdError, type CmdError, commands, type ConfigView, type ProjectSummary } from "../../lib/ipc";
+import { asCmdError, type CmdError, commands, type ConfigView, type OnOpenView, type ProjectSummary } from "../../lib/ipc";
 import { Button, Chip, ErrorDetail, ErrorText, IconButton, Segmented } from "../../ui";
 import { useWorkspace } from "../workspace/store";
 import { LocalState } from "./LocalState";
@@ -53,6 +53,8 @@ export function Preferences({ config }: { config: ConfigView }) {
   const [theme, setThemeDraft] = useState<"dark" | "light">(config.theme === "light" ? "light" : "dark");
   const [language, setLanguage] = useState<string | null>(config.language);
   const [rememberSeen, setRememberSeen] = useState(config.rememberSeen);
+  const [onOpen, setOnOpen] = useState<OnOpenView>(config.onOpen);
+  const [recents, setRecents] = useState(String(config.recents));
   const [rows, setRows] = useState<ProjectDraft[]>(() => draftProjects(config, projects));
   const [state, setState] = useState<{ kind: "idle" | "saving" | "saved" } | { kind: "error"; error: CmdError }>({ kind: "idle" });
   const editable = config.editable;
@@ -84,6 +86,8 @@ export function Preferences({ config }: { config: ConfigView }) {
           tasksCheckbox: r.tasksCheckbox,
         })),
         rememberSeen,
+        onOpen,
+        recents: Math.round(Number(recents)),
       });
       setConfig(next);
       setPaths(next.scanPaths);
@@ -225,6 +229,28 @@ export function Preferences({ config }: { config: ConfigView }) {
           <label className="flex items-center gap-3 text-[12.5px]">
             <span className="w-56">{t("prefs.pollInterval")}</span>
             <input type="number" min={0.5} max={60} step={0.5} value={interval} onChange={(e) => setIntervalSeconds(e.target.value)} disabled={!editable} className={`${input} w-24`} />
+          </label>
+        </Section>
+
+        <Section title={t("prefs.startup")} hint={t("prefs.onOpenHint")}>
+          <div className="flex items-center gap-3 text-[12.5px]">
+            <span aria-hidden="true" className="w-56">
+              {t("prefs.onOpen")}
+            </span>
+            <Segmented<OnOpenView>
+              label={t("prefs.onOpen")}
+              value={onOpen}
+              onChange={setOnOpen}
+              options={[
+                { value: "home", label: t("prefs.onOpenHome") },
+                { value: "last-spec", label: t("prefs.onOpenLast") },
+                { value: "empty", label: t("prefs.onOpenEmpty") },
+              ]}
+            />
+          </div>
+          <label className="flex items-center gap-3 text-[12.5px]">
+            <span className="w-56">{t("prefs.recentsCount")}</span>
+            <input type="number" min={1} max={20} step={1} value={recents} onChange={(e) => setRecents(e.target.value)} disabled={!editable} className={`${input} w-24`} />
           </label>
         </Section>
 

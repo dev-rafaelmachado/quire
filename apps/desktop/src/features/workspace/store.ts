@@ -65,6 +65,8 @@ export function settingsWithPreset(config: ConfigView, projectName: string, pres
     language: config.language,
     projects,
     rememberSeen: config.rememberSeen,
+    onOpen: config.onOpen,
+    recents: config.recents,
   };
 }
 
