@@ -71,6 +71,7 @@ export type { CliOpen_Serialize as CliOpen } from "./bindings";
 export type { Bulk, BulkAction, FileSeen, NoBase, NoDiff, OpenOrigin, PairInfo, SeenState, Shown, SeenOutcome_Serialize as SeenOutcome } from "./bindings";
 export type { CopyChanged_Serialize as CopyChanged, FileChanged_Serialize as FileChanged, SeenDiff_Serialize as SeenDiff } from "./bindings";
 export type { OnOpenView } from "./bindings";
+export type { Access, LinkState, ExternalLink_Serialize as ExternalLink } from "./bindings";
 export type { SignalKind, QueueFilter, UnknownCause, ReasonTarget, CopyIdentity, ProjectOption, KindOption, ScanPathError } from "./bindings";
 export type { TargetKind, UsedKind, ChainTask, ChainValidation, LintCount, Problem, Rule, Severity, Commit, LogPage, ChangeStatus, Leak, LeakKind } from "./bindings";
 

@@ -88,7 +88,7 @@ describe("spec view", () => {
     expect(screen.getByRole("tab", { name: "Outros arquivos (3)" })).toBeTruthy();
   });
 
-  it("lists excluded entries with their state, never as files to open (C4a, SCP-02, SCP-03)", () => {
+  it("lists excluded entries with their state, as links to inspect (C4a, C4b, SCU-01)", () => {
     const show = vi.fn(async () => undefined);
     useSpecView.setState({
       detail: detail({
@@ -103,13 +103,14 @@ describe("spec view", () => {
     });
     render(<OthersBar />);
     const bar = screen.getByRole("group", { name: "Arquivos fora do conjunto do preset" });
-    expect(within(bar).getAllByRole("button").map((b) => b.textContent)).toEqual(["notes.md"]);
-    const outside = within(bar).getByText("fora da worktree").parentElement!;
-    expect(outside.textContent).toBe("design.mdfora da worktree");
-    expect(outside.getAttribute("title")).toContain("fora da worktree");
-    expect(within(bar).getByText("link quebrado").parentElement!.textContent).toBe("tasks.mdlink quebrado");
-    fireEvent.click(within(bar).getByText("design.md"));
-    expect(show).not.toHaveBeenCalled();
+    const buttons = within(bar).getAllByRole("button");
+    expect(buttons.map((b) => b.textContent)).toEqual(["notes.md", "design.mdfora da worktree", "tasks.mdlink quebrado"]);
+    // Words with the icon, never the colour alone; the hint is the app's tooltip, not `title`.
+    expect(tipOf(buttons[1]!)).toContain("fora da worktree");
+    expect(tipOf(buttons[2]!)).toContain("não existe");
+    // The click shows the link panel (the store reads nothing out of the worktree for it).
+    fireEvent.click(buttons[1]!);
+    expect(show).toHaveBeenCalledWith("design.md");
   });
 
   it("renders header chips and opens the issue from the tracker base (VIW-07)", () => {
