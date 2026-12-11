@@ -126,6 +126,16 @@ T12 → T32
 - [ ] O lint mostra códigos internos em inglês ("outside_repo", "does not resolve") para um link que existe. Traduzir e explicar o motivo.
 - [ ] Contagem divergente: o cabeçalho diz "3 versões" e a fila diz "2 versões entre 3 cópias". Usar a mesma contagem e as mesmas palavras nos dois.
 
+#### Para a v0.5: limites conhecidos da auditoria do Cipher em `b6ab3f8` (`auditoria-v0-4-cipher-recheck3.md`, 2026-12-11)
+
+> Não bloqueiam a v0.4 no cenário validado (uma pessoa, cache em disco local, perfil privado). As notas de versão, o README e o CHANGELOG já dizem que pastas sincronizadas não são detectadas e que a checagem do Windows é estrita.
+
+- [ ] Política do Windows em perfis corporativos: um grupo com poder de alteração, um dono delegado ou uma entrada de tipo desconhecido leva à recusa mesmo quando a permissão efetiva é segura. Avaliar a permissão efetiva (permitir e negar juntos) e testar com OneDrive, perfil gerenciado e uma segunda conta real.
+- [ ] Rota inteira no Windows: hoje a checagem cobre o pai imediato e a pasta de estado. Percorrer todos os antepassados, manter a identidade da pasta presa à mesma abertura durante a sessão e incluir `FILE_WRITE_ATTRIBUTES` na máscara de controle.
+- [ ] Enumerações fora do leitor de escopo: `scan::list` ainda chama `read_dir` numa pasta que passou a apontar para fora, e o lint e o watcher têm enumerações próprias. Recusar a pasta antes de listar, como o histórico já faz na saída.
+- [ ] Fluxo de temporários: a listagem e a remoção com clique usam o caminho da instância sem revalidar a pasta. Revalidar o escopo da pasta antes de listar e de remover.
+- [ ] Migração de WAL legado: com `journal_mode=DELETE` o journal passa na checagem, mas a migração de um `seen.sqlite` antigo em WAL com acesso de uma segunda conta real não foi verificada. Cobrir com teste no Windows.
+
 ### Fase 5: Fechamento
 
 ```
