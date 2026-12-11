@@ -115,7 +115,7 @@ function Body({ result, name, instanceId }: { result: SeenDiff; name: string; in
               {t("changes.fromPair")}
             </p>
           ) : null}
-          <DiffView before={result.before} after={result.after} label={t("changes.diffLabel", { file: name })} />
+          <DiffView before={result.before} after={result.after} label={t("changes.diffLabel", { file: name })} reveal />
         </div>
       );
     case "same":

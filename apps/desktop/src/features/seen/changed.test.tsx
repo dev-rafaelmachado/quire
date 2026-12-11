@@ -233,6 +233,22 @@ describe("Ver o que mudou", () => {
     expect(markSeen).not.toHaveBeenCalled();
   });
 
+  it("opens the diff on the first change, scrolling only the diff (T29r5)", async () => {
+    const lines = Array.from({ length: 80 }, (_, i) => `linha acme ${i + 1}`);
+    const after = lines.map((l, i) => (i === 59 ? "linha acme 60 alterada" : l)).join("\n");
+    seenDiff.mockResolvedValue({ kind: "ready", before: lines.join("\n"), after, seenAt: SEEN, fromPair: false, newer: false });
+    open();
+    const scroller = await waitFor(() => {
+      const el = document.querySelector<HTMLElement>("[data-changes-view] .cm-scroller");
+      expect(el).not.toBeNull();
+      return el as HTMLElement;
+    });
+    await waitFor(() => expect(scroller.scrollTop).toBeGreaterThan(0));
+    // Some lines of context stay above the change.
+    expect(scroller.scrollTop).toBeLessThan(59 * 14);
+    expect(document.documentElement.scrollTop).toBe(0);
+  });
+
   it("says loading while the backend compares (CHG-05)", async () => {
     seenDiff.mockReturnValue(new Promise(() => undefined));
     open();
