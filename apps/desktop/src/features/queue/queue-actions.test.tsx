@@ -22,7 +22,7 @@ vi.mock("../../lib/ipc", () => ({
 
 const { QueueView } = await import("./QueueView");
 const { setQueueSource, useQueue } = await import("./store");
-const { startQueueActionsDemo } = await import("./actionsDemo");
+const { pretendHover, startQueueActionsDemo } = await import("./actionsDemo");
 const { demoView } = await import("./demo");
 const { NO_FILTER, rowsOf } = await import("./model");
 const { notSeeable, rowFingerprint, useQueueActions } = await import("./actions");
@@ -434,5 +434,29 @@ describe("?demo= states", () => {
     startQueueActionsDemo("queueannounce");
     await waitFor(() => expect(live().textContent).toContain(`Marcada como vista: spec.md em ${BACKUP}.`));
     expect(() => row(BACKUP, "Mudou desde o visto")).toThrow();
+  });
+
+  it("queuehover shows the first row as under the pointer: every :hover rule also matches it and its ancestors", async () => {
+    const style = document.createElement("style");
+    style.textContent = ".a:hover { color: red } .hover\\:b:hover { color: red } @media (hover: hover) { .c:is(:where(.group\\/row):hover *) { opacity: 1 } } .d { color: red }";
+    document.head.append(style);
+    try {
+      render(<QueueView />);
+      await shown();
+      startQueueActionsDemo("queuehover");
+      const first = document.querySelector<HTMLElement>("[data-row]") as HTMLElement;
+      await waitFor(() => expect(first.hasAttribute("data-demo-hover")).toBe(true));
+      expect(first.closest("li")?.hasAttribute("data-demo-hover")).toBe(true);
+      expect(document.querySelectorAll("[data-row][data-demo-hover]")).toHaveLength(1);
+      const rules = [...(style.sheet as CSSStyleSheet).cssRules];
+      const text = rules.map((r) => r.cssText).join(" ");
+      expect(text).toContain(".a:is(:hover, [data-demo-hover])");
+      expect(text).toContain(".hover\\:b:is(:hover, [data-demo-hover])");
+      expect(text).toContain(":where(.group\\/row):is(:hover, [data-demo-hover]) *");
+      expect(text).toContain("(hover: hover)");
+      expect(pretendHover(first)).toBe(0);
+    } finally {
+      style.remove();
+    }
   });
 });
