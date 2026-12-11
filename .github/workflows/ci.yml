@@ -32,7 +32,7 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
             libwebkit2gtk-4.1-dev build-essential curl wget file \
-            libxdo-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev
+            libxdo-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev strace
 
       - uses: pnpm/action-setup@v6
 
@@ -65,6 +65,28 @@ jobs:
 
       - name: test (frontend)
         run: pnpm -r test
+
+      # §7.2 A-4, TEC-07 (d): zero network attempts in the app's operations. The Rust tests (scan,
+      # index, triage, lint, state, watcher, HTML export view, desktop commands, on generated
+      # fixtures), `quire lint` and the front-end tests (HTML export included) run again in a
+      # network namespace with only a loopback that is down, under strace on connect/sendto/
+      # sendmsg; any AF_INET/AF_INET6 or DNS attempt fails the step, even a refused one. The
+      # production CSP is guarded by apps/desktop/src/app/csp.test.ts, in `test (frontend)`
+      # on both systems. Everything that may use the network (apt, cargo and pnpm downloads)
+      # is in the declared steps above; the script builds offline (--frozen).
+      # Linux only: the check needs Linux namespaces and strace. The Rust core and the front
+      # end it observes are the same code on Windows; Windows-only paths (console helper, MSI)
+      # are observed in the level B package test (§7.2 B-6, decision D1 of the stories).
+      - name: no network in the app's operations (Linux)
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          # Ubuntu 24.04 restricts unprivileged user namespaces through AppArmor; allow them so
+          # `unshare --net --map-current-user` needs no root and the tests run as the runner user.
+          if [ -e /proc/sys/kernel/apparmor_restrict_unprivileged_userns ]; then
+            sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          fi
+          scripts/check-no-network.sh
 
       # v0.2 T11 spike: rename semantics on the runner's file system (ext4 on Linux, NTFS on
       # Windows). A measurement for the Journal, so it never blocks the build.
@@ -160,6 +182,24 @@ jobs:
           Write-Output "pwsh and cmd: quire lint exit codes 0, 1, 2 and 3 as on Linux"
           # The runner ends a pwsh step with the last native exit code (1, expected above).
           exit 0
+
+  # TEC-05: every commit of the pull request follows Conventional Commits, in English, with no
+  # Co-Authored-By trailer (AGENTS.md). Merge commits may keep `merge: ...` or `Merge ...`.
+  # The range is the pull request's own commits (base..head), so the full history is fetched.
+  commits:
+    name: conventional commits (TEC-05)
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - name: Check the commits of the pull request
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+          HEAD: ${{ github.event.pull_request.head.sha }}
+        run: scripts/check-commits.sh "$BASE..$HEAD"
 
   # PKG-01, TD-38: the standalone quire-cli builds and passes its tests on a runner without the
   # Tauri system dependencies (no libwebkit2gtk), and needs only the base system libraries.
