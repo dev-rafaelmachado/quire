@@ -134,7 +134,7 @@ fn read_file(
             | ScopeError::NotAFile
             | ScopeError::NotAFolder
             | ScopeError::Io(_)),
-        ) => Err(e.to_string()),
+        ) => Err(e.reason()),
     }
 }
 

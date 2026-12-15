@@ -185,6 +185,17 @@ describe("Precisa de mim (A2b)", () => {
     expect(long.startsWith("aguardando teste manual")).toBe(true);
   });
 
+  it("says in words why a file or the folder was not read, never by the internal code (MSG-03, MSG-04)", () => {
+    const rows = queue().groups.flatMap(rowsOf);
+    const row = rows.find((r) => r.type === "reason" && r.kind === "unreadable");
+    if (row?.type !== "reason") throw new Error("no unreadable row in the demo queue");
+    const said = (file: string, reason: string) =>
+      reasonText({ ...row, reasons: row.reasons.map((r) => ({ ...r, signal: { ...r.signal, origin: { kind: "file" as const, file, reason } } })) });
+    expect(said("spec.md", "special_file")).toBe("spec.md: arquivo especial, não lido");
+    expect(said(".", "folder_outside")).not.toContain("folder_outside");
+    expect(said("spec.md", "Permission denied (os error 13)")).toBe("spec.md: Permission denied (os error 13)");
+  });
+
   it("names the file that changed since seen, not a count alone", () => {
     const changed = (spec: string) => {
       const g = queue().groups.find((x) => x.spec === spec) as View["groups"][number];

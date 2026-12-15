@@ -106,12 +106,13 @@ pub fn sources_from_index(index: &Index, config: &Config) -> Result<Vec<CopySour
 }
 
 /// Why a file or the folder was left out: a stable code the UI translates when Quire is the one
-/// that refused it, else the words of the system.
+/// that refused it, else the words of the system (as [`ScopeError::reason`]).
 fn skip_reason(reason: &SkipReason) -> String {
     match reason {
         SkipReason::TooLarge => format!("larger than {} bytes", lint::MAX_BYTES),
         SkipReason::NotText => "not UTF-8 text".to_owned(),
         SkipReason::Unreadable(e) => e.clone(),
+        SkipReason::Special => ScopeError::NotAFile.reason(),
         SkipReason::Refused(why) => why.code().to_owned(),
     }
 }
@@ -168,9 +169,7 @@ fn load_checked(source: &CopySource, siblings: Vec<Sibling>) -> (CopyInput, usiz
                 | ScopeError::NotAFile
                 | ScopeError::NotAFolder
                 | ScopeError::Io(_)),
-            ) => Input::Unreadable {
-                reason: e.to_string(),
-            },
+            ) => Input::Unreadable { reason: e.reason() },
         }
     } else {
         Input::Missing

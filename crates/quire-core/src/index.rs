@@ -28,7 +28,7 @@ use crate::model::{self, Instance, InstanceKind};
 use crate::parse;
 use crate::preset::{self, Preset, TasksGrammar};
 use crate::scan::{Discovery, ScanEvent, scan_with_worktrees};
-use crate::scope::Dir;
+use crate::scope::{Dir, Item};
 
 /// 2: full-text search tables (v0.2, TD-15). 3: references. 4: `instances.unreadable`. A cache
 /// with another version is rebuilt.
@@ -985,17 +985,27 @@ struct SpecFolder<'a> {
     stats: Vec<(String, u64, Option<i64>)>,
 }
 
-/// Size and time of `files`, read from the open folder `dir`.
+/// Size and time of `files`, read from the open folder `dir`. A special file has no size of its
+/// own: it is kept with the time of its entry, so the spec still shows it (MSG-04).
 fn stat_files(dir: &Dir, files: &[String]) -> Vec<(String, u64, Option<i64>)> {
     files
         .iter()
         .filter_map(|name| {
-            let stat = dir.stat_file(OsStr::new(name))?;
-            let mtime = stat
-                .modified
+            let name_os = OsStr::new(name);
+            let (len, modified) = match dir.stat_file(name_os) {
+                Some(stat) => (stat.len, stat.modified),
+                None => {
+                    let entry = dir.stat(name_os).ok()?;
+                    if dir.item(name_os, entry.kind) != Item::Special {
+                        return None;
+                    }
+                    (0, entry.modified)
+                }
+            };
+            let mtime = modified
                 .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
                 .and_then(|d| i64::try_from(d.as_millis()).ok());
-            Some((name.clone(), stat.len, mtime))
+            Some((name.clone(), len, mtime))
         })
         .collect()
 }

@@ -148,6 +148,9 @@ pub enum SkipReason {
     NotText,
     /// The system refused to read it (permission, lock, I/O error): the lint is incomplete.
     Unreadable(String),
+    /// A named pipe, socket or device in the place of a file: it is never read (MSG-04), so the
+    /// lint is incomplete.
+    Special,
     /// The spec folder itself was not listed: it leads out of the project (ESC-03).
     Refused(Refusal),
 }
@@ -157,7 +160,7 @@ impl SkipReason {
     pub fn is_failure(&self) -> bool {
         match self {
             Self::TooLarge | Self::NotText => false,
-            Self::Unreadable(_) | Self::Refused(_) => true,
+            Self::Unreadable(_) | Self::Special | Self::Refused(_) => true,
         }
     }
 }
@@ -180,7 +183,7 @@ impl SpecInput {
 /// Larger files are skipped, like the index does (A8).
 pub const MAX_BYTES: u64 = 4 * 1024 * 1024;
 
-/// The text of `path`; `Ok(None)` when it is missing, not a file, or not a file of the worktree
+/// The text of `path`; `Ok(None)` when it is missing, a folder, or not a file of the worktree
 /// `root` (a link out of it or a broken link, C4a). The file is opened through the scope reader
 /// and only the open file is read, so a link pointed out of the worktree after the check is
 /// never read (SCP-04, SCP-05). The reader refuses a folder, named pipe, socket or device
@@ -190,9 +193,10 @@ fn read_text(root: &Path, path: &Path) -> Result<Option<String>, SkipReason> {
     let unreadable = |e: std::io::Error| SkipReason::Unreadable(e.to_string());
     let (mut file, _, meta) = match crate::scope::open_checked_meta(root, path) {
         Ok(opened) => opened,
-        Err(
-            ScopeError::Outside | ScopeError::Broken | ScopeError::Missing | ScopeError::NotAFile,
-        ) => return Ok(None),
+        Err(ScopeError::Outside | ScopeError::Broken | ScopeError::Missing) => return Ok(None),
+        // A folder named `*.md` is no file of the spec.
+        Err(ScopeError::NotAFile) if path.is_dir() => return Ok(None),
+        Err(ScopeError::NotAFile) => return Err(SkipReason::Special),
         // Gone between the listing and the read: as if it was never there.
         Err(ScopeError::Io(e)) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
         Err(ScopeError::Io(e)) => return Err(unreadable(e)),
@@ -368,7 +372,8 @@ mod tests {
     }
 
     /// A named pipe as a Markdown file of the spec and as `STATE.md` does not hold the lint up:
-    /// both are left out like a folder named `*.md`, without waiting for a writer.
+    /// both are said to be special files, without waiting for a writer (MSG-04). A folder named
+    /// `*.md` is no file of the spec, and nothing is said about it.
     #[test]
     fn named_pipes_do_not_block_the_lint() {
         use crate::scope::pipe;
@@ -378,12 +383,18 @@ mod tests {
         let dir = work.join(".specs/features/acme-1");
         fs::create_dir_all(&dir).unwrap();
         fs::write(dir.join("spec.md"), "# Spec\n").unwrap();
-        pipe::make(&dir.join("design.md"));
-        pipe::make(&work.join(".specs/STATE.md"));
+        fs::create_dir_all(dir.join("notes.md")).unwrap();
+        let pipes = [dir.join("design.md"), work.join(".specs/STATE.md")];
+        pipes.iter().for_each(|p| pipe::make(p));
 
         let input = pipe::within(move || SpecInput::read(&dir, &work));
         assert_eq!(input.files.keys().collect::<Vec<_>>(), ["spec.md"]);
         assert_eq!(input.state, None);
-        assert!(input.skipped.is_empty(), "{:?}", input.skipped);
+        let skipped = pipes.map(|path| Skipped {
+            path,
+            reason: SkipReason::Special,
+        });
+        assert_eq!(input.skipped, skipped);
+        assert!(input.is_incomplete());
     }
 }

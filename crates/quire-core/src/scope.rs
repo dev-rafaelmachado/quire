@@ -77,9 +77,18 @@ impl ScopeError {
             Self::Broken => "broken_link",
             Self::Missing => "missing",
             Self::Changed => "changed",
-            Self::NotAFile => "not_a_file",
+            Self::NotAFile => "special_file",
             Self::NotAFolder => "not_a_folder",
             Self::Io(_) => "io",
+        }
+    }
+
+    /// Why a file that is there was not read, for a screen: the code the UI translates when Quire
+    /// is the one that refused it, else the words of the system.
+    pub fn reason(&self) -> String {
+        match self {
+            Self::Io(e) => e.to_string(),
+            refused => refused.code().to_owned(),
         }
     }
 

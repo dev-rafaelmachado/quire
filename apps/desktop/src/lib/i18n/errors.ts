@@ -15,6 +15,12 @@ export function errorText(error: Pick<CmdError, "code"> & Partial<Pick<CmdError,
   return found === undefined ? text : t("errors.gitFound", { reason: text, found });
 }
 
+/** Why a file was not read, as the queue and the status of a spec say it: the translation of the
+ *  code when Quire refused it (MSG-04), else the words of the system as they came. */
+export function failureReason(reason: string): string {
+  return reason in ptBR.errors ? errorText({ code: reason }) : reason;
+}
+
 const USER_STATE = /^local state: cannot (read|write) (\S+?)(?: for (.+))?: (disk full|no permission|not private|shared with other users|write failed|read failed)$/;
 const REASON = {
   "disk full": "errors.userStateReasonFull",

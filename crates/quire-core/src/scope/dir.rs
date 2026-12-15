@@ -60,7 +60,7 @@ pub enum Item {
 pub struct Stat {
     pub len: u64,
     pub modified: Option<SystemTime>,
-    kind: Kind,
+    pub kind: Kind,
     /// `None` when the file system does not tell its files apart.
     id: Option<FileId>,
 }

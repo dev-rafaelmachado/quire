@@ -193,6 +193,63 @@ fn esc_01_a_folder_swapped_before_it_is_indexed_is_not_indexed() {
     assert_eq!(specs, ["acme-2"]);
 }
 
+// ---------------------------------------------------------------- special files
+
+/// MSG-04: a named pipe in the place of `spec.md`, `tasks.md` and `gates.jsonl`. The folder is
+/// still a spec, its files are known, the status and the queue say the pipes were not read, and
+/// nothing waits for a writer. Windows has no named pipe in a folder.
+#[cfg(unix)]
+#[test]
+fn msg_04_a_spec_made_of_pipes_is_still_shown_and_says_it_was_not_read() {
+    use super::pipe;
+    use crate::{status, triage};
+    use std::collections::BTreeMap;
+
+    const PIPES: [&str; 3] = ["gates.jsonl", "spec.md", "tasks.md"];
+    const CODE: &str = "special_file";
+    let t = Tree::new();
+    let spec = t.spec("acme-1");
+    fs::remove_file(spec.join("spec.md")).unwrap();
+    PIPES.iter().for_each(|f| pipe::make(&spec.join(f)));
+    let listing = scan::list(&t.work, &spec);
+    assert_eq!(listing.files, PIPES);
+    assert_eq!(listing.special, PIPES);
+
+    let work = t.work.clone();
+    let (known, status, read) = pipe::within(move || {
+        let config = Config::default();
+        let mut index = Index::open_in_memory().unwrap();
+        for _ in 0..2 {
+            let (paths, git) = (std::slice::from_ref(&work), &mut GitResolver::new());
+            index.reconcile(paths, &config, git, |_| {}).unwrap();
+        }
+        let sources = triage::sources_from_index(&index, &config).unwrap();
+        let source = sources.iter().find(|s| s.identity.spec == "acme-1");
+        let source = source.expect("a folder whose spec.md is a pipe is still a spec");
+        let known: Vec<String> = source.files.iter().map(|f| f.0.clone()).collect();
+        let status = status::read(&status::StatusSource {
+            dir: &source.dir,
+            repo_root: &source.repo_root,
+            preset: config.preset("sdd").unwrap(),
+            has_tasks: true,
+            has_gates: true,
+        });
+        (known, status, triage::load(source, vec![]).0)
+    });
+    assert_eq!(known, PIPES);
+    let status = format!("{status:?}");
+    assert_eq!(status.matches(CODE).count(), 2, "{status}");
+    let queued: BTreeMap<&str, &str> = read
+        .unreadable
+        .iter()
+        .map(|u| (u.file.as_str(), u.reason.as_str()))
+        .collect();
+    assert_eq!(queued, BTreeMap::from([("spec.md", CODE)]));
+    for input in [format!("{:?}", read.tasks), format!("{:?}", read.gates)] {
+        assert!(input.contains(CODE), "{input}");
+    }
+}
+
 // ---------------------------------------------------------------- lint
 
 #[test]

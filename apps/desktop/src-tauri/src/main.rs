@@ -620,6 +620,51 @@ mod tests {
         assert!(!list.to_string().contains(dir.to_str().unwrap()));
     }
 
+    /// MSG-04: pipes in the place of files of a spec. The spec keeps its tabs, and each file says
+    /// that it was not read. No command waits for a writer: the test would never end.
+    #[cfg(unix)]
+    #[test]
+    fn msg_04_a_spec_whose_files_are_pipes_opens_and_says_so() {
+        let (app, webview, _tmp) = app_on_fixtures("pipes");
+        // No watcher, which would scan again in the middle of the test.
+        commands::run_scan(app.handle()).unwrap();
+        let (instance_id, dir) = acme_142(&webview);
+        for name in ["spec.md", "tasks.md", "gates.jsonl"] {
+            let _ = std::fs::remove_file(dir.join(name));
+            let made = std::process::Command::new("mkfifo")
+                .arg(dir.join(name))
+                .status()
+                .unwrap();
+            assert!(made.success(), "mkfifo {name}");
+        }
+        commands::run_scan(app.handle()).unwrap();
+        triage_view::after_scan(app.handle(), None);
+
+        let list = invoke(&webview, "list_projects", json!({})).unwrap();
+        let specs = list[1]["specs"].as_array().unwrap();
+        let spec = specs
+            .iter()
+            .find(|s| s["folder"] == "acme-142-service-tokens")
+            .expect("a folder whose spec.md is a pipe is still a spec");
+        let get = json!({ "specId": spec["id"], "instanceId": instance_id });
+        let shown = invoke(&webview, "get_spec", get).unwrap();
+        assert!(shown["tabs"].to_string().contains("spec.md"), "{shown}");
+
+        let by_id = json!({ "instanceId": instance_id });
+        let read = json!({ "instanceId": instance_id, "name": "spec.md" });
+        for (command, args) in [
+            ("read_file", read),
+            ("get_tasks", by_id.clone()),
+            ("get_gates", by_id),
+        ] {
+            let e = invoke(&webview, command, args).unwrap_err();
+            assert_eq!(e["code"], "special_file", "{command}: {e}");
+        }
+        let all = json!({ "filter": { "projects": [], "kinds": [] } });
+        let queue = invoke(&webview, "triage_queue", all).unwrap().to_string();
+        assert!(queue.contains("special_file"), "{queue}");
+    }
+
     /// Moves the folder `at` to `aside` and puts a link to `target` in its place: a junction on
     /// Windows, which needs no privilege. The watcher and a scan may have it open for an instant.
     fn swap_folder(at: &std::path::Path, aside: &std::path::Path, target: &std::path::Path) {

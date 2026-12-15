@@ -445,6 +445,34 @@ fn files_over_the_limit_are_named_without_failing() {
     assert!(!err.contains("STATE.md"), "{err}");
 }
 
+/// MSG-04: a pipe in the place of a file of the spec is named as a special file, the run does not
+/// wait for it, and the result is not clean. Windows has no named pipe in a folder.
+#[cfg(unix)]
+#[test]
+fn a_pipe_in_the_place_of_a_file_is_named_and_exits_3() {
+    let lab = Lab::new();
+    let repo = lab.root.parent().unwrap().join("pipe");
+    let dir = repo.join(".specs").join("features").join("spec-x");
+    fs::create_dir_all(&dir).unwrap();
+    let made = Command::new("mkfifo").arg(dir.join("spec.md")).status();
+    assert!(made.unwrap().success());
+    let o = lab.lint(&repo, &["--preset", "generic", "--format", "json"]);
+    let err = stderr(&o);
+    assert_eq!(o.status.code(), Some(3), "{err}");
+    let file = ".specs/features/spec-x/spec.md";
+    assert!(
+        err.contains(&format!("quire: {file}: special file, not read\n")),
+        "{err}"
+    );
+    assert!(err.contains("1 file(s) could not be read"), "{err}");
+    let parsed: serde_json::Value = serde_json::from_str(&stdout(&o)).unwrap();
+    assert_eq!(parsed["specs"], 1, "the folder is still a spec");
+    assert_eq!(
+        parsed["skipped"],
+        serde_json::json!([{ "path": file, "reason": "special-file" }])
+    );
+}
+
 /// A link to a folder: a symbolic link on Unix, a junction on Windows (no privilege needed).
 fn folder_link(target: &Path, at: &Path) {
     #[cfg(unix)]

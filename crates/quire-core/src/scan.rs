@@ -27,7 +27,7 @@ pub struct Discovery {
     pub folder: String,
     /// The directory that contains `.specs` (a repository or worktree root).
     pub repo_root: PathBuf,
-    /// Names of the regular files directly inside `spec_dir`, sorted.
+    /// Names of the files directly inside `spec_dir`, sorted, as in [`Listing::files`].
     pub files: Vec<String>,
 }
 
@@ -274,8 +274,12 @@ pub(crate) fn specs_in(root: &Path, filter: &SpecFilter<'_>) -> Vec<ScanEvent> {
 /// The files of one spec folder, split by where they lead (C4a).
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Listing {
-    /// Files inside the worktree, and links to them, sorted: the files of the spec.
+    /// Files inside the worktree, and links to them, sorted: the files of the spec. A named pipe,
+    /// socket or device is one of them, so the spec is still found and says what was not read
+    /// (MSG-04); see `special`.
     pub files: Vec<String>,
+    /// Those of `files` that are no regular file, sorted. They are never opened to be read.
+    pub special: Vec<String>,
     /// Entries left out, sorted by name: links out of the worktree (SCP-02) and broken links
     /// (SCP-03). Their targets are never read.
     pub excluded: Vec<(String, Exclusion)>,
@@ -311,15 +315,21 @@ fn list_open(dir: &Dir) -> std::io::Result<Listing> {
             Item::File => out.files.push(name),
             Item::Outside => out.excluded.push((name, Exclusion::Outside)),
             Item::Broken => out.excluded.push((name, Exclusion::Broken)),
-            Item::Folder | Item::Special | Item::Missing => {}
+            Item::Special => {
+                out.special.push(name.clone());
+                out.files.push(name);
+            }
+            Item::Folder | Item::Missing => {}
         }
     }
     out.files.sort();
+    out.special.sort();
     out.excluded.sort();
     Ok(out)
 }
 
-/// Names of the files of the spec folder `dir` that lead inside `worktree`, sorted.
+/// Names of the files of the spec folder `dir` that lead inside `worktree`, sorted, as in
+/// [`Listing::files`].
 pub fn list_files(worktree: &Path, dir: &Path) -> Vec<String> {
     list(worktree, dir).files
 }

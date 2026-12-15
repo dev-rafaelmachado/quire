@@ -312,6 +312,12 @@ describe("status strip", () => {
     expect(strip().textContent).toContain("Próxima T8");
     cleanup();
 
+    // MSG-04: what Quire refused comes as a code, and is said in words.
+    show(read({ tasks: { kind: "unreadable", reason: "special_file" }, gate: { kind: "unreadable", reason: "special_file" } }), lint(0, 0));
+    expect(screen.getByRole("button", { name: "gates.jsonl ilegível: arquivo especial, não lido. Abrir o gates.jsonl" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: /tasks\.md.*arquivo especial, não lido/ })).toBeTruthy();
+    cleanup();
+
     show(read(), null, { code: "index_busy", message: "" });
     expect(strip().textContent).toContain("lint indisponível");
     expect(strip().textContent).toContain("Próxima T8");

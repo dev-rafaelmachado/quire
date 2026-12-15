@@ -1,6 +1,6 @@
 import { CheckCheck, CircleDashed, CircleDot, CircleX, FileQuestion, ListChecks, ShieldCheck, TriangleAlert } from "lucide-react";
 import type { ReactNode } from "react";
-import { errorText } from "../../lib/i18n/errors";
+import { errorText, failureReason } from "../../lib/i18n/errors";
 import { t } from "../../lib/i18n";
 import type { CmdError, GateStatus, LastGate, TasksStatus } from "../../lib/ipc";
 import { cx, ProgressBar, tooltipProps } from "../../ui";
@@ -152,7 +152,7 @@ function TasksItems({ tasks, canOpen }: { tasks: TasksStatus; canOpen: boolean }
         </Item>
       );
     case "unreadable": {
-      const label = t("statusStrip.tasksUnreadableLabel", { reason: tasks.reason });
+      const label = t("statusStrip.tasksUnreadableLabel", { reason: failureReason(tasks.reason) });
       return (
         <Item item="progress" label={label} tip={label} onClick={go && (() => go())}>
           <TriangleAlert aria-hidden="true" className={cx(ICON, "text-warn")} />
@@ -217,9 +217,9 @@ function GateItem({ gate, canOpen }: { gate: GateStatus; canOpen: boolean }) {
         </Item>
       );
     case "unreadable": {
-      const label = t("statusStrip.gatesUnreadableLabel", { reason: gate.reason });
+      const label = t("statusStrip.gatesUnreadableLabel", { reason: failureReason(gate.reason) });
       return (
-        <Item item="gate" label={label} tip={t("logs.unreadable", { reason: gate.reason })} onClick={go}>
+        <Item item="gate" label={label} tip={t("logs.unreadable", { reason: failureReason(gate.reason) })} onClick={go}>
           <FileQuestion aria-hidden="true" className={cx(ICON, "text-warn")} />
           <Fit className="text-warn">{t("statusStrip.gatesUnreadable")}</Fit>
         </Item>

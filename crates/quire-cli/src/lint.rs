@@ -82,7 +82,7 @@ struct JsonProblem<'a> {
 #[derive(Debug, Serialize)]
 struct JsonSkipped {
     path: String,
-    /// `unreadable`, `too-large` or `not-text`; for a folder that is not listed,
+    /// `unreadable`, `special-file`, `too-large` or `not-text`; for a folder that is not listed,
     /// `outside-worktree`, `broken-link` or `changed`.
     reason: &'static str,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -522,6 +522,7 @@ fn lint_all(
         for s in &input.skipped {
             let (reason, error) = match &s.reason {
                 SkipReason::Unreadable(e) => ("unreadable", Some(e.clone())),
+                SkipReason::Special => ("special-file", None),
                 SkipReason::TooLarge => ("too-large", None),
                 SkipReason::NotText => ("not-text", None),
                 SkipReason::Refused(why) => (refusal_reason(*why), None),
@@ -549,6 +550,7 @@ fn lint_all(
     for s in &skipped {
         let _ = match (s.reason, &s.error) {
             ("unreadable", Some(e)) => writeln!(err, "quire: cannot read {}: {e}", s.path),
+            ("special-file", _) => writeln!(err, "quire: {}: special file, not read", s.path),
             ("too-large", _) => writeln!(
                 err,
                 "quire: {}: skipped, larger than {} MiB",
@@ -576,7 +578,7 @@ fn lint_all(
     let failed = skipped.iter().filter(|s| s.is_failure()).count();
     let only_files = skipped
         .iter()
-        .all(|s| !s.is_failure() || s.reason == "unreadable");
+        .all(|s| !s.is_failure() || matches!(s.reason, "unreadable" | "special-file"));
 
     let count = |s: Severity| problems.iter().filter(|(_, p)| p.severity == s).count();
     let (errors, warnings, info) = (
