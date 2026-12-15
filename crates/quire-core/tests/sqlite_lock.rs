@@ -147,7 +147,7 @@ fn a_cache_locked_past_the_timeout_is_busy_and_kept() {
 fn opening_the_local_state_while_it_is_written_keeps_the_marks() {
     let tmp = tempfile::tempdir().unwrap();
     let dir = tmp.path().join("user-state");
-    userstate::ensure_dir(&dir).unwrap();
+    let dir = userstate::ensure_dir(&dir).unwrap();
     {
         let (mut store, _) = SeenStore::open(&dir, Limits::default()).unwrap();
         store.mark("acme/a/spec.md", "h1", Some("# A"), 1).unwrap();
@@ -156,6 +156,27 @@ fn opening_the_local_state_while_it_is_written_keeps_the_marks() {
     let other = hold_lock(&dir.join("seen.sqlite"), "", "BEGIN EXCLUSIVE");
     let (store, recreated) = SeenStore::open(&dir, Limits::default()).unwrap();
     other.join().unwrap();
+    assert_eq!(recreated, None);
+    assert_eq!(store.get("acme/a/spec.md").unwrap().unwrap().hash, "h1");
+}
+
+/// A database that stays locked is not a damaged one: the state is off, and everything the store
+/// holds is there at the next start (WIN-03).
+#[test]
+fn a_local_state_locked_for_too_long_is_kept() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = userstate::ensure_dir(&tmp.path().join("user-state")).unwrap();
+    let (mut store, _) = SeenStore::open(&dir, Limits::default()).unwrap();
+    store.mark("acme/a/spec.md", "h1", Some("# A"), 1).unwrap();
+    drop(store);
+    let other = rusqlite::Connection::open(dir.join("seen.sqlite")).unwrap();
+    other.execute_batch("BEGIN EXCLUSIVE").unwrap();
+    let err = SeenStore::open(&dir, Limits::default())
+        .map(|_| ())
+        .unwrap_err();
+    assert_eq!(err.code(), "user_state_failed");
+    drop(other);
+    let (store, recreated) = SeenStore::open(&dir, Limits::default()).unwrap();
     assert_eq!(recreated, None);
     assert_eq!(store.get("acme/a/spec.md").unwrap().unwrap().hash, "h1");
 }

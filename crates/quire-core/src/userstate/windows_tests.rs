@@ -10,7 +10,8 @@ use std::process::Command;
 
 use super::acl::{Access, access_of};
 use super::navigation::{Navigation, NavigationStore};
-use super::seen::{Limits, SeenStore};
+use super::seen::tests::{contents, has_both_marks, legacy_in_wal};
+use super::seen::{self, Limits, SeenStore};
 use super::{Failure, UserStateError, create_private, ensure_dir, make_private};
 
 const OWNER_ONLY: Access = Access {
@@ -63,15 +64,6 @@ fn owned_by_users(path: &Path) -> bool {
     false
 }
 
-fn listing(dir: &Path) -> Vec<std::ffi::OsString> {
-    let mut names: Vec<_> = fs::read_dir(dir)
-        .unwrap()
-        .map(|e| e.unwrap().file_name())
-        .collect();
-    names.sort();
-    names
-}
-
 fn shared(err: &UserStateError) {
     assert_eq!(err.failure, Failure::Shared, "{err}");
     assert_eq!(err.code(), "user_state_denied");
@@ -98,7 +90,7 @@ fn the_folder_and_its_files_are_private_even_in_a_folder_open_to_others() {
     fs::write(&existing, "{}").unwrap();
     open_to_others(&existing, false);
 
-    ensure_dir(&dir).unwrap();
+    let state = ensure_dir(&dir).unwrap();
     assert_eq!(access_of(&dir).unwrap(), OWNER_ONLY);
     assert_eq!(access_of(&existing).unwrap(), OWNER_ONLY);
 
@@ -121,16 +113,18 @@ fn the_folder_and_its_files_are_private_even_in_a_folder_open_to_others() {
     assert_eq!(access_of(&made).unwrap(), OWNER_ONLY);
 
     // A save goes through a temporary file and a rename; the result is private.
-    let (store, _, _) = NavigationStore::open(&dir);
+    let (store, _, _) = NavigationStore::open(&state);
     store.save(&Navigation::default()).unwrap();
     assert_eq!(access_of(&store.path()).unwrap(), OWNER_ONLY);
 
     // A file widened while the app was closed is narrowed at the next start.
-    open_to_others(&store.path(), false);
+    let file = store.path();
+    drop((store, state));
+    open_to_others(&file, false);
     open_to_others(&dir, true);
-    ensure_dir(&dir).unwrap();
+    let _state = ensure_dir(&dir).unwrap();
     assert_eq!(access_of(&dir).unwrap(), OWNER_ONLY);
-    assert_eq!(access_of(&store.path()).unwrap(), OWNER_ONLY);
+    assert_eq!(access_of(&file).unwrap(), OWNER_ONLY);
 }
 
 #[test]
@@ -205,20 +199,96 @@ fn an_existing_database_owned_by_another_account_is_not_opened_and_keeps_its_byt
     // The real path of `SeenStore::open`: the protection of the database fails, so no
     // connection is handed out, and it is not migrated, removed or started over.
     let tmp = tempfile::tempdir().unwrap();
-    let dir = tmp.path().join("user-state");
-    ensure_dir(&dir).unwrap();
+    let dir = ensure_dir(&tmp.path().join("user-state")).unwrap();
     drop(SeenStore::open(&dir, Limits::default()).unwrap());
-    let db = dir.join("seen.sqlite");
+    let db = dir.join(seen::FILE);
     if !owned_by_users(&db) {
         return;
     }
-    let before = fs::read(&db).unwrap();
-    let files = listing(&dir);
+    let before = contents(&dir);
     let err = SeenStore::open(&dir, Limits::default())
         .map(|_| ())
         .unwrap_err();
     shared(&err);
-    assert_eq!(err.file, "seen.sqlite");
-    assert_eq!(fs::read(&db).unwrap(), before);
-    assert_eq!(listing(&dir), files);
+    assert_eq!(err.file, seen::FILE);
+    assert_eq!(contents(&dir), before);
+}
+
+#[test]
+fn win_03_an_old_database_and_its_wal_are_private_before_they_are_opened_and_upgraded() {
+    // Left by an older version in a folder other accounts could read, with a committed
+    // transaction that only the WAL holds.
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path().join("user-state");
+    fs::create_dir(&dir).unwrap();
+    open_to_others(&dir, true);
+    legacy_in_wal(&dir, 2);
+    let before = contents(&dir);
+    for (name, _) in &before {
+        assert!(!access_of(&dir.join(name)).unwrap().owner_only, "{name}");
+    }
+
+    let state = ensure_dir(&dir).unwrap();
+    assert_eq!(access_of(&dir).unwrap(), OWNER_ONLY);
+    for (name, _) in &before {
+        assert_eq!(access_of(&dir.join(name)).unwrap(), OWNER_ONLY, "{name}");
+    }
+    // Only their lists changed so far.
+    assert_eq!(contents(&dir), before);
+
+    has_both_marks(&state);
+    assert_eq!(access_of(&dir.join(seen::FILE)).unwrap(), OWNER_ONLY);
+    has_both_marks(&state);
+}
+
+#[test]
+fn win_03_a_refused_location_leaves_an_old_database_as_it_was() {
+    // Users may change the folder above, the attributes of the state folder (what makes it a
+    // junction), or just the WAL.
+    let wal = format!("{}-wal", seen::FILE);
+    for (widened, rights) in [
+        ("", "(OI)(CI)M"),
+        ("", "(WA)"),
+        ("user-state", "(WA)"),
+        (&*format!("user-state\\{wal}"), "(W)"),
+    ] {
+        let tmp = tempfile::tempdir().unwrap();
+        let cache = tmp.path().join("cache");
+        let dir = cache.join("user-state");
+        fs::create_dir_all(&dir).unwrap();
+        legacy_in_wal(&dir, 2);
+        let path = if widened.is_empty() {
+            cache.clone()
+        } else {
+            cache.join(widened)
+        };
+        grant(&path, USERS, rights);
+        let before = contents(&dir);
+        let lists =
+            || [dir.clone(), dir.join(seen::FILE), dir.join(&wal)].map(|p| access_of(&p).unwrap());
+        let given = lists();
+
+        shared(&ensure_dir(&dir).unwrap_err());
+        // The same bytes, no file made or removed, and the lists as they were given.
+        assert_eq!(contents(&dir), before, "{widened} {rights}");
+        assert_eq!(lists(), given, "{widened} {rights}");
+    }
+}
+
+#[test]
+fn win_03_the_files_sqlite_makes_for_an_upgrade_are_private() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = ensure_dir(&tmp.path().join("user-state")).unwrap();
+    legacy_in_wal(&dir, 1);
+    let mut journals = 0;
+    SeenStore::open_watched(&dir, &mut |_| {
+        for (name, _) in contents(&dir) {
+            let access = access_of(&dir.join(&name)).unwrap();
+            assert!(access.owner_only && access.trusted_owner, "{name}");
+            journals += usize::from(name.ends_with("-journal"));
+        }
+        Ok(())
+    })
+    .unwrap();
+    assert!(journals > 0, "the upgrade made a journal");
 }

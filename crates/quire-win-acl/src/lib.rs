@@ -1,19 +1,20 @@
 //! Owner-only access to Quire's local state on Windows (USR-04), the counterpart of `0700` and
 //! `0600` on Unix, and the refusal of a location that cannot be made private.
 //!
-//! **Protecting.** [`restrict_dir`] and [`restrict_file`] give the `user-state` folder and each of
-//! its files a protected access list (nothing inherited from the folder above) with one entry:
-//! full control for the user running the app. The folder's entry is inherited by what is made in
-//! it later, so SQLite's journal and the temporary file of a save are private from the start.
+//! **Protecting.** The `user-state` folder and each of its files have a protected access list
+//! (nothing inherited from the folder above) with one entry: full control for the user running
+//! the app. They are made with it, not narrowed afterwards, and the folder's entry is inherited
+//! by what SQLite makes in it, so its journal is private from the start.
 //!
-//! **Refusing.** An access list alone does not make a location private: the owner of an object
-//! may always change its list, and whoever may write in, or change the list of, the folder above
-//! can delete, rename or replace the names in it. So the state is refused, not written, when
-//! ([`check_location`], for the folder that holds `user-state` and `user-state` itself;
-//! [`check_owner`], for every object inside):
+//! **Refusing.** An access list alone does not make a location private: whoever may change,
+//! rename or redirect a folder above it decides what its name leads to. So [`Route::open`] judges
+//! every folder from the volume root down, by the open object and not by its name, and keeps
+//! them open while the state is in use. The state is refused, not written, when any of them, or
+//! the state as found, has one of these ([`Exposure`]):
 //!
-//! - its **owner** is not a trusted principal: the user running the app (the `TokenUser` of the
-//!   process token), `SYSTEM` (`S-1-5-18`) or `BUILTIN\Administrators` (`S-1-5-32-544`).
+//! - an **owner** outside the policy: anyone but the user running the app (the `TokenUser` of
+//!   the process token), `SYSTEM` (`S-1-5-18`), `BUILTIN\Administrators` (`S-1-5-32-544`) or,
+//!   above the state only, `NT SERVICE\TrustedInstaller`, which owns the folders of Windows.
 //!   Administrators is there because an elevated process of an administrator creates objects
 //!   owned by that group, not by the user ("If members of the group create other objects, such
 //!   as files, the default owner is the Administrators group",
@@ -21,17 +22,13 @@
 //!   a non-elevated one, under UAC, uses the user,
 //!   <https://learn.microsoft.com/en-us/previous-versions/troubleshoot/windows-server/default-owner-objects-created-members-administrators-group-not-available>).
 //!   SYSTEM and the Administrators group can take any file anyway (privileges), so owning it
-//!   gives no one any access they lack. Any other owner, an ordinary account or a group such as
-//!   `Users`, is refused, and so is an object whose owner cannot be read;
-//! - (location only) its access list is missing (everyone has full access), or holds an entry
-//!   [`policy`] cannot read, or an allow entry that gives a right controlling names
-//!   ([`policy::CONTROL`]: add a file or a folder, delete a child, delete, change the list, take
-//!   ownership, after mapping `GENERIC_ALL` and `GENERIC_WRITE`) to any SID but the trusted
-//!   principals and the placeholders `CREATOR OWNER` (`S-1-3-0`, replaced by the creator, the
-//!   user, when inherited) and `OWNER RIGHTS` (`S-1-3-4`, the owner, already checked). Only entries
-//!   that count for the object itself or are inherited by a folder made in it are read; deny
-//!   entries only take rights away and are skipped (which can refuse a location they would
-//!   have made safe: refusing is the safe side).
+//!   gives no one any access they lack;
+//! - an **access list** that gives an account outside the policy a right that matters there
+//!   ([`policy::ANCESTOR`], [`policy::FOUND`], [`policy::PRIVATE`]), that is missing (everyone
+//!   has full access), or with an entry the rules cannot read;
+//! - a **redirection** (junction, symbolic link, mounted folder) on the way;
+//! - a **volume** that is not a disk of this computer under its own letter, or that does not
+//!   keep access lists.
 //!
 //! **`unsafe`.** This crate is the one place of the workspace allowed to use `unsafe`, a
 //! provisional exception recorded in TD-07 of `.specs/features/quire-v0-4/design.md` (subject
@@ -53,11 +50,13 @@ use std::io;
 pub mod policy;
 
 #[cfg(windows)]
+mod route;
+#[cfg(windows)]
 #[allow(unsafe_code)]
 mod win;
 
 #[cfg(windows)]
-pub use win::{Access, access_of, check_location, check_owner, restrict_dir, restrict_file};
+pub use route::{Access, Route, access_of, create_file, protect};
 
 /// An access list that could not be set, or read to be checked. The state is then not written
 /// at all rather than left readable by others (fail closed).
@@ -76,29 +75,45 @@ impl std::error::Error for NotPrivate {
     }
 }
 
-/// What lets another account control a location (see the crate documentation).
+/// Why a location cannot hold the state (see the crate documentation).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Exposure {
-    /// Owned by someone other than the user, SYSTEM or Administrators.
+    /// Owned by an account outside the policy.
     Owner,
-    /// An entry of its access list lets another account change its names or its list.
+    /// Its access list lets another account change it, or has an entry that cannot be evaluated.
     Entry,
     /// It has no access list at all: everyone has full access.
     NoList,
+    /// A junction, a symbolic link or a mounted folder, or a name that leads to another object
+    /// than the one judged.
+    Redirected,
+    /// Not on a disk of this computer that keeps access lists.
+    Volume,
+    /// Other accounts could read it, and something has it open.
+    InUse,
 }
 
-/// A location refused because another account controls it: nothing is written there.
+impl Exposure {
+    /// Another account controls the location, as opposed to one that cannot be made private.
+    pub fn is_shared(self) -> bool {
+        matches!(self, Self::Owner | Self::Entry | Self::NoList)
+    }
+}
+
+/// A location refused for what it is: nothing is written there.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Shared(pub Exposure);
 
 impl fmt::Display for Shared {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let why = match self.0 {
-            Exposure::Owner => "it is owned by another account",
-            Exposure::Entry => "its access list lets another account change it",
-            Exposure::NoList => "it has no access list",
-        };
-        write!(f, "other users can change it: {why}")
+        f.write_str(match self.0 {
+            Exposure::Owner => "other users can change it: it is owned by another account",
+            Exposure::Entry => "other users can change it: its access list lets another account",
+            Exposure::NoList => "other users can change it: it has no access list",
+            Exposure::Redirected => "its path leads somewhere else",
+            Exposure::Volume => "it is not on a local disk that keeps access lists",
+            Exposure::InUse => "other users could read it and it is open elsewhere",
+        })
     }
 }
 

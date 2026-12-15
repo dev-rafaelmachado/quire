@@ -6,7 +6,7 @@
 //! Nothing here writes the text of a seen version to a log or an error: errors name the file
 //! and, at most, the identity of the spec file (USR-04).
 
-use std::fs::{self, File, OpenOptions};
+use std::fs::{self, File};
 use std::io;
 use std::path::{Path, PathBuf};
 
@@ -45,18 +45,55 @@ pub fn dir_for(index_path: &Path) -> PathBuf {
         .join(DIR_NAME)
 }
 
+/// The folder of the state, as [`ensure_dir`] left it: private to the user. On Windows it keeps
+/// every folder from the volume root down to it open, so none of them can be renamed, removed or
+/// replaced while a store uses it (the stores keep a copy of it for that).
+#[derive(Debug, Clone)]
+pub struct StateDir {
+    path: PathBuf,
+    #[cfg(windows)]
+    route: std::sync::Arc<acl::Route>,
+}
+
+impl StateDir {
+    /// Whether the name still leads to the folder made private (always, except on Windows,
+    /// where the names the stores use are compared with the folder judged).
+    pub(crate) fn verify(&self) -> Result<(), UserStateError> {
+        #[cfg(windows)]
+        self.route
+            .verify()
+            .map_err(|e| UserStateError::from_io(DIR_NAME, &e))?;
+        Ok(())
+    }
+}
+
+impl std::ops::Deref for StateDir {
+    type Target = Path;
+    fn deref(&self) -> &Path {
+        &self.path
+    }
+}
+
+impl AsRef<Path> for StateDir {
+    fn as_ref(&self) -> &Path {
+        &self.path
+    }
+}
+
 /// Creates the folder, readable only by its owner (USR-04): `0700` on Unix; on Windows a
 /// protected access list for the current user alone, inherited by the files made in it later,
 /// and set again on every file already there (one copied in or left by an older version keeps
-/// no wider access). A list that cannot be set stops here: nothing is written (fail closed).
+/// no wider access).
 ///
-/// On Windows a location that cannot be made private is refused before anything is written
-/// ([`Failure::Shared`]): the folder that holds `user-state`, or `user-state` if it is already
-/// there, owned by another account or letting one make, delete or rename names in it or change
-/// its list or owner; or an object inside `user-state` owned by another account (its owner can
-/// widen its list again). The rules are in `crates/quire-win-acl` (`policy`).
-pub fn ensure_dir(dir: &Path) -> Result<(), UserStateError> {
-    let fail = |e: io::Error| UserStateError::from_io("user-state", &e);
+/// On Windows the whole way from the volume root is judged first, and nothing is written when it
+/// is refused: [`Failure::Shared`] when another account could change a folder of the way or the
+/// state itself, [`Failure::NotPrivate`] when the state cannot be made private there (a
+/// redirection, a volume that is not a local disk, a list that cannot be read or evaluated).
+/// The rules are in `crates/quire-win-acl`.
+pub fn ensure_dir(dir: &Path) -> Result<StateDir, UserStateError> {
+    let fail = |e: io::Error| UserStateError::from_io(DIR_NAME, &e);
+    #[cfg(windows)]
+    let route = std::sync::Arc::new(acl::Route::open(dir).map_err(fail)?);
     #[cfg(unix)]
     {
         use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
@@ -67,63 +104,37 @@ pub fn ensure_dir(dir: &Path) -> Result<(), UserStateError> {
             .map_err(fail)?;
         fs::set_permissions(dir, fs::Permissions::from_mode(0o700)).map_err(fail)?;
     }
-    #[cfg(windows)]
-    {
-        let parent = dir
-            .parent()
-            .filter(|p| !p.as_os_str().is_empty())
-            .unwrap_or_else(|| Path::new("."));
-        fs::create_dir_all(parent).map_err(fail)?;
-        acl::check_location(parent).map_err(fail)?;
-        match fs::create_dir(dir) {
-            Ok(()) => {}
-            // Made earlier, by this app or by someone else: checked like the folder above.
-            Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {
-                acl::check_location(dir).map_err(fail)?;
-            }
-            Err(e) => return Err(fail(e)),
-        }
-        acl::restrict_dir(dir).map_err(fail)?;
-        for entry in fs::read_dir(dir).map_err(fail)? {
-            let path = entry.map_err(fail)?.path();
-            acl::check_owner(&path).map_err(fail)?;
-            if path.is_dir() {
-                acl::restrict_dir(&path)
-            } else {
-                acl::restrict_file(&path)
-            }
-            .map_err(fail)?;
-        }
-    }
     #[cfg(not(any(unix, windows)))]
     fs::create_dir_all(dir).map_err(fail)?;
-    Ok(())
+    Ok(StateDir {
+        path: dir.to_path_buf(),
+        #[cfg(windows)]
+        route,
+    })
 }
 
-/// Opens a new file readable only by its owner (`0600` on Unix, the owner-only list on
-/// Windows), failing if it exists. On Windows a list that cannot be set removes the file.
+/// Opens a new file readable only by its owner from the start (`0600` on Unix, the owner-only
+/// list on Windows), failing if it exists.
 pub(crate) fn create_private(path: &Path) -> io::Result<File> {
-    let mut options = OpenOptions::new();
-    options.write(true).create_new(true);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt;
-        options.mode(0o600);
-    }
-    let file = options.open(path)?;
     #[cfg(windows)]
-    if let Err(e) = acl::restrict_file(path) {
-        drop(file);
-        let _ = fs::remove_file(path);
-        return Err(e);
+    return acl::create_file(path);
+    #[cfg(not(windows))]
+    {
+        let mut options = fs::OpenOptions::new();
+        options.write(true).create_new(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            options.mode(0o600);
+        }
+        options.open(path)
     }
-    Ok(file)
 }
 
 /// Narrows an existing file to its owner (`0600` on Unix, the owner-only list on Windows): a
 /// file left by an older version or copied in keeps no wider permission. On Windows a file
-/// owned by another account is refused (it could widen the list again), as `ensure_dir` does.
-/// Callers must not use the file when this fails.
+/// another account owns or could have changed is refused, as `ensure_dir` does. Callers must
+/// not use the file when this fails.
 pub(crate) fn make_private(path: &Path) -> io::Result<()> {
     #[cfg(unix)]
     {
@@ -131,10 +142,7 @@ pub(crate) fn make_private(path: &Path) -> io::Result<()> {
         fs::set_permissions(path, fs::Permissions::from_mode(0o600))?;
     }
     #[cfg(windows)]
-    {
-        acl::check_owner(path)?;
-        acl::restrict_file(path)?;
-    }
+    acl::protect(path)?;
     #[cfg(not(any(unix, windows)))]
     let _ = path;
     Ok(())
@@ -166,10 +174,11 @@ pub enum Failure {
     Denied,
     /// Any other error of the system or of SQLite.
     Other,
-    /// The access could not be limited to the user (Windows): nothing was written (USR-04).
+    /// The access could not be limited to the user (Windows: the way to the folder is redirected
+    /// or not on a local disk, or a list cannot be read or set): nothing was written (USR-04).
     NotPrivate,
-    /// The location is controlled by another account (Windows: owned by it, or its access list
-    /// lets it change the names in the folder): refused, nothing was written (USR-04, A3a).
+    /// Another account could change the location (Windows: it owns it or a folder above it, or
+    /// its access list lets it): refused, nothing was written (USR-04, A3a).
     Shared,
 }
 
@@ -228,8 +237,12 @@ impl UserStateError {
         #[cfg(windows)]
         {
             let refused = e.get_ref().and_then(|inner| {
-                if inner.is::<acl::Shared>() {
-                    Some(Failure::Shared)
+                if let Some(refusal) = inner.downcast_ref::<acl::Shared>() {
+                    Some(if refusal.0.is_shared() {
+                        Failure::Shared
+                    } else {
+                        Failure::NotPrivate
+                    })
                 } else if inner.is::<acl::NotPrivate>() {
                     Some(Failure::NotPrivate)
                 } else {

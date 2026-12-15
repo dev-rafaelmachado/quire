@@ -1,131 +1,287 @@
 //! The Win32 calls, compiled on Windows only: the one module of the workspace that allows
 //! `unsafe` (TD-07). Each `unsafe` block holds one unsafe operation and says, in a `SAFETY:`
 //! comment, why it holds; everything outside this module only sees the safe functions below.
+//! What they read is judged elsewhere: the rules in [`crate::policy`], the way to the state in
+//! `route`.
 
-use std::ffi::c_void;
+use std::ffi::{OsString, c_void};
+use std::fs::File;
 use std::io;
-use std::marker::PhantomData;
 use std::mem::offset_of;
-use std::os::windows::ffi::OsStrExt;
-use std::path::Path;
+use std::os::windows::ffi::{OsStrExt, OsStringExt};
+use std::os::windows::io::{AsRawHandle, FromRawHandle};
+use std::path::{Path, PathBuf};
 use std::ptr::{null, null_mut};
 
-use windows_sys::Win32::Foundation::{CloseHandle, ERROR_SUCCESS, HANDLE, LocalFree};
+use windows_sys::Win32::Foundation::{
+    CloseHandle, ERROR_ALREADY_EXISTS, ERROR_SUCCESS, GENERIC_WRITE, HANDLE, INVALID_HANDLE_VALUE,
+    LocalFree,
+};
 use windows_sys::Win32::Security::Authorization::{
-    GetNamedSecurityInfoW, SE_FILE_OBJECT, SetNamedSecurityInfoW,
+    GetSecurityInfo, SE_FILE_OBJECT, SetSecurityInfo,
 };
 use windows_sys::Win32::Security::{
-    ACCESS_ALLOWED_ACE, ACE_FLAGS, ACE_HEADER, ACL, ACL_REVISION, ACL_SIZE_INFORMATION,
-    AclSizeInformation, AddAccessAllowedAceEx, CONTAINER_INHERIT_ACE, DACL_SECURITY_INFORMATION,
-    EqualSid, GetAce, GetAclInformation, GetLengthSid, GetSecurityDescriptorControl,
-    GetTokenInformation, InitializeAcl, IsWellKnownSid, OBJECT_INHERIT_ACE,
+    ACCESS_ALLOWED_ACE, ACE_HEADER, ACL, ACL_REVISION, ACL_SIZE_INFORMATION, AclSizeInformation,
+    AddAccessAllowedAceEx, DACL_SECURITY_INFORMATION, GetAce, GetAclInformation, GetLengthSid,
+    GetSecurityDescriptorControl, GetTokenInformation, InitializeAcl, InitializeSecurityDescriptor,
     OWNER_SECURITY_INFORMATION, PROTECTED_DACL_SECURITY_INFORMATION, PSECURITY_DESCRIPTOR, PSID,
-    SE_DACL_PROTECTED, TOKEN_QUERY, TOKEN_USER, TokenUser, WELL_KNOWN_SID_TYPE,
-    WinBuiltinAdministratorsSid, WinCreatorOwnerRightsSid, WinCreatorOwnerSid, WinLocalSystemSid,
+    SE_DACL_PROTECTED, SECURITY_ATTRIBUTES, SECURITY_DESCRIPTOR, SetSecurityDescriptorControl,
+    SetSecurityDescriptorDacl, TOKEN_QUERY, TOKEN_USER, TokenUser,
 };
-use windows_sys::Win32::Storage::FileSystem::FILE_ALL_ACCESS;
+use windows_sys::Win32::Storage::FileSystem::{
+    CREATE_NEW, CreateDirectoryW, CreateFileW, FILE_ATTRIBUTE_NORMAL, FILE_ID_INFO,
+    FILE_READ_ATTRIBUTES, FILE_SHARE_DELETE, FILE_SHARE_READ, FILE_SHARE_WRITE, FileIdInfo,
+    GetDriveTypeW, GetFileInformationByHandleEx, GetFinalPathNameByHandleW,
+    GetVolumeInformationByHandleW, READ_CONTROL,
+};
+use windows_sys::Win32::System::SystemServices::{
+    FILE_PERSISTENT_ACLS, SECURITY_DESCRIPTOR_REVISION,
+};
 use windows_sys::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
 
 use crate::policy::{self, Entry, Principal};
-use crate::{not_private, shared};
 
-/// Gives `dir` the owner-only list, inherited by the files and folders made in it later.
-/// It does not check who owns `dir`: call [`check_location`] first.
-pub fn restrict_dir(dir: &Path) -> io::Result<()> {
-    set_owner_only(dir, OBJECT_INHERIT_ACE | CONTAINER_INHERIT_ACE).map_err(not_private)
-}
-
-/// Gives `file` the owner-only list, replacing whatever it had (a file copied in, or left by
-/// an older version, keeps no wider access). It does not check who owns `file`: call
-/// [`check_owner`] first.
-pub fn restrict_file(file: &Path) -> io::Result<()> {
-    set_owner_only(file, 0).map_err(not_private)
-}
-
-/// Refuses an object of the state (a file or a folder inside `user-state`) owned by anyone but
-/// the user, SYSTEM or Administrators: its owner could change its list back at any time.
-/// An owner that cannot be read is refused too ([`crate::NotPrivate`]).
-pub fn check_owner(path: &Path) -> io::Result<()> {
-    let user = User::current().map_err(not_private)?;
-    let descriptor = Descriptor::of(path).map_err(not_private)?;
-    let owner = descriptor.owner().map(|sid| sid.principal(&user));
-    policy::judge_owner(owner).map_err(shared)
-}
-
-/// Refuses a location that other accounts control: [`check_owner`], and an access list that
-/// lets anyone but the user, SYSTEM or Administrators make, delete or rename names in it or
-/// change its list or owner ([`policy::judge_list`]). For the folder that holds `user-state`
-/// and for `user-state` itself before it is narrowed.
-pub fn check_location(path: &Path) -> io::Result<()> {
-    let user = User::current().map_err(not_private)?;
-    let descriptor = Descriptor::of(path).map_err(not_private)?;
-    let owner = descriptor.owner().map(|sid| sid.principal(&user));
-    policy::judge_owner(owner).map_err(shared)?;
-    let entries = descriptor.entries(&user).map_err(not_private)?;
-    policy::judge_list(entries.as_deref()).map_err(shared)
-}
-
-/// What the access list of a path allows, as read back from the system.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Access {
+/// Who a file or a folder belongs to and what its access list says, as read from the system.
+pub(crate) struct Security {
+    /// `None` when it has no owner.
+    pub(crate) owner: Option<Principal>,
+    /// `None` when it has no list (everyone has full access).
+    pub(crate) entries: Option<Vec<Entry>>,
     /// The list does not take entries from the folder above.
-    pub protected: bool,
-    /// Number of entries in the list.
-    pub entries: u32,
-    /// Every entry allows, and only the user running the app (and there is at least one).
-    pub owner_only: bool,
-    /// The owner is the user, SYSTEM or Administrators ([`check_owner`] accepts it).
-    pub trusted_owner: bool,
+    pub(crate) protected: bool,
 }
 
-/// The owner and access list of `path` (USR-04 checks).
-pub fn access_of(path: &Path) -> io::Result<Access> {
-    let user = User::current()?;
-    let descriptor = Descriptor::of(path)?;
-    let protected = descriptor.protected()?;
-    let trusted_owner = descriptor
-        .owner()
-        .is_some_and(|sid| sid.principal(&user).trusted());
-    let Some(entries) = descriptor.entries(&user)? else {
-        // No list at all: everyone has full access.
-        return Ok(Access {
-            protected,
-            entries: 0,
-            owner_only: false,
-            trusted_owner,
-        });
-    };
-    let owner_only = !entries.is_empty()
-        && entries
-            .iter()
-            .all(|e| e.kind == policy::ACCESS_ALLOWED && e.principal == Principal::User);
-    Ok(Access {
-        protected,
-        entries: u32::try_from(entries.len()).map_err(io::Error::other)?,
-        owner_only,
-        trusted_owner,
+/// The owner and access list of `file`, opened with `READ_CONTROL`.
+pub(crate) fn security(file: &File, user: &User) -> io::Result<Security> {
+    let descriptor = Descriptor::of(file)?;
+    let user = user.bytes();
+    Ok(Security {
+        owner: descriptor.owner(&user),
+        entries: descriptor.entries(&user)?,
+        protected: descriptor.protected()?,
     })
 }
 
+/// What tells an object from every other one of the computer, whatever its name: the serial
+/// number of its volume and its number in it
+/// (<https://learn.microsoft.com/en-us/windows/win32/api/winbase/ns-winbase-file_id_info>).
+/// The number is not given to another object while this one is held open.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Identity {
+    pub(crate) volume: u64,
+    object: [u8; 16],
+}
+
+pub(crate) fn identity(file: &File) -> io::Result<Identity> {
+    let mut info = FILE_ID_INFO::default();
+    // SAFETY: the handle is open for as long as `file` is borrowed; `info` is a local
+    // `FILE_ID_INFO`, the type `FileIdInfo` asks for, valid for writes of the size passed.
+    let ok = unsafe {
+        GetFileInformationByHandleEx(
+            file.as_raw_handle(),
+            FileIdInfo,
+            (&raw mut info).cast::<c_void>(),
+            size_of::<FILE_ID_INFO>() as u32,
+        )
+    };
+    if ok == 0 {
+        return Err(io::Error::last_os_error());
+    }
+    Ok(Identity {
+        volume: info.VolumeSerialNumber,
+        object: info.FileId.Identifier,
+    })
+}
+
+/// Whether the file system `file` is in keeps and enforces access lists (NTFS and ReFS do, FAT
+/// does not:
+/// <https://learn.microsoft.com/en-us/windows/win32/api/fileapi/nf-fileapi-getvolumeinformationbyhandlew>).
+pub(crate) fn keeps_lists(file: &File) -> io::Result<bool> {
+    let mut flags = 0u32;
+    // SAFETY: the handle is open for as long as `file` is borrowed; `flags` is a local valid for
+    // writes; the other out pointers are optional and the lengths of the absent buffers are 0.
+    let ok = unsafe {
+        GetVolumeInformationByHandleW(
+            file.as_raw_handle(),
+            null_mut(),
+            0,
+            null_mut(),
+            null_mut(),
+            &mut flags,
+            null_mut(),
+            0,
+        )
+    };
+    if ok == 0 {
+        return Err(io::Error::last_os_error());
+    }
+    Ok(flags & FILE_PERSISTENT_ACLS != 0)
+}
+
+/// Whether `root` (`C:\`, with its backslash) is a disk of this computer: `DRIVE_FIXED`, so
+/// neither remote, removable nor of a type the system cannot tell
+/// (<https://learn.microsoft.com/en-us/windows/win32/api/fileapi/nf-fileapi-getdrivetypew>).
+pub(crate) fn is_fixed_drive(root: &Path) -> io::Result<bool> {
+    // `Win32_System_WindowsProgramming`, a feature this crate does not need otherwise.
+    const DRIVE_FIXED: u32 = 3;
+    let name = wide(root)?;
+    // SAFETY: `name` is a NUL-terminated UTF-16 string that outlives the call, which reads it.
+    Ok(unsafe { GetDriveTypeW(name.as_ptr()) } == DRIVE_FIXED)
+}
+
+/// The path of `file` with every link and substituted drive resolved, as `\\?\C:\…`
+/// (<https://learn.microsoft.com/en-us/windows/win32/api/fileapi/nf-fileapi-getfinalpathnamebyhandlew>).
+pub(crate) fn final_path(file: &File) -> io::Result<PathBuf> {
+    let mut name = vec![0u16; 512];
+    loop {
+        let len = u32::try_from(name.len()).map_err(io::Error::other)?;
+        // SAFETY: the handle is open for as long as `file` is borrowed; `name` holds `len`
+        // UTF-16 units and the call writes no more than that. Flags 0: the normalised name
+        // with a drive letter.
+        let written =
+            unsafe { GetFinalPathNameByHandleW(file.as_raw_handle(), name.as_mut_ptr(), len, 0) }
+                as usize;
+        if written == 0 {
+            return Err(io::Error::last_os_error());
+        }
+        if written < name.len() {
+            name.truncate(written);
+            return Ok(PathBuf::from(OsString::from_wide(&name)));
+        }
+        // Too small: `written` is the size it needs, with the NUL.
+        name.resize(written + 1, 0);
+    }
+}
+
+/// Makes the folder `path` with the owner-only list, passed on to what is made inside, from
+/// the start. `false`, changing nothing, when something has that name already.
+pub(crate) fn create_dir(path: &Path, user: &User) -> io::Result<bool> {
+    let name = wide(path)?;
+    let inherit = policy::OBJECT_INHERIT | policy::CONTAINER_INHERIT;
+    with_owner_only(user, inherit, |attributes| {
+        // SAFETY: `name` is a NUL-terminated UTF-16 string and `attributes` points to whole
+        // security attributes (see `with_owner_only`); both outlive the call, which reads them.
+        if unsafe { CreateDirectoryW(name.as_ptr(), attributes) } != 0 {
+            return Ok(true);
+        }
+        let error = io::Error::last_os_error();
+        if error.raw_os_error() == Some(ERROR_ALREADY_EXISTS as i32) {
+            return Ok(false);
+        }
+        Err(error)
+    })
+}
+
+/// Makes the file `path`, open for writing, with the owner-only list from the start; fails
+/// when something has that name already (`CREATE_NEW`, under which the list is applied:
+/// <https://learn.microsoft.com/en-us/windows/win32/api/fileapi/nf-fileapi-createfilew>).
+pub(crate) fn create_file(path: &Path, user: &User) -> io::Result<File> {
+    let name = wide(path)?;
+    with_owner_only(user, 0, |attributes| {
+        // SAFETY: `name` is a NUL-terminated UTF-16 string and `attributes` points to whole
+        // security attributes (see `with_owner_only`); both outlive the call, which reads them.
+        // The template handle is optional.
+        let handle = unsafe {
+            CreateFileW(
+                name.as_ptr(),
+                // Reading its attributes and its list back takes the other two.
+                GENERIC_WRITE | FILE_READ_ATTRIBUTES | READ_CONTROL,
+                FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                attributes,
+                CREATE_NEW,
+                FILE_ATTRIBUTE_NORMAL,
+                null_mut(),
+            )
+        };
+        if handle == INVALID_HANDLE_VALUE {
+            return Err(io::Error::last_os_error());
+        }
+        // SAFETY: `handle` is the valid file handle just opened, owned by no one else: the
+        // `File` is its one owner and closes it.
+        Ok(unsafe { File::from_raw_handle(handle) })
+    })
+}
+
+/// Runs `make` with the attributes of an object private from the start: the owner-only list,
+/// protected. The system adds nothing inherited to a list given this way
+/// (<https://learn.microsoft.com/en-us/windows/win32/secauthz/dacl-for-a-new-object>: "unless
+/// the SE_DACL_PROTECTED bit is set"). `make` only gets a pointer valid while it runs.
+fn with_owner_only<T>(
+    user: &User,
+    inherit: u8,
+    make: impl FnOnce(*const SECURITY_ATTRIBUTES) -> io::Result<T>,
+) -> io::Result<T> {
+    let acl = owner_only_acl(user.sid(), inherit)?;
+    let mut descriptor = SECURITY_DESCRIPTOR::default();
+    let target: PSECURITY_DESCRIPTOR = (&raw mut descriptor).cast::<c_void>();
+    // SAFETY: `target` points to the local `descriptor`, valid for writes of its type, which is
+    // the one this revision of the structure has.
+    if unsafe { InitializeSecurityDescriptor(target, SECURITY_DESCRIPTOR_REVISION) } == 0 {
+        return Err(io::Error::last_os_error());
+    }
+    // SAFETY: `target` is the descriptor just initialised; `acl` is a list built and initialised
+    // by `owner_only_acl`, which the descriptor points to: it lives to the end of this function,
+    // as the descriptor does.
+    if unsafe { SetSecurityDescriptorDacl(target, 1, acl.as_ptr().cast::<ACL>(), 0) } == 0 {
+        return Err(io::Error::last_os_error());
+    }
+    // SAFETY: `target` is the initialised descriptor; the call only changes its control bits.
+    if unsafe { SetSecurityDescriptorControl(target, SE_DACL_PROTECTED, SE_DACL_PROTECTED) } == 0 {
+        return Err(io::Error::last_os_error());
+    }
+    let attributes = SECURITY_ATTRIBUTES {
+        nLength: size_of::<SECURITY_ATTRIBUTES>() as u32,
+        lpSecurityDescriptor: target,
+        bInheritHandle: 0,
+    };
+    make(&attributes)
+}
+
+/// Replaces the access list of `file`, opened with `WRITE_DAC` and `READ_CONTROL`, with one
+/// protected entry for `user`, which what is made inside inherits as `inherit` says. By
+/// handle, so it is the object judged that changes. Objects already in a folder get only the
+/// inheritable entry and only where their list is not protected
+/// (<https://learn.microsoft.com/en-us/windows/win32/api/aclapi/nf-aclapi-setsecurityinfo>).
+pub(crate) fn set_owner_only(file: &File, user: &User, inherit: u8) -> io::Result<()> {
+    let acl = owner_only_acl(user.sid(), inherit)?;
+    // SAFETY: the handle is open for as long as `file` is borrowed; `acl` is a list built and
+    // initialised by `owner_only_acl`, owned by this function, and outlives the call, which only
+    // reads it. Only the list is set, so the owner, group and audit list pointers may be null.
+    let rc = unsafe {
+        SetSecurityInfo(
+            file.as_raw_handle(),
+            SE_FILE_OBJECT,
+            DACL_SECURITY_INFORMATION | PROTECTED_DACL_SECURITY_INFORMATION,
+            null_mut(),
+            null_mut(),
+            acl.as_ptr().cast::<ACL>(),
+            null(),
+        )
+    };
+    if rc != ERROR_SUCCESS {
+        return Err(win32(rc));
+    }
+    Ok(())
+}
+
 /// A block the system allocated with `LocalAlloc` and handed to us, freed exactly once when
-/// dropped, after every pointer into it (held by the [`Descriptor`] that owns it, and by the
-/// [`Sid`]s that borrow that descriptor) is gone.
+/// dropped, after every pointer into it (held by the [`Descriptor`] that owns it) is gone.
 struct LocalBox(PSECURITY_DESCRIPTOR);
 
 impl Drop for LocalBox {
     fn drop(&mut self) {
         if !self.0.is_null() {
-            // SAFETY: `self.0` was returned by `GetNamedSecurityInfoW`, which allocates it for
-            // the caller to free with `LocalFree`; `LocalBox` is built only there, is not `Clone`
+            // SAFETY: `self.0` was returned by `GetSecurityInfo`, which allocates it for the
+            // caller to free with `LocalFree`; `LocalBox` is built only there, is not `Clone`
             // and frees it only here, once. Every pointer into the block lives in the owning
-            // `Descriptor` or in values borrowing it, so none outlives this drop.
+            // `Descriptor`, so none outlives this drop.
             unsafe { LocalFree(self.0) };
         }
     }
 }
 
-/// The owner and access list of a file or a folder, read with `GetNamedSecurityInfoW`. The
-/// pointers point into `block` and are only used while `self` is alive.
+/// The owner and access list of a file or a folder, read with `GetSecurityInfo`. The pointers
+/// point into `block` and are only used while `self` is alive.
 struct Descriptor {
     owner: PSID,
     dacl: *const ACL,
@@ -134,19 +290,18 @@ struct Descriptor {
 }
 
 impl Descriptor {
-    fn of(path: &Path) -> io::Result<Self> {
-        let name = wide(path)?;
+    fn of(file: &File) -> io::Result<Self> {
         let mut owner: PSID = null_mut();
         let mut dacl: *mut ACL = null_mut();
         let mut block: PSECURITY_DESCRIPTOR = null_mut();
-        // SAFETY: `name` is a NUL-terminated UTF-16 string that outlives the call. `owner`,
-        // `dacl` and `block` are locals valid for writes of a pointer; the group and the audit
-        // list are not asked for, so their out pointers may be null. On success the system
-        // allocates `block` (moved at once into a `LocalBox`, which frees it) and `owner` and
-        // `dacl` point into it or are null.
+        // SAFETY: the handle is open for as long as `file` is borrowed. `owner`, `dacl` and
+        // `block` are locals valid for writes of a pointer; the group and the audit list are not
+        // asked for, so their out pointers may be null. On success the system allocates `block`
+        // (moved at once into a `LocalBox`, which frees it) and `owner` and `dacl` point into it
+        // or are null.
         let rc = unsafe {
-            GetNamedSecurityInfoW(
-                name.as_ptr(),
+            GetSecurityInfo(
+                file.as_raw_handle(),
                 SE_FILE_OBJECT,
                 OWNER_SECURITY_INFORMATION | DACL_SECURITY_INFORMATION,
                 &mut owner,
@@ -171,8 +326,8 @@ impl Descriptor {
     fn protected(&self) -> io::Result<bool> {
         let mut control = 0u16;
         let mut revision = 0u32;
-        // SAFETY: `self.block.0` is the live descriptor returned by `GetNamedSecurityInfoW`;
-        // `control` and `revision` are locals of the types the call writes.
+        // SAFETY: `self.block.0` is the live descriptor returned by `GetSecurityInfo`; `control`
+        // and `revision` are locals of the types the call writes.
         let ok = unsafe { GetSecurityDescriptorControl(self.block.0, &mut control, &mut revision) };
         if ok == 0 {
             return Err(io::Error::last_os_error());
@@ -181,18 +336,20 @@ impl Descriptor {
     }
 
     /// The owner, if the descriptor has one.
-    fn owner(&self) -> Option<Sid<'_>> {
-        (!self.owner.is_null()).then_some(Sid {
-            ptr: self.owner,
-            _descriptor: PhantomData,
-        })
+    fn owner(&self, user: &[u8]) -> Option<Principal> {
+        if self.owner.is_null() {
+            return None;
+        }
+        // SAFETY: not null, so the owner's SID, written whole by the system in the live `block`.
+        let sid = unsafe { sid_bytes(self.owner) };
+        Some(Principal::of(&sid, user))
     }
 
     /// The entries of the access list, or `None` when there is no list (everyone has full
     /// access). The SID and mask of an entry are read only for the types laid out as
     /// `ACCESS_ALLOWED_ACE` ([`policy::names_principal`]); an entry of such a type too short
-    /// for its SID is reported as another account with every right, so it is refused.
-    fn entries(&self, user: &User) -> io::Result<Option<Vec<Entry>>> {
+    /// for its SID is [`policy::UNREADABLE`], so it refuses the object.
+    fn entries(&self, user: &[u8]) -> io::Result<Option<Vec<Entry>>> {
         if self.dacl.is_null() {
             return Ok(None);
         }
@@ -226,19 +383,19 @@ impl Descriptor {
     }
 
     /// The entry at `ace`, a pointer returned by `GetAce` on this descriptor's list.
-    fn entry(&self, ace: *const u8, user: &User) -> Entry {
+    fn entry(&self, ace: *const u8, user: &[u8]) -> Entry {
         // SAFETY: `ace` points to an entry of the live list, and every entry, whatever its
         // type, starts with an `ACE_HEADER` the system wrote, so the bytes are initialised and
         // inside the list. Read unaligned, so nothing is assumed about the entry's alignment.
         let header = unsafe { ace.cast::<ACE_HEADER>().read_unaligned() };
-        let refused = Entry {
-            kind: header.AceType,
+        let unread = |kind| Entry {
+            kind,
             flags: header.AceFlags,
             mask: policy::GENERIC_ALL,
-            principal: Principal::Other,
+            principal: Principal::Other(vec![]),
         };
         if !policy::names_principal(header.AceType) {
-            return refused;
+            return unread(header.AceType);
         }
         // The entry is laid out as `ACCESS_ALLOWED_ACE`: header, mask, then the SID from
         // `SidStart` to the end of the entry (`AceSize` bytes from `ace`). Offsets and lengths are
@@ -248,7 +405,7 @@ impl Descriptor {
         // The fixed part of a SID: revision, count of sub-authorities, 6-byte authority.
         const SID_FIXED: usize = 8;
         if size < sid_at + SID_FIXED {
-            return refused;
+            return unread(policy::UNREADABLE);
         }
         let mask_at = ace.wrapping_add(offset_of!(ACCESS_ALLOWED_ACE, Mask));
         // SAFETY: the entry is `size` bytes from `ace`, inside the live list, and the mask lies
@@ -258,82 +415,33 @@ impl Descriptor {
         // SAFETY: byte 1 of the SID (its count of sub-authorities) lies inside the entry, as the
         // fixed 8 bytes of the SID do (checked above).
         let count = usize::from(unsafe { sid.wrapping_add(1).read() });
-        if size < sid_at + SID_FIXED + 4 * count {
-            return refused;
+        let length = SID_FIXED + 4 * count;
+        if size < sid_at + length {
+            return unread(policy::UNREADABLE);
         }
-        let sid = Sid {
-            ptr: sid.cast_mut().cast::<c_void>(),
-            _descriptor: PhantomData,
-        };
+        // SAFETY: the `length` bytes of the SID lie inside the entry (checked above), which the
+        // system wrote and nothing changes while `block` is alive; copied before it is freed.
+        let sid = unsafe { std::slice::from_raw_parts(sid, length) };
         Entry {
             kind: header.AceType,
             flags: header.AceFlags,
             mask,
-            principal: sid.principal(user),
+            principal: Principal::of(sid, user),
         }
     }
 }
 
-/// A SID inside a live [`Descriptor`] (or its list), borrowed from it.
-struct Sid<'a> {
-    ptr: PSID,
-    _descriptor: PhantomData<&'a Descriptor>,
-}
-
-impl Sid<'_> {
-    fn principal(&self, user: &User) -> Principal {
-        if self.equals(user.sid()) {
-            Principal::User
-        } else if self.is(WinLocalSystemSid) {
-            Principal::System
-        } else if self.is(WinBuiltinAdministratorsSid) {
-            Principal::Administrators
-        } else if self.is(WinCreatorOwnerSid) {
-            Principal::CreatorOwner
-        } else if self.is(WinCreatorOwnerRightsSid) {
-            Principal::OwnerRights
-        } else {
-            Principal::Other
-        }
-    }
-
-    fn equals(&self, other: PSID) -> bool {
-        // SAFETY: `self.ptr` is a SID the system wrote in the live descriptor this `Sid`
-        // borrows (whole: its length was checked against its entry, or it is the descriptor's
-        // owner); `other` is the user's SID, in a `User` the caller holds for this call.
-        unsafe { EqualSid(self.ptr, other) != 0 }
-    }
-
-    fn is(&self, kind: WELL_KNOWN_SID_TYPE) -> bool {
-        // SAFETY: `self.ptr` is a whole SID in the live descriptor (see `equals`); the call only
-        // reads it.
-        unsafe { IsWellKnownSid(self.ptr, kind) != 0 }
-    }
-}
-
-/// Replaces the access list of `path` with one protected entry for the current user.
-fn set_owner_only(path: &Path, flags: ACE_FLAGS) -> io::Result<()> {
-    let user = User::current()?;
-    let acl = owner_only_acl(user.sid(), flags)?;
-    let name = wide(path)?;
-    // SAFETY: `name` is a NUL-terminated UTF-16 string and `acl` a list built and initialised by
-    // `owner_only_acl`; both are owned by this function and outlive the call, which only reads
-    // them. Only the list is set, so the owner, group and audit list pointers may be null.
-    let rc = unsafe {
-        SetNamedSecurityInfoW(
-            name.as_ptr(),
-            SE_FILE_OBJECT,
-            DACL_SECURITY_INFORMATION | PROTECTED_DACL_SECURITY_INFORMATION,
-            null_mut(),
-            null_mut(),
-            acl.as_ptr().cast::<ACL>(),
-            null(),
-        )
-    };
-    if rc != ERROR_SUCCESS {
-        return Err(win32(rc));
-    }
-    Ok(())
+/// A copy of the bytes of `sid`.
+///
+/// # Safety
+///
+/// `sid` points to a whole SID that stays alive and unchanged during the call.
+unsafe fn sid_bytes(sid: PSID) -> Vec<u8> {
+    // SAFETY: a whole SID (the caller's promise); the call reads its count of sub-authorities.
+    let length = unsafe { GetLengthSid(sid) } as usize;
+    // SAFETY: `length` is the size of that SID, every byte of which is written, and it stays as
+    // it is during the call (the caller's promise); the bytes are copied here.
+    unsafe { std::slice::from_raw_parts(sid.cast::<u8>(), length) }.to_vec()
 }
 
 /// A list with one entry allowing everything to `sid`, in a buffer of `u64`s.
@@ -343,7 +451,7 @@ fn set_owner_only(path: &Path, flags: ACE_FLAGS) -> io::Result<()> {
 /// (4 bytes) and the entries it lays out after the 8-byte header hold `DWORD` masks at `DWORD`
 /// offsets from its start, so the start itself must be `DWORD`-aligned for those to be. A buffer
 /// of `u64`s is 8-aligned, which covers both.
-fn owner_only_acl(sid: PSID, flags: ACE_FLAGS) -> io::Result<Vec<u64>> {
+fn owner_only_acl(sid: PSID, flags: u8) -> io::Result<Vec<u64>> {
     // SAFETY: `sid` is the valid SID inside the token buffer of a `User` that the caller keeps
     // alive for this whole function.
     let sid_len = unsafe { GetLengthSid(sid) } as usize;
@@ -363,7 +471,16 @@ fn owner_only_acl(sid: PSID, flags: ACE_FLAGS) -> io::Result<Vec<u64>> {
     // SAFETY: `acl` is the list just initialised in `buf` with `size` bytes, room for its header
     // and this one entry (computed above, and checked by the call itself); `sid` is valid (see
     // `GetLengthSid` above) and is copied into the entry, so the list does not borrow it.
-    if unsafe { AddAccessAllowedAceEx(acl, ACL_REVISION, flags, FILE_ALL_ACCESS, sid) } == 0 {
+    if unsafe {
+        AddAccessAllowedAceEx(
+            acl,
+            ACL_REVISION,
+            u32::from(flags),
+            policy::FILE_ALL_ACCESS,
+            sid,
+        )
+    } == 0
+    {
         return Err(io::Error::last_os_error());
     }
     Ok(buf)
@@ -371,12 +488,12 @@ fn owner_only_acl(sid: PSID, flags: ACE_FLAGS) -> io::Result<Vec<u64>> {
 
 /// The user running the app: the `TOKEN_USER` of the process token, with the SID it points to,
 /// in one buffer aligned for it.
-struct User {
+pub(crate) struct User {
     buf: Vec<u64>,
 }
 
 impl User {
-    fn current() -> io::Result<Self> {
+    pub(crate) fn current() -> io::Result<Self> {
         let mut token: HANDLE = null_mut();
         // SAFETY: no argument and no precondition; the result is a pseudo handle for this
         // process that is always valid in it and needs no closing.
@@ -419,6 +536,13 @@ impl User {
             return Err(io::Error::last_os_error());
         }
         Ok(Self { buf })
+    }
+
+    /// The bytes of its SID.
+    fn bytes(&self) -> Vec<u8> {
+        // SAFETY: the SID of `sid`, written whole by `GetTokenInformation`, in the buffer of
+        // `self`, borrowed for this call.
+        unsafe { sid_bytes(self.sid()) }
     }
 
     fn sid(&self) -> PSID {

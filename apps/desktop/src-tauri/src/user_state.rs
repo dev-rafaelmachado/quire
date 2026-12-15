@@ -101,7 +101,8 @@ fn warning_of(e: &UserStateError) -> StatusError {
 
 impl UserState {
     /// Opens both files in `dir`, creating what is missing. A file started over is recorded
-    /// without content; a folder that cannot be made leaves the state off, with a warning.
+    /// without content; a folder that cannot be made, or made private, leaves the state off, with
+    /// a warning.
     pub fn open(dir: &Path) -> Self {
         Self::open_with(dir, Limits::default())
     }
@@ -116,17 +117,20 @@ impl UserState {
             changes: Mutex::new(ChangeTracker::new()),
             warning: Mutex::new(None),
         };
-        if let Err(e) = userstate::ensure_dir(dir) {
-            eprintln!("quire: {e}");
-            *lock(&state.warning) = Some(warning_of(&e));
-            return state;
-        }
-        let (store, nav, recreated) = NavigationStore::open(dir);
+        let dir = match userstate::ensure_dir(dir) {
+            Ok(dir) => dir,
+            Err(e) => {
+                eprintln!("quire: {e}");
+                *lock(&state.warning) = Some(warning_of(&e));
+                return state;
+            }
+        };
+        let (store, nav, recreated) = NavigationStore::open(&dir);
         if let Some(r) = recreated {
             eprintln!("quire: {r}");
         }
         *lock(&state.navigation) = Some((store, nav));
-        match SeenStore::open(dir, limits) {
+        match SeenStore::open(&dir, limits) {
             Ok((store, recreated)) => {
                 if let Some(r) = recreated {
                     eprintln!("quire: {r}");
@@ -194,10 +198,17 @@ impl UserState {
         lock(&self.changes).clear();
         match slot.as_mut() {
             Some(store) => store.forget(),
-            // Never opened: opening finishes any forget left halfway, then starts over.
+            // Never opened: the folder is judged again, then opening finishes any forget left
+            // halfway. What still does not open is forgotten without being read.
             None => {
-                let (mut store, _) = SeenStore::open(&self.dir, self.limits)?;
-                let done = store.forget();
+                let dir = userstate::ensure_dir(&self.dir)?;
+                let (store, done) = match SeenStore::open(&dir, self.limits) {
+                    Ok((mut store, _)) => {
+                        let done = store.forget();
+                        (store, done)
+                    }
+                    Err(_) => (SeenStore::open_forgotten(&dir, self.limits)?, Ok(())),
+                };
                 *slot = Some(store);
                 done
             }
@@ -332,8 +343,8 @@ impl UserState {
                 Ok(())
             }
             None => {
-                userstate::ensure_dir(&self.dir)?;
-                let (store, _, _) = NavigationStore::open(&self.dir);
+                let dir = userstate::ensure_dir(&self.dir)?;
+                let (store, _, _) = NavigationStore::open(&dir);
                 store.forget()?;
                 *slot = Some((store, Navigation::default()));
                 Ok(())
@@ -367,8 +378,8 @@ impl UserState {
     ) -> Result<(), UserStateError> {
         let mut slot = lock(&self.navigation);
         if slot.is_none() {
-            userstate::ensure_dir(&self.dir)?;
-            let (store, nav, _) = NavigationStore::open(&self.dir);
+            let dir = userstate::ensure_dir(&self.dir)?;
+            let (store, nav, _) = NavigationStore::open(&dir);
             *slot = Some((store, nav));
         }
         let Some((store, nav)) = slot.as_mut() else {
@@ -937,9 +948,10 @@ mod tests {
             ..Navigation::default()
         };
         us.save_navigation(nav.clone()).unwrap();
-        assert_eq!(NavigationStore::open(&dir).1, nav);
+        let again = userstate::ensure_dir(&dir).unwrap();
+        assert_eq!(NavigationStore::open(&again).1, nav);
         us.forget_navigation().unwrap();
-        assert_eq!(NavigationStore::open(&dir).1, Navigation::default());
+        assert_eq!(NavigationStore::open(&again).1, Navigation::default());
     }
 
     #[test]
@@ -952,6 +964,32 @@ mod tests {
         assert!(w.code.starts_with("user_state_"), "{w:?}");
         assert_eq!(us.info(true).marks, 0);
         assert!(us.forget_navigation().is_err());
+        assert!(us.forget_seen().is_err());
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn win_05_a_state_others_could_change_is_off_with_a_warning_and_nothing_is_written() {
+        // Users (`S-1-5-32-545`) may change the folder that would hold the state.
+        let tmp = tempfile::tempdir().unwrap();
+        let out = std::process::Command::new("icacls")
+            .arg(tmp.path())
+            .args(["/grant", "*S-1-5-32-545:(OI)(CI)M"])
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{out:?}");
+        let dir = tmp.path().join("user-state");
+        let us = UserState::open(&dir);
+        let w = us.warning().unwrap();
+        assert_eq!(w.code, "user_state_denied");
+        assert!(w.message.ends_with(": shared with other users"), "{w:?}");
+        // The app goes on without it, and nothing tried later writes there either.
+        assert_eq!(us.info(true).marks, 0);
+        assert_eq!(us.navigation(), Navigation::default());
+        assert!(us.save_navigation(Navigation::default()).is_err());
+        assert!(us.forget_navigation().is_err());
+        assert!(us.forget_seen().is_err());
+        assert!(!dir.exists());
     }
 
     #[test]
