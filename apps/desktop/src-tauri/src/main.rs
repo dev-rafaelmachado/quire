@@ -17,6 +17,7 @@ mod live;
 mod references;
 mod resume_view;
 mod search;
+mod start_error;
 mod state;
 mod triage_view;
 mod user_state;
@@ -33,6 +34,7 @@ fn specta_builder() -> tauri_specta::Builder<Rt> {
     tauri_specta::Builder::<Rt>::new()
         .commands(tauri_specta::collect_commands![
             commands::get_config,
+            commands::reload_config::<Rt>,
             commands::set_config::<Rt>,
             commands::start_scan::<Rt>,
             commands::get_watch_status,
@@ -105,6 +107,8 @@ fn specta_builder() -> tauri_specta::Builder<Rt> {
             user_state::UserStateStatus,
             triage_view::TriageChanged
         ])
+        // Given to the page when the app cannot start (MSG-02); no command returns it.
+        .typ::<start_error::StartErrorView>()
 }
 
 /// Generated TypeScript bindings, checked in and kept in sync by a test.
@@ -139,6 +143,12 @@ fn answer_before_tauri(
     quire_cli::answer_before_app(args, env, out, err)
 }
 
+/// The embedded configuration and assets, expanded only here so the binary has them once.
+#[cfg(not(test))]
+fn context() -> tauri::Context {
+    tauri::generate_context!()
+}
+
 #[cfg(not(test))]
 fn main() {
     use tauri::Manager;
@@ -157,7 +167,12 @@ fn main() {
     let state = match state::AppState::load() {
         Ok(s) => s,
         Err(e) => {
-            eprintln!("quire: cannot start: {e}");
+            eprintln!("quire: cannot start: {}", e.error);
+            if start_error::opens_window(&args, start_error::has_display())
+                && let Err(e) = start_error::show(&e.view(), context())
+            {
+                eprintln!("quire: cannot show the error in a window: {e}");
+            }
             std::process::exit(1);
         }
     };
@@ -201,7 +216,7 @@ fn main() {
             let _ = app.get_webview_window("main");
             Ok(())
         })
-        .run(tauri::generate_context!())
+        .run(context())
         .expect("error while running the Quire application");
 }
 
@@ -1696,6 +1711,53 @@ mod tests {
         }
     }
 
+    #[test]
+    fn def_04_a_section_missing_from_the_default_copy_opens_the_default_of_its_holders() {
+        // ACME-170: T2 is done only in the external worktree, the newest copy; the main copy and
+        // the worktree under `projects/` still have the old text.
+        let (app, webview, tmp) = app_on_fixtures("search-holders");
+        let opened = || {
+            scan_and_wait(&app, &webview);
+            let list = invoke(&webview, "list_projects", json!({})).unwrap();
+            let spec = list[1]["specs"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|s| s["folder"] == "acme-170-rate-limit")
+                .unwrap()
+                .clone();
+            let default = &spec["instances"][spec["defaultIndex"].as_u64().unwrap() as usize];
+            let found = invoke(&webview, "search", json!({ "input": { "text": "Retry-After", "projectId": null, "file": "tasks.md", "specId": spec["id"] } })).unwrap();
+            let mut branches: Vec<String> = found["groups"][0]["hits"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .filter(|h| h["instanceId"] != default["id"])
+                .map(|h| h["branch"].as_str().unwrap().to_owned())
+                .collect();
+            branches.dedup();
+            branches
+        };
+        assert_eq!(opened(), ["main"]);
+
+        // Another `spec.md` in the worktree under `projects/`: that copy now differs from the main
+        // one and is newer, and both still have the same `tasks.md`.
+        let edited = tmp
+            .path()
+            .join("ws/projects/.worktrees/acme-142/acme_gateway")
+            .join(".specs/features/acme-170-rate-limit/spec.md");
+        let text = std::fs::read_to_string(&edited).unwrap() + "\nNota do agente.\n";
+        std::fs::write(&edited, text).unwrap();
+        let between = std::time::UNIX_EPOCH + Duration::from_secs(1_768_132_800); // 2026-01-11
+        std::fs::File::options()
+            .write(true)
+            .open(&edited)
+            .unwrap()
+            .set_modified(between)
+            .unwrap();
+        assert_eq!(opened(), ["feat/acme-142-service-tokens"]);
+    }
+
     /// The default instance of bill-40-refunds (the text format cases of T26).
     fn bill_40(webview: &WebviewWindow<MockRuntime>) -> (Value, PathBuf) {
         let list = invoke(webview, "list_projects", json!({})).unwrap();
@@ -2004,7 +2066,8 @@ mod tests {
         )
         .err()
         .unwrap();
-        assert!(err.contains("absolute"), "{err}");
+        assert_eq!(err.error.code(), "index_env_relative");
+        assert!(err.error.to_string().contains("absolute"), "{err:?}");
         let inside = tmp.path().join(".specs").join("index.sqlite");
         let err = state::AppState::from_env(
             Some(cfg.clone().into_os_string()),
@@ -2012,7 +2075,8 @@ mod tests {
         )
         .err()
         .unwrap();
-        assert!(err.contains(".specs"), "{err}");
+        assert_eq!(err.error.code(), "index_env_in_specs");
+        assert!(err.error.to_string().contains(".specs"), "{err:?}");
         assert!(!Path::new(&rel_dir).exists());
         assert!(!inside.exists() && !tmp.path().join(".specs").exists());
 
@@ -2078,6 +2142,77 @@ mod tests {
                 .iter()
                 .any(|n| n.to_string_lossy().starts_with("quire.toml") && n != "quire.toml"),
             "no temporary or backup copy is left next to it: {names:?}"
+        );
+    }
+
+    #[test]
+    fn a_config_that_cannot_be_read_says_where_and_is_read_again_on_request() {
+        // MSG-01: the cause, the file and the line; "Tentar de novo" reads the file again.
+        let tmp = tempfile::tempdir().unwrap();
+        let cfg = tmp.path().join("quire.toml");
+        std::fs::write(&cfg, "scan_paths = [\n").unwrap();
+        let state = state::AppState::from_env(
+            Some(cfg.clone().into_os_string()),
+            Some(tmp.path().join("index.sqlite").into_os_string()),
+        )
+        .unwrap();
+        let (_app, webview) = app_with_state(state);
+        let work = tmp.path().join("work");
+        std::fs::create_dir(&work).unwrap();
+        for (text, code, at) in [
+            (
+                "scan_paths = []\npoll_interval_ms = = 3\n",
+                "config_parse",
+                json!({ "line": 2, "column": 20 }),
+            ),
+            (
+                "[presets.a]\nextends = \"b\"\n[presets.b]\nextends = \"a\"\n",
+                "config_preset_cycle",
+                json!({ "line": 2, "column": 11 }),
+            ),
+            (
+                "scan_paths = []\n\ntheme = \"blue\"\n",
+                "config_invalid",
+                json!({ "line": 3, "column": 9 }),
+            ),
+        ] {
+            std::fs::write(&cfg, text).unwrap();
+            let view = invoke(&webview, "reload_config", json!({})).unwrap();
+            assert_eq!(view["error"]["code"], code, "{view}");
+            assert_eq!(view["errorAt"], at, "{view}");
+            assert_eq!(view["path"], cfg.display().to_string());
+            assert_eq!(view["editable"], false);
+            assert_eq!(invoke(&webview, "get_config", json!({})).unwrap(), view);
+            assert_eq!(std::fs::read_to_string(&cfg).unwrap(), text);
+        }
+        // Not a text file: a cause, and no line.
+        std::fs::write(&cfg, [0xff, 0xfe]).unwrap();
+        let view = invoke(&webview, "reload_config", json!({})).unwrap();
+        assert_eq!(view["error"]["code"], "config_io", "{view}");
+        assert!(view.get("errorAt").is_none(), "{view}");
+
+        // Fixed: the error goes away and the preferences can be saved again.
+        std::fs::write(
+            &cfg,
+            "# my notes\nscan_paths = [\"work\"]\ntheme = \"light\"\n",
+        )
+        .unwrap();
+        let view = invoke(&webview, "reload_config", json!({})).unwrap();
+        assert_eq!(view["error"], Value::Null, "{view}");
+        assert!(view.get("errorAt").is_none(), "{view}");
+        assert_eq!(view["scanPaths"], json!([work.display().to_string()]));
+        assert_eq!(view["theme"], "light");
+        assert_eq!(view["editable"], true);
+        invoke(
+            &webview,
+            "set_config",
+            json!({ "settings": { "scanPaths": [work], "pollIntervalMs": 3000, "theme": null, "language": null, "projects": [] } }),
+        )
+        .unwrap();
+        assert!(
+            std::fs::read_to_string(&cfg)
+                .unwrap()
+                .starts_with("# my notes\n")
         );
     }
 
@@ -3194,7 +3329,7 @@ mod tests {
             json!({ "settings": { "scanPaths": [], "pollIntervalMs": 3000, "theme": null,
                 "projects": [{ "name": "x", "preset": "nope", "alias": null, "issueUrlBase": null }] } }),
         );
-        assert_eq!(bad_preset.unwrap_err()["code"], "config_invalid");
+        assert_eq!(bad_preset.unwrap_err()["code"], "config_unknown_preset");
         assert_eq!(
             std::fs::read_to_string(tmp.path().join("quire.toml")).unwrap(),
             text,

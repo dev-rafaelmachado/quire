@@ -10,7 +10,7 @@ import { useSearch } from "../search/store";
 import { keysText } from "../shortcuts/catalog";
 import { useSpecView } from "../spec-view/store";
 import { specTitle } from "../workspace/model";
-import { useWorkspace } from "../workspace/store";
+import { specsUnknown, useWorkspace } from "../workspace/store";
 import { CONTENT_MIN, contentTerm, useContent } from "./content";
 import { rank } from "./fuzzy";
 import { middleEllipsis } from "./middle";
@@ -133,6 +133,7 @@ export function Palette() {
   const indexing = useWorkspace((s) => s.scan?.phase === "scanning" || s.scan?.phase === "indexing");
   // The items follow what is loaded: specs, the open spec, the editor.
   const projects = useWorkspace((s) => s.projects);
+  const unknown = useWorkspace(specsUnknown);
   const detail = useSpecView((s) => s.detail);
   const buffer = useEditor((s) => s.buffer);
   const mode = useEditor((s) => s.mode);
@@ -233,9 +234,11 @@ export function Palette() {
     : list.length === 0 && !error
       ? slash && !searching
         ? t("palette.searchHint")
-        : `${t("palette.nothing")} ${t("palette.nothingHint", { keys: keysText("fullSearch") })}`
+        : unknown
+          ? t("queue.configTitle")
+          : `${t("palette.nothing")} ${t("palette.nothingHint", { keys: keysText("fullSearch") })}`
       : searching && !slash && results !== null && countHits(results) === 0
-        ? t("palette.noContent")
+        ? t(unknown ? "queue.configTitle" : "palette.noContent")
         : term === null && query.trim() !== ""
           ? t("palette.contentHint", { n: CONTENT_MIN })
           : searching && results?.truncated

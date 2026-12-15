@@ -9,7 +9,7 @@ import { focusAfterRemoval, listEntries, type ListEntry, projectItem, specItem }
 import { filterProjects, specState, specTitle, type SpecState, type StatusFilter } from "./model";
 import { ScanFooter } from "./ScanFooter";
 import { guard } from "../unsaved/store";
-import { useWorkspace } from "./store";
+import { specsUnknown, useWorkspace } from "./store";
 import { ProblemBadge, useProblemsLabel } from "../problems/ProblemsPanel";
 import { SpecChanged } from "../seen/Changed";
 import { remember } from "../navigation/store";
@@ -258,6 +258,7 @@ const EMPTY_CONTROL = "empty";
 function SpecList({ visible, onClearFilter, short }: { visible: ProjectSummary[]; onClearFilter: () => void; short: boolean }) {
   const projects = useWorkspace((s) => s.projects);
   const loaded = useWorkspace((s) => s.loaded);
+  const unknown = useWorkspace(specsUnknown);
   const collapsed = useWorkspace((s) => s.collapsed);
   const selectedSpecId = useWorkspace((s) => s.selectedSpecId);
   const toggle = useWorkspace((s) => s.toggleProject);
@@ -375,6 +376,9 @@ function SpecList({ visible, onClearFilter, short }: { visible: ProjectSummary[]
               {t("sidebar.clearFilter")}
             </Button>
           </div>
+        ) : unknown ? (
+          // The way out, "Tentar de novo", is only in the main area (MSG-01).
+          <p className="m-0 px-4 py-3 text-xs text-muted">{t("queue.configTitle")}</p>
         ) : (
           <div className="flex flex-col items-start gap-2 px-4 py-3">
             <p className="m-0 text-xs text-muted">{t("sidebar.empty")}</p>

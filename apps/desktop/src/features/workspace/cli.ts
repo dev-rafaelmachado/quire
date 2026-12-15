@@ -3,7 +3,7 @@ import { t } from "../../lib/i18n";
 import { type CliOpen, commands, events } from "../../lib/ipc";
 import { useSpecView } from "../spec-view/store";
 import { guard } from "../unsaved/store";
-import { useWorkspace } from "./store";
+import { specsUnknown, useWorkspace } from "./store";
 import { remember } from "../navigation/store";
 import { cancelRestore } from "../resume/store";
 
@@ -45,7 +45,8 @@ export function applyCliOpen(open: CliOpen): void {
       ws.setPick({ query: open.query, specIds: open.specIds });
       break;
     case "notFound":
-      view.setNotice(t("cli.notFound", { query: open.query }));
+      // With the config unread the home screen says why; a notice would outlive the fix (MSG-01).
+      if (!specsUnknown(ws)) view.setNotice(t("cli.notFound", { query: open.query }));
       break;
   }
 }

@@ -41,7 +41,7 @@ Aprovadas em 2026-12-10, todas sem mudança (o item 6 é de 2026-12-11):
 
 ## Pendências herdadas da v0.3
 
-- **Cópia padrão com conteúdo igual (reconferência da Iris, ACME-142):** o chip de branch de uma spec mostra a cópia de um worktree de outra branch quando as duas cópias têm o mesmo conteúdo. A regra do DUP-04 abre a cópia de mtime mais recente, e `git worktree add` grava os arquivos com a hora da criação, então o worktree vence mesmo sem mudança nenhuma. Proposta para o autor decidir: entre cópias de mesmo `contentHash`, preferir a cópia principal do repositório; a mais recente continua vencendo quando o conteúdo difere. Muda o DUP-04 da v0.1 (decisão A3), por isso não entrou na v0.3.
+- **Cópia padrão com conteúdo igual (reconferência da Iris, ACME-142):** o chip de branch de uma spec mostra a cópia de um worktree de outra branch quando as duas cópias têm o mesmo conteúdo. A regra do DUP-04 abre a cópia de mtime mais recente, e `git worktree add` grava os arquivos com a hora da criação, então o worktree vence mesmo sem mudança nenhuma. Proposta para o autor decidir: entre cópias de mesmo `contentHash`, preferir a cópia principal do repositório; a mais recente continua vencendo quando o conteúdo difere. Muda o DUP-04 da v0.1 (decisão A3), por isso não entrou na v0.3. **Decidido em 2026-12-15:** o autor escolheu a cópia principal; entra na v0.4.2 (SKI-54, DEF-01 a DEF-04).
 
 ## Pendências da release v0.3.0
 

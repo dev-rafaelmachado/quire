@@ -121,6 +121,8 @@ describe("shortcut sheet (KTS-03)", () => {
     const back = kbds("back")[0] as HTMLElement;
     expect(back.textContent).toBe("Alt+←");
     expect(back.querySelector("svg")?.dataset.keyIcon).toBe("ArrowLeft");
+    // Apart from the "+": no margin pulls the arrow over it (AJU-04).
+    expect(back.querySelector("svg")?.getAttribute("class")).not.toMatch(/(^|\s)-m/);
     // Keys without an arrow have no icon.
     expect(kbds("zoomIn").map((k) => k.querySelector("svg"))).toEqual([null, null]);
   });

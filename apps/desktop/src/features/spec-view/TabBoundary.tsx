@@ -2,7 +2,7 @@ import { AlertTriangle, FileText, RotateCw } from "lucide-react";
 import { Component, type ErrorInfo, type ReactNode } from "react";
 import { t } from "../../lib/i18n";
 import { CodeBlock } from "../../lib/markdown/CodeBlock";
-import { Button, ErrorDetail } from "../../ui";
+import { Button, cx, ErrorDetail } from "../../ui";
 
 interface TabBoundaryProps {
   /** A new tab, file or copy starts clean: the failure belongs to what was shown. */
@@ -15,6 +15,8 @@ interface TabBoundaryProps {
   onReload?: () => void;
   /** A side panel: a one-line message, no actions but reload. */
   compact?: boolean;
+  /** Drawn inside the reading column, which already has the margins. */
+  inColumn?: boolean;
   children: ReactNode;
 }
 
@@ -48,8 +50,13 @@ export class TabBoundary extends Component<TabBoundaryProps, TabBoundaryState> {
 
   override render() {
     const { error, asText } = this.state;
-    const { name, text, compact } = this.props;
+    const { name, text, compact, inColumn } = this.props;
     if (!error) return this.props.children;
+    const margins = inColumn ? undefined : "px-10 pt-9 pb-24";
+    // The tone is on the icon only, as in the other states of a tab. Drawing failed, which is not
+    // a failed gate or save: `--warn`.
+    const icon = <AlertTriangle aria-hidden="true" className="size-4 flex-none text-warn" />;
+    const detail = <ErrorDetail error={{ code: "render", message: error.message }} />;
     const reload = (
       <Button icon={<RotateCw aria-hidden="true" className="size-4" />} onClick={this.reload}>
         {t("specView.crash.reload")}
@@ -58,20 +65,21 @@ export class TabBoundary extends Component<TabBoundaryProps, TabBoundaryState> {
     if (compact) {
       return (
         <div role="alert" className="flex flex-col items-start gap-2 px-4 py-4 text-[12.5px]">
-          <p className="m-0 flex items-center gap-2 text-warn">
-            <AlertTriangle aria-hidden="true" className="size-4 flex-none" />
+          <p className="m-0 flex items-center gap-2 font-medium">
+            {icon}
             {t("specView.crash.panel")}
           </p>
+          {detail}
           {reload}
         </div>
       );
     }
     if (asText && typeof text === "string") {
       return (
-        <div className="px-10 pt-9 pb-24">
+        <div className={margins}>
           <div className="mb-4 flex flex-wrap items-center gap-3">
-            <p role="status" className="m-0 flex items-center gap-2 text-[12.5px] text-warn">
-              <AlertTriangle aria-hidden="true" className="size-4 flex-none" />
+            <p role="status" className="m-0 flex items-center gap-2 text-[12.5px] text-muted">
+              {icon}
               {t("specView.crash.textNote", { name })}
             </p>
             {reload}
@@ -83,16 +91,18 @@ export class TabBoundary extends Component<TabBoundaryProps, TabBoundaryState> {
       );
     }
     return (
-      <div className="px-10 pt-9 pb-24">
-        <section role="alert" aria-labelledby="tab-crash-title" className="flex max-w-[620px] flex-col gap-3 rounded-[var(--radius-lg)] border border-line px-6 py-5">
-          <h2 id="tab-crash-title" className="m-0 flex items-center gap-2 text-[15px] font-semibold text-warn">
-            <AlertTriangle aria-hidden="true" className="size-4 flex-none" />
+      <div className={margins}>
+        <section
+          role="alert"
+          aria-labelledby="tab-crash-title"
+          className={cx("flex max-w-[620px] flex-col items-start gap-3 rounded-[var(--radius-lg)] border border-line bg-panel px-6 py-5", inColumn && "mx-auto")}
+        >
+          <h2 id="tab-crash-title" className="m-0 flex items-center gap-2 text-[15px] font-semibold">
+            {icon}
             {t("specView.crash.title")}
           </h2>
-          <p className="m-0 text-[13px] text-muted">
-            {t("specView.crash.hint", { name })}
-            <ErrorDetail error={{ code: "render", message: error.message }} />
-          </p>
+          <p className="m-0 text-[13px] text-muted">{t("specView.crash.hint", { name })}</p>
+          <div className="text-[12.5px]">{detail}</div>
           <div className="flex flex-wrap gap-2">
             {typeof text === "string" ? (
               <Button icon={<FileText aria-hidden="true" className="size-4" />} onClick={() => this.setState({ asText: true })}>

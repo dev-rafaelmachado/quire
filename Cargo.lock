@@ -3049,6 +3049,7 @@ dependencies = [
  "quire-win-acl",
  "regex",
  "rusqlite",
+ "rustix",
  "same-file",
  "serde",
  "serde_json",

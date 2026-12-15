@@ -12,6 +12,7 @@
 import { useEffect, useLayoutEffect, useRef, useState, type FocusEvent, type PointerEvent } from "react";
 import { createPortal } from "react-dom";
 import { create } from "zustand";
+import { KeyText } from "./KeyText";
 
 interface Tip {
   text: string;
@@ -174,7 +175,7 @@ export function TooltipLayer() {
       className="pointer-events-none fixed z-[60] max-w-[360px] rounded-[var(--radius-md)] border border-line bg-panel px-2 py-1 text-xs break-words text-text shadow-lg"
       style={pos ? { left: pos.left, top: pos.top } : { left: 0, top: 0, visibility: "hidden" }}
     >
-      {tip.text}
+      <KeyText text={tip.text} />
     </div>,
     document.body,
   );
