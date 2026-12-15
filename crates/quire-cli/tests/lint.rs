@@ -163,6 +163,40 @@ fn errors_exit_1_and_print_one_line_per_problem() {
     );
 }
 
+/// MSG-03: the text says in plain words why a link that exists is not good; the code stays only in
+/// the JSON, which scripts read.
+#[test]
+fn msg_03_a_link_out_of_the_project_is_explained_without_its_code() {
+    let lab = Lab::new();
+    let root = lab.home.join("acme_links");
+    let dir = root.join(".specs").join("features").join("links");
+    fs::create_dir_all(&dir).unwrap();
+    fs::create_dir_all(root.join("src")).unwrap();
+    fs::write(lab.home.join("vizinho.md"), "# Vizinho\n").unwrap();
+    fs::write(
+        dir.join("spec.md"),
+        "# Links\n\nVeja [o vizinho](../../../../vizinho.md) e `src:1`, `src/x.rs:1`.\n",
+    )
+    .unwrap();
+    let o = lab.lint(&root, &[]);
+    let out = stdout(&o);
+    assert!(
+        out.contains(
+            "dead-link the link to ../../../../vizinho.md does not work: it leads outside the \
+             repository, and Quire only accepts relative paths that stay inside it"
+        ),
+        "{out}"
+    );
+    assert!(out.contains("the file does not exist"), "{out}");
+    for code in ["outside_repo", "missing_file", "does not resolve"] {
+        assert!(!out.contains(code), "{out}");
+    }
+    let o = lab.lint(&root, &["--format", "json"]);
+    let json: serde_json::Value = serde_json::from_str(&stdout(&o)).unwrap();
+    let reasons = json.to_string();
+    assert!(reasons.contains(r#""reason":"outside_repo""#), "{reasons}");
+}
+
 #[test]
 fn warnings_fail_only_with_fail_on_warning() {
     let lab = Lab::new();

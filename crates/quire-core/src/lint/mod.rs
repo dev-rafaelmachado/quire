@@ -286,6 +286,30 @@ pub fn lint(input: &SpecInput, preset: &crate::preset::Preset, levels: &Levels) 
     out
 }
 
+/// Why a reference or a link does not work, in plain English (MSG-03). The code itself goes only
+/// in `params.reason`, where scripts read it.
+fn reason_en(code: &str, lines: &str) -> String {
+    match code {
+        "missing_definition" => "it is not defined",
+        "missing_file" => "the file does not exist",
+        "not_a_file" => "it points to a folder or a special file, not to a file",
+        "line_out_of_range" => {
+            return match lines {
+                "1" => "the line is past the end of the file, which has 1 line".to_owned(),
+                n => format!("the line is past the end of the file, which has {n} lines"),
+            };
+        }
+        "outside_repo" => {
+            "it leads outside the repository, and Quire only accepts relative paths that stay \
+             inside it"
+        }
+        "no_state_file" => "this repository has no .specs/STATE.md",
+        "missing_anchor" => "the section does not exist in the file",
+        _ => "Quire could not follow it",
+    }
+    .to_owned()
+}
+
 /// The English message of a problem (the CLI's; the UI translates the rule and parameters).
 pub fn message_en(p: &Problem) -> String {
     let get = |k: &str| p.params.get(k).map_or("", String::as_str);
@@ -304,11 +328,15 @@ pub fn message_en(p: &Problem) -> String {
         Rule::CriterionWithoutTask => format!("no task cites {}", get("id")),
         Rule::TaskWithoutRequirement => format!("{} has no Requirement field", get("task")),
         Rule::TaskWithoutDoneWhen => format!("{} has no Pronto quando field", get("task")),
-        Rule::BrokenReference => format!("{} does not resolve ({})", get("key"), get("reason")),
+        Rule::BrokenReference => format!(
+            "the reference {} does not work: {}",
+            get("key"),
+            reason_en(get("reason"), get("lines"))
+        ),
         Rule::DeadLink => format!(
-            "link to {} does not resolve ({})",
+            "the link to {} does not work: {}",
             get("target"),
-            get("reason")
+            reason_en(get("reason"), get("lines"))
         ),
         Rule::ProgressMismatch => format!(
             "phase {}: summary.md says {}, tasks.md has {}",

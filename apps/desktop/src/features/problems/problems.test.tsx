@@ -110,6 +110,10 @@ vi.mock("../../lib/markdown/highlight", () => ({ highlight: async () => null, ca
 const { App } = await import("../../App");
 const { useSpecView } = await import("../spec-view/store");
 const { useWorkspace } = await import("../workspace/store");
+const { problemMessage } = await import("./messages");
+const { setLocale } = await import("../../lib/i18n");
+const { en } = await import("../../lib/i18n/en");
+const { ptBR } = await import("../../lib/i18n/pt-BR");
 
 afterEach(cleanup);
 
@@ -139,5 +143,30 @@ describe("structure problems", () => {
     await waitFor(() => expect(screen.queryByText(/DEF-01 está definido/)).toBeNull());
     await waitFor(() => expect(screen.getAllByLabelText("0 erros e 1 aviso de estrutura")).toHaveLength(1));
     expect(screen.getByRole("button", { name: "0 erros e 1 aviso de estrutura. Abrir o painel de problemas" })).toBeTruthy();
+  });
+
+  // MSG-03: every reason of the core (`Broken::code`) has a plain explanation in both languages.
+  it("explain why a reference or a link does not work, without the internal code", () => {
+    const codes = ["missing_definition", "missing_file", "not_a_file", "line_out_of_range", "outside_repo", "no_state_file", "missing_anchor"];
+    expect(Object.keys(ptBR.references.broken).sort()).toEqual([...codes].sort());
+    expect(Object.keys(en.references.broken).sort()).toEqual([...codes].sort());
+    const message = (rule: "broken-reference" | "dead-link", reason: string) =>
+      problemMessage({ rule, severity: "warning", file: "spec.md", line: 1, params: { key: "alvo", target: "alvo", reason, lines: "8" } });
+    try {
+      for (const locale of ["pt-BR", "en"] as const) {
+        setLocale(locale);
+        for (const rule of ["broken-reference", "dead-link"] as const) {
+          const texts = codes.map((code) => message(rule, code));
+          for (const text of texts) expect(text).not.toMatch(/[a-z]_[a-z]|references\.|\{|undefined|não resolve|does not resolve/);
+          expect(new Set(texts).size).toBe(codes.length);
+        }
+      }
+      setLocale("pt-BR");
+      expect(message("dead-link", "outside_repo")).toBe(
+        "O link para alvo não funciona: leva para fora do repositório, e o Quire só aceita caminhos relativos que fiquem dentro dele",
+      );
+    } finally {
+      setLocale("pt-BR");
+    }
   });
 });
