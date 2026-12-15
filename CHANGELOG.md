@@ -7,8 +7,9 @@ Windows installer accepts only numeric versions.
 ## v0.4.2
 
 - **Copy the context (SKI-44):** "Copiar contexto", in the panel of a task and in the status
-  strip of a spec, opens a preview of the finished text (objective, criteria, decisions, progress
-  and the last gate, with paths relative to the copy). Nothing reaches the clipboard until
+  strip of a spec, opens a preview of the finished text: the criteria, dependencies and references
+  of a task, or the status, progress, next task and requirements of a spec, with paths relative
+  to the copy. Nothing reaches the clipboard until
   "Copiar", and what is copied is exactly the text on screen. Secrets and local paths Quire
   recognizes are already hidden in the preview, counted by kind and never shown; the absolute
   path of the copy is included only if you turn it on, in that preview. If the source changes,

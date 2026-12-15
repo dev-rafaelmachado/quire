@@ -61,7 +61,7 @@ Plain text never counts: `TD-07` in a sentence is not a reference unless it is a
 
 ## Copying the context
 
-"Copiar contexto" in the panel of a task, or its icon in the status strip of a spec, builds a text you can paste in a conversation, a review or an agent: for a task, its title, criteria, decisions, dependencies, files and gate; for a spec, the objective, the progress, the next task and the last gate. The paths are relative to the copy. A task with no requirement says "sem critério vinculado", and a file that could not be read shows as unknown.
+"Copiar contexto" in the panel of a task, or its icon in the status strip of a spec, builds a text you can paste in a conversation, a review or an agent: for a task, its title, when it is done, what it depends on, its criteria and where its references lead (files, decisions, other specs); for a spec, the status, the progress, the next task and the ids of its requirements. Both name the repository, the branch and the file or folder, with paths relative to the copy. A task with no requirement says "sem critério vinculado", and a file that could not be read shows as unknown.
 
 A preview always comes first, and opening it copies nothing. "Copiar" writes exactly the text on screen, as plain text; cancelling keeps what the clipboard had. If a file behind the text changes while the preview is open, it is marked out of date and you refresh and review it before copying. If the system refuses the clipboard, the text stays selected so you can copy it by hand. Quire does not read the clipboard, and sends and runs nothing.
 
