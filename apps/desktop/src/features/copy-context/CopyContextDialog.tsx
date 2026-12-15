@@ -137,7 +137,7 @@ function Preview() {
               aria-label={t("copyContext.text")}
               aria-busy={phase === "building"}
               value={preview?.text ?? ""}
-              className="h-[min(40vh,320px)] min-h-24 w-full flex-none resize-none rounded-[var(--radius-md)] border border-line bg-bg px-3 py-2 font-code text-[12.5px] leading-relaxed text-text [overflow-wrap:anywhere]"
+              className="h-[clamp(6rem,60vh_-_8rem,320px)] w-full flex-none resize-none rounded-[var(--radius-md)] border border-line bg-bg px-3 py-2 font-code text-[12.5px] leading-relaxed text-text [overflow-wrap:anywhere]"
             />
           )}
           {hidden.length > 0 ? (
