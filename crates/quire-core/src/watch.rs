@@ -17,17 +17,21 @@
 //!
 //! Polling is used where the OS delivers no events: network and WSL mounts on Linux
 //! (`/proc/self/mountinfo`), UNC and `\\wsl$` paths on Windows, a `[watch]` override in
-//! `config.toml`, or a native watch that fails to start.
+//! `config.toml`, or a native watch that fails to start. There the snapshot is simply taken
+//! again every interval, by Quire and not by `notify`, whose polling opens the folder by its path
+//! each time: one that became a link to outside after the start would be listed, over and over.
+//! The snapshot opens nothing through a link (see [`snapshot`]), so no cycle lists a folder out of
+//! the project. A native watch is still `notify`'s and starts by path: what is left there is said
+//! in [`SpecWatcher::start`].
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
 use std::sync::mpsc::{self, RecvTimeoutError};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime};
 
 use notify::{
-    Config as NotifyConfig, Event, EventKind, PollWatcher, RecommendedWatcher, RecursiveMode,
-    Watcher,
+    Config as NotifyConfig, Event, EventKind, RecommendedWatcher, RecursiveMode, Watcher,
 };
 
 use crate::config::{Config, WatchMode};
@@ -191,18 +195,23 @@ pub fn plan(repo_roots: &[PathBuf], config: &Config) -> Plan {
     out
 }
 
-/// Why a repository root is neither watched nor read. The index stores a root with every link
-/// resolved, so one that resolves to another path now was swapped, or is below a folder that was.
-/// `None` for a root that is where it was, and for one that is gone.
-fn root_refusal(root: &Path) -> Option<Refusal> {
+/// The root, when it is still the one of the index, which stores it with every link resolved: one
+/// that resolves to another path now was swapped, or is below a folder that was.
+fn resolved_root(root: &Path) -> Result<PathBuf, ScopeError> {
     match root.canonicalize() {
-        Ok(real) if comparable(&real) == comparable(root) => None,
-        Ok(_) => Some(Refusal::Outside),
+        Ok(real) if comparable(&real) == comparable(root) => Ok(real),
+        Ok(_) => Err(ScopeError::Outside),
         Err(_) if std::fs::symlink_metadata(root).is_ok_and(|m| m.is_symlink()) => {
-            Some(Refusal::Broken)
+            Err(ScopeError::Broken)
         }
-        Err(_) => None,
+        Err(_) => Err(ScopeError::Missing),
     }
+}
+
+/// Why a repository root is neither watched nor read. `None` for a root that is where it was, and
+/// for one that is gone.
+fn root_refusal(root: &Path) -> Option<Refusal> {
+    resolved_root(root).err()?.refusal()
 }
 
 /// Form of a path used to match event paths with watched roots: without the Windows verbatim
@@ -255,22 +264,23 @@ pub type FolderState = BTreeMap<String, (u64, Option<SystemTime>)>;
 pub struct RootState {
     pub specs: BTreeMap<String, FolderState>,
     /// Folders that lead out of the project or could not be opened, by their own names (`""` is
-    /// `features`, or the root, as a whole). Nothing about what they hold is read (ESC-01); they are kept so
-    /// that one that appears, or goes away, brings a new scan and its message.
+    /// `features`, or the root, as a whole). Nothing about what they hold is read (ESC-01); they
+    /// are kept so that one that appears, or goes away, brings a new scan and its message.
     pub refused: BTreeSet<String>,
 }
 
 /// Reads the state of a repository root from disk; a missing root or `.specs` is empty. Folders
 /// are listed through [`Dir`], so one that leads out of the project gives no name, size or time,
 /// and neither does a root that became a link.
+///
+/// The root is resolved once, and what is opened is proven to be at that path with no link on the
+/// way, so a root (or a folder above it) swapped for a link at any moment is refused, never taken
+/// for the root. A root removed and made again is an ordinary folder at the same path, and is read.
 pub fn snapshot(root: &Path) -> RootState {
     let mut out = RootState::default();
-    if root_refusal(root).is_some() {
-        out.refused.insert(String::new());
-        return out;
-    }
-    let listed =
-        Dir::open(root, &root.join(".specs").join("features")).and_then(|d| Ok((d.entries()?, d)));
+    let listed = resolved_root(root)
+        .and_then(|real| Dir::open_in(&real, &root.join(".specs").join("features")))
+        .and_then(|d| Ok((d.entries()?, d)));
     let (entries, features) = match listed {
         Ok(found) => found,
         Err(e) => {
@@ -362,7 +372,7 @@ fn reason(e: notify::Error) -> String {
 #[derive(Clone, Default)]
 struct RawLog {
     #[cfg(debug_assertions)]
-    lines: std::sync::Arc<Mutex<std::collections::VecDeque<String>>>,
+    lines: Arc<Mutex<std::collections::VecDeque<String>>>,
 }
 
 #[cfg(debug_assertions)]
@@ -400,8 +410,7 @@ impl RawLog {
 
 /// Running watchers; dropping it stops watching.
 pub struct SpecWatcher {
-    _native: Option<RecommendedWatcher>,
-    _poll: Option<PollWatcher>,
+    _native: RecommendedWatcher,
     pub status: WatchStatus,
     raw: RawLog,
 }
@@ -423,14 +432,15 @@ impl SpecWatcher {
     }
 
     /// Starts watching. `on_events` runs on a background thread with debounced, deduplicated
-    /// events, at most `debounce` after the last raw event of a burst (capped at 1 s).
+    /// events, at most `debounce` after the last raw event of a burst (capped at 1 s). The roots
+    /// that are polled are read every `poll_interval`, counted from the end of the last reading,
+    /// on a thread of their own: a slow network folder does not hold back the events of the others.
     pub fn start(
         targets: &[WatchTarget],
         poll_interval: Duration,
         debounce: Duration,
         on_events: impl Fn(Vec<WatchEvent>) + Send + 'static,
     ) -> Result<Self, WatchError> {
-        let (tx, rx) = mpsc::channel::<notify::Result<Event>>();
         let roots: Vec<PathBuf> = targets
             .iter()
             .filter(|t| !t.recursive)
@@ -448,22 +458,24 @@ impl SpecWatcher {
             })
             .collect();
         let raw = RawLog::default();
+        // The project a target belongs to: the innermost root that holds it.
+        let owner = |t: &WatchTarget| {
+            (0..roots.len())
+                .filter(|i| t.path.starts_with(&roots[*i]))
+                .max_by_key(|i| roots[*i].as_os_str().len())
+        };
 
-        // A watch of a folder starts by its path. Where that leads is checked before and after,
-        // and a watch that leads out of the project is taken back. Were the folder swapped and
-        // put back in between, the watch would bring events of another folder: `notify` takes a
-        // path, not an open folder, so this window cannot be closed here. Nothing those events
+        // A native watch starts by the path of the folder. Where that leads is checked before and
+        // after, and a watch that leads out of the project is taken back. Were the folder swapped
+        // and put back in between, the watch would bring events of another folder: `notify` takes
+        // a path, not an open folder, so this window cannot be closed here. Nothing those events
         // say gets out: they only tell which project to look at, `snapshot` then reads that
         // project alone (ESC-01), and the reason of a failure is kept without its paths.
         let refusal = |t: &WatchTarget| -> Option<Refusal> {
             if !t.recursive {
                 return root_refusal(&t.path);
             }
-            // The project it belongs to: the innermost root that holds it.
-            let root = roots
-                .iter()
-                .filter(|r| t.path.starts_with(r))
-                .max_by_key(|r| r.as_os_str().len());
+            let root = owner(t).map(|i| &roots[i]);
             let Some(root) = root.filter(|r| root_refusal(r).is_none()) else {
                 return Some(Refusal::Outside);
             };
@@ -474,17 +486,28 @@ impl SpecWatcher {
                 Scope::Broken => Some(Refusal::Broken),
             }
         };
+        // Both loops hear every event, and each looks only at its own roots.
+        let (to_native, native_events) = mpsc::channel();
+        let (to_polled, polled_events) = mpsc::channel();
+        let log = raw.clone();
+        let on_raw = move |event: notify::Result<Event>| {
+            // The reads made by `snapshot` itself are events too.
+            if event.as_ref().is_ok_and(|ev| !relevant(&ev.kind)) {
+                return;
+            }
+            log.add(|| describe(&event));
+            let event = Arc::new(event);
+            for tx in [&to_native, &to_polled] {
+                let _ = tx.send(Arc::clone(&event));
+            }
+        };
         let cfg = NotifyConfig::default().with_follow_symlinks(false);
         let mut native =
-            RecommendedWatcher::new(tx.clone(), cfg).map_err(|e| WatchError::Start(reason(e)))?;
-        let mut to_poll: Vec<&WatchTarget> = Vec::new();
+            RecommendedWatcher::new(on_raw, cfg).map_err(|e| WatchError::Start(reason(e)))?;
+        let mut polled: BTreeSet<usize> = BTreeSet::new();
         for t in targets {
             if let Some(why) = refusal(t) {
                 status.refused.push((t.path.clone(), why));
-                continue;
-            }
-            if t.poll {
-                to_poll.push(t);
                 continue;
             }
             let mode = if t.recursive {
@@ -493,64 +516,58 @@ impl SpecWatcher {
                 RecursiveMode::NonRecursive
             };
             scope::between_hook(&t.path, 0);
-            let started = native.watch(&t.path, mode);
+            let started = (!t.poll).then(|| native.watch(&t.path, mode));
             scope::between_hook(&t.path, 1);
-            match (refusal(t), started) {
+            if let Some(why) = refusal(t) {
                 // A start that failed can have left a part of the folder watched.
-                (Some(why), _) => {
+                if started.is_some() {
                     let _ = native.unwatch(&t.path);
-                    status.refused.push((t.path.clone(), why));
                 }
-                (None, Ok(())) => status.native += 1,
-                (None, Err(e)) => {
-                    status.fallbacks.push((t.path.clone(), reason(e)));
-                    to_poll.push(t);
-                }
+                status.refused.push((t.path.clone(), why));
+                continue;
             }
+            match started {
+                Some(Ok(())) => {
+                    status.native += 1;
+                    continue;
+                }
+                Some(Err(e)) => status.fallbacks.push((t.path.clone(), reason(e))),
+                None => {}
+            }
+            status.polled += 1;
+            polled.extend(owner(t));
         }
-        let poll = if to_poll.is_empty() {
-            None
-        } else {
-            let cfg = cfg.with_poll_interval(poll_interval);
-            let mut p =
-                PollWatcher::new(tx.clone(), cfg).map_err(|e| WatchError::Start(reason(e)))?;
-            for t in to_poll {
-                let mode = if t.recursive {
-                    RecursiveMode::Recursive
-                } else {
-                    RecursiveMode::NonRecursive
-                };
-                scope::between_hook(&t.path, 0);
-                let started = p.watch(&t.path, mode);
-                scope::between_hook(&t.path, 1);
-                if started.is_ok() {
-                    match refusal(t) {
-                        Some(why) => {
-                            let _ = p.unwatch(&t.path);
-                            status.refused.push((t.path.clone(), why));
-                        }
-                        None => status.polled += 1,
-                    }
-                }
-            }
-            Some(p)
-        };
-        drop(tx);
         status.repos = roots
             .iter()
             .filter(|r| !status.refused.iter().any(|(p, _)| p == *r))
             .count();
 
-        std::thread::Builder::new()
-            .name("quire-watch".into())
-            .spawn({
-                let raw = raw.clone();
-                move || debounce_loop(&rx, states, debounce, &raw, &on_events)
-            })
-            .map_err(|e| WatchError::Start(e.to_string()))?;
+        let (polled, watched): (Vec<_>, Vec<_>) = states
+            .into_iter()
+            .enumerate()
+            .partition(|(i, _)| polled.contains(i));
+        let on_events = Arc::new(Mutex::new(on_events));
+        for (roots, events, cycle) in [
+            (watched, native_events, None),
+            (polled, polled_events, Some(poll_interval)),
+        ] {
+            if roots.is_empty() {
+                continue;
+            }
+            let roots = roots.into_iter().map(|(_, root)| root).collect();
+            let (raw, on_events) = (raw.clone(), Arc::clone(&on_events));
+            let report = move |batch| {
+                on_events
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)(batch);
+            };
+            std::thread::Builder::new()
+                .name("quire-watch".into())
+                .spawn(move || watch_loop(&events, roots, cycle, debounce, &raw, &report))
+                .map_err(|e| WatchError::Start(e.to_string()))?;
+        }
         Ok(Self {
-            _native: Some(native),
-            _poll: poll,
+            _native: native,
             status,
             raw,
         })
@@ -568,7 +585,6 @@ struct Root {
 /// (a parent removed). An error, a rescan request or an event without paths touches all.
 fn touched(event: &notify::Result<Event>, roots: &[Root], out: &mut BTreeSet<usize>) {
     let paths = match event {
-        Ok(ev) if !relevant(&ev.kind) => return,
         Ok(ev) if !ev.paths.is_empty() && !ev.need_rescan() => &ev.paths,
         _ => {
             out.extend(0..roots.len());
@@ -595,48 +611,54 @@ fn describe(event: &notify::Result<Event>) -> String {
     }
 }
 
-fn debounce_loop(
-    rx: &mpsc::Receiver<notify::Result<Event>>,
+/// Reads the roots the events are about and, with a `cycle`, all of them every time it passes.
+/// Ends when the sender of the events is dropped, without waiting for the cycle.
+fn watch_loop(
+    rx: &mpsc::Receiver<Arc<notify::Result<Event>>>,
     mut roots: Vec<Root>,
+    cycle: Option<Duration>,
     debounce: Duration,
     raw: &RawLog,
     on_events: &impl Fn(Vec<WatchEvent>),
 ) {
     let max_wait = Duration::from_secs(1);
+    let mut next = cycle.map(|c| Instant::now() + c);
     loop {
-        // Wait for the first event of a burst. Access events (including the reads made by
-        // `snapshot` itself) never start one and are not logged.
-        let first = loop {
-            match rx.recv() {
-                Ok(Ok(ev)) if !relevant(&ev.kind) => {}
-                Ok(e) => break e,
-                Err(_) => return,
-            }
+        // Wait for the first event of a burst, or for the cycle.
+        let first = match next {
+            None => rx.recv().map_err(|_| RecvTimeoutError::Disconnected),
+            Some(at) => rx.recv_timeout(at.saturating_duration_since(Instant::now())),
         };
+        if matches!(first, Err(RecvTimeoutError::Disconnected)) {
+            return;
+        }
         let mut hit: BTreeSet<usize> = BTreeSet::new();
-        let mut add = |e: notify::Result<Event>| {
-            if e.as_ref().is_ok_and(|ev| !relevant(&ev.kind)) {
-                return;
-            }
-            raw.add(|| describe(&e));
-            touched(&e, &roots, &mut hit);
-        };
-        add(first);
-        let start = Instant::now();
         let mut open = true;
-        loop {
-            let left = max_wait.saturating_sub(start.elapsed()).min(debounce);
-            match rx.recv_timeout(left) {
-                Ok(e) => add(e),
-                Err(RecvTimeoutError::Timeout) => break,
-                Err(RecvTimeoutError::Disconnected) => {
-                    open = false;
+        if let Ok(first) = &first {
+            touched(first, &roots, &mut hit);
+        }
+        // An event about no root of this loop is no burst.
+        if !hit.is_empty() {
+            let start = Instant::now();
+            loop {
+                let left = max_wait.saturating_sub(start.elapsed()).min(debounce);
+                match rx.recv_timeout(left) {
+                    Ok(e) => touched(&e, &roots, &mut hit),
+                    Err(RecvTimeoutError::Timeout) => break,
+                    Err(RecvTimeoutError::Disconnected) => {
+                        open = false;
+                        break;
+                    }
+                }
+                if start.elapsed() >= max_wait {
                     break;
                 }
             }
-            if start.elapsed() >= max_wait {
-                break;
-            }
+        }
+        // Looked at after every burst too, so events that never stop do not put the cycle off.
+        let due = next.is_some_and(|at| at <= Instant::now());
+        if due {
+            hit.extend(0..roots.len());
         }
         // Compare the touched roots with their last state; report only real changes.
         let mut events: BTreeSet<WatchEvent> = BTreeSet::new();
@@ -647,13 +669,17 @@ fn debounce_loop(
                 root.state = now;
             }
         }
-        let events: Vec<WatchEvent> = events.into_iter().collect();
-        raw.add(|| format!("=> {events:?}"));
         if !events.is_empty() {
+            let events: Vec<WatchEvent> = events.into_iter().collect();
+            raw.add(|| format!("=> {events:?}"));
             on_events(events);
         }
         if !open {
             return;
+        }
+        // Counted from here, so cycles slower than the interval never pile up.
+        if due {
+            next = cycle.map(|c| Instant::now() + c);
         }
     }
 }
@@ -994,8 +1020,8 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         let debounce = Duration::from_millis(150);
         let interval = Duration::from_millis(400);
-        // notify's PollWatcher compares write times in whole seconds: each version gets its
-        // own second, so an edit is newer than the last one polled even within one second.
+        // Each version gets its own second, so an edit is newer than the last one polled whatever
+        // the precision of the file system.
         let base = SystemTime::now() + Duration::from_secs(60);
         let save = |path: &Path, text: &str, second: u64| {
             write(path, text);
@@ -1127,7 +1153,7 @@ mod tests {
             assert_eq!(w.status.native + w.status.polled, 2, "{:?}", w.status);
 
             // The swap itself is over for the watcher before the files change. The time of each
-            // file is ahead, because the polling compares whole seconds.
+            // file is ahead, so the edit shows whatever the precision of the file system.
             std::thread::sleep(ms(600));
             let edit = |path: PathBuf| {
                 write(&path, "# edited\n");
@@ -1153,8 +1179,11 @@ mod tests {
             let acme = work.join(".specs/features/acme-1");
             assert_eq!(events, [WatchEvent::SpecChanged(acme)], "poll {poll}");
             let raw = w.raw_events().join("\n");
-            if cfg!(debug_assertions) {
-                assert!(raw.contains(SENTINEL), "poll {poll}: not observed\n{raw}");
+            if poll {
+                // Nothing is observed there: the cycle reads only the project.
+                assert!(!raw.contains(SENTINEL) && !raw.contains("away"), "{raw}");
+            } else if cfg!(debug_assertions) {
+                assert!(raw.contains(SENTINEL), "not observed\n{raw}");
             } else {
                 assert!(raw.is_empty(), "a release build keeps no raw event");
             }
@@ -1167,6 +1196,469 @@ mod tests {
             assert!(out.contains("acme-1"), "{out}");
             assert!(!out.contains(SENTINEL) && !out.contains("away"), "{out}");
         }
+    }
+
+    /// `away`, which no cycle may list, and who looks: the folders [`Dir`] listed and, on Linux,
+    /// the kernel, which also sees what is opened by other means than [`Dir`].
+    struct Outside {
+        away: PathBuf,
+        #[cfg(target_os = "linux")]
+        kernel: (RecommendedWatcher, mpsc::Receiver<notify::Result<Event>>),
+    }
+
+    impl Outside {
+        /// Laid out to pass for a root, a `.specs`, a `features` and a spec folder alike.
+        fn new(away: PathBuf) -> Self {
+            let inner = [".specs/features", "features", ""].map(|f| away.join(f).join(SENTINEL));
+            for spec in inner.iter().chain([&away]) {
+                write(&spec.join("spec.md"), "# s\n");
+            }
+            #[cfg(target_os = "linux")]
+            let kernel = {
+                let (tx, rx) = mpsc::channel();
+                let mut w = notify::recommended_watcher(tx).unwrap();
+                w.watch(&away, RecursiveMode::Recursive).unwrap();
+                (w, rx)
+            };
+            let out = Self {
+                away,
+                #[cfg(target_os = "linux")]
+                kernel,
+            };
+            out.opened("settled"); // the watch itself looked around
+            out
+        }
+
+        /// The folders opened to be listed since the last call, according to the kernel, whose
+        /// events come in order: those before the file `mark`, made here.
+        #[cfg(target_os = "linux")]
+        fn opened(&self, mark: &str) -> Vec<PathBuf> {
+            use notify::event::{AccessKind, CreateKind};
+            let mark = self.away.join(mark);
+            std::fs::write(&mark, "").unwrap();
+            let mut out = Vec::new();
+            loop {
+                let event = self.kernel.1.recv_timeout(Duration::from_secs(10));
+                let event = event.expect("the mark").unwrap();
+                match event.kind {
+                    EventKind::Create(CreateKind::File) if event.paths == [mark.clone()] => {
+                        return out;
+                    }
+                    EventKind::Access(AccessKind::Open(_)) => {
+                        out.extend(event.paths.into_iter().filter(|p| p.is_dir()));
+                    }
+                    _ => {}
+                }
+            }
+        }
+
+        #[cfg(not(target_os = "linux"))]
+        fn opened(&self, _: &str) -> Vec<PathBuf> {
+            Vec::new()
+        }
+
+        /// No folder of `away` was listed; and one that is does not go unseen.
+        fn never_listed(&self, case: &str) {
+            assert_eq!(self.opened("done"), [] as [PathBuf; 0], "{case}");
+            assert_eq!(
+                scope::listed::under(&self.away),
+                [] as [PathBuf; 0],
+                "{case}"
+            );
+            assert!(std::fs::read_dir(&self.away).unwrap().count() > 0);
+            if cfg!(target_os = "linux") {
+                assert_eq!(self.opened("proof"), vec![self.away.clone()], "{case}");
+            }
+            let dir = Dir::open(&self.away, &self.away).unwrap();
+            dir.entries().unwrap();
+            assert_eq!(scope::listed::under(&self.away), vec![self.away.clone()]);
+        }
+    }
+
+    /// Runs `act`, which Windows refuses while a cycle has the folder open, until it works.
+    fn insist(mut act: impl FnMut() -> std::io::Result<()>) {
+        let start = Instant::now();
+        while let Err(e) = act() {
+            assert!(start.elapsed() < Duration::from_secs(10), "{e}");
+            std::thread::yield_now();
+        }
+    }
+
+    /// The folders of a project that can become a link, from the root down.
+    const LEVELS: [&str; 4] = ["", ".specs", ".specs/features", ".specs/features/acme-1"];
+
+    /// Where `features` really is when it is a link inside the project (ESC-04).
+    const ELSEWHERE: &str = "elsewhere";
+
+    /// Moves `features` of `work` to [`ELSEWHERE`] and leaves a link in its place.
+    fn link_features(work: &Path) {
+        let features = work.join(".specs").join("features");
+        std::fs::rename(&features, work.join(ELSEWHERE)).unwrap();
+        scope::folder_link::make(&work.join(ELSEWHERE), &features);
+    }
+
+    /// The folder `level` of `root`, without the separator that `join("")` leaves at the end.
+    fn folder(root: &Path, level: &str) -> PathBuf {
+        root.join(level).components().collect()
+    }
+
+    /// `work`, with the spec `acme-1`, and `near`, with the spec `n`: both resolved.
+    fn two_projects(tmp: &Path) -> (PathBuf, PathBuf) {
+        let base = tmp.canonicalize().unwrap();
+        let (work, near) = (base.join("work"), base.join("zz-near"));
+        write(&work.join(".specs/features/acme-1/spec.md"), "# a\n");
+        write(&near.join(".specs/features/n/spec.md"), "# n\n");
+        (work, near)
+    }
+
+    fn all_polled(roots: &[PathBuf]) -> Vec<WatchTarget> {
+        let mut plan = plan(roots, &Config::default());
+        plan.targets.iter_mut().for_each(|t| t.poll = true);
+        plan.targets
+    }
+
+    /// M1: a folder of the project becomes a link to outside after the start. No cycle lists what
+    /// it leads to, which is more than keeping its names out of the events.
+    #[test]
+    fn esc_01_no_cycle_lists_what_a_swapped_folder_leads_to() {
+        for level in LEVELS.into_iter().chain([ELSEWHERE]) {
+            let tmp = tempfile::tempdir().unwrap();
+            let (work, near) = two_projects(tmp.path());
+            if level == ELSEWHERE {
+                link_features(&work);
+            }
+            let outside = Outside::new(work.with_file_name("away"));
+            let (tx, rx) = mpsc::channel();
+            let ms = Duration::from_millis;
+            let targets = all_polled(&[work.clone(), near.clone()]);
+            let w = SpecWatcher::start(&targets, ms(30), ms(10), move |events| {
+                let _ = tx.send(events);
+            })
+            .unwrap();
+            let at = folder(&work, level);
+            insist(|| std::fs::rename(&at, work.with_file_name("before")));
+            scope::folder_link::make(&outside.away, &at);
+
+            // Each file seen in `near` is the end of one more cycle over both projects.
+            let mut seen = Vec::new();
+            let spec = near.join(".specs/features/n");
+            for n in 0..5 {
+                write(&spec.join(format!("{n}.md")), "# n\n");
+                loop {
+                    let events = rx.recv_timeout(Duration::from_secs(10)).expect("a cycle");
+                    let here = events.contains(&WatchEvent::SpecChanged(spec.clone()));
+                    seen.extend(events);
+                    if here {
+                        break;
+                    }
+                }
+            }
+            drop(w);
+            assert!(seen.contains(&WatchEvent::ListChanged(work)), "{seen:?}");
+            let seen = format!("{seen:?}");
+            assert!(!seen.contains(SENTINEL) && !seen.contains("away"), "{seen}");
+            outside.never_listed(level);
+        }
+    }
+
+    /// Runs the loop of the polled roots here, where the hook works, until `near` was read `turns`
+    /// times, and gives what it reported. `moment` is called at each step of each reading with the
+    /// path, the step (`usize::MAX` when a root was judged and nothing is open yet) and the number
+    /// of the reading.
+    fn cycles(
+        roots: &[PathBuf],
+        turns: usize,
+        cycle: Duration,
+        mut moment: impl FnMut(&Path, usize, usize) + 'static,
+    ) -> Vec<WatchEvent> {
+        let states = roots.iter().map(|r| Root {
+            path: r.clone(),
+            key: comparable(r),
+            state: snapshot(r),
+        });
+        let states = states.collect();
+        let last = roots.last().unwrap().join(".specs").join("features");
+        let (tx, rx) = mpsc::channel();
+        let (mut tx, mut turn) = (Some(tx), 1);
+        let hook = scope::swap_hook::install(move |path, step| {
+            moment(path, step, turn);
+            if path == last && step == usize::MAX {
+                turn += 1;
+                if turn > turns {
+                    tx.take();
+                }
+            }
+        });
+        let seen = Mutex::new(Vec::new());
+        let debounce = Duration::from_millis(1);
+        watch_loop(
+            &rx,
+            states,
+            Some(cycle),
+            debounce,
+            &RawLog::default(),
+            &|e| {
+                seen.lock().unwrap().extend(e);
+            },
+        );
+        drop(hook);
+        seen.into_inner().unwrap()
+    }
+
+    /// M1: the swap comes in the middle of a cycle, when the root was judged and is about to be
+    /// opened, or when `features` was listed and the spec folder is about to be.
+    #[test]
+    fn esc_01_a_swap_in_the_middle_of_a_cycle_lists_nothing_outside() {
+        for level in LEVELS {
+            let tmp = tempfile::tempdir().unwrap();
+            let (work, near) = two_projects(tmp.path());
+            let outside = Outside::new(work.with_file_name("away"));
+            let at = folder(&work, level);
+            let (on, step) = match level {
+                ".specs/features/acme-1" => (at.clone(), 0),
+                _ => (folder(&work, ".specs/features"), usize::MAX),
+            };
+            let (away, before) = (outside.away.clone(), work.with_file_name("before"));
+            let swapped = std::rc::Rc::new(std::cell::Cell::new(0));
+            let count = std::rc::Rc::clone(&swapped);
+            let roots = [work.clone(), near];
+            let seen = cycles(&roots, 5, Duration::from_millis(1), move |path, n, turn| {
+                if path == on && n == step && turn == 2 {
+                    std::fs::rename(&at, &before).unwrap();
+                    scope::folder_link::make(&away, &at);
+                    count.set(count.get() + 1);
+                }
+            });
+            assert_eq!(swapped.get(), 1, "{level}");
+            outside.never_listed(level);
+            let acme = folder(&work, ".specs/features/acme-1");
+            let gone = [WatchEvent::SpecChanged(acme), WatchEvent::ListChanged(work)];
+            assert_eq!(seen, gone, "{level}");
+        }
+    }
+
+    /// ESC-04: what the polling follows is the same as before: an edit, a new spec and a removed
+    /// one, also when `.specs` or `features` is a link inside the project.
+    #[test]
+    fn esc_04_the_cycle_sees_edits_new_and_removed_specs_through_links_inside() {
+        for linked in ["", ".specs", ".specs/features"] {
+            let tmp = tempfile::tempdir().unwrap();
+            let (work, _) = two_projects(tmp.path());
+            if !linked.is_empty() {
+                let at = folder(&work, linked);
+                std::fs::rename(&at, work.join(ELSEWHERE)).unwrap();
+                scope::folder_link::make(&work.join(ELSEWHERE), &at);
+            }
+            let (tx, rx) = mpsc::channel();
+            let ms = Duration::from_millis;
+            let targets = all_polled(std::slice::from_ref(&work));
+            let w = SpecWatcher::start(&targets, ms(30), ms(10), move |events| {
+                let _ = tx.send(events);
+            })
+            .unwrap();
+            assert_eq!((w.status.native, w.status.polled), (0, targets.len()));
+            let until = |wanted: &WatchEvent| {
+                while !rx
+                    .recv_timeout(Duration::from_secs(10))
+                    .unwrap_or_else(|_| panic!("{linked:?}: no {wanted:?}"))
+                    .contains(wanted)
+                {}
+            };
+            let features = work.join(".specs").join("features");
+            let (acme, new) = (features.join("acme-1"), features.join("acme-2"));
+            write(&acme.join("spec.md"), "# longer\n");
+            until(&WatchEvent::SpecChanged(acme));
+            write(&new.join("spec.md"), "# new\n");
+            until(&WatchEvent::ListChanged(work.clone()));
+            insist(|| match std::fs::remove_dir_all(&new) {
+                Err(e) if new.exists() => Err(e),
+                _ => Ok(()),
+            });
+            until(&WatchEvent::ListChanged(work.clone()));
+        }
+    }
+
+    /// A root that is removed and made again (`git worktree remove` and `add`) is another folder
+    /// at the same path, with no link on the way: it goes, and comes back with what it has now.
+    #[test]
+    fn a_root_made_again_is_followed_by_the_cycle() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (work, near) = two_projects(tmp.path());
+        let features = work.join(".specs").join("features");
+        let (root, spec) = (work.clone(), features.join("acme-2").join("spec.md"));
+        let seen = cycles(
+            &[work.clone(), near.clone()],
+            6,
+            Duration::from_millis(1),
+            {
+                let near = near.join(".specs").join("features");
+                move |path, step, turn| {
+                    // While `near` is read, nothing of `work` is open.
+                    if path != near || step != usize::MAX {
+                        return;
+                    }
+                    match turn {
+                        2 => std::fs::remove_dir_all(&root).unwrap(),
+                        4 => write(&spec, "# again\n"),
+                        _ => {}
+                    }
+                }
+            },
+        );
+        assert_eq!(
+            seen,
+            [
+                WatchEvent::SpecChanged(features.join("acme-1")),
+                WatchEvent::ListChanged(work.clone()),
+                WatchEvent::SpecChanged(features.join("acme-2")),
+                WatchEvent::ListChanged(work),
+            ]
+        );
+    }
+
+    /// The interval is counted from the end of a reading, so slow ones never pile up.
+    #[test]
+    fn slow_cycles_do_not_pile_up() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (_, near) = two_projects(tmp.path());
+        let (slow, cycle) = (Duration::from_millis(60), Duration::from_millis(20));
+        let starts = Arc::new(Mutex::new(Vec::new()));
+        let log = Arc::clone(&starts);
+        cycles(&[near], 4, cycle, move |_, step, _| {
+            if step == usize::MAX {
+                log.lock().unwrap().push(Instant::now());
+                std::thread::sleep(slow);
+            }
+        });
+        let starts = starts.lock().unwrap();
+        assert_eq!(starts.len(), 4);
+        for two in starts.windows(2) {
+            assert!(two[1] - two[0] >= slow + cycle, "{starts:?}");
+        }
+    }
+
+    /// Native events that never stop, of another root or of none, do not put the cycle off.
+    #[test]
+    fn the_cycle_comes_even_when_events_never_stop() {
+        for about in ["nowhere", "work"] {
+            let tmp = tempfile::tempdir().unwrap();
+            let (work, near) = two_projects(tmp.path());
+            let path = work.with_file_name(about);
+            // Nothing was read yet, so the first reading of `near` has something to say.
+            let roots = [&work, &near].map(|r| Root {
+                path: r.clone(),
+                key: comparable(r),
+                state: RootState::default(),
+            });
+            let (tx, rx) = mpsc::channel();
+            let (found, seen) = mpsc::channel();
+            let feeder = std::thread::spawn(move || {
+                let start = Instant::now();
+                while start.elapsed() < Duration::from_secs(10) {
+                    let event = Event::new(EventKind::Any).add_path(path.clone());
+                    if tx.send(Arc::new(Ok(event))).is_err() || seen.try_recv().is_ok() {
+                        return true;
+                    }
+                    std::thread::sleep(Duration::from_millis(1));
+                }
+                false
+            });
+            let ms = Duration::from_millis;
+            let raw = RawLog::default();
+            watch_loop(&rx, roots.into(), Some(ms(20)), ms(50), &raw, &|events| {
+                if events.contains(&WatchEvent::ListChanged(near.clone())) {
+                    let _ = found.send(());
+                }
+            });
+            assert!(feeder.join().unwrap(), "{about}: no cycle in 10 s");
+        }
+    }
+
+    /// Dropping the watcher ends its threads at once, not when the interval passes.
+    #[test]
+    fn dropping_the_watcher_does_not_wait_for_the_cycle() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (work, near) = two_projects(tmp.path());
+        let mut targets = all_polled(&[work, near]);
+        targets[0].poll = false; // one root of each kind
+        targets[1].poll = false;
+        let (alive, ended) = mpsc::channel::<()>();
+        let hour = Duration::from_secs(3600);
+        let w = SpecWatcher::start(&targets, hour, Duration::from_millis(10), move |_| {
+            let _ = &alive;
+        })
+        .unwrap();
+        assert_eq!((w.status.native, w.status.polled), (2, 2));
+        assert_eq!(ended.try_recv(), Err(mpsc::TryRecvError::Empty));
+        drop(w);
+        // The callback is gone once both threads are.
+        assert_eq!(
+            ended.recv_timeout(Duration::from_secs(10)),
+            Err(RecvTimeoutError::Disconnected)
+        );
+    }
+
+    /// WAT-04: what one cycle costs in a project of 200 specs with 5 files each.
+    #[test]
+    fn the_cost_of_a_cycle_is_measured() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().canonicalize().unwrap();
+        for spec in 0..200 {
+            for file in [
+                "spec.md",
+                "design.md",
+                "tasks.md",
+                "summary.md",
+                "gates.jsonl",
+            ] {
+                write(
+                    &root.join(format!(".specs/features/acme-{spec}/{file}")),
+                    "# x\n",
+                );
+            }
+        }
+        let mut took: Vec<Duration> = (0..20)
+            .map(|_| {
+                let start = Instant::now();
+                assert_eq!(snapshot(&root).specs.len(), 200);
+                start.elapsed()
+            })
+            .collect();
+        took.sort();
+        eprintln!(
+            "WAT-04: one cycle, 200 specs, 1000 files: median {:?}, slowest {:?}",
+            took[10], took[19]
+        );
+        // Well under the default interval of 3 s.
+        assert!(took[10] < Duration::from_secs(1), "{took:?}");
+    }
+
+    /// A root that is not there when the watch starts cannot be watched by the system. The cycle
+    /// follows it, and sees it come.
+    #[test]
+    fn a_fallback_is_followed_by_the_cycle_even_when_the_folder_comes_later() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().canonicalize().unwrap().join("later");
+        let target = WatchTarget {
+            path: root.clone(),
+            recursive: false,
+            poll: false,
+            reason: None,
+        };
+        let (tx, rx) = mpsc::channel();
+        let ms = Duration::from_millis;
+        let w = SpecWatcher::start(&[target], ms(30), ms(10), move |events| {
+            let _ = tx.send(events);
+        })
+        .unwrap();
+        assert_eq!((w.status.native, w.status.polled), (0, 1), "{:?}", w.status);
+        assert_eq!(w.status.fallbacks.len(), 1);
+        write(&root.join(".specs/features/x/spec.md"), "# x\n");
+        let events = rx.recv_timeout(Duration::from_secs(10)).expect("the spec");
+        assert!(
+            events.contains(&WatchEvent::ListChanged(root)),
+            "{events:?}"
+        );
     }
 
     /// ESC-03: the system refuses a folder in the middle of the one outside, and the error it

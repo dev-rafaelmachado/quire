@@ -8,8 +8,9 @@
 //!
 //! The proof, with the root of the worktree resolved once:
 //!
-//! - **Unix**: the resolved path holds no link, so it is walked from the root one name at a time
-//!   with `O_NOFOLLOW`. A link put on the way makes the open fail instead of being followed.
+//! - **Unix**: the resolved path holds no link, so it is walked one name at a time with
+//!   `O_NOFOLLOW`, on Linux from `/` and elsewhere from the root. A link put on the way makes the
+//!   open fail instead of being followed.
 //! - **Windows**: the system says where the open handle really is, and that must be the resolved
 //!   path, inside the root.
 //!
@@ -113,11 +114,19 @@ impl Dir {
         if held.any() {
             between_hook(path, pin::BEFORE);
         }
-        held.judge(Self::open_held(worktree, path, &held))
+        let root = worktree.canonicalize().map_err(|_| ScopeError::Missing);
+        held.judge(root.and_then(|root| Self::open_held(root, path, &held)))
     }
 
-    fn open_held(worktree: &Path, path: &Path, held: &pin::Held) -> Result<Self, ScopeError> {
-        let root = worktree.canonicalize().map_err(|_| ScopeError::Missing)?;
+    /// [`Dir::open`] under a root that was resolved before, and is not resolved again: were it, or
+    /// a folder above it, a link by now, what that leads to would pass for the root.
+    pub(crate) fn open_in(root: &Path, path: &Path) -> Result<Self, ScopeError> {
+        between_hook(path, pin::BEFORE);
+        let held = pin::over(root, path);
+        held.judge(Self::open_held(root.to_path_buf(), path, &held))
+    }
+
+    fn open_held(root: PathBuf, path: &Path, held: &pin::Held) -> Result<Self, ScopeError> {
         for attempt in 0..ATTEMPTS {
             let real = inside(&root, path)?;
             let handle = match held.folder(&root, &real) {
@@ -196,6 +205,8 @@ impl Dir {
 
     /// The entries of the folder, sorted by name, read from the open folder.
     pub fn entries(&self) -> io::Result<Vec<(OsString, Kind)>> {
+        #[cfg(test)]
+        listed::note(&self.handle, &self.real);
         let mut out = sys::entries(&self.handle)?;
         out.sort_by(|a, b| a.0.cmp(&b.0));
         Ok(out)
@@ -238,7 +249,7 @@ impl Dir {
                 let Scope::Inside(real) = self.check(name) else {
                     return None;
                 };
-                let target = Self::open(&self.root, real.parent()?)
+                let target = Self::open_in(&self.root, real.parent()?)
                     .ok()?
                     .stat(real.file_name()?)
                     .ok()?;
@@ -290,6 +301,42 @@ impl Dir {
         sys::remove(&self.handle, &self.real, name, |stat| {
             Ok(self.token_of(name, stat)?.as_deref() == Some(token))
         })
+    }
+}
+
+/// Every folder listed through [`Dir::entries`], for the tests that prove which ones never are:
+/// where the open folder really was, as the system says it, not the path it was asked by.
+#[cfg(test)]
+pub(crate) mod listed {
+    use std::fs::File;
+    use std::path::{Path, PathBuf};
+    use std::sync::{Mutex, PoisonError};
+
+    static LISTED: Mutex<Vec<PathBuf>> = Mutex::new(Vec::new());
+
+    pub(super) fn note(handle: &File, real: &Path) {
+        #[cfg(target_os = "linux")]
+        let at = {
+            use std::os::fd::AsRawFd;
+            std::fs::read_link(format!("/proc/self/fd/{}", handle.as_raw_fd()))
+        };
+        #[cfg(windows)]
+        let at = quire_win_acl::folder::final_path(handle);
+        #[cfg(not(any(target_os = "linux", windows)))]
+        let at = {
+            let _ = handle;
+            Ok::<_, std::io::Error>(real.to_owned())
+        };
+        LISTED
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .push(at.unwrap_or_else(|_| real.to_owned()));
+    }
+
+    /// The folders listed so far, by any thread, that are `at` or under it.
+    pub(crate) fn under(at: &Path) -> Vec<PathBuf> {
+        let all = LISTED.lock().unwrap_or_else(PoisonError::into_inner);
+        all.iter().filter(|p| p.starts_with(at)).cloned().collect()
     }
 }
 
@@ -346,15 +393,20 @@ pub(super) mod sys {
         .union(OFlags::NONBLOCK)
         .union(OFlags::CLOEXEC);
 
-    /// Opens `real` (resolved, inside `root`) from `root` down, following no link.
+    /// Opens `real` (resolved, inside `root`), following no link. On Linux not even above `root`:
+    /// it starts at `/`. Elsewhere it starts at `root`, because passing a folder would ask for the
+    /// permission to read it.
     pub(in crate::scope) fn open(root: &Path, real: &Path) -> io::Result<File> {
-        let names: Vec<&OsStr> = real
-            .strip_prefix(root)
-            .map_err(io::Error::other)?
-            .iter()
-            .collect();
+        let mut names = real.strip_prefix(root).map_err(io::Error::other)?;
+        let mut top = root;
+        if cfg!(any(target_os = "linux", target_os = "android"))
+            && let Ok(all) = real.strip_prefix("/")
+        {
+            (top, names) = (Path::new("/"), all);
+        }
+        let names: Vec<&OsStr> = names.iter().collect();
         let flags = |last: bool| if last { FOLDER } else { PASS };
-        let mut at = rustix::fs::open(root, flags(names.is_empty()), Mode::empty())?;
+        let mut at = rustix::fs::open(top, flags(names.is_empty()), Mode::empty())?;
         for (i, name) in names.iter().enumerate() {
             at = rustix::fs::openat(&at, *name, flags(i + 1 == names.len()), Mode::empty())?;
         }
@@ -851,6 +903,50 @@ mod tests {
             Dir::open(&t.work, &t.spec),
             Err(ScopeError::Outside)
         ));
+    }
+
+    /// ESC-01, M1: the path was resolved, and the root, a folder above it or one below it is a
+    /// link by the time it is opened. Nothing is opened through the link.
+    #[test]
+    fn esc_01_nothing_is_opened_through_a_link_not_even_above_the_root() {
+        for level in ["", "up", "up/work", "up/work/sub", "up/work/sub/deep"] {
+            let tmp = tempfile::tempdir().unwrap();
+            let base = tmp.path().canonicalize().unwrap().join("base");
+            let root = base.join("up").join("work");
+            let real = root.join("sub").join("deep");
+            fs::create_dir_all(&real).unwrap();
+            assert!(sys::open(&root, &real).is_ok());
+            // The folder moved aside is laid out as the one that was there.
+            let at: PathBuf = base.join(level).components().collect();
+            let aside = base.with_file_name("aside");
+            fs::rename(&at, &aside).unwrap();
+            folder_link::make(&aside, &at);
+            assert!(fs::metadata(&real).unwrap().is_dir());
+            assert!(sys::open(&root, &real).is_err(), "{level:?}");
+        }
+    }
+
+    /// M1: a link inside the project is measured in the project that was opened, not in what its
+    /// root leads to by then.
+    #[cfg(unix)]
+    #[test]
+    fn esc_01_a_file_link_is_not_measured_under_a_root_swapped_meanwhile() {
+        let t = tree();
+        let work = t.work.canonicalize().unwrap();
+        fs::create_dir(work.join("notes")).unwrap();
+        fs::write(work.join("notes/a.md"), "in").unwrap();
+        std::os::unix::fs::symlink(work.join("notes/a.md"), t.spec.join("l.md")).unwrap();
+        fs::create_dir(t.away.join("notes")).unwrap();
+        fs::write(t.away.join("notes/a.md"), "outside").unwrap();
+        let dir = Dir::open(&t.work, &t.spec).unwrap();
+        assert_eq!(dir.stat_file("l.md".as_ref()).map(|s| s.len), Some(2));
+        let (at, away, done) = (work.clone(), t.away.clone(), Cell::new(false));
+        let _hook = swap_hook::install(move |path, _| {
+            if path.ends_with("notes") && !done.replace(true) {
+                folder_link::swap(&away, &at);
+            }
+        });
+        assert!(dir.stat_file("l.md".as_ref()).is_none());
     }
 
     /// ESC-01: the names come from the folder that was opened, whatever its path leads to later.
