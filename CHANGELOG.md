@@ -78,6 +78,9 @@ Windows installer accepts only numeric versions.
   before each `git` call doubled the processes of every refresh of the list. The folders, the
   branch and the address of `origin` now come with fewer calls, so a refresh starts as many as
   in v0.4.0. The check still runs right before each call.
+- **Known limit, a repository whose own configuration includes another file:** with `include` or
+  `includeIf` in its `.git/config`, since v0.4.1, the history is not read, the project takes the
+  name of the folder and only the worktrees inside the folders you added are shown.
 
 ## v0.4.1
 
