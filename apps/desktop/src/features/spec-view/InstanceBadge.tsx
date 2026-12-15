@@ -1,10 +1,12 @@
 import { devParam } from "../../lib/devParams";
 import { GitBranch, Layers } from "lucide-react";
-import { useEffect, useRef, useState, type CSSProperties } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type RefObject } from "react";
 import { t } from "../../lib/i18n";
 import type { InstanceSummary, SpecDetail } from "../../lib/ipc";
 import { Button, Chip, cx, tooltipProps } from "../../ui";
 import { ago, displayed, shortInstancePath, versionsText, worktreeName } from "./labels";
+import { popoverShift } from "./popoverPlacement";
+import { scrollWithin } from "./scrollWithin";
 import { guard } from "../unsaved/store";
 import { useSpecView } from "./store";
 import { useCompare } from "../history/compare";
@@ -21,10 +23,10 @@ function InstanceOption({ instance, shown, checked, onCheck }: { instance: Insta
   const branch = instance.branch ?? t("specView.detached");
   return (
     <label className={cx("flex cursor-pointer gap-3 rounded-[var(--radius-md)] px-3 py-2.5", checked ? "bg-acc-bg/60" : "hover:bg-raise")}>
-      <input type="radio" name="quire-instance" checked={checked} onChange={onCheck} className="mt-1 accent-[var(--acc)]" />
+      <input type="radio" name="quire-instance" checked={checked} onChange={onCheck} onFocus={(e) => showOption(e.currentTarget)} className="mt-1 accent-[var(--acc)]" />
       <span className="flex min-w-0 flex-1 flex-col gap-1">
         <span className="flex items-center gap-2">
-          <span className="font-code text-[13px] font-semibold">{branch}</span>
+          <span className="min-w-0 font-code text-[13px] font-semibold [overflow-wrap:anywhere]">{branch}</span>
           <Chip>{instance.kind === "worktree" ? t("instances.worktree") : t("instances.checkout")}</Chip>
           <span className="flex-1" />
           {state === "open" ? <span className="text-xs font-medium text-acc">{t("instances.stateOpen")}</span> : null}
@@ -40,11 +42,47 @@ function InstanceOption({ instance, shown, checked, onCheck }: { instance: Insta
   );
 }
 
+/** Keeps the popover inside the window, whatever its width and zoom. Measured, not a breakpoint:
+ *  where the chip ends depends on the names and the icons of the header, so a change of size in
+ *  the header measures again too. The option with the focus stays in view when the list gets
+ *  shorter. */
+function useInWindow(popover: RefObject<HTMLDivElement | null>): CSSProperties | undefined {
+  const [shift, setShift] = useState(0);
+  useLayoutEffect(() => {
+    const chip = popover.current?.parentElement;
+    if (!chip) return;
+    const place = () => {
+      const el = popover.current;
+      if (!el) return;
+      setShift(popoverShift(chip.getBoundingClientRect().right, el.offsetWidth, window.innerWidth));
+      const focused = document.activeElement;
+      if (focused && el.contains(focused)) showOption(focused);
+    };
+    place();
+    window.addEventListener("resize", place);
+    const watch = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(place);
+    for (const el of chip.parentElement?.children ?? []) watch?.observe(el);
+    return () => {
+      window.removeEventListener("resize", place);
+      watch?.disconnect();
+    };
+  }, [popover]);
+  return shift === 0 ? undefined : { right: -shift };
+}
+
+/** Scrolls the list so the whole option of `radio` shows, not only the radio. */
+function showOption(radio: Element): void {
+  const option = radio.closest("label");
+  const list = option?.parentElement;
+  if (option && list) scrollWithin(list, option, "nearest");
+}
+
 function Popover({ detail, onClose }: { detail: SpecDetail; onClose: () => void }) {
   const switchInstance = useSpecView((s) => s.switchInstance);
   const shown = displayed(detail);
   const [picked, setPicked] = useState(shown?.id ?? 0);
   const ref = useRef<HTMLDivElement>(null);
+  const place = useInWindow(ref);
   useEffect(() => {
     ref.current?.querySelector<HTMLInputElement>("input:checked")?.focus();
     const onKey = (e: KeyboardEvent) => e.key === "Escape" && onClose();
@@ -71,18 +109,21 @@ function Popover({ detail, onClose }: { detail: SpecDetail; onClose: () => void 
       ref={ref}
       role="dialog"
       aria-label={title}
-      className="absolute top-[42px] right-0 z-20 flex w-[424px] flex-col gap-1 rounded-[var(--radius-xl)] border border-line bg-panel p-2 shadow-2xl"
+      style={place}
+      // It starts 51 px down the window; 8 px stay free under it and at its sides. Without the
+      // height for every copy, only the list scrolls: the title and the buttons stay in view.
+      className="absolute top-[42px] right-0 z-20 flex max-h-[calc(100vh-59px)] w-[424px] max-w-[calc(100vw-16px)] flex-col gap-1 rounded-[var(--radius-xl)] border border-line bg-panel p-2 shadow-2xl"
     >
-      <div className="px-3 pt-2 pb-1.5">
-        <p className="m-0 text-[13px] font-semibold">{title}</p>
+      <div className="flex-none px-3 pt-2 pb-1.5">
+        <p className="m-0 text-[13px] font-semibold [overflow-wrap:anywhere]">{title}</p>
         <p className="m-0 text-xs text-muted">{t("instances.hint")}</p>
       </div>
-      <div role="radiogroup" aria-label={t("instances.list")} className="flex flex-col gap-0.5">
+      <div role="radiogroup" aria-label={t("instances.list")} className="flex min-h-0 flex-col gap-0.5 overflow-y-auto">
         {detail.spec.instances.map((i) => (
           <InstanceOption key={i.id} instance={i} shown={shown} checked={picked === i.id} onCheck={() => setPicked(i.id)} />
         ))}
       </div>
-      <div className="mt-1 flex justify-end gap-2 border-t border-line px-2 pt-2.5 pb-1">
+      <div className="mt-1 flex flex-none justify-end gap-2 border-t border-line px-2 pt-2.5 pb-1">
         <Button variant="ghost" onClick={onClose}>
           {t("instances.close")}
         </Button>

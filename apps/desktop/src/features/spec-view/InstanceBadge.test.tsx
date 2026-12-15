@@ -3,6 +3,7 @@ import { cleanup, fireEvent, render, screen, within } from "@testing-library/rea
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { CopyRef, InstanceSummary, SpecDetail } from "../../lib/ipc";
 import type { GroupRow } from "../queue/model";
+import { EDGE, popoverShift } from "./popoverPlacement";
 
 const getSpec = vi.fn();
 vi.mock("../../lib/ipc", () => ({
@@ -60,8 +61,11 @@ const three = [
   inst(3, { branch: "feat/acme-142", kind: "worktree", repoRoot: "/ws/projects/.worktrees/acme-142/acme_gateway" }),
 ];
 
+const windowWidth = window.innerWidth;
 afterEach(() => {
   cleanup();
+  vi.restoreAllMocks();
+  window.innerWidth = windowWidth;
   getSpec.mockReset();
 });
 
@@ -134,5 +138,67 @@ describe("instance switcher", () => {
     expect(screen.queryByRole("button")).toBeNull();
     expect(screen.queryByText(/versões/)).toBeNull();
     expect(screen.getByRole("group", { name: "Instância exibida" })).toBeTruthy();
+  });
+
+  it("moves into the window when the chip ends before the popover's width, also while open (SKI-55)", () => {
+    // jsdom has no layout: the chip and the widths are the ones measured in WebKitGTK 2.50 at
+    // 960x600 and 150%. This covers the measuring and its wiring, not the final pixels.
+    let chipRight = 356;
+    vi.spyOn(HTMLElement.prototype, "offsetWidth", "get").mockReturnValue(424);
+    vi.spyOn(Element.prototype, "getBoundingClientRect").mockImplementation(() => new DOMRect(chipRight - 127, 9, 127, 30));
+    const resize = (width: number, right: number) => {
+      window.innerWidth = width;
+      chipRight = right;
+      fireEvent(window, new Event("resize"));
+    };
+    window.innerWidth = 640;
+    useSpecView.setState({ detail: detail(0, three, 2), specId: 7 });
+    render(<InstanceBadge />);
+    fireEvent.click(screen.getByRole("button", { name: /Trocar instância/ }));
+    const dialog = screen.getByRole("dialog");
+    const left = () => chipRight - 424 - (parseFloat(dialog.style.right) || 0);
+    expect(left()).toBe(EDGE);
+    resize(1280, 911);
+    expect(dialog.style.right).toBe("");
+    resize(480, 338);
+    expect(left()).toBe(EDGE);
+  });
+
+  it("scrolls the list, and only it, to the whole option that takes the focus", () => {
+    // No layout in jsdom: a list 200 px tall at y 100, with options of 80 px.
+    vi.spyOn(Element.prototype, "clientHeight", "get").mockReturnValue(200);
+    vi.spyOn(Element.prototype, "getBoundingClientRect").mockImplementation(function (this: Element) {
+      if (this.tagName !== "LABEL") return new DOMRect(0, 100, 424, 200);
+      const list = this.parentElement as HTMLElement;
+      return new DOMRect(0, 100 + [...list.children].indexOf(this) * 80 - list.scrollTop, 424, 80);
+    });
+    useSpecView.setState({ detail: detail(0, three, 2), specId: 7 });
+    render(<InstanceBadge />);
+    fireEvent.click(screen.getByRole("button", { name: /Trocar instância/ }));
+    const list = screen.getByRole("radiogroup");
+    expect(list.scrollTop).toBe(0);
+    const radios = screen.getAllByRole("radio");
+    radios[2]?.focus();
+    expect(list.scrollTop).toBe(40);
+    radios[0]?.focus();
+    expect(list.scrollTop).toBe(0);
+  });
+});
+
+describe("popoverShift", () => {
+  it("leaves the popover aligned with the chip where it fits", () => {
+    expect(popoverShift(911, 424, 1280)).toBe(0);
+    expect(popoverShift(424 + EDGE, 424, 640)).toBe(0);
+  });
+
+  it("keeps both sides in the window, whatever the chip and the width", () => {
+    for (let win = 300; win <= 2000; win += 20) {
+      const width = Math.min(424, win - 2 * EDGE);
+      for (let chip = 0; chip <= win + 100; chip += 10) {
+        const right = chip + popoverShift(chip, width, win);
+        expect(right - width).toBeGreaterThanOrEqual(EDGE);
+        expect(right).toBeLessThanOrEqual(win - EDGE);
+      }
+    }
   });
 });

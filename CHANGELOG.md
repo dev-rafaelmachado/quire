@@ -91,6 +91,9 @@ Windows installer accepts only numeric versions.
   the header stay whole. Asking for the notices opens the panel, which has one close button, and
   Esc closes it and gives the focus back. Each notice about `config.toml` takes fewer lines.
   "Compare the two" keeps its distance from the status bar.
+- **The list of copies in a small or zoomed window:** it stays inside the window, also when the
+  size or the zoom changes while it is open. With many copies only the list scrolls; the title
+  and the buttons stay in view.
 - **Long names in the header:** the branch is cut before the project, also while two copies are
   compared, and the hint has both names in full.
 - **Zoom in the status bar:** "Zoom N%" stays while the zoom is not 100%.
