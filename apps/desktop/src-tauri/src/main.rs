@@ -396,6 +396,22 @@ mod tests {
         }
     }
 
+    /// Fails when the window since `t0` took `limit` or more. Each step comes with the instant it
+    /// ended; the time of each one goes to the log even when the test passes, so CI shows how
+    /// near the limit a machine is (written to stderr itself: the harness hides `eprintln!`).
+    fn assert_within(what: &str, t0: Instant, steps: &[(&str, Instant)], limit: Duration) {
+        use std::io::Write;
+        let total = steps.last().unwrap().1 - t0;
+        let mut line = format!("time: {what}: {total:.1?} of {limit:?}");
+        let mut from = t0;
+        for (step, end) in steps {
+            line += &format!("; {step} {:.1?}", *end - from);
+            from = *end;
+        }
+        let _ = std::io::stderr().write_all(format!("{line}\n").as_bytes());
+        assert!(total < limit, "{line}");
+    }
+
     #[test]
     fn write_commands_over_ipc() {
         let (app, webview, _tmp) = app_on_fixtures("write");
@@ -927,8 +943,11 @@ mod tests {
         invoke(&webview, "save_file", json!({ "input": {
             "instanceId": instance_id, "name": "spec.md", "text": format!("{}\nSó nesta cópia.\n", file["text"].as_str().unwrap()),
             "format": file["format"], "base": file["fingerprint"], "confirmMixed": false } })).unwrap();
+        let saved = Instant::now();
         wait_scan(&app);
+        let scanned = Instant::now();
         let after = spec_of(&webview);
+        let listed = Instant::now();
         assert_eq!(after["versionsBadge"], 2, "{after}");
         let detail = invoke(
             &webview,
@@ -937,7 +956,13 @@ mod tests {
         )
         .unwrap();
         assert_eq!(detail["spec"]["versionsBadge"], 2);
-        assert!(t0.elapsed() < Duration::from_secs(2), "{:?}", t0.elapsed());
+        let steps = [
+            ("save_file", saved),
+            ("wait_scan", scanned),
+            ("list_projects", listed),
+            ("get_spec", Instant::now()),
+        ];
+        assert_within("save (INS-03)", t0, &steps, Duration::from_secs(2));
     }
 
     #[test]
@@ -2298,7 +2323,9 @@ mod tests {
             ["1", "1"]
         );
         // The list follows from the write's own reconciliation (PRG-01, CHK-05).
+        let toggled = Instant::now();
         wait_scan(&app);
+        let scanned = Instant::now();
         let (instance_after, _) = acme_142(&webview);
         let list = invoke(&webview, "list_projects", json!({})).unwrap();
         let spec = list[1]["specs"]
@@ -2314,7 +2341,12 @@ mod tests {
             .find(|i| i["id"] == instance_after)
             .unwrap();
         assert_eq!(inst["progress"], json!([8, 8]));
-        assert!(t0.elapsed() < Duration::from_secs(1), "{:?}", t0.elapsed());
+        let steps = [
+            ("toggle_task and git diff", toggled),
+            ("wait_scan", scanned),
+            ("list_projects", Instant::now()),
+        ];
+        assert_within("checkbox (CHK-05)", t0, &steps, Duration::from_secs(1));
 
         // PRG-01 through the editor: saving tasks.md with the task unchecked again updates
         // the list as fast, still without the watcher (60 s polling).
@@ -2342,7 +2374,9 @@ mod tests {
         invoke(&webview, "save_file", json!({ "input": {
             "instanceId": instance_after, "name": "tasks.md", "text": unchecked, "format": file["format"],
             "base": file["fingerprint"], "confirmMixed": false } })).unwrap();
+        let saved = Instant::now();
         wait_scan(&app);
+        let scanned = Instant::now();
         let list = invoke(&webview, "list_projects", json!({})).unwrap();
         let spec = list[1]["specs"]
             .as_array()
@@ -2357,7 +2391,12 @@ mod tests {
             .find(|i| i["id"] == instance_after)
             .unwrap();
         assert_eq!(inst["progress"], json!([7, 8]));
-        assert!(t1.elapsed() < Duration::from_secs(1), "{:?}", t1.elapsed());
+        let steps = [
+            ("save_file", saved),
+            ("wait_scan", scanned),
+            ("list_projects", Instant::now()),
+        ];
+        assert_within("save (PRG-01)", t1, &steps, Duration::from_secs(1));
         assert_eq!(std::fs::read(dir.join("tasks.md")).unwrap(), before);
     }
 
