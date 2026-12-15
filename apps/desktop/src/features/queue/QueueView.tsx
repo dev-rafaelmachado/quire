@@ -2,8 +2,9 @@ import { Ban, ChevronDown, ChevronRight, CircleCheck, CircleX, Clock, Eye, EyeOf
 import { type KeyboardEvent as ReactKeyboardEvent, type ReactNode, type RefObject, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { useWindowHeight } from "../../app/viewport";
 import { t } from "../../lib/i18n";
-import { type CopyRef, events, type QueueGroupView, type QueueView as View, type SignalKind } from "../../lib/ipc";
-import { Button, Chip, ErrorText, IconButton, Segmented, type SegmentOption, type Tone, cx, tooltipProps } from "../../ui";
+import { errorText } from "../../lib/i18n/errors";
+import { type CmdError, type ConfigView, type CopyRef, events, type QueueGroupView, type QueueView as View, type SignalKind } from "../../lib/ipc";
+import { Button, Chip, ErrorDetail, ErrorText, IconButton, Segmented, type SegmentOption, type Tone, cx, tooltipProps } from "../../ui";
 import { type ItemProps, useRovingFocus } from "../../ui/roving";
 import { SeenBar } from "../seen/SeenBar";
 import { useSeen } from "../seen/store";
@@ -791,6 +792,52 @@ function Body({ view, split, projectRef }: { view: View; split: Split; projectRe
   );
 }
 
+/** In place of the queue when config.toml was not read (MSG-01): the folders are unknown, which is
+ *  not the same as having none. The line is shown only when the core could tell it. */
+function ConfigUnread({ config, error, onRead }: { config: ConfigView; error: CmdError; onRead: () => void }) {
+  const [reading, setReading] = useState(false);
+  const [stillFailing, setStillFailing] = useState(false);
+  const retry = async () => {
+    setReading(true);
+    setStillFailing(false);
+    // The last answer is about no folder at all: it must not show while the new one comes.
+    useQueue.setState({ view: null, answered: false });
+    const read = await useWorkspace.getState().reloadConfig();
+    void useQueue.getState().load();
+    if (read) {
+      onRead();
+      return;
+    }
+    setReading(false);
+    setStillFailing(true);
+  };
+  return (
+    <Centered icon={<FileX aria-hidden="true" className="size-8 text-err" />} title={t("queue.configTitle")}>
+      <div role="alert" className="flex max-w-full flex-col items-center gap-1 text-[12.5px]">
+        <p className="m-0">{t("queue.configCause", { cause: errorText(error) })}</p>
+        {config.path ? (
+          <p className="m-0 text-muted">
+            <span className="font-code text-xs break-all">{config.path}</span>
+            {config.errorAt ? <>, {t("queue.configPosition", { line: config.errorAt.line, column: config.errorAt.column })}</> : null}
+          </p>
+        ) : null}
+        <ErrorDetail error={error} />
+      </div>
+      {config.path ? (
+        <>
+          <p className="m-0 text-[12.5px] text-muted">{t("queue.configHint")}</p>
+          <Button className="mt-2" icon={<RefreshCw aria-hidden="true" className="size-3.5" />} aria-disabled={reading} onClick={() => (reading ? undefined : void retry())}>
+            {t("queue.retry")}
+          </Button>
+        </>
+      ) : null}
+      <p role="status" className="m-0 text-[12.5px] text-muted">
+        {stillFailing ? t("queue.configStillFailing") : null}
+      </p>
+    </Centered>
+  );
+}
+
 /** The home screen with no spec open (A2b): what needs the author, grouped by spec. `before` is
  *  where "Continuar" and the recent specs go (A2c). */
 export function QueueView({ before }: { before?: ReactNode }) {
@@ -842,19 +889,24 @@ export function QueueView({ before }: { before?: ReactNode }) {
   const pending = useQueueActions((s) => s.pending);
   const split = view ? splitRows(view, skips, pending) : null;
   const noWorkspace = view ? view.roots.length === 0 : config !== null && config.scanPaths.length === 0;
+  const configError = config?.error ?? null;
+  const title = useRef<HTMLHeadingElement>(null);
   const groups = split?.groups.length ?? 0;
   const compact = useHomeFit() === "compact";
   return (
     <div ref={scroller} className="min-h-0 flex-1 overflow-y-auto" onScroll={(e) => useQueue.getState().setScrollTop(e.currentTarget.scrollTop)}>
       <section aria-labelledby="queue-title" className={cx("mx-auto max-w-[880px] px-10 pb-24", compact ? "pt-5" : "pt-8")}>
-        {before}
+        {/* Without the config no copy is known, so the visits kept would look gone. */}
+        {configError ? null : before}
         <header className="flex items-baseline gap-3">
-          <h1 id="queue-title" className="m-0 text-lg font-semibold">
+          <h1 ref={title} id="queue-title" tabIndex={-1} className="m-0 text-lg font-semibold">
             {t("queue.title")}
           </h1>
-          {view && !noWorkspace && groups > 0 ? <span className="text-[12.5px] text-muted">{t("queue.count", { n: groups })}</span> : null}
+          {view && !configError && !noWorkspace && groups > 0 ? <span className="text-[12.5px] text-muted">{t("queue.count", { n: groups })}</span> : null}
         </header>
-        {noWorkspace ? (
+        {config && configError ? (
+          <ConfigUnread config={config} error={configError} onRead={() => title.current?.focus()} />
+        ) : noWorkspace ? (
           <Centered icon={<FolderX aria-hidden="true" className="size-8 text-faint" />} title={t("queue.noWorkspaceTitle")}>
             <p className="m-0 text-[12.5px] text-muted">{t("queue.noWorkspaceHint")}</p>
             <Button className="mt-2" icon={<Settings aria-hidden="true" className="size-3.5" />} onClick={openPreferences}>

@@ -65,6 +65,15 @@ beforeEach(() => {
 afterEach(cleanup);
 
 describe("Sidebar", () => {
+  it("does not say there is no scan folder when the config could not be read (MSG-01)", () => {
+    const config = useWorkspace.getState().config!;
+    useWorkspace.setState({ config: { ...config, scanPaths: [], editable: false, error: { code: "config_parse", message: "config.toml line 2, column 1: x" } } });
+    render(<Sidebar />);
+    expect(screen.getByText("Configuração não lida")).toBeTruthy();
+    expect(screen.queryByText("Nenhuma pasta de busca configurada")).toBeNull();
+    expect(screen.getByText(/config.toml com erro de sintaxe/)).toBeTruthy();
+  });
+
   it("names a busy index in the footer with the status bar's typed reason, short (T30)", () => {
     useWorkspace.setState({
       scan: { phase: "failed", found: 0, processed: 0, total: 0, errors: [], message: "index busy: database is locked", code: "index_busy" },

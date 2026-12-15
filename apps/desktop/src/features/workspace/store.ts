@@ -25,6 +25,9 @@ interface WorkspaceState {
   prefsOpen: boolean;
   setPrefsOpen: (open: boolean) => void;
   setConfig: (config: ConfigView) => void;
+  /** Reads config.toml again (MSG-01). Resolves `true` when it could be read; the backend then
+   *  scans its folders. */
+  reloadConfig: () => Promise<boolean>;
   /** Specs of the worktree `quire .` ran in (CLI-01). */
   highlight: { query: string; specIds: number[] } | null;
   /** Specs a command-line key matched in several places (CLI-02). */
@@ -94,6 +97,19 @@ export const useWorkspace = create<WorkspaceState>((set, get) => ({
   setConfig: (config) => {
     applyConfiguredLanguage(config.language);
     set({ config });
+  },
+  reloadConfig: async () => {
+    try {
+      const config = await commands.reloadConfig();
+      const read = config.error === null;
+      if (read) applyConfiguredTheme(config.theme);
+      get().setConfig(config);
+      if (read) void get().reload();
+      return read;
+    } catch (e) {
+      set({ error: asCmdError(e) });
+      return false;
+    }
   },
   highlight: null,
   pick: null,
