@@ -1,5 +1,5 @@
 import { ArrowLeft, ArrowRight, Layers, Moon, Search, SlidersHorizontal, Sun } from "lucide-react";
-import type { ReactNode } from "react";
+import type { CSSProperties, ReactNode } from "react";
 import { ariaKeys, keysText, keyText, shortcut } from "../features/shortcuts/catalog";
 import { t } from "../lib/i18n";
 import { IconButton, tooltipProps } from "../ui";
@@ -22,9 +22,10 @@ export function TopBar({ crumbs, actions, onPreferences, onFind, navigation }: T
   const toggle = useTheme((s) => s.toggle);
   return (
     <>
-      {/* 204 px: with the 28 px sidebar toggle before it, the brand ends where the sidebar does;
-          below L2 the sidebar is a drawer and the brand takes only its own width. */}
-      <div className="flex w-[204px] flex-none items-center gap-2 @max-[800px]:w-auto">
+      {/* 204 px: with the 28 px sidebar toggle before it, the brand ends where the sidebar does.
+          Below 1100 px of header it takes only its own width: the empty part goes to the
+          breadcrumb, which needs it there (LZO-07). */}
+      <div className="flex w-[204px] flex-none items-center gap-2 @max-[1100px]:w-auto">
         <Layers aria-hidden="true" className="size-[18px] text-acc" />
         {/* Below L2 the wordmark leaves its room to the breadcrumb; the icon stays. */}
         <span className="text-sm font-semibold tracking-tight @max-[800px]:sr-only">{t("app.name")}</span>
@@ -52,16 +53,20 @@ export function TopBar({ crumbs, actions, onPreferences, onFind, navigation }: T
         </div>
       ) : null}
       {crumbs ? (
-        // The breadcrumb takes the room left by the badge and the buttons, and the spec name has
-        // priority at every width (RL-06, T23): the spec never shrinks (`flex-none`) and is only
-        // capped at the trail's width (`max-w-full`), so it truncates only once the project is
-        // gone. The project and its separator share one box that gives its width up first and
-        // clips what does not fit; with a shrink factor instead (999 against 1) the spec still
+        // The breadcrumb asks for its natural width (`flex-auto`) and the instance badge shrinks
+        // before it, so a long branch never eats the project (LZO-07); see `InstanceBadge`.
+        // Inside it the spec name has priority (RL-06, T23): it never shrinks (`flex-none`) and
+        // the project gives its width up first, down to `--crumb-lead`: 8 characters plus the
+        // separator (22 px). With a shrink factor here instead (999 against 1) the spec still
         // lost a fraction of a pixel next to a visible project, enough to show the ellipsis at
         // 960 px and 100%. Below L2 (640 px CSS at 960 px and 150% zoom) the project collapses
         // altogether, still read by screen readers and kept in the spec's tooltip. Tooltips here
         // are the app's own, like the rest of the header.
-        <nav aria-label={t("topbar.breadcrumb")} className="flex min-w-0 flex-1 items-center whitespace-nowrap">
+        <nav
+          aria-label={t("topbar.breadcrumb")}
+          style={{ "--crumb-lead": `calc(${Math.min(8, crumbs.project.length)}ch + 22px)` } as CSSProperties}
+          className="flex min-w-0 flex-auto items-center whitespace-nowrap"
+        >
           <span data-crumb-lead className="flex min-w-0 items-center overflow-hidden">
             <span data-crumb="project" className="min-w-0 truncate text-muted @max-[800px]:sr-only" {...tooltipProps(crumbs.project)}>
               {crumbs.project}
@@ -70,7 +75,11 @@ export function TopBar({ crumbs, actions, onPreferences, onFind, navigation }: T
               /
             </span>
           </span>
-          <span data-crumb="spec" className="max-w-full flex-none truncate font-medium" {...tooltipProps(`${crumbs.project} / ${crumbs.spec}`)}>
+          <span
+            data-crumb="spec"
+            className="max-w-[calc(100%-var(--crumb-lead))] flex-none truncate font-medium @max-[800px]:max-w-full"
+            {...tooltipProps(`${crumbs.project} / ${crumbs.spec}`)}
+          >
             {crumbs.spec}
           </span>
         </nav>

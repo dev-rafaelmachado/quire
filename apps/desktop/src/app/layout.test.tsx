@@ -1320,14 +1320,15 @@ describe("adaptive layout (B7), review polish (T29)", () => {
     expect(classes(separator)).toContain("@max-[800px]:hidden");
     expect(spec.className).not.toMatch(/sr-only|hidden/);
     // At every width (960 px and 100% too, T23) the project gives its width up before the spec
-    // loses any: the spec never shrinks and is only capped at the trail's width, while the
-    // project and its separator share one box that shrinks to nothing and clips. A shrink
+    // loses any: the spec never shrinks and is only capped, at the trail's width or, while the
+    // project shows, at what is left beside its first letters (LZO-07); the project and its
+    // separator share one box that shrinks and clips. A shrink
     // factor is not enough: 999 against 1 still took a fraction of a pixel from the spec, and
     // that shows its ellipsis.
     expect([...trail.children]).toEqual([lead, spec]);
     expect(lead.contains(project) && lead.contains(separator)).toBe(true);
     expect(classes(lead)).toEqual(expect.arrayContaining(["min-w-0", "overflow-hidden"]));
-    expect(classes(spec)).toEqual(expect.arrayContaining(["flex-none", "max-w-full", "truncate"]));
+    expect(classes(spec)).toEqual(expect.arrayContaining(["flex-none", "max-w-[calc(100%-var(--crumb-lead))]", "@max-[800px]:max-w-full", "truncate"]));
     expect(classes(project)).toEqual(expect.arrayContaining(["min-w-0", "truncate"]));
     expect(classes(separator)).toContain("flex-none");
     expect(trail.className).not.toMatch(/(^|\s)gap-/);
@@ -1387,40 +1388,114 @@ describe("adaptive layout (B7), review polish (T29)", () => {
       // The model, with the widths measured in the app (WebKitGTK, 100%, T23f): the header's
       // container is its content box, the window minus 28 px of padding. The side toggle, the
       // brand, the arrows, the theme and preferences buttons, the right column's toggle and the
-      // eight 12 px gaps take 470 px; the badge is its branch plus 44 px (icon, gap, padding,
-      // border); "acme-142-service-tokens" needs 161.4 px; the branch needs 172.8 px (24ch).
+      // eight 12 px gaps take 470 px, and 326.6 px below 1100 px, where the brand takes only
+      // its own width (LZO-07); the badge is its branch plus 44 px (icon, gap, padding,
+      // border); "acme-142-service-tokens" needs 161.4 px, and 273.4 px with "acme_gateway" and
+      // the separator; the branch needs 172.8 px (24ch). `trail` is the room with the badge whole.
       const OTHERS = 470;
+      const OTHERS_NARROW = 326.6;
+      const brand = screen.getByText("Quire").parentElement as HTMLElement;
+      expect(brand.className.split(" ")).toEqual(expect.arrayContaining(["w-[204px]", "@max-[1100px]:w-auto"]));
       const SPEC = 161.4;
+      const WHOLE = 273.4;
       const at = (container: number) => {
         const cap = utilityAt(branch, "max-w", container);
         const badge = 44 + Math.min(172.8, pxOf(cap ?? "", container));
         const search = pxOf(utilityAt(find, "w", container) ?? "", container);
-        return { cap, search, keys: utilityAt(keys, "display", container), trail: container - OTHERS - badge - search };
+        return { cap, search, keys: utilityAt(keys, "display", container), trail: container - (container < 1100 ? OTHERS_NARROW : OTHERS) - badge - search };
       };
       // 960 px at 100%: 932 px of header. Before T23f the branch took 20ch and the search 18%,
-      // which left the trail 106.3 px and cut the name to "acme-142-ser…"; now 191.6 px, as
-      // measured in the app, and the name is whole.
+      // which left the trail 106.3 px and cut the name to "acme-142-ser…"; T23f left 191.6 px,
+      // the name whole and the project cut; now 335 px, and both are whole (WebKitGTK, LZO-07).
       expect(at(932)).toMatchObject({ cap: "[12ch]", search: 140, keys: "hidden" });
-      expect(Math.abs(at(932).trail - 191.6)).toBeLessThan(1);
-      expect(at(932).trail).toBeGreaterThan(SPEC);
+      expect(Math.abs(at(932).trail - 335)).toBeLessThan(1);
+      expect(at(932).trail).toBeGreaterThan(WHOLE);
       // 1120 px at 100%: 1092 px, still below 1100 px; the search is 14% (152.9 px), the shortcut
-      // stays in its tooltip, and the name and the project are whole (338.7 px in the app).
+      // stays in its tooltip, and the name and the project are whole (482 px measured).
       expect(at(1092)).toMatchObject({ cap: "[12ch]", keys: "hidden" });
       expect(Math.abs(at(1092).search - 152.9)).toBeLessThan(1);
-      expect(Math.abs(at(1092).trail - 338.7)).toBeLessThan(1);
+      expect(Math.abs(at(1092).trail - 482)).toBeLessThan(1);
       // From 1100 px of header nothing changed: 20ch, 18% and the shortcut, 34ch from 1200 px
       // (1280 px at 100%: 225.4 px of search in the app).
       expect(at(1100)).toMatchObject({ cap: "[20ch]", search: 198, keys: "inline" });
       expect(at(1252).cap).toBe("[34ch]");
       expect(Math.abs(at(1252).search - 225.4)).toBeLessThan(1);
-      // 960 px at 110% is 872.7 px CSS (844.7 of header): the name gets 104.8 px in the app
-      // (35.2 px before), still cut; the full name is in its tooltip.
-      expect(Math.abs(at(844.7).trail - 104.8)).toBeLessThan(1);
-      expect(at(844.7).trail).toBeLessThan(SPEC);
+      // 960 px at 110% is 872.7 px CSS (844.7 of header): the name had 104.8 px and was cut. Now
+      // it is whole, and the badge gives the rest the project asks for (its branch goes from
+      // 86 to 61 px, measured).
+      expect(at(844.7).trail).toBeGreaterThan(SPEC);
+      expect(at(844.7).trail).toBeLessThan(WHOLE);
       // Below L2 (640 px at 960 px and 150%) the compact layout is as before: 10ch, an icon.
       expect(at(612)).toMatchObject({ cap: "[10ch]", search: 28, keys: "hidden" });
     } finally {
       useSpecView.setState({ detail: null });
     }
+  });
+
+  describe("the branch shrinks before the project (LZO-07)", () => {
+    const BRANCH = "feat/acme-170-rate-limit-per-client-and-route-with-burst-window";
+    const PROJECT = "acme_gateway_platform_services_monorepo";
+    const renderHeader = (badge: number | null) => {
+      const other = { ...instance, id: 11, path: "/ws/acme/.worktrees/acme-170/.specs/features/acme-7-layout", repoRoot: "/ws/acme/.worktrees/acme-170", branch: "main", kind: "worktree" as const };
+      const instances = [{ ...instance, branch: BRANCH }, ...(badge === null ? [] : [other])];
+      useSpecView.setState({ detail: { ...detail, spec: { ...detail.spec, instances, versionsBadge: badge } } });
+      render(
+        <>
+          <header className="@container flex">
+            <TopBar crumbs={{ project: PROJECT, spec: "acme-170-rate-limit" }} actions={<InstanceBadge />} onFind={() => undefined} />
+          </header>
+          <TooltipLayer />
+        </>,
+      );
+      const header = document.querySelector("header") as HTMLElement;
+      const trail = screen.getByRole("navigation", { name: "Localização" });
+      const item = [...header.children].find((el) => el.contains(screen.getByText(BRANCH))) as HTMLElement;
+      return { trail, item };
+    };
+    afterEach(() => useSpecView.setState({ detail: null }));
+
+    /** The flex-shrink an element's classes give it (1 when none says otherwise). */
+    const shrinkOf = (el: Element) => {
+      const cls = el.className.split(" ");
+      if (cls.includes("flex-none") || cls.includes("shrink-0")) return 0;
+      const n = cls.map((c) => /^shrink-\[(\d+)\]$/.exec(c)?.[1]).find(Boolean);
+      return n ? Number(n) : 1;
+    };
+
+    it.each([
+      ["one copy", null],
+      ["two versions", 2],
+    ] as const)("with %s, the badge gives its room up first and keeps a few letters of the branch", (_name, badge) => {
+      const { trail, item } = renderHeader(badge);
+      // The trail asks for its natural width and the badge is what shrinks to give it: with a
+      // zero basis (`flex-1`) and a rigid badge, the project got only what the branch left.
+      expect(trail.className.split(" ")).toEqual(expect.arrayContaining(["min-w-0", "flex-auto"]));
+      expect(shrinkOf(item)).toBeGreaterThanOrEqual(shrinkOf(trail) * 100_000);
+      // The branch stops at 8 characters; only then does the project shrink.
+      const floor = screen.getByText(BRANCH).parentElement as HTMLElement;
+      expect(floor.style.getPropertyValue("--floor")).toBe("8ch");
+      expect(floor.className).toContain("grid-cols-[minmax(var(--floor),max-content)]");
+    });
+
+    it("the project keeps a legible width next to a spec name of any length", () => {
+      const { trail } = renderHeader(2);
+      const spec = trail.querySelector('[data-crumb="spec"]') as HTMLElement;
+      expect(trail.style.getPropertyValue("--crumb-lead")).toBe("calc(8ch + 22px)");
+      expect(spec.className.split(" ")).toEqual(expect.arrayContaining(["max-w-[calc(100%-var(--crumb-lead))]", "@max-[800px]:max-w-full"]));
+    });
+
+    it("both full names are in the tooltips and in what a screen reader reads", () => {
+      const { trail } = renderHeader(2);
+      const project = trail.querySelector('[data-crumb="project"]') as HTMLElement;
+      const trigger = screen.getByRole("button", { name: /cópias/ });
+      expect(tipOf(project)).toBe(PROJECT);
+      expect(tipOf(trigger)).toContain(BRANCH);
+      // The tooltip is for the pointer. The text of the trail is whole in the page, and the
+      // badge, reached with Tab, is described with the branch and the path.
+      expect(project.textContent).toBe(PROJECT);
+      expect(project.closest('[aria-hidden="true"]')).toBeNull();
+      expect(trigger.tabIndex).toBe(0);
+      expect(trigger.getAttribute("aria-description")).toContain(BRANCH);
+    });
   });
 });

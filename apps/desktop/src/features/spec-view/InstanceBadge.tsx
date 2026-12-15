@@ -1,6 +1,6 @@
 import { devParam } from "../../lib/devParams";
 import { GitBranch, Layers } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type CSSProperties } from "react";
 import { t } from "../../lib/i18n";
 import type { InstanceSummary, SpecDetail } from "../../lib/ipc";
 import { Button, Chip, cx, tooltipProps } from "../../ui";
@@ -109,6 +109,21 @@ function Popover({ detail, onClose }: { detail: SpecDetail; onClose: () => void 
   );
 }
 
+/** The badge gives its room up before anything else in the header: the factor is so far from the
+ *  breadcrumb's 1 that the breadcrumb loses less than the engine's smallest unit. */
+const YIELDS = "shrink-[999999]";
+
+/** A name that can be cut down to `floor` characters, never below. A cut text alone still counts
+ *  its whole width as the smallest size of the boxes around it; the grid track counts `floor`
+ *  instead, so the badge stops shrinking exactly where its names do. */
+function CutName({ name, floor, className, textClassName }: { name: string; floor: number; className: string; textClassName: string }) {
+  return (
+    <span style={{ "--floor": `${Math.min(floor, name.length)}ch` } as CSSProperties} className={cx("grid-cols-[minmax(var(--floor),max-content)] font-code text-xs", className)}>
+      <span className={cx("min-w-0 truncate", textClassName)}>{name}</span>
+    </span>
+  );
+}
+
 /** Branch and worktree of the instance on screen (DUP-06) and, when the spec has more than one
  *  copy, the switcher with the "N versões" badge (DUP-03, DUP-05). */
 export function InstanceBadge() {
@@ -122,21 +137,18 @@ export function InstanceBadge() {
   const content = (
     <>
       {/* One line whatever the branch length: long names are cut (the full name and the path are in
-          the tooltip), the worktree name goes first and, on a narrow window with "N versões",
-          the branch too. Its room goes to the spec name (RL-06, T23): the header is the container
-          (its content box, the window minus 28 px), and the branch takes 34ch from 1200 px, 20ch
-          from 1100 px, 12ch below, so that at 960 px and 100% a name like
-          "acme-142-service-tokens" shows whole, and 10ch below L2. */}
+          the tooltip and in the description). The header is the container (its content box, the
+          window minus 28 px), and the branch takes at most 34ch from 1200 px, 20ch from 1100 px,
+          12ch below and 10ch below L2 (RL-06, T23). When the breadcrumb needs the room (LZO-07)
+          the worktree name is cut first, then the branch, down to 6 and 8 characters. */}
       <GitBranch aria-hidden="true" className="size-3.5 flex-none text-muted" />
-      <span
-        className={cx(
-          "max-w-[20ch] truncate font-code text-xs whitespace-nowrap @max-[1100px]:max-w-[12ch] @max-[800px]:max-w-[10ch] @[1200px]:max-w-[34ch]",
-          detail.spec.versionsBadge ? "hidden @[1040px]:inline" : "inline",
-        )}
-      >
-        {branch}
-      </span>
-      <span className="hidden max-w-[18ch] truncate font-code text-xs whitespace-nowrap text-faint @[1200px]:inline">{worktreeName(instance)}</span>
+      <CutName
+        name={branch}
+        floor={8}
+        className={detail.spec.versionsBadge ? "hidden @[1040px]:grid" : "grid"}
+        textClassName="max-w-[20ch] @max-[1100px]:max-w-[12ch] @max-[800px]:max-w-[10ch] @[1200px]:max-w-[34ch]"
+      />
+      <CutName name={worktreeName(instance)} floor={6} className="hidden shrink-[999999] text-faint @[1200px]:grid" textClassName="max-w-[18ch]" />
       {detail.spec.versionsBadge ? (
         <Chip tone="acc" icon={<Layers aria-hidden="true" className="size-3" />}>
           {t("sidebar.versions", { n: detail.spec.versionsBadge })}
@@ -144,7 +156,7 @@ export function InstanceBadge() {
       ) : null}
     </>
   );
-  const box = "flex h-[30px] flex-none items-center gap-2 rounded-[var(--radius-md)] border bg-panel px-2.5 whitespace-nowrap";
+  const box = "flex h-[30px] items-center gap-2 rounded-[var(--radius-md)] border bg-panel px-2.5 whitespace-nowrap";
   if (!many) {
     return (
       <div
@@ -152,14 +164,14 @@ export function InstanceBadge() {
         aria-label={t("specView.instance")}
         aria-description={t("specView.instanceTitle", { branch, path: instance.path })}
         {...tooltipProps(t("specView.instanceTitle", { branch, path: instance.path }))}
-        className={cx(box, "border-line")}
+        className={cx(box, YIELDS, "border-line")}
       >
         {content}
       </div>
     );
   }
   return (
-    <div className="relative flex-none">
+    <div className={cx("relative", YIELDS)}>
       <button
         type="button"
         data-instance-trigger
