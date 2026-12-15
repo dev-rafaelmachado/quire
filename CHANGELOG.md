@@ -4,6 +4,20 @@ All notable changes to Quire. Versions follow [Semantic Versioning](https://semv
 Release candidates are tagged `vX.Y.Z-rc.N` and built from the same `X.Y.Z` version: the
 Windows installer accepts only numeric versions.
 
+## v0.4.2
+
+- **`quire status` (experimental):** prints what the app knows about each spec under the folders
+  you give, as text or JSON, without a window: copies, header status, progress, next task, last
+  gate, lint counts, why it needs you and what could not be told. `--spec` adds the tasks and the
+  requirements of one spec. It reads neither the index nor what you marked as seen, writes
+  nothing and includes no text of the documents.
+- **`quire mcp` (experimental):** a read-only server for a local agent, over standard input and
+  output, with two tools, `quire_status` and `quire_lint`. The folders are fixed when it starts
+  and the tools take no path. Quire uses no network, but the connected agent may send what it
+  receives to its model provider: read the README before you turn it on.
+- **Both work in the standalone Linux binary** and in the Windows console helper. To open a
+  folder that is called `status` or `mcp`, write `quire ./status`.
+
 ## v0.4.1
 
 Fixes for the history and the queue.

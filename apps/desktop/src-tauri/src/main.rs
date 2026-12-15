@@ -131,9 +131,10 @@ fn on_second_instance(app: &tauri::AppHandle, argv: Vec<String>, cwd: String) {
     }
 }
 
-/// `quire lint …`, help, version and argument errors are answered here and the process exits,
-/// before anything of the app exists: no window, no single-instance (so a running app never
-/// receives them), no index (LNT-07, CLI-05, TD-30). `None` for the calls that open the app.
+/// `quire lint …`, `quire status …`, `quire mcp …`, help, version and argument errors are
+/// answered here and the process exits, before anything of the app exists: no window, no
+/// single-instance (so a running app never receives them), no index (LNT-07, CLJ-04, CLI-05,
+/// TD-30). `None` for the calls that open the app.
 fn answer_before_tauri(
     args: &[std::ffi::OsString],
     env: &quire_cli::lint::Env,
@@ -2841,6 +2842,16 @@ mod tests {
             vec!["lint", "--format", "xml"],
             vec!["lint", "--fail-on"],
             vec!["lint", "a", "b", "--format", "json", "--fail-on", "warning"],
+            vec!["status", "--help"],
+            vec!["help", "status"],
+            vec!["status", "--format", "xml"],
+            vec!["status", "--spec"],
+            vec!["status", "a", "b", "--spec", "X", "--format", "json"],
+            vec!["mcp", "--help"],
+            vec!["help", "mcp"],
+            vec!["mcp"],
+            vec!["mcp", "a", "--format", "json"],
+            vec!["mcp", "a", "b", "--preset", "sdd"],
         ] {
             let argv: Vec<std::ffi::OsString> = std::iter::once("quire")
                 .chain(args.iter().copied())
@@ -2853,7 +2864,9 @@ mod tests {
                     None
                 }
                 // Runs in the helper; the app runs it before Tauri (see the next test).
-                quire_cli::Outcome::Lint(_) => None,
+                quire_cli::Outcome::Lint(_)
+                | quire_cli::Outcome::Status(_)
+                | quire_cli::Outcome::Mcp(_) => None,
             };
             // The mock app may carry another package name; the helper always says `quire`.
             let ours = app_answer(&app, &args)
@@ -2881,7 +2894,7 @@ mod tests {
     }
 
     #[test]
-    fn quire_lint_runs_before_the_app_and_answers_like_the_helper() {
+    fn the_window_less_commands_run_before_the_app_and_answer_like_the_helper() {
         // LNT-07, TD-30: the app's `main` answers `lint` before Tauri, so a running instance
         // never receives it; its output and code are the console helper's, byte for byte.
         let tmp = tempfile::tempdir().unwrap();
@@ -2911,6 +2924,14 @@ mod tests {
             vec!["lint", "--format", "xml"],
             vec!["lint", "--help"],
             vec!["lint", "nope"],
+            // CLJ-01, MCP-01: the other two commands take the same way. `mcp` only where it
+            // stops before reading the standard input of the test.
+            vec!["status"],
+            vec!["status", "--format", "json", "--spec", "SPEC-10"],
+            vec!["status", "--format", "xml"],
+            vec!["status", "nope"],
+            vec!["mcp"],
+            vec!["mcp", "nope"],
         ] {
             let argv: Vec<std::ffi::OsString> = std::iter::once("quire")
                 .chain(args.iter().copied())
@@ -2923,7 +2944,7 @@ mod tests {
                 &argv,
                 Path::new("quire-cli"),
                 &env,
-                |_, _| panic!("lint must not start the app"),
+                |_, _| panic!("{args:?} must not start the app"),
                 &mut h_out,
                 &mut h_err,
             );

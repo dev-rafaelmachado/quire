@@ -103,33 +103,53 @@ struct JsonReport<'a> {
 pub(crate) type Fail = (i32, String);
 
 /// The configuration to read: `--config` first, then `QUIRE_CONFIG`, then the default file.
-pub(crate) fn load_config(arg: Option<&Path>, env: &Env) -> Result<Config, Fail> {
-    let path = match (arg, &env.config_var) {
+pub(crate) fn config_path(arg: Option<&Path>, env: &Env) -> Option<PathBuf> {
+    match (arg, &env.config_var) {
         (Some(p), _) => Some(env.cwd.join(p)),
-        (None, Some(v)) => {
-            let p = PathBuf::from(v);
-            if !p.is_absolute() {
-                return Err((
-                    3,
-                    format!("QUIRE_CONFIG must be an absolute path, got {}", p.display()),
-                ));
-            }
-            Some(p)
-        }
+        (None, Some(v)) => Some(PathBuf::from(v)),
         (None, None) => env.default_config.clone(),
-    };
-    match path {
+    }
+}
+
+/// The configuration, with the preset of `--preset` checked against it.
+pub(crate) fn load_config(
+    arg: Option<&Path>,
+    preset: Option<&str>,
+    env: &Env,
+) -> Result<Config, Fail> {
+    let path = config_path(arg, env);
+    if let Some(p) = &path
+        && !p.is_absolute()
+        && arg.is_none()
+        && env.config_var.is_some()
+    {
+        return Err((
+            3,
+            format!("QUIRE_CONFIG must be an absolute path, got {}", p.display()),
+        ));
+    }
+    let config = match path {
         // `--config` names a file that must exist; the default one may be missing.
         Some(p) if arg.is_some() && !p.is_file() => {
             Err((3, format!("cannot read the configuration {}", p.display())))
         }
         Some(p) => Config::load(&p).map_err(|e| (3, format!("{}: {e}", p.display()))),
         None => Ok(Config::default()),
+    }?;
+    if let Some(name) = preset
+        && config.preset(name).is_none()
+    {
+        let known: Vec<&str> = config.preset_names().collect();
+        return Err((
+            2,
+            format!("unknown preset \"{name}\" (known: {})", known.join(", ")),
+        ));
     }
+    Ok(config)
 }
 
 /// The directory that holds `.specs` when `p` is inside one.
-fn specs_parent(p: &Path) -> Option<&Path> {
+pub(crate) fn specs_parent(p: &Path) -> Option<&Path> {
     p.ancestors()
         .find(|a| a.file_name().is_some_and(|n| n == ".specs"))
         .and_then(Path::parent)
@@ -203,7 +223,7 @@ pub(crate) fn project_name(root: &Path) -> String {
 }
 
 /// `p` without the Windows verbatim prefix.
-fn plain(p: &Path) -> PathBuf {
+pub(crate) fn plain(p: &Path) -> PathBuf {
     let s = p.to_string_lossy();
     match s.strip_prefix(r"\\?\UNC\") {
         Some(rest) => PathBuf::from(format!(r"\\{rest}")),
@@ -360,7 +380,19 @@ pub(crate) fn warn_levels(
 
 /// Runs `quire lint` and returns the exit code.
 pub fn run(a: &LintArgs, env: &Env, out: &mut dyn Write, err: &mut dyn Write) -> i32 {
-    match lint_all(a, env, out, err) {
+    let cwd = env.cwd.canonicalize().unwrap_or_else(|_| env.cwd.clone());
+    run_showing(a, env, &|p| display(p, &cwd), out, err)
+}
+
+/// [`run`] with `show` writing the paths: the MCP server prints them relative to its roots.
+pub(crate) fn run_showing(
+    a: &LintArgs,
+    env: &Env,
+    show: &dyn Fn(&Path) -> String,
+    out: &mut dyn Write,
+    err: &mut dyn Write,
+) -> i32 {
+    match lint_all(a, env, show, out, err) {
         Ok(code) => code,
         Err((code, message)) => {
             let _ = writeln!(err, "quire: {message}");
@@ -372,26 +404,17 @@ pub fn run(a: &LintArgs, env: &Env, out: &mut dyn Write, err: &mut dyn Write) ->
 fn lint_all(
     a: &LintArgs,
     env: &Env,
+    show: &dyn Fn(&Path) -> String,
     out: &mut dyn Write,
     err: &mut dyn Write,
 ) -> Result<i32, Fail> {
-    let config = load_config(a.config.as_deref(), env)?;
-    if let Some(name) = &a.preset
-        && config.preset(name).is_none()
-    {
-        let known: Vec<&str> = config.preset_names().collect();
-        return Err((
-            2,
-            format!("unknown preset \"{name}\" (known: {})", known.join(", ")),
-        ));
-    }
+    let config = load_config(a.config.as_deref(), a.preset.as_deref(), env)?;
     let paths: Vec<PathBuf> = if a.paths.is_empty() {
         vec![env.cwd.clone()]
     } else {
         a.paths.iter().map(|p| env.cwd.join(p)).collect()
     };
     let found = find(&paths, &config)?;
-    let cwd = env.cwd.canonicalize().unwrap_or_else(|_| env.cwd.clone());
 
     // One preset per repository, said once.
     let mut presets: BTreeMap<PathBuf, (&Preset, String)> = BTreeMap::new();
@@ -406,7 +429,7 @@ fn lint_all(
             let _ = writeln!(
                 err,
                 "quire: {}: preset {} ({why})",
-                display(&d.repo_root, &cwd),
+                show(&d.repo_root),
                 p.name
             );
             (p, project)
@@ -421,7 +444,7 @@ fn lint_all(
                 SkipReason::NotText => ("not-text", None),
             };
             let entry = JsonSkipped {
-                path: display(&s.path, &cwd),
+                path: show(&s.path),
                 reason,
                 error,
             };
@@ -430,7 +453,7 @@ fn lint_all(
             }
         }
         for p in lint::lint(&input, preset, &levels) {
-            problems.push((display(&d.spec_dir.join(&p.file), &cwd), p));
+            problems.push((show(&d.spec_dir.join(&p.file)), p));
         }
     }
     problems.sort_by(|(a_path, a), (b_path, b)| {

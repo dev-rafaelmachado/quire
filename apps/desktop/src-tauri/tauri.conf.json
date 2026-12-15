@@ -99,6 +99,65 @@
               "description": "Arquivo config.toml a ler em vez do padrão."
             }
           ]
+        },
+        "status": {
+          "description": "Mostra o estado das specs sob os caminhos (cópias, status, progresso, último gate, lint, motivos da fila e o que ficou desconhecido), sem abrir janela e sem escrever nada. Formato experimental: pode mudar entre versões. Sai com 0 quando leu, 2 para erro de uso e 3 quando não consegue ler o caminho ou a config.",
+          "args": [
+            {
+              "name": "path",
+              "index": 1,
+              "takesValue": true,
+              "multiple": true,
+              "description": "Pastas a ler (padrão: o diretório atual)."
+            },
+            {
+              "name": "format",
+              "takesValue": true,
+              "possibleValues": [
+                "text",
+                "json"
+              ],
+              "description": "Formato da saída: text (padrão) ou json."
+            },
+            {
+              "name": "spec",
+              "takesValue": true,
+              "description": "Só esta spec, com tarefas e requisitos: chave da issue, nome da pasta ou caminho mostrado na saída."
+            },
+            {
+              "name": "preset",
+              "takesValue": true,
+              "description": "Preset a usar em vez do configurado ou detectado."
+            },
+            {
+              "name": "config",
+              "takesValue": true,
+              "description": "Arquivo config.toml a ler em vez do padrão."
+            }
+          ]
+        },
+        "mcp": {
+          "description": "Servidor MCP só de leitura na entrada e saída padrão, com as ferramentas quire_status e quire_lint para um agente local. O Quire não usa a rede, mas o agente conectado pode enviar ao provedor dele o que receber daqui. Experimental. Sai com 0 quando a entrada fecha, 2 para erro de uso e 3 quando não consegue ler o caminho ou a config.",
+          "args": [
+            {
+              "name": "path",
+              "index": 1,
+              "takesValue": true,
+              "multiple": true,
+              "required": true,
+              "description": "Pastas que o agente pode consultar; ficam fixas enquanto o servidor roda."
+            },
+            {
+              "name": "preset",
+              "takesValue": true,
+              "description": "Preset a usar em vez do configurado ou detectado."
+            },
+            {
+              "name": "config",
+              "takesValue": true,
+              "description": "Arquivo config.toml a ler em vez do padrão."
+            }
+          ]
         }
       }
     }
