@@ -2,7 +2,8 @@
 // equal, different or only in one, and the line diff of each. No git: the files come from
 // `get_spec` and `read_file`, the same reads as the Ler mode. Unsaved edits are not included.
 import { create } from "zustand";
-import { asCmdError, type CmdError, commands, type InstanceSummary } from "../../lib/ipc";
+import type { DiffPoint } from "../../lib/diff/codemirror";
+import { asCmdError, type CmdError, commands, type InstanceSummary, type RequirementDiff } from "../../lib/ipc";
 
 export type FileState = "different" | "onlyLeft" | "onlyRight" | "binary" | "same";
 
@@ -58,8 +59,15 @@ interface CompareState {
   selected: string | null;
   loading: boolean;
   error: CmdError | null;
+  /** What changed by requirement (SKI-55); `null` while it is read or when that failed. */
+  requirements: RequirementDiff | null;
+  requirementsError: CmdError | null;
+  /** The item of the summary open in the diff of `spec.md`, and its place there. */
+  jump: { item: string; point: DiffPoint } | null;
   show: (specId: number, left: InstanceSummary, right: InstanceSummary) => Promise<void>;
   select: (name: string) => void;
+  /** Opens the diff of `spec.md` at an item of the summary (DIF-03). */
+  jumpTo: (item: string, point: DiffPoint) => void;
   close: () => void;
 }
 
@@ -75,29 +83,43 @@ async function sideOf(specId: number, instance: InstanceSummary): Promise<Map<st
   return out;
 }
 
+const EMPTY = { files: null, selected: null, error: null, requirements: null, requirementsError: null, jump: null } as const;
+
 export const useCompare = create<CompareState>((set) => ({
   open: false,
   left: null,
   right: null,
-  files: null,
-  selected: null,
   loading: false,
-  error: null,
+  ...EMPTY,
   show: async (specId, left, right) => {
     const id = ++seq;
-    set({ open: true, left, right, files: null, selected: null, loading: true, error: null });
-    try {
-      const [l, r] = await Promise.all([sideOf(specId, left), sideOf(specId, right)]);
-      if (id !== seq) return;
-      const files = classify(l, r);
-      set({ files, selected: files.find((f) => f.state !== "same")?.name ?? files[0]?.name ?? null, loading: false });
-    } catch (e) {
-      if (id === seq) set({ loading: false, error: asCmdError(e) });
-    }
+    set({ ...EMPTY, open: true, left, right, loading: true });
+    // Two separate reads: one that fails or is slow never holds the other (DIF-06).
+    const files = async () => {
+      try {
+        const [l, r] = await Promise.all([sideOf(specId, left), sideOf(specId, right)]);
+        if (id !== seq) return;
+        const files = classify(l, r);
+        // An item of the summary may be open already: it keeps `spec.md`.
+        set((s) => ({ files, selected: s.selected ?? files.find((f) => f.state !== "same")?.name ?? files[0]?.name ?? null, loading: false }));
+      } catch (e) {
+        if (id === seq) set({ loading: false, error: asCmdError(e) });
+      }
+    };
+    const requirements = async () => {
+      try {
+        const requirements = await commands.compareRequirements(left.id, right.id);
+        if (id === seq) set({ requirements });
+      } catch (e) {
+        if (id === seq) set({ requirementsError: asCmdError(e) });
+      }
+    };
+    await Promise.all([files(), requirements()]);
   },
-  select: (name) => set({ selected: name }),
+  select: (name) => set({ selected: name, jump: null }),
+  jumpTo: (item, point) => set({ selected: "spec.md", jump: { item, point } }),
   close: () => {
     seq++;
-    set({ open: false, files: null, selected: null, loading: false, error: null });
+    set({ ...EMPTY, open: false, loading: false });
   },
 }));
