@@ -8,33 +8,19 @@ mod common;
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+#[cfg(unix)]
+use std::process::Command;
+use std::process::Stdio;
 #[cfg(unix)]
 use std::time::Duration;
 
-use common::Fixtures;
+use common::{Fixtures, git_command};
 #[cfg(unix)]
 use quire_core::GitError;
 use quire_core::git::GitResolver;
 use quire_core::history::{Cancel, ChangeStatus, History, HistoryError, PAGE};
 
 const FOLDER: &str = ".specs/features/spec-10-clean";
-
-/// `git` with a fixed identity. Without one, a command that writes a reflog (clone,
-/// fast-import) builds a default e-mail from the host name, and on a host missing from
-/// `/etc/hosts` that is a DNS query, which the no-network check counts.
-fn git_command() -> Command {
-    let mut cmd = Command::new("git");
-    for (key, value) in [
-        ("GIT_AUTHOR_NAME", "Fixture"),
-        ("GIT_AUTHOR_EMAIL", "fixture@example.invalid"),
-        ("GIT_COMMITTER_NAME", "Fixture"),
-        ("GIT_COMMITTER_EMAIL", "fixture@example.invalid"),
-    ] {
-        cmd.env(key, value);
-    }
-    cmd
-}
 
 fn git(repo: &Path, args: &[&str]) -> String {
     let out = git_command()

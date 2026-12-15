@@ -3,9 +3,10 @@
 //! Which copy opens by default (DUP-04, DEF-01..DEF-04), on a real repository with a linked
 //! worktree.
 
+mod common;
+
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::process::Command;
 use std::time::{Duration, UNIX_EPOCH};
 
 use quire_core::Config;
@@ -18,17 +19,12 @@ const CITED: &str = "acme-7-pagination";
 const CITING: &str = "acme-8-export";
 
 fn git(repo: &Path, args: &[&str]) {
-    let mut cmd = Command::new("git");
-    // A fixed identity: without one, git may look the host name up on the network.
-    for (key, value) in [
-        ("GIT_AUTHOR_NAME", "Fixture"),
-        ("GIT_AUTHOR_EMAIL", "fixture@example.invalid"),
-        ("GIT_COMMITTER_NAME", "Fixture"),
-        ("GIT_COMMITTER_EMAIL", "fixture@example.invalid"),
-    ] {
-        cmd.env(key, value);
-    }
-    let out = cmd.arg("-C").arg(repo).args(args).output().unwrap();
+    let out = common::git_command()
+        .arg("-C")
+        .arg(repo)
+        .args(args)
+        .output()
+        .unwrap();
     assert!(
         out.status.success(),
         "git {args:?}: {}",

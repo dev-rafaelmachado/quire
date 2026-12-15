@@ -131,6 +131,13 @@ impl Lab {
                 .arg("-C")
                 .arg(&at)
                 .args(args)
+                // A fixed identity: without one, git may look the host name up on the network.
+                .envs([
+                    ("GIT_AUTHOR_NAME", "Fixture"),
+                    ("GIT_AUTHOR_EMAIL", "fixture@example.invalid"),
+                    ("GIT_COMMITTER_NAME", "Fixture"),
+                    ("GIT_COMMITTER_EMAIL", "fixture@example.invalid"),
+                ])
                 .output()
                 .unwrap();
             assert!(o.status.success(), "{o:?}");

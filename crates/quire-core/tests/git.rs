@@ -6,6 +6,7 @@ use std::fs;
 use std::path::Path;
 #[cfg(unix)]
 use std::path::PathBuf;
+#[cfg(unix)]
 use std::process::Command;
 
 use quire_core::git::{GitResolver, NameSource};
@@ -193,7 +194,7 @@ fn an_include_added_between_two_commands_is_refused() {
 }
 
 fn git_in(repo: &Path, args: &[&str]) -> Option<String> {
-    let out = Command::new("git")
+    let out = common::git_command()
         .arg("-C")
         .arg(repo)
         .args(args)
