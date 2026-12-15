@@ -427,6 +427,28 @@ fn a_sid_is_the_account_it_names_and_any_other_is_outside_the_policy() {
     assert_eq!(Principal::of(&system, &system), Principal::User);
 }
 
+#[test]
+fn win_02_only_a_fixed_drive_may_hold_the_state() {
+    // Every answer `GetDriveTypeW` documents, and one it does not.
+    for (kind, name, accepted) in [
+        (0, "DRIVE_UNKNOWN", false),
+        (1, "DRIVE_NO_ROOT_DIR", false),
+        (2, "DRIVE_REMOVABLE", false),
+        (3, "DRIVE_FIXED", true),
+        (4, "DRIVE_REMOTE", false),
+        (5, "DRIVE_CDROM", false),
+        (6, "DRIVE_RAMDISK", false),
+        (7, "undocumented", false),
+    ] {
+        let expected = if accepted {
+            Ok(())
+        } else {
+            Err(Exposure::Volume)
+        };
+        assert_eq!(judge_drive(kind), expected, "{name}");
+    }
+}
+
 #[cfg(windows)]
 #[test]
 fn the_constants_are_the_win32_ones() {

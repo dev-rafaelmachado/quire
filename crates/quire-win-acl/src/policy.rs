@@ -86,6 +86,22 @@ pub const FOUND: u32 = ANCESTOR | FILE_APPEND_DATA | FILE_WRITE_EA;
 /// listing or reading it.
 pub const PRIVATE: u32 = FOUND | FILE_READ_DATA | FILE_READ_EA;
 
+/// `DRIVE_FIXED`, the one answer of `GetDriveTypeW` that names a disk of this computer
+/// (<https://learn.microsoft.com/en-us/windows/win32/api/fileapi/nf-fileapi-getdrivetypew>).
+pub const DRIVE_FIXED: u32 = 3;
+
+/// Whether a drive of this type, as `GetDriveTypeW` tells it, may hold the state: only a fixed
+/// disk. A remote one, one the system cannot tell the type of, one that is not there, one that
+/// can be taken to another computer (removable, CD-ROM) or that forgets what it holds (RAM
+/// disk), and any type added later, are refused.
+pub fn judge_drive(kind: u32) -> Result<(), Exposure> {
+    if kind == DRIVE_FIXED {
+        Ok(())
+    } else {
+        Err(Exposure::Volume)
+    }
+}
+
 /// Where an object stands, which decides what it may allow others and who may own it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Place {

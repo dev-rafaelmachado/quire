@@ -90,6 +90,15 @@ fn folder(parent: &Path, name: &str) -> PathBuf {
     dir
 }
 
+fn junction(link: &Path, target: &Path) {
+    let out = Command::new("cmd")
+        .args(["/c", "mklink", "/J"])
+        .args([link, target])
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "mklink: {out:?}");
+}
+
 /// A state folder with a database and its log, as an earlier version left them.
 fn legacy(parent: &Path) -> PathBuf {
     let dir = folder(parent, "user-state");
@@ -113,8 +122,8 @@ fn intact(dir: &Path, what: &str) {
 
 #[test]
 fn win_02_a_folder_of_the_profile_is_accepted_with_the_lists_windows_gives() {
-    // The default place is under %LOCALAPPDATA%, and so is the temporary folder: the way goes
-    // through `C:\`, `C:\Users` and the profile as the system installed them.
+    // The temporary folder is under %LOCALAPPDATA%: the way goes through `C:\`, `C:\Users` and
+    // the profile as the system installed them.
     let tmp = tempfile::tempdir().unwrap();
     let local = PathBuf::from(std::env::var_os("LOCALAPPDATA").unwrap());
     assert!(
@@ -137,6 +146,12 @@ fn win_02_a_folder_of_the_profile_is_accepted_with_the_lists_windows_gives() {
     route.verify().unwrap();
     Route::open(&dir).unwrap();
     assert_eq!(fs::read(&inside).unwrap(), b"x");
+
+    // The default place of the app is under %APPDATA%.
+    let roaming = tempfile::tempdir_in(std::env::var_os("APPDATA").unwrap()).unwrap();
+    let dir = roaming.path().join("quire").join("user-state");
+    let _route = Route::open(&dir).unwrap_or_else(|e| panic!("{e:?}\n{}", lists(roaming.path())));
+    assert_eq!(access_of(&dir).unwrap(), ONLY_ME);
 }
 
 #[test]
@@ -196,6 +211,35 @@ fn win_01_each_right_to_change_a_folder_on_the_way_refuses_it() {
             assert_eq!(access_of(&dir).unwrap(), before, "{rights}");
         }
     }
+}
+
+#[test]
+fn win_02_delete_child_on_the_grandparent_alone_refuses_the_state() {
+    // M3: whoever may delete the children of `grandparent` may replace `parent`, and with it
+    // the state. Nothing in the lists of `parent` and of the state tells.
+    let tmp = tempfile::tempdir().unwrap();
+    let grandparent = folder(tmp.path(), "grandparent");
+    let parent = folder(&grandparent, "parent");
+    let dir = legacy(&parent);
+    let below = || [&parent, &dir].map(|p| (access_of(p).unwrap(), icacls(p, &[]).stdout));
+    let before = below();
+
+    grant(&grandparent, USERS, "(DC)");
+    assert_eq!(below(), before);
+    refused(Route::open(&dir), Exposure::Entry, "state found");
+    refused(
+        Route::open(&parent.join("new")),
+        Exposure::Entry,
+        "state to be made",
+    );
+    intact(&dir, "grandparent");
+    assert!(!parent.join("new").exists());
+    assert_eq!(below(), before);
+
+    // It was that right and nothing else.
+    let out = icacls(&grandparent, &["/remove:g", USERS]);
+    assert!(out.status.success(), "icacls /remove: {out:?}");
+    Route::open(&parent.join("new")).unwrap_or_else(|e| panic!("{e:?} {}", lists(&parent)));
 }
 
 #[test]
@@ -317,17 +361,106 @@ fn win_02_a_junction_on_the_way_is_refused() {
     let tmp = tempfile::tempdir().unwrap();
     let target = folder(tmp.path(), "target");
     let link = tmp.path().join("link");
-    let out = Command::new("cmd")
-        .args(["/c", "mklink", "/J"])
-        .args([&link, &target])
-        .output()
-        .unwrap();
-    assert!(out.status.success(), "mklink: {out:?}");
+    junction(&link, &target);
     for dir in [link.join("Quire").join("user-state"), link.clone()] {
         refused(Route::open(&dir), Exposure::Redirected, "junction");
     }
     assert_eq!(fs::read_dir(&target).unwrap().count(), 0);
     assert!(!access_of(&target).unwrap().protected);
+}
+
+/// `%APPDATA%` of a synthetic profile in `tmp`, and the state the app would keep there.
+fn profile(tmp: &Path) -> (PathBuf, PathBuf) {
+    let roaming = folder(&folder(&folder(tmp, "ana"), "AppData"), "Roaming");
+    let state = roaming.join("quire").join("user-state");
+    (roaming, state)
+}
+
+/// A drive letter nothing uses. Tests take theirs from different ends of `letters`, as they run
+/// at the same time.
+fn free_drive(mut letters: impl Iterator<Item = char>) -> String {
+    letters
+        .find(|letter| !Path::new(&format!("{letter}:\\")).exists())
+        .map(|letter| format!("{letter}:"))
+        .unwrap()
+}
+
+#[test]
+fn win_02_a_profile_redirected_by_a_junction_is_refused() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (roaming, state) = profile(tmp.path());
+    let elsewhere = folder(tmp.path(), "elsewhere");
+    fs::remove_dir(&roaming).unwrap();
+    junction(&roaming, &elsewhere);
+    refused(Route::open(&state), Exposure::Redirected, "junction");
+    assert_eq!(fs::read_dir(&elsewhere).unwrap().count(), 0);
+
+    // The folder it leads to, by its own name, is fine: it was the redirection.
+    Route::open(&elsewhere.join("quire").join("user-state")).unwrap();
+}
+
+#[test]
+fn win_02_a_profile_redirected_to_a_share_is_refused_by_its_name_and_by_a_mapped_drive() {
+    // This computer's own administrative share stands for the file server.
+    let tmp = tempfile::tempdir().unwrap();
+    let (roaming, state) = profile(tmp.path());
+    let real = fs::canonicalize(&roaming).unwrap();
+    let below = real
+        .to_str()
+        .unwrap()
+        .strip_prefix(r"\\?\C:\")
+        .expect("the temporary folder is on C:");
+    let share = PathBuf::from(format!(r"\\localhost\C$\{below}"));
+    refused(
+        Route::open(&share.join("quire").join("user-state")),
+        Exposure::Volume,
+        "share",
+    );
+    assert_eq!(fs::read_dir(&roaming).unwrap().count(), 0);
+
+    if map_share(|drive| {
+        let mapped = Path::new(&format!("{drive}\\")).join(below);
+        // It is the same folder, reached and writable: only the drive is another.
+        assert!(mapped.is_dir(), "{}", mapped.display());
+        refused(
+            Route::open(&mapped.join("quire").join("user-state")),
+            Exposure::Volume,
+            "mapped drive",
+        );
+    }) {
+        assert_eq!(fs::read_dir(&roaming).unwrap().count(), 0);
+    }
+
+    // By its name on the local disk it is fine: it was the way there.
+    Route::open(&state).unwrap_or_else(|e| panic!("{e:?} {}", lists(&roaming)));
+}
+
+/// Runs `test` with a drive mapped to this computer's `C$`, which only an administrator may
+/// reach: elsewhere it is skipped (said on stderr), never on the CI.
+fn map_share(test: impl FnOnce(&str)) -> bool {
+    let drive = free_drive('H'..='P');
+    let out = Command::new("net")
+        .args(["use", &drive, r"\\localhost\C$", "/persistent:no"])
+        .output()
+        .unwrap();
+    if !out.status.success() {
+        assert!(
+            std::env::var_os("CI").is_none(),
+            "the CI must run this case: {out:?}"
+        );
+        eprintln!("skipped: net use could not map the share of this computer");
+        return false;
+    }
+    let run = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| test(&drive)));
+    let undone = Command::new("net")
+        .args(["use", &drive, "/delete", "/y"])
+        .output()
+        .unwrap();
+    if let Err(panic) = run {
+        std::panic::resume_unwind(panic);
+    }
+    assert!(undone.status.success(), "net use /delete: {undone:?}");
+    true
 }
 
 #[test]
@@ -355,24 +488,30 @@ fn win_02_a_place_that_is_not_a_disk_of_this_computer_is_refused() {
     ] {
         refused(Route::open(Path::new(path)), Exposure::Volume, path);
     }
+    // A letter with no drive: the system cannot tell what it would be.
+    let absent = format!(r"{}\Quire\user-state", free_drive('Q'..='T'));
+    refused(
+        Route::open(Path::new(&absent)),
+        Exposure::Volume,
+        "no drive",
+    );
 }
 
 #[test]
 fn win_02_a_substituted_drive_is_refused() {
     let tmp = tempfile::tempdir().unwrap();
-    let drive = ('H'..='Z')
-        .rev()
-        .map(|letter| format!("{letter}:"))
-        .find(|drive| !Path::new(&format!("{drive}\\")).exists())
-        .unwrap();
+    let drive = free_drive(('U'..='Z').rev());
     let out = Command::new("subst")
         .arg(&drive)
         .arg(tmp.path())
         .output()
         .unwrap();
     assert!(out.status.success(), "subst: {out:?}");
+    // Reached, or the refusal would be the one of a letter with no drive.
+    let reached = Path::new(&format!("{drive}\\")).exists();
     let opened = Route::open(Path::new(&format!("{drive}\\user-state")));
     let undone = Command::new("subst").arg(&drive).arg("/D").output();
+    assert!(reached, "subst made no drive {drive}");
     refused(opened, Exposure::Volume, &drive);
     assert!(undone.unwrap().status.success());
     assert_eq!(fs::read_dir(tmp.path()).unwrap().count(), 0);

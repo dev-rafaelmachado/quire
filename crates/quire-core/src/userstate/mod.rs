@@ -87,8 +87,9 @@ impl AsRef<Path> for StateDir {
 ///
 /// On Windows the whole way from the volume root is judged first, and nothing is written when it
 /// is refused: [`Failure::Shared`] when another account could change a folder of the way or the
-/// state itself, [`Failure::NotPrivate`] when the state cannot be made private there (a
-/// redirection, a volume that is not a local disk, a list that cannot be read or evaluated).
+/// state itself (or a list has an entry that cannot be evaluated), [`Failure::NotLocal`] when
+/// the volume is not a disk of this computer, [`Failure::Redirected`] when a link is on the way,
+/// and [`Failure::NotPrivate`] when a list cannot be read or set.
 /// The rules are in `crates/quire-win-acl`.
 pub fn ensure_dir(dir: &Path) -> Result<StateDir, UserStateError> {
     let fail = |e: io::Error| UserStateError::from_io(DIR_NAME, &e);
@@ -174,9 +175,15 @@ pub enum Failure {
     Denied,
     /// Any other error of the system or of SQLite.
     Other,
-    /// The access could not be limited to the user (Windows: the way to the folder is redirected
-    /// or not on a local disk, or a list cannot be read or set): nothing was written (USR-04).
+    /// The access could not be limited to the user (Windows: a list cannot be read or set, or
+    /// a file others could read is open elsewhere): nothing was written (USR-04).
     NotPrivate,
+    /// The location is on a network, removable or unknown drive, or on one that keeps no access
+    /// lists (Windows): refused, nothing was written (SKI-50).
+    NotLocal,
+    /// A link on the way leads the location somewhere else (Windows): refused, nothing was
+    /// written (SKI-50).
+    Redirected,
     /// Another account could change the location (Windows: it owns it or a folder above it, or
     /// its access list lets it): refused, nothing was written (USR-04, A3a).
     Shared,
@@ -217,6 +224,8 @@ impl Failure {
             (Self::Full, _) => "disk full",
             (Self::Denied, _) => "no permission",
             (Self::NotPrivate, _) => "not private",
+            (Self::NotLocal, _) => "not on a local disk",
+            (Self::Redirected, _) => "reached through a link",
             (Self::Shared, _) => "shared with other users",
             (Self::Other, Op::Read) => "read failed",
             (Self::Other, Op::Write) => "write failed",
@@ -228,7 +237,11 @@ impl UserStateError {
     pub fn code(&self) -> &'static str {
         match self.failure {
             Failure::Full => "user_state_full",
-            Failure::Denied | Failure::NotPrivate | Failure::Shared => "user_state_denied",
+            Failure::Denied
+            | Failure::NotPrivate
+            | Failure::NotLocal
+            | Failure::Redirected
+            | Failure::Shared => "user_state_denied",
             Failure::Other => "user_state_failed",
         }
     }
@@ -238,10 +251,13 @@ impl UserStateError {
         {
             let refused = e.get_ref().and_then(|inner| {
                 if let Some(refusal) = inner.downcast_ref::<acl::Shared>() {
-                    Some(if refusal.0.is_shared() {
-                        Failure::Shared
-                    } else {
-                        Failure::NotPrivate
+                    Some(match refusal.0 {
+                        acl::Exposure::Owner | acl::Exposure::Entry | acl::Exposure::NoList => {
+                            Failure::Shared
+                        }
+                        acl::Exposure::Volume => Failure::NotLocal,
+                        acl::Exposure::Redirected => Failure::Redirected,
+                        acl::Exposure::InUse => Failure::NotPrivate,
                     })
                 } else if inner.is::<acl::NotPrivate>() {
                     Some(Failure::NotPrivate)

@@ -93,13 +93,6 @@ pub enum Exposure {
     InUse,
 }
 
-impl Exposure {
-    /// Another account controls the location, as opposed to one that cannot be made private.
-    pub fn is_shared(self) -> bool {
-        matches!(self, Self::Owner | Self::Entry | Self::NoList)
-    }
-}
-
 /// A location refused for what it is: nothing is written there.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Shared(pub Exposure);

@@ -170,6 +170,42 @@ fn an_existing_state_folder_others_may_change_is_refused_and_left_as_it_is() {
 }
 
 #[test]
+fn win_05_a_location_refused_for_where_it_is_says_so() {
+    // What the status bar explains: not "other users" when the drive or a link is the reason.
+    let tmp = tempfile::tempdir().unwrap();
+    let target = tmp.path().join("target");
+    fs::create_dir(&target).unwrap();
+    let link = tmp.path().join("link");
+    let out = Command::new("cmd")
+        .args(["/c", "mklink", "/J"])
+        .args([&link, &target])
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "mklink: {out:?}");
+    for (dir, failure, reason) in [
+        (
+            link.join("user-state"),
+            Failure::Redirected,
+            "reached through a link",
+        ),
+        (
+            r"\\localhost\C$\Users\Public\quire-user-state".into(),
+            Failure::NotLocal,
+            "not on a local disk",
+        ),
+    ] {
+        let err = ensure_dir(&dir).unwrap_err();
+        assert_eq!(err.failure, failure, "{err}");
+        assert_eq!(err.code(), "user_state_denied");
+        assert_eq!(
+            err.to_string(),
+            format!("local state: cannot write user-state: {reason}")
+        );
+    }
+    assert_eq!(fs::read_dir(&target).unwrap().count(), 0);
+}
+
+#[test]
 fn a_state_folder_or_file_owned_by_another_account_is_refused() {
     let tmp = tempfile::tempdir().unwrap();
     let dir = tmp.path().join("user-state");

@@ -118,15 +118,12 @@ pub(crate) fn keeps_lists(file: &File) -> io::Result<bool> {
     Ok(flags & FILE_PERSISTENT_ACLS != 0)
 }
 
-/// Whether `root` (`C:\`, with its backslash) is a disk of this computer: `DRIVE_FIXED`, so
-/// neither remote, removable nor of a type the system cannot tell
-/// (<https://learn.microsoft.com/en-us/windows/win32/api/fileapi/nf-fileapi-getdrivetypew>).
-pub(crate) fn is_fixed_drive(root: &Path) -> io::Result<bool> {
-    // `Win32_System_WindowsProgramming`, a feature this crate does not need otherwise.
-    const DRIVE_FIXED: u32 = 3;
+/// The type of the drive whose root is `root` (`C:\`, with its backslash), without opening it;
+/// [`crate::policy::judge_drive`] says what it means.
+pub(crate) fn drive_type(root: &Path) -> io::Result<u32> {
     let name = wide(root)?;
     // SAFETY: `name` is a NUL-terminated UTF-16 string that outlives the call, which reads it.
-    Ok(unsafe { GetDriveTypeW(name.as_ptr()) } == DRIVE_FIXED)
+    Ok(unsafe { GetDriveTypeW(name.as_ptr()) })
 }
 
 /// The path of `file` with every link and substituted drive resolved, as `\\?\C:\…`

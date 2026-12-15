@@ -61,9 +61,11 @@ impl Route {
             return Err(shared(Exposure::Volume));
         };
 
+        // Before anything is opened there: a share is not even connected to.
+        policy::judge_drive(win::drive_type(&drive).map_err(not_private)?).map_err(shared)?;
         let mut path = verbatim(&drive);
         let root = hold(&path).map_err(unreadable)?;
-        judge_volume(&drive, &path, &root)?;
+        judge_volume(&path, &root)?;
         judge(&root, &user, Place::Ancestor, None)?;
         let volume = win::identity(&root).map_err(not_private)?.volume;
         let mut held = vec![root];
@@ -197,13 +199,12 @@ fn verbatim(drive: &Path) -> PathBuf {
     PathBuf::from(name)
 }
 
-/// The volume of the state: a disk of this computer, under its own letter (a substituted drive
-/// leads elsewhere, through folders nobody judged), that keeps and enforces access lists.
-fn judge_volume(drive: &Path, verbatim: &Path, root: &File) -> io::Result<()> {
-    let fixed = win::is_fixed_drive(drive).map_err(not_private)?;
-    let same = fixed
-        && win::final_path(root)
-            .is_ok_and(|leads| leads.as_os_str().eq_ignore_ascii_case(verbatim.as_os_str()));
+/// The opened `root` of a fixed disk: under its own letter (a substituted drive passes for a
+/// fixed one and leads elsewhere, through folders nobody judged), and one that keeps and
+/// enforces access lists.
+fn judge_volume(verbatim: &Path, root: &File) -> io::Result<()> {
+    let same = win::final_path(root)
+        .is_ok_and(|leads| leads.as_os_str().eq_ignore_ascii_case(verbatim.as_os_str()));
     if !same || !win::keeps_lists(root).map_err(not_private)? {
         return Err(shared(Exposure::Volume));
     }
