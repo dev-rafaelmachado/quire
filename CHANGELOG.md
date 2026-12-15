@@ -31,6 +31,22 @@ Windows installer accepts only numeric versions.
   and upgraded in one step that an interruption does not lose.
 - **Windows is tested only in CI:** OneDrive and other real synchronization, a managed corporate
   profile and a second real account were not tested.
+- **Narrow and zoomed windows:** at 960 px, also with a zoom of 150%, the icons at the right of
+  the header stay whole. Asking for the notices opens the panel, which has one close button, and
+  Esc closes it and gives the focus back. Each notice about `config.toml` takes fewer lines.
+  "Compare the two" keeps its distance from the status bar.
+- **Long names in the header:** the branch is cut before the project, also while two copies are
+  compared, and the hint has both names in full.
+- **Zoom in the status bar:** "Zoom N%" stays while the zoom is not 100%.
+- **One count of versions:** the header and the queue now count different contents, not copies,
+  and use the same words ("2 versions across 3 copies").
+- **Queue:** every row that opens something ends with an arrow. Disabled buttons are easier to
+  read in both themes. The notice "No spec found for …" leaves when you close it or go somewhere
+  else, when the queue changes or when a new request arrives.
+- **Half the `git` processes after a save:** the check of the configuration that v0.4.1 added
+  before each `git` call doubled the processes of every refresh of the list. The folders, the
+  branch and the address of `origin` now come with fewer calls, so a refresh starts as many as
+  in v0.4.0. The check still runs right before each call.
 
 ## v0.4.1
 

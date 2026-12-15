@@ -6,7 +6,7 @@ import { TopBar } from "./app/TopBar";
 import { InstanceBadge } from "./features/spec-view/InstanceBadge";
 import { useLiveUpdates } from "./features/spec-view/live";
 import { Notice } from "./features/spec-view/Notice";
-import { SpecRight, SpecView, useRightColumn } from "./features/spec-view/SpecView";
+import { closeAsked, SpecRight, SpecView, useRightColumn } from "./features/spec-view/SpecView";
 import { useSpecView } from "./features/spec-view/store";
 import { Preferences } from "./features/settings/Preferences";
 import { useCliNavigation } from "./features/workspace/cli";
@@ -157,6 +157,7 @@ export function App() {
       }
       right={selected && right.kind && !showPrefs && !searchOpen ? <SpecRight /> : undefined}
       rightWidth={right.width}
+      onRightClosed={closeAsked}
       status={<WorkspaceStatus />}
       overlays={
         <>

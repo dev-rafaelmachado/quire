@@ -4,7 +4,7 @@
 import { t } from "../../lib/i18n";
 import { failureReason } from "../../lib/i18n/errors";
 import type { CopyRef, DivergenceView, Origin, QueueCopy, QueueFilter, QueueGroupView, QueueReason, SignalKind, WaitingView } from "../../lib/ipc";
-import { worktreeName } from "../spec-view/labels";
+import { versionsText, worktreeName } from "../spec-view/labels";
 
 /** Same weights as the core (A2a): the lower, the more urgent. */
 export const WEIGHT: Readonly<Record<SignalKind, number>> = {
@@ -134,7 +134,7 @@ export function taskNote(reasons: readonly QueueReason[]): string | null {
 export function reasonText(row: GroupRow): string {
   if (row.type === "diverged") {
     const copies = row.divergence.versions.reduce((n, v) => n + v.length, 0);
-    return t("queue.detail.versions", { n: row.divergence.versions.length, copies: t("queue.detail.copies", { n: copies }) });
+    return versionsText(row.divergence.versions.length, copies);
   }
   const first = row.reasons[0];
   if (!first) return "";

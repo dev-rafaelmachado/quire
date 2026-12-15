@@ -21,7 +21,7 @@ export function ZoomControl({ describedBy }: { describedBy?: string }) {
         aria-disabled={idle(s) || undefined}
         icon={<Icon aria-hidden="true" className="size-3.5" />}
         onClick={step(s)}
-        className="size-6 aria-disabled:cursor-not-allowed aria-disabled:opacity-50 aria-disabled:hover:bg-transparent"
+        className="size-6 aria-disabled:cursor-not-allowed aria-disabled:hover:bg-transparent"
       />
     );
   };
@@ -39,7 +39,7 @@ export function ZoomControl({ describedBy }: { describedBy?: string }) {
         aria-keyshortcuts={ZOOM_SHORTCUTS.reset.aria}
         aria-disabled={idle("reset") || undefined}
         onClick={step("reset")}
-        className="aria-disabled:cursor-not-allowed aria-disabled:opacity-60"
+        className="aria-disabled:cursor-not-allowed"
         {...tooltipProps(resetTip)}
       >
         {t("prefs.zoomReset")}

@@ -20,6 +20,8 @@ interface ShellProps {
   right?: ReactNode;
   /** Right column width: 248 px (outline) or 320 px (task detail). */
   rightWidth?: 248 | 320;
+  /** The panel of the right column was closed by the reader (not docked by a wider window). */
+  onRightClosed?: () => void;
   status: ReactNode;
   /** Modal dialogs of the app: kept outside the columns, so an open panel never makes them inert. */
   overlays?: ReactNode;
@@ -51,7 +53,7 @@ function tabbables(root: HTMLElement): HTMLElement[] {
  *  248 px contextual column and 28 px status bar. Below L1 the right column turns into a panel
  *  over the content and below L2 the sidebar into a drawer (B7). Every column keeps its place
  *  in the tree whatever the width, so a resize never remounts the center (LAY-04). */
-export function Shell({ top, side, main, right, rightWidth = 248, status, overlays }: ShellProps) {
+export function Shell({ top, side, main, right, rightWidth = 248, onRightClosed, status, overlays }: ShellProps) {
   const width = useWindowWidth();
   const collapsed = useColumns((s) => s.collapsed);
   const open = useColumns((s) => s.open);
@@ -82,6 +84,12 @@ export function Shell({ top, side, main, right, rightWidth = 248, status, overla
     if (open !== null && open !== overlay) useColumns.getState().setOpen(null);
   }, [open, overlay]);
 
+  /** Closes the open panel: its button, its toggle, Esc or a click on the backdrop. */
+  const closePanel = () => {
+    useColumns.getState().setOpen(null);
+    if (overlay === "right") onRightClosed?.();
+  };
+
   const toggle = (column: Column) => {
     const mode = column === "side" ? sideMode : rightMode;
     const box = column === "side" ? sideRef.current : rightRef.current;
@@ -93,15 +101,17 @@ export function Shell({ top, side, main, right, rightWidth = 248, status, overla
       setCollapsed(column, mode === "docked");
       if (focusInside) button?.focus();
     } else if (mode === "overlay") {
-      setOpen(null);
+      closePanel();
     } else {
       if (current === null) opener.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
       setOpen(column);
     }
   };
   const toggleRef = useRef(toggle);
+  const closeRef = useRef(closePanel);
   useLayoutEffect(() => {
     toggleRef.current = toggle;
+    closeRef.current = closePanel;
   });
 
   // Ctrl+B and Ctrl+Shift+B (see SHORTCUTS for why not Ctrl+Alt+B).
@@ -159,7 +169,7 @@ export function Shell({ top, side, main, right, rightWidth = 248, status, overla
       if (focused?.closest('[role="dialog"], [role="alertdialog"], [role="menu"], [role="listbox"]')) return;
       if ([...document.querySelectorAll('[aria-modal="true"], [role="alertdialog"]')].some((el) => el !== box)) return;
       e.preventDefault();
-      useColumns.getState().setOpen(null);
+      closeRef.current();
     };
     window.addEventListener("keydown", onKey, true);
     return () => window.removeEventListener("keydown", onKey, true);
@@ -170,7 +180,7 @@ export function Shell({ top, side, main, right, rightWidth = 248, status, overla
     if (e.key === "Escape" && !e.defaultPrevented) {
       e.preventDefault();
       e.stopPropagation();
-      useColumns.getState().setOpen(null);
+      closePanel();
       return;
     }
     if (e.key !== "Tab") return;
@@ -190,7 +200,7 @@ export function Shell({ top, side, main, right, rightWidth = 248, status, overla
   const panelBar = (column: Column) =>
     overlay === column ? (
       <div data-panel-bar className="flex h-9 flex-none items-center justify-end border-b border-line px-2">
-        <IconButton label={t("layout.closePanel")} icon={<X className="size-4" />} onClick={() => useColumns.getState().setOpen(null)} />
+        <IconButton label={t("layout.closePanel")} icon={<X className="size-4" />} onClick={closePanel} />
       </div>
     ) : null;
 
@@ -256,7 +266,7 @@ export function Shell({ top, side, main, right, rightWidth = 248, status, overla
           under an open panel, so they dim with the rest and never look clickable. It sits in the
           root stacking context, under the panel (z-40) and the dialogs (z-50). */}
       {background ? (
-        <div aria-hidden="true" data-shell-backdrop className="fixed inset-0 z-30 bg-scrim" onMouseDown={() => useColumns.getState().setOpen(null)} />
+        <div aria-hidden="true" data-shell-backdrop className="fixed inset-0 z-30 bg-scrim" onMouseDown={closePanel} />
       ) : null}
       {overlays}
       <TooltipLayer />

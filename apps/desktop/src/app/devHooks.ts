@@ -344,7 +344,7 @@ function resumeHook(): void {
 function zoomHook(): void {
   const value = devParam("zoom");
   if (value === null) return;
-  setZoom(Number(value), { save: false, notice: false });
+  setZoom(Number(value), { save: false });
 }
 
 const STATUS_DEMOS = ["statusloading", "statuserror", "statusnotasks", "statusnogates", "statusgatesunreadable", "statuslintunavailable", "statusalldone"] as const;

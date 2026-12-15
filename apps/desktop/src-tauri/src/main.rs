@@ -826,7 +826,8 @@ mod tests {
     fn saving_one_identical_copy_makes_the_versions_badge_appear() {
         // INS-03: ACME-142 has identical copies in the fixtures (three: main, the acme-142
         // worktree and the acme-170 one); a save in one of them makes them diverge, and the
-        // badge appears within 2 s with the number of copies, as in DUP-03 of v0.1.
+        // badge appears within 2 s with the number of versions: the new one and the one the other
+        // copies share (FIL-03).
         let (app, webview, _tmp) = app_on_fixtures("versions");
         scan_and_wait(&app, &webview);
         let spec_of = |w: &WebviewWindow<MockRuntime>| -> Value {
@@ -841,7 +842,7 @@ mod tests {
         };
         let before = spec_of(&webview);
         assert_eq!(before["versionsBadge"], Value::Null, "{before}");
-        assert!(before["instances"].as_array().unwrap().len() >= 2);
+        assert!(before["instances"].as_array().unwrap().len() > 2);
         let (instance_id, _) = acme_142(&webview);
         let file = invoke(
             &webview,
@@ -855,15 +856,14 @@ mod tests {
             "format": file["format"], "base": file["fingerprint"], "confirmMixed": false } })).unwrap();
         wait_scan(&app);
         let after = spec_of(&webview);
-        let copies = after["instances"].as_array().unwrap().len();
-        assert_eq!(after["versionsBadge"], json!(copies), "{after}");
+        assert_eq!(after["versionsBadge"], 2, "{after}");
         let detail = invoke(
             &webview,
             "get_spec",
             json!({ "specId": after["id"], "instanceId": instance_id }),
         )
         .unwrap();
-        assert_eq!(detail["spec"]["versionsBadge"], json!(copies));
+        assert_eq!(detail["spec"]["versionsBadge"], 2);
         assert!(t0.elapsed() < Duration::from_secs(2), "{:?}", t0.elapsed());
     }
 
@@ -3563,7 +3563,7 @@ mod tests {
             .iter()
             .find(|s| s["folder"] == "acme-170-rate-limit")
             .unwrap();
-        assert_eq!(s170["versionsBadge"], 3);
+        assert_eq!(s170["versionsBadge"], 2);
         assert_eq!(s170["issueKey"], "ACME-170");
         let default = &s170["instances"][s170["defaultIndex"].as_u64().unwrap() as usize];
         assert_eq!(default["kind"], "worktree");

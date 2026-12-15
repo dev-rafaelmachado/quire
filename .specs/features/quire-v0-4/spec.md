@@ -284,7 +284,7 @@ Itens: B1.1 (RL-10) selects e checkboxes com os tokens do guia, foco visível e 
 2. O zoom vai de 80% a 200%, em passos de 10%; nos limites, o atalho não faz nada. <!-- ZOM-02 -->
 3. O valor fica em `navigation.json`, junto do `layout`, e volta na próxima abertura; um valor fora da faixa volta a 100%. <!-- ZOM-03 -->
 4. Preferências tem o controle do zoom, operável pelo teclado. <!-- ZOM-04 -->
-5. Mudar o zoom mostra um aviso breve na barra de status. <!-- ZOM-05 -->
+5. Mudar o zoom mostra um aviso breve na barra de status. **Mudança na v0.4.2 (SKI-47, LZO-06):** "Zoom N%" fica na barra de status enquanto o zoom for diferente de 100%; a 100% não aparece nada. <!-- ZOM-05 -->
 6. Os limites L1 e L2 continuam lendo `window.innerWidth`, sem segunda divisão pelo zoom. <!-- ZOM-06 -->
 
 #### A2b (parte): ações na fila (decisão do autor de 2026-12-11)

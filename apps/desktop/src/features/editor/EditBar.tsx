@@ -72,7 +72,8 @@ export function EditBar({ inline = false }: { inline?: boolean }) {
   const short = useWindowHeight() < SHORT_HEIGHT;
   if (!buffer) return null;
   const target = detail ? displayed(detail) : undefined;
-  const versions = detail?.spec.versionsBadge ?? null;
+  // The copies, when they are not all the same: the note says how many there are (INS-02).
+  const copies = detail && detail.spec.versionsBadge !== null ? detail.spec.instances.length : null;
   const locked = buffer.locked;
   const editing = mode !== "read";
   const targetText = target ? t("editor.target", { branch: target.branch ?? t("specView.detached"), worktree: worktreeName(target) }) : null;
@@ -141,11 +142,11 @@ export function EditBar({ inline = false }: { inline?: boolean }) {
           {targetText}
         </p>
       ) : null}
-      {editing && versions !== null ? (
+      {editing && copies !== null ? (
         // Other copies differ; this edit stays in this one (INS-02).
         <p role="note" className={cx("m-0 flex items-center gap-2 bg-acc-bg px-6 text-[12.5px] text-acc", short ? "py-1" : "py-1.5")}>
           <TriangleAlert aria-hidden="true" className="size-3.5 flex-none" />
-          {t(short ? "editor.otherVersionsShort" : "editor.otherVersions", { n: versions })}
+          {t(short ? "editor.otherVersionsShort" : "editor.otherVersions", { n: copies })}
         </p>
       ) : null}
       {confirming ? (
