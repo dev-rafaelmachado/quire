@@ -6,6 +6,18 @@ Windows installer accepts only numeric versions.
 
 ## v0.4.2
 
+- **Folders that lead out of the project (SKI-51):** the scan, the structure check, the watcher
+  and the notice of leftover temporary files now open a spec folder and prove it is inside the
+  project before listing it. One that leads outside, through a symbolic link or a junction, is
+  not listed, and the app and `quire lint` name that folder and why, never what is behind it.
+  Removing a leftover temporary file checks again, on the click, that the folder and the file
+  are the ones that were listed. Links to a folder of the same project keep working.
+- **Structure problems in plain words (SKI-49):** the panel and `quire lint` say why a link or a
+  reference does not work instead of showing a code. With `--format json` the code is still in
+  `params.reason`; a target that is a folder or a special file now has the code `not_a_file`
+  instead of `missing_file`.
+- **Special files (SKI-49):** a named pipe, socket or device in a spec folder is never opened,
+  and the app says it was not read. `quire lint` names it and exits with 3.
 - **Windows, the local state (SKI-50):** Quire now checks every folder from the root of the disk
   down to `user-state`, by the access it really gives other accounts (allow and deny entries
   together), and keeps them open while it runs so none can be replaced. A folder another account
