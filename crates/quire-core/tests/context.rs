@@ -701,6 +701,31 @@ fn ctx_07_links_out_of_the_copy_are_named_and_not_read() {
     assert!(spec.text.contains("Progresso: desconhecido\n"));
 }
 
+/// The folder that holds the specs is a link out of the copy, and the spec in it leads back in:
+/// the spec is read, and the names next to it, which are not of this copy, are not even listed.
+#[cfg(unix)]
+#[test]
+fn ctx_07_a_folder_of_specs_out_of_the_copy_is_not_listed() {
+    use std::os::unix::fs::symlink;
+    let c = copy(SPEC, &TASKS.replace("revisado", "ver ACME-101"));
+    let features = c.root.join(".specs/features");
+    let away = c.base.join("fora");
+    fs::create_dir_all(&away).unwrap();
+    fs::rename(&features, c.root.join("specs")).unwrap();
+    symlink(&away, &features).unwrap();
+    let name = "acme-142-service-tokens";
+    symlink(c.root.join("specs").join(name), away.join(name)).unwrap();
+    fs::create_dir_all(c.root.join("specs/acme-101-outra")).unwrap();
+    symlink(
+        c.root.join("specs/acme-101-outra"),
+        away.join("acme-101-nome-de-fora"),
+    )
+    .unwrap();
+    let got = c.build(&task("T3"), &PT).unwrap();
+    assert!(got.text.contains("ACME-101: não encontrada\n"));
+    assert!(!got.text.contains("nome-de-fora"), "{}", got.text);
+}
+
 #[test]
 fn ctx_05_version_follows_the_source() {
     let c = copy(SPEC, TASKS);

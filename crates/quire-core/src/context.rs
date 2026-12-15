@@ -558,12 +558,16 @@ impl<'a> Builder<'a> {
     }
 
     /// The folder of the spec of `key` next to this one, in the same worktree. Only the names of
-    /// the folders are read.
+    /// the folders are read, and only once the folder that holds them is known to be inside the
+    /// worktree: the one that was checked is the one that is listed.
     fn folder_of(&self, key: &str) -> Option<String> {
         let around = self.src.dir.parent()?;
-        let mut found: Vec<PathBuf> = std::fs::read_dir(around)
+        let Scope::Inside(real) = scope::check(self.src.worktree, around) else {
+            return None;
+        };
+        let mut found: Vec<PathBuf> = std::fs::read_dir(real)
             .ok()?
-            .filter_map(|e| Some(e.ok()?.path()))
+            .filter_map(|e| Some(around.join(e.ok()?.file_name())))
             .filter(|p| {
                 let name = p.file_name().unwrap_or_default().to_string_lossy();
                 let own = self.src.preset.issue_key(&name);
