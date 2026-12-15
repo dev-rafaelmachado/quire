@@ -2,10 +2,11 @@
 //!
 //! Only a closed list of reading subcommands runs, always with the hardening of TD-31 (see
 //! `gitcmd`): no pager, editor, credential prompt, external diff, textconv, fsmonitor, signature
-//! check, download or optional locks, and never a
-//! comparison against the worktree (the current version is read from disk by the app), so `git`
-//! has no reason to touch `.git/index`. Hashes and paths are validated before `git` is called and
-//! paths always go after `--`. Every call has a timeout and an output cap, and can be cancelled;
+//! check or optional locks, and never a comparison against the worktree (the current version is
+//! read from disk by the app), so `git` has no reason to touch `.git/index`. Nothing is
+//! downloaded: a partial clone is only read with a `git` that can be told not to
+//! (`History::open`). Hashes and paths are validated before `git` is called and paths always go
+//! after `--`. Every call has a timeout and an output cap, and can be cancelled;
 //! a log that times out returns what arrived before.
 
 use std::io::{Read, Write};
@@ -16,6 +17,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use serde::Serialize;
+
+use crate::gitcmd::{self, CloneKind};
 
 /// The only subcommands this module runs.
 const ALLOWED: [&str; 7] = [
@@ -61,8 +64,34 @@ pub enum HistoryError {
     /// A partial clone without the content, which is never downloaded.
     #[error("the content is not on this machine: {0}")]
     NotLocal(String),
+    #[error("the repository uses Git config includes")]
+    ConfigIncludes,
+    #[error("could not check the repository's Git config without following includes")]
+    ConfigNotChecked,
+    /// A partial clone, and a `git` that could download what it left out.
+    #[error(
+        "this is a partial clone: the history needs git {} or newer, {}",
+        gitcmd::MIN_GIT,
+        found_text(found)
+    )]
+    PartialCloneOldGit { found: Option<String> },
+    /// The repository could be a partial clone, and this `git` could download.
+    #[error(
+        "could not check that this clone is complete: the history needs git {} or newer, {}",
+        gitcmd::MIN_GIT,
+        found_text(found)
+    )]
+    CloneNotChecked { found: Option<String> },
     #[error("git failed: {0}")]
     Failed(String),
+}
+
+/// The end of the message of a refusal. The interface reads the version from it.
+fn found_text(found: &Option<String>) -> String {
+    match found {
+        Some(version) => format!("found {version}"),
+        None => "the installed version could not be read".to_owned(),
+    }
 }
 
 impl HistoryError {
@@ -79,6 +108,10 @@ impl HistoryError {
             Self::NotFound(_) => "commit_not_found",
             Self::Ambiguous { .. } => "ambiguous_hash",
             Self::NotLocal(_) => "content_not_local",
+            Self::ConfigIncludes => "git_config_includes",
+            Self::ConfigNotChecked => "git_config_not_checked",
+            Self::PartialCloneOldGit { .. } => "partial_clone_old_git",
+            Self::CloneNotChecked { .. } => "clone_not_checked",
             Self::Failed(_) => "git_failed",
         }
     }
@@ -187,7 +220,8 @@ impl Content {
 }
 
 /// `git` stopped because an object is not in the repository: what a partial clone without its
-/// files or its trees answers, with and without `GIT_NO_LAZY_FETCH` (`LC_ALL=C` keeps it stable).
+/// files or its trees answers, with the download off or stopped by the list of transports
+/// (`LC_ALL=C` keeps it stable).
 fn is_not_local(stderr: &str) -> bool {
     stderr.lines().any(|l| {
         l.ends_with("from promisor remote")
@@ -255,6 +289,11 @@ fn text_of(bytes: &[u8]) -> Option<String> {
     String::from_utf8(bytes.to_vec()).ok()
 }
 
+/// A repository [`History::open`] let through. Only that makes one, and every reading call takes
+/// one, so no content is read before the check.
+#[derive(Clone, Copy)]
+struct Repo<'a>(&'a Path);
+
 /// Read-only `git` for one repository at a time.
 #[derive(Debug, Clone)]
 pub struct History {
@@ -287,10 +326,57 @@ impl History {
         self
     }
 
+    /// Lets a repository be read when nothing can be downloaded by reading it: it is not a
+    /// partial clone, whatever the version of `git`, or this `git` never downloads
+    /// ([`gitcmd::blocks_lazy_fetch`]). Otherwise nothing is read from it, also when the answer
+    /// is not known.
+    ///
+    /// Every operation asks again, so a repository that became partial or a `git` that was
+    /// replaced is seen. The version is only asked when the first answer is not "complete".
+    fn open<'a>(&self, repo: &'a Path, cancel: &Cancel) -> Result<Repo<'a>, HistoryError> {
+        let kind = self.clone_kind(repo, cancel)?;
+        match kind {
+            CloneKind::Full => return Ok(Repo(repo)),
+            CloneKind::Includes => return Err(HistoryError::ConfigIncludes),
+            CloneKind::Partial | CloneKind::Unknown => {}
+        }
+        let found = match self.exec(repo, &["--version"], None, cancel) {
+            Ok(out) if out.timed_out => return Err(self.timeout_error()),
+            Ok(out) => gitcmd::version_text(&out.stdout),
+            Err(e @ (HistoryError::NotInstalled | HistoryError::Cancelled)) => return Err(e),
+            Err(_) => None,
+        };
+        if found.as_deref().is_some_and(gitcmd::blocks_lazy_fetch) {
+            return if kind == CloneKind::Partial {
+                Ok(Repo(repo))
+            } else {
+                Err(HistoryError::ConfigNotChecked)
+            };
+        }
+        Err(match kind {
+            CloneKind::Partial => HistoryError::PartialCloneOldGit { found },
+            _ => HistoryError::CloneNotChecked { found },
+        })
+    }
+
+    /// What the configuration of `repo` says about its objects. A check that fails or takes too
+    /// long is [`CloneKind::Unknown`]; the errors left are the ones that end any call.
+    fn clone_kind(&self, repo: &Path, cancel: &Cancel) -> Result<CloneKind, HistoryError> {
+        match self.exec(repo, &gitcmd::CLONE_KIND_ARGS, None, cancel) {
+            Ok(out) if !out.timed_out => Ok(gitcmd::clone_kind(&out.stdout)),
+            Err(
+                e @ (HistoryError::NotInstalled
+                | HistoryError::Cancelled
+                | HistoryError::NotARepository),
+            ) => Err(e),
+            Ok(_) | Err(_) => Ok(CloneKind::Unknown),
+        }
+    }
+
     /// Runs one allowed subcommand in `repo`. `stdin` feeds `cat-file --batch`.
     fn run(
         &self,
-        repo: &Path,
+        repo: Repo<'_>,
         args: &[&str],
         stdin: Option<Vec<u8>>,
         cancel: &Cancel,
@@ -300,7 +386,18 @@ impl History {
                 "subcommand not allowed: {args:?}"
             )));
         }
-        let mut child = crate::gitcmd::command(&self.binary, repo)
+        self.exec(repo.0, args, stdin, cancel)
+    }
+
+    /// Runs `git` with the timeout and the output cap. Only for `run` and the check of `open`.
+    fn exec(
+        &self,
+        repo: &Path,
+        args: &[&str],
+        stdin: Option<Vec<u8>>,
+        cancel: &Cancel,
+    ) -> Result<Output, HistoryError> {
+        let mut child = gitcmd::command(&self.binary, repo)
             .args(args)
             .stdin(if stdin.is_some() {
                 Stdio::piped()
@@ -386,7 +483,7 @@ impl History {
     /// renamed file shows as deleted and added), which needs only the trees.
     fn name_status(
         &self,
-        repo: &Path,
+        repo: Repo<'_>,
         args: &[&str],
         cancel: &Cancel,
     ) -> Result<Vec<Change>, HistoryError> {
@@ -405,21 +502,29 @@ impl History {
     /// `run`, where a timeout is an error.
     fn run_whole(
         &self,
-        repo: &Path,
+        repo: Repo<'_>,
         args: &[&str],
         stdin: Option<Vec<u8>>,
         cancel: &Cancel,
     ) -> Result<Vec<u8>, HistoryError> {
         let out = self.run(repo, args, stdin, cancel)?;
         if out.timed_out {
-            return Err(HistoryError::Timeout {
-                secs: self.timeout.as_secs(),
-            });
+            return Err(self.timeout_error());
         }
         Ok(out.stdout)
     }
 
+    fn timeout_error(&self) -> HistoryError {
+        HistoryError::Timeout {
+            secs: self.timeout.as_secs(),
+        }
+    }
+
     pub fn is_shallow(&self, repo: &Path, cancel: &Cancel) -> Result<bool, HistoryError> {
+        self.shallow(self.open(repo, cancel)?, cancel)
+    }
+
+    fn shallow(&self, repo: Repo<'_>, cancel: &Cancel) -> Result<bool, HistoryError> {
         let out = self.run_whole(
             repo,
             &["rev-parse", "--is-shallow-repository"],
@@ -438,6 +543,7 @@ impl History {
         cancel: &Cancel,
     ) -> Result<LogPage, HistoryError> {
         let folder = check_path(folder)?;
+        let repo = self.open(repo, cancel)?;
         let skip = format!("--skip={}", page * PAGE);
         let max = format!("--max-count={PAGE}");
         let out = self.run(
@@ -465,7 +571,7 @@ impl History {
             more: commits.len() == PAGE,
             commits,
             partial: out.timed_out,
-            shallow: self.is_shallow(repo, cancel).unwrap_or(false),
+            shallow: self.shallow(repo, cancel).unwrap_or(false),
         })
     }
 
@@ -474,6 +580,16 @@ impl History {
     pub fn resolve(
         &self,
         repo: &Path,
+        prefix: &str,
+        cancel: &Cancel,
+    ) -> Result<String, HistoryError> {
+        check_hash(prefix)?;
+        self.resolve_in(self.open(repo, cancel)?, prefix, cancel)
+    }
+
+    fn resolve_in(
+        &self,
+        repo: Repo<'_>,
         prefix: &str,
         cancel: &Cancel,
     ) -> Result<String, HistoryError> {
@@ -543,6 +659,20 @@ impl History {
         paths: &[String],
         cancel: &Cancel,
     ) -> Result<Vec<Option<String>>, HistoryError> {
+        check_hash(commit)?;
+        for p in paths {
+            check_path(p)?;
+        }
+        self.files_in(self.open(repo, cancel)?, commit, paths, cancel)
+    }
+
+    fn files_in(
+        &self,
+        repo: Repo<'_>,
+        commit: &str,
+        paths: &[String],
+        cancel: &Cancel,
+    ) -> Result<Vec<Option<String>>, HistoryError> {
         self.contents_at(repo, commit, paths, cancel)?
             .into_iter()
             .zip(paths)
@@ -556,7 +686,7 @@ impl History {
     /// `files_at`, telling apart the files whose content is not on this machine.
     fn contents_at(
         &self,
-        repo: &Path,
+        repo: Repo<'_>,
         commit: &str,
         paths: &[String],
         cancel: &Cancel,
@@ -572,8 +702,8 @@ impl History {
             Some(input.into_bytes()),
             cancel,
         ) {
-            // A `git` without `GIT_NO_LAZY_FETCH` gives up on the whole batch at the first file
-            // that is not here: ask for one at a time, so the others still show.
+            // Some versions give up on the whole batch at the first file that is not here: ask
+            // for one at a time, so the others still show.
             Err(HistoryError::NotLocal(_)) if paths.len() > 1 => {
                 let mut all = Vec::with_capacity(paths.len());
                 for p in paths {
@@ -637,7 +767,7 @@ impl History {
     /// that would tell are not on this machine either.
     fn blobs_in(
         &self,
-        repo: &Path,
+        repo: Repo<'_>,
         commit: &str,
         paths: &[&String],
         cancel: &Cancel,
@@ -675,8 +805,10 @@ impl History {
     ) -> Result<Vec<Change>, HistoryError> {
         let folder = check_path(folder)?;
         let from = check_hash(from)?;
+        let to = to.map(check_hash).transpose()?;
+        let root = repo;
+        let repo = self.open(root, cancel)?;
         if let Some(to) = to {
-            let to = check_hash(to)?;
             return self.name_status(
                 repo,
                 &[
@@ -706,13 +838,13 @@ impl History {
             .filter(|s| !s.is_empty())
             .map(str::to_owned)
             .collect();
-        let old = self.files_at(repo, from, &in_commit, cancel)?;
+        let old = self.files_in(repo, from, &in_commit, cancel)?;
         let fold = |s: &str| s.replace("\r\n", "\n");
         let mut out = Vec::new();
         for (path, before) in in_commit.iter().zip(old) {
             // Through the scope reader (C4a, SCP-02, SCP-05): a file that leads out of the
             // worktree is never read, and counts as gone like a file that cannot be read.
-            match crate::scope::read(repo, &repo.join(path)) {
+            match crate::scope::read(root, &root.join(path)) {
                 Err(_) => out.push(Change {
                     status: ChangeStatus::Deleted,
                     path: path.clone(),
@@ -735,7 +867,7 @@ impl History {
         }
         // New files are listed the way the scan lists a spec folder (C4a): a link out of the
         // worktree, or a folder that leads out of it, contributes no name.
-        for name in crate::scan::list_files(repo, &repo.join(&folder)) {
+        for name in crate::scan::list_files(root, &root.join(&folder)) {
             let path = format!("{folder}/{name}");
             if !in_commit.contains(&path) {
                 out.push(Change {
@@ -759,7 +891,9 @@ impl History {
         cancel: &Cancel,
     ) -> Result<CommitDetail, HistoryError> {
         let folder = check_path(folder)?;
-        let hash = self.resolve(repo, prefix, cancel)?;
+        check_hash(prefix)?;
+        let repo = self.open(repo, cancel)?;
+        let hash = self.resolve_in(repo, prefix, cancel)?;
         let meta = self.run_whole(
             repo,
             &[
@@ -926,7 +1060,7 @@ mod tests {
             "commit", "checkout", "reset", "fetch", "gc", "status", "add",
         ] {
             let e = h
-                .run(dir.path(), &[sub], None, &Cancel::default())
+                .run(Repo(dir.path()), &[sub], None, &Cancel::default())
                 .err()
                 .unwrap();
             assert!(

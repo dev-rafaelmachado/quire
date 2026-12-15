@@ -37,7 +37,7 @@ import { isMissing, OTHERS, registerScroller, useSpecView } from "./store";
 import { TabBoundary } from "./TabBoundary";
 import { Tabs } from "./Tabs";
 import { OthersBar } from "./OthersBar";
-import { ExternalLinkPanel } from "./ExternalLinkPanel";
+import { AccessLive, ExternalLinkPanel } from "./ExternalLinkPanel";
 import { ProblemsPanel } from "../problems/ProblemsPanel";
 import { useProblems } from "../problems/store";
 import { HistoryView } from "../history/HistoryView";
@@ -57,8 +57,18 @@ const NO_REFS: ResolvedRef[] = [];
  *  spec column, scrolling on its own past that (T23). */
 export const CONTROLS_PANEL = "max-h-[50%] flex-none overflow-y-auto overscroll-contain";
 
-/** Center column: the rendered file of the open spec. */
+/** Center column: the open spec, and the live region that outlives each of its screens. */
 export function SpecView() {
+  return (
+    <>
+      <AccessLive />
+      <SpecColumn />
+    </>
+  );
+}
+
+/** The rendered file of the open spec. */
+function SpecColumn() {
   const detail = useSpecView((s) => s.detail);
   const tab = useSpecView((s) => s.tab);
   const historyOpen = useHistory((s) => s.open);
@@ -125,6 +135,7 @@ export function SpecView() {
     if (!scrollRequest || scrollRequest === handledScroll.current || !el || !target) return;
     handledScroll.current = scrollRequest;
     scrollWithin(el, target, "start");
+    useSpecView.getState().landed(el.scrollTop);
   }, [scrollRequest, active]);
 
   // The reading column takes the focus when a spec or tab opens, so PageDown, Home, End and
@@ -187,8 +198,10 @@ export function SpecView() {
       if (!target) return;
       const heading = target.closest("section")?.querySelector<HTMLElement>(".md-heading[id]");
       if (heading?.id) navigate(heading.id);
+      else useSpecView.setState({ jump: null });
       requestAnimationFrame(() => {
         scrollWithin(el, target, "center");
+        useSpecView.getState().landed(el.scrollTop);
         target.classList.add("ref-flash");
         window.setTimeout(() => target.classList.remove("ref-flash"), 1600);
       });
@@ -517,7 +530,7 @@ export function SpecView() {
             </p>
           ) : null}
           {content ? (
-            <TabBoundary resetKey={boundaryKey} name={content.name} text={content.text} onReload={reload}>
+            <TabBoundary resetKey={boundaryKey} name={content.name} text={content.text} onReload={reload} inColumn>
               <RefsContext.Provider value={refsValue}>
                 <FileView content={content} doc={shownDoc} collapsed={collapsed} onToggle={toggle} />
               </RefsContext.Provider>

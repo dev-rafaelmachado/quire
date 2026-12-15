@@ -118,6 +118,7 @@ const openForEdit = vi.fn(async (_id: number, name: string): Promise<EditableFil
     readOnly: false,
   };
 });
+const saveFile = vi.fn();
 const handlers: Record<string, (...a: unknown[]) => unknown> = {
   getConfig: () => config,
   getWatchStatus: () => ({ repos: 1, native: 1, polled: 0, pollIntervalMs: 3000, fallbacks: [], error: null }),
@@ -134,6 +135,7 @@ const handlers: Record<string, (...a: unknown[]) => unknown> = {
   },
   openForEdit: (...a) => openForEdit(...(a as [number, string])),
   fileFingerprint: () => "fp-ext",
+  saveFile: (...a) => saveFile(...a),
 };
 vi.mock("../../lib/ipc", () => ({
   asCmdError: (e: unknown) => (typeof e === "object" && e !== null && "code" in e ? e : { code: "x", message: String(e) }),
@@ -175,6 +177,7 @@ beforeEach(() => {
   readFile.mockClear();
   allowExternal.mockClear();
   openForEdit.mockClear();
+  saveFile.mockClear();
   useEditor.setState({ mode: "read" });
 });
 afterEach(cleanup);
@@ -362,6 +365,79 @@ describe("links out of the worktree", () => {
       press(panel, "Permitir edição");
       await waitFor(() => expect(useEditor.getState().mode).toBe("edit"));
       await waitFor(() => expect(document.activeElement?.closest(".cm-editor")).not.toBeNull());
+    });
+
+    const live = () => document.querySelector<HTMLElement>("[data-access-live]");
+    /** Opens the link, allows editing and waits for the editor to take the focus. */
+    async function allowed() {
+      const panel = await openLink(EXTERNAL);
+      press(panel, "Abrir para leitura");
+      await waitFor(() => expect(focusedName()).toBe("Permitir edição"));
+      press(panel, "Permitir edição");
+      await waitFor(() => expect(document.activeElement?.closest(".cm-editor")).not.toBeNull());
+      return screen.findByRole("region", { name: `Link ${EXTERNAL}` });
+    }
+
+    it("a screen reader hears that editing was allowed, once the editor has the focus (AJU-07)", async () => {
+      const panel = await openLink(EXTERNAL);
+      // The region is there before it has something to say, and stays when the editor opens.
+      const region = live();
+      expect(region?.getAttribute("aria-live")).toBe("polite");
+      press(panel, "Abrir para leitura");
+      await waitFor(() => expect(focusedName()).toBe("Permitir edição"));
+      expect(region?.textContent).toBe("");
+      let editorHadFocus: boolean | null = null;
+      const seen = new MutationObserver(() => (editorHadFocus ??= document.activeElement?.closest(".cm-editor") != null));
+      seen.observe(region!, { childList: true, subtree: true });
+      press(panel, "Permitir edição");
+      await waitFor(() => expect(region?.textContent).toBe(`Edição permitida em ${EXTERNAL}.`));
+      seen.disconnect();
+      expect(live()).toBe(region);
+      expect(editorHadFocus).toBe(true);
+    });
+
+    it("the announcement goes away with the access, and is made again for a new choice (AJU-07)", async () => {
+      const strip = await allowed();
+      await waitFor(() => expect(live()?.textContent).not.toBe(""));
+      press(strip, "Fechar acesso");
+      await waitFor(() => expect(live()?.textContent).toBe(""));
+      const panel = screen.getByRole("region", { name: `Link ${EXTERNAL}` });
+      await waitFor(() => expect(focusedName()).toBe("Abrir para leitura"));
+      press(panel, "Abrir para leitura");
+      await waitFor(() => expect(focusedName()).toBe("Permitir edição"));
+      press(panel, "Permitir edição");
+      await waitFor(() => expect(live()?.textContent).toBe(`Edição permitida em ${EXTERNAL}.`));
+    });
+
+    it("a refused choice announces no permission (AJU-07)", async () => {
+      const panel = await openLink(EXTERNAL);
+      press(panel, "Abrir para leitura");
+      await waitFor(() => expect(focusedName()).toBe("Permitir edição"));
+      leads[EXTERNAL] = { destination: SECOND, token: "tok-2" };
+      press(panel, "Permitir edição");
+      await waitFor(() => expect(within(panel).getByRole("alert").textContent).toContain("passou a apontar"));
+      expect(useEditor.getState().mode).toBe("read");
+      expect(live()?.textContent).toBe("");
+    });
+
+    it("the caret stays where the editor has it, nothing is written, and \"Fechar acesso\" is reached with Esc and Shift+Tab (AJU-07)", async () => {
+      const strip = await allowed();
+      const view = currentEditor()!.view;
+      expect(view.state.selection.main).toMatchObject({ from: 0, to: 0 });
+      expect(view.state.doc.toString()).toBe(TEXT);
+      expect(useEditor.getState().dirty).toBe(false);
+      expect(saveFile).not.toHaveBeenCalled();
+
+      const close = within(strip).getByRole<HTMLButtonElement>("button", { name: "Fechar acesso" });
+      expect(close.disabled).toBe(false);
+      expect(close.tabIndex).toBe(0);
+      expect(close.compareDocumentPosition(view.contentDOM) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+      // Tab indents in the editor; after Esc it moves the focus, as in any CodeMirror.
+      const shiftTab = () => fireEvent.keyDown(view.contentDOM, { key: "Tab", code: "Tab", keyCode: 9, shiftKey: true });
+      expect(shiftTab()).toBe(false);
+      fireEvent.keyDown(view.contentDOM, { key: "Escape", code: "Escape", keyCode: 27 });
+      expect(shiftTab()).toBe(true);
+      expect(useEditor.getState().mode).toBe("edit");
     });
 
     it("after \"Permitir edição\" with no editor to open it is on \"Fechar acesso\"", async () => {

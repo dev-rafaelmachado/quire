@@ -26,7 +26,7 @@ use regex::Regex;
 use serde::Deserialize;
 use toml::Spanned;
 
-use crate::error::ConfigError;
+use crate::error::{ConfigError, InvalidReason};
 use crate::preset::{self, Preset, PrimaryFiles, TasksGrammar};
 use crate::state::StateSettings;
 
@@ -272,10 +272,46 @@ fn position(text: &str, offset: usize) -> (usize, usize) {
 }
 
 fn invalid(text: &str, span: Range<usize>, message: String) -> ConfigError {
+    invalid_for(InvalidReason::Value, text, span, message)
+}
+
+fn invalid_for(
+    reason: InvalidReason,
+    text: &str,
+    span: Range<usize>,
+    message: String,
+) -> ConfigError {
     let (line, column) = position(text, span.start);
     ConfigError::Invalid {
         line,
         column,
+        reason,
+        message,
+    }
+}
+
+/// An error of the `toml` crate. It reports broken TOML and valid TOML that does not fit the
+/// configuration (an unknown key, a value of another type) the same way; the user fixes them
+/// differently, so they are told apart here.
+fn parse_error(text: &str, e: &toml::de::Error) -> ConfigError {
+    let (line, column) = e.span().map_or((0, 0), |s| position(text, s.start));
+    let message = e.message().to_owned();
+    if toml::from_str::<toml::Table>(text).is_err() {
+        return ConfigError::Parse {
+            line,
+            column,
+            message,
+        };
+    }
+    let reason = if message.starts_with("unknown field") {
+        InvalidReason::UnknownKey
+    } else {
+        InvalidReason::Value
+    };
+    ConfigError::Invalid {
+        line,
+        column,
+        reason,
         message,
     }
 }
@@ -346,7 +382,8 @@ impl PresetResolver<'_> {
             match (self.builtins.get(base), &rp.extends) {
                 (Some(p), _) => p.clone(),
                 (None, Some(b)) => {
-                    return Err(invalid(
+                    return Err(invalid_for(
+                        InvalidReason::UnknownPreset,
                         text,
                         b.span(),
                         format!("unknown base preset \"{}\"", b.get_ref()),
@@ -418,7 +455,8 @@ impl PresetResolver<'_> {
             .iter()
             .find_map(|c| self.tables[c.as_str()].extends.as_ref())
             .map_or(0..0, Spanned::span);
-        invalid(
+        invalid_for(
+            InvalidReason::PresetCycle,
             self.text,
             span,
             format!("preset inheritance cycle: {}", names.join(" -> ")),
@@ -429,14 +467,7 @@ impl PresetResolver<'_> {
 impl Config {
     /// Parses `config.toml` text. Paths starting with `~/` are expanded.
     pub fn parse(text: &str) -> Result<Self, ConfigError> {
-        let raw: RawConfig = toml::from_str(text).map_err(|e| {
-            let (line, column) = e.span().map_or((0, 0), |s| position(text, s.start));
-            ConfigError::Parse {
-                line,
-                column,
-                message: e.message().to_owned(),
-            }
-        })?;
+        let raw: RawConfig = toml::from_str(text).map_err(|e| parse_error(text, &e))?;
         let mut lint = LintSettings::default();
         let mut state = StateSettings::default();
         let mut legacy_preset_names = Vec::new();
@@ -500,7 +531,8 @@ impl Config {
                 .as_ref()
                 .filter(|p| !presets.contains_key(preset::canonical_name(p.get_ref())))
             {
-                return Err(invalid(
+                return Err(invalid_for(
+                    InvalidReason::UnknownPreset,
                     text,
                     p.span(),
                     format!("unknown preset \"{}\" for project \"{name}\"", p.get_ref()),
@@ -637,10 +669,7 @@ impl Config {
                 Ok(config)
             }
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Self::default()),
-            Err(e) => Err(ConfigError::Io {
-                path: path.to_path_buf(),
-                message: e.to_string(),
-            }),
+            Err(e) => Err(ConfigError::from_io(path, &e)),
         }
     }
 
@@ -795,10 +824,7 @@ fn set_or_remove(table: &mut toml_edit::Table, key: &str, value: Option<&str>) {
 /// section as they were. The result is validated before anything is written, and the file
 /// is replaced atomically. Only called on an explicit save by the user.
 pub fn save_settings(path: &Path, settings: &Settings) -> Result<Config, ConfigError> {
-    let io = |e: std::io::Error| ConfigError::Io {
-        path: path.to_path_buf(),
-        message: e.to_string(),
-    };
+    let io = |e: std::io::Error| ConfigError::from_io(path, &e);
     let current = match fs::read_to_string(path) {
         Ok(t) => t,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
@@ -1242,6 +1268,7 @@ extends = "exban"
             line,
             column,
             message,
+            ..
         } = &err
         else {
             panic!("{err:?}");
@@ -1317,9 +1344,15 @@ extends = "exban"
     #[test]
     fn unknown_keys_and_wrong_types_are_rejected_with_line() {
         let err = Config::parse("scan_paths = []\nscan_path = []\n").unwrap_err();
-        assert!(matches!(err, ConfigError::Parse { line: 2, .. }), "{err:?}");
+        assert!(
+            matches!(err, ConfigError::Invalid { line: 2, .. }),
+            "{err:?}"
+        );
         let err = Config::parse("poll_interval_ms = \"fast\"\n").unwrap_err();
-        assert!(matches!(err, ConfigError::Parse { line: 1, .. }), "{err:?}");
+        assert!(
+            matches!(err, ConfigError::Invalid { line: 1, .. }),
+            "{err:?}"
+        );
     }
 
     #[test]
@@ -1347,6 +1380,47 @@ extends = "exban"
             "{err:?}"
         );
         assert!(err.to_string().contains("line 2"), "{err}");
+    }
+
+    #[test]
+    fn every_kind_of_bad_config_has_its_own_code() {
+        // MSG-01: the UI says in plain words what is wrong, from the code.
+        for (text, code) in [
+            ("scan_paths = [\n", "config_parse"),
+            (
+                "poll_interval_ms = 1\npoll_interval_ms = 2\n",
+                "config_parse",
+            ),
+            ("scan_path = []\n", "config_unknown_key"),
+            ("[presets.x]\ncolour = \"red\"\n", "config_unknown_key"),
+            ("poll_interval_ms = \"fast\"\n", "config_invalid"),
+            ("theme = \"blue\"\n", "config_invalid"),
+            ("[presets.a]\nextends = \"a\"\n", "config_preset_cycle"),
+            ("[presets.a]\nextends = \"gone\"\n", "config_unknown_preset"),
+            ("[projects.p]\npreset = \"gone\"\n", "config_unknown_preset"),
+        ] {
+            let err = Config::parse(text).unwrap_err();
+            assert_eq!(err.code(), code, "{text}: {err:?}");
+        }
+    }
+
+    #[test]
+    fn a_config_that_is_not_readable_says_so() {
+        let tmp = tempfile::tempdir().unwrap();
+        // Not a text file: a read failure, with no line to show.
+        let path = tmp.path().join("config.toml");
+        fs::write(&path, [0xff, 0xfe, 0x00]).unwrap();
+        assert_eq!(Config::load(&path).unwrap_err().code(), "config_io");
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            fs::write(&path, "scan_paths = []\n").unwrap();
+            fs::set_permissions(&path, fs::Permissions::from_mode(0o000)).unwrap();
+            // Root reads it anyway (a container), so there is nothing to check there.
+            if fs::read(&path).is_err() {
+                assert_eq!(Config::load(&path).unwrap_err().code(), "config_denied");
+            }
+        }
     }
 
     #[test]

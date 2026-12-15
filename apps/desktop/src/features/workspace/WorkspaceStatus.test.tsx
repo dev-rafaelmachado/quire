@@ -2,17 +2,19 @@
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, describe, expect, it } from "vitest";
 import { setLocale } from "../../lib/i18n";
-import type { ProjectSummary, WatchStatus } from "../../lib/ipc";
+import type { ConfigView, ProjectSummary, WatchStatus } from "../../lib/ipc";
 import { tipOf } from "../../ui/tooltip.testing";
 import { useWorkspace } from "./store";
 import { WorkspaceStatus } from "./WorkspaceStatus";
 
 const healthy: WatchStatus = { repos: 3, native: 6, polled: 0, pollIntervalMs: 3000, fallbacks: [], error: null };
+/** What the backend gives when config.toml could not be read: the defaults and the reason. */
+const UNREAD: ConfigView = { path: "/home/dev/.config/quire/config.toml", error: { code: "config_parse", message: "config.toml line 2, column 1: x" }, scanPaths: [], pollIntervalMs: 3000, projects: [], presets: [], theme: null, language: null, scanPathStatus: [], editable: false, rememberSeen: true, onOpen: "home", recents: 8 };
 
 afterEach(() => {
   cleanup();
   setLocale("pt-BR");
-  useWorkspace.setState({ watch: null, storage: null, projects: [] });
+  useWorkspace.setState({ watch: null, storage: null, projects: [], config: null });
 });
 
 describe("status bar (WAT-03)", () => {
@@ -134,6 +136,15 @@ describe("status bar: one place per count, watcher details on demand (RL-16)", (
     expect(details.hidden).toBe(false);
     fireEvent.mouseDown(document.body);
     expect(details.hidden).toBe(true);
+  });
+
+  it("counts nothing while the config could not be read (MSG-01)", () => {
+    useWorkspace.setState({ watch: null, projects: [], config: UNREAD });
+    const { container } = render(<WorkspaceStatus />);
+    const counts = () => container.querySelector("[data-workspace-counts]")?.textContent;
+    expect(counts()).toBe("Configuração não lida");
+    act(() => useWorkspace.setState({ config: { ...UNREAD, error: null } }));
+    expect(counts()).toBe("0 specs · 0 projetos · índice atualizado");
   });
 
   it("shows the counts once, extra worktrees only when there are some", () => {
