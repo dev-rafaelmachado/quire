@@ -4,6 +4,13 @@ All notable changes to Quire. Versions follow [Semantic Versioning](https://semv
 Release candidates are tagged `vX.Y.Z-rc.N` and built from the same `X.Y.Z` version: the
 Windows installer accepts only numeric versions.
 
+## v0.4.2
+
+- **Half the `git` processes after a save:** the check of the configuration that v0.4.1 added
+  before each `git` call doubled the processes of every refresh of the list. The folders, the
+  branch and the address of `origin` now come with fewer calls, so a refresh starts as many as
+  in v0.4.0. The check still runs right before each call.
+
 ## v0.4.1
 
 Fixes for the history and the queue.

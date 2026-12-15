@@ -2,8 +2,16 @@
 
 mod common;
 
+use std::fs;
+use std::path::Path;
+#[cfg(unix)]
+use std::path::PathBuf;
+use std::process::Command;
+
 use quire_core::git::{GitResolver, NameSource};
 use quire_core::scan::{ScanEvent, generic_filter, scan_with_worktrees};
+#[cfg(unix)]
+use quire_core::{Config, GitError, index::Index};
 
 #[test]
 fn worktrees_of_the_same_repo_resolve_to_the_same_project() {
@@ -78,4 +86,155 @@ fn without_git_the_scan_still_works() {
         }
     });
     assert_eq!(found, 9);
+}
+
+/// A `git` that runs `body` with the arguments and then the real one. Each call leaves a line in
+/// the returned file: the folder of `-C` and what follows the hardening.
+#[cfg(unix)]
+fn logged_git(dir: &Path, body: &str) -> (PathBuf, PathBuf) {
+    use std::os::unix::fs::PermissionsExt;
+    let (fake, calls) = (dir.join("git"), dir.join("calls"));
+    let text = format!(
+        "#!/bin/sh\n[ \"$1\" = --ready ] && exit 0\nall=\"$*\"\necho \"$2 ${{all#*log.follow=false }}\" >> '{}'\n{body}\nexec git \"$@\"\n",
+        calls.display()
+    );
+    fs::write(&fake, text).unwrap();
+    fs::set_permissions(&fake, fs::Permissions::from_mode(0o755)).unwrap();
+    // "Text file busy" while another test thread forks with it open for writing.
+    while Command::new(&fake).arg("--ready").status().is_err() {
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    (fake, calls)
+}
+
+#[cfg(unix)]
+const CHECK: &str = "-c quire.probe=true config -z --no-includes --get-regexp ";
+
+/// Reads `calls`, requires a check of the same folder right before each command, and returns
+/// the commands.
+#[cfg(unix)]
+fn checked_commands(calls: &Path) -> Vec<String> {
+    let calls = fs::read_to_string(calls).unwrap();
+    let lines: Vec<&str> = calls.lines().collect();
+    let commands = lines.chunks(2).map(|pair| {
+        let [check, command] = pair else {
+            panic!("a call without its pair: {calls}");
+        };
+        let (checked, what) = check.split_once(' ').unwrap();
+        let (dir, command) = command.split_once(' ').unwrap();
+        assert!(what.starts_with(CHECK), "{what} ran unchecked: {calls}");
+        assert!(!command.starts_with(CHECK), "checked twice: {calls}");
+        assert_eq!(checked, dir, "another folder was checked: {calls}");
+        command.to_owned()
+    });
+    commands.collect()
+}
+
+/// The app reconciles after each save, and the progress must follow within a second (CHK-05). A
+/// process is what costs there, most of all on Windows, so this counts them: for each working
+/// tree one command, for each project one more, and the check of each.
+#[cfg(unix)]
+#[test]
+fn a_reconcile_starts_two_processes_per_working_tree_and_two_per_project() {
+    let fx = common::Fixtures::new();
+    let tmp = tempfile::tempdir().unwrap();
+    let (fake, calls) = logged_git(tmp.path(), "");
+    let mut index = Index::open_in_memory().unwrap();
+    // The second round is the one after a save: nothing is left from the first.
+    for round in 1..=2 {
+        let _ = fs::remove_file(&calls);
+        let mut git = GitResolver::with_binary(&fake);
+        let report = index
+            .reconcile(&[fx.projects()], &Config::default(), &mut git, |_| {})
+            .unwrap();
+        assert_eq!(report.path_errors, 0);
+        let commands = checked_commands(&calls);
+        let count = |sub: &str| commands.iter().filter(|c| c.starts_with(sub)).count();
+        // Three working trees of acme_gateway and one of acme_billing.
+        assert_eq!(count("rev-parse "), 4, "round {round}: {commands:?}");
+        assert_eq!(count("worktree list "), 2, "round {round}: {commands:?}");
+        assert_eq!(commands.len(), 6, "round {round}: {commands:?}");
+    }
+    let gateway = GitResolver::with_binary(&fake).project(&fx.path("projects/acme_gateway"));
+    assert_eq!(gateway.name_source, NameSource::Origin);
+}
+
+/// The check is not kept from one command to the next: an include that appears after the first
+/// one is refused, and so is one that appears before the branch is asked on its own.
+#[cfg(unix)]
+#[test]
+fn an_include_added_between_two_commands_is_refused() {
+    let fx = common::Fixtures::new();
+    let repo = fx.path("projects/acme_gateway");
+    let config = repo.join(".git").join("config");
+    let original = fs::read_to_string(&config).unwrap();
+    let tmp = tempfile::tempdir().unwrap();
+    let add = |after: &str| {
+        format!(
+            "case \"$*\" in *{after}*) git \"$@\"; code=$?; printf '[include]\\n\\tpath = /nonexistent\\n' >> '{}'; exit $code;; esac",
+            config.display()
+        )
+    };
+
+    let (fake, calls) = logged_git(tmp.path(), &add("rev-parse"));
+    let mut git = GitResolver::with_binary(&fake);
+    assert_eq!(git.worktrees(&repo), Err(GitError::ConfigIncludes));
+    let said = fs::read_to_string(&calls).unwrap();
+    assert!(!said.contains("worktree list"), "{said}");
+    fs::write(&config, &original).unwrap();
+
+    // Without commits the first command fails, and the ones in its place are checked as well.
+    git_in(&repo, &["symbolic-ref", "HEAD", "refs/heads/unborn"]);
+    let tmp = tempfile::tempdir().unwrap();
+    let (fake, calls) = logged_git(tmp.path(), &add("--verify"));
+    let mut git = GitResolver::with_binary(&fake);
+    assert_eq!(git.worktrees(&repo), Err(GitError::ConfigIncludes));
+    assert_eq!(fs::read_to_string(&calls).unwrap().lines().count(), 3);
+}
+
+fn git_in(repo: &Path, args: &[&str]) -> Option<String> {
+    let out = Command::new("git")
+        .arg("-C")
+        .arg(repo)
+        .args(args)
+        .output()
+        .unwrap();
+    (out.status.success() && !out.stdout.is_empty())
+        .then(|| String::from_utf8(out.stdout).unwrap().trim().to_owned())
+}
+
+/// The branch comes with the folders in one command, and is the one `symbolic-ref` gives.
+#[test]
+fn the_branch_is_the_one_symbolic_ref_gives() {
+    let fx = common::Fixtures::new();
+    let repo = fx.path("projects/acme_gateway");
+    let check = |what: &str, expected: Option<&str>| {
+        let says = git_in(&repo, &["symbolic-ref", "--short", "-q", "HEAD"]);
+        assert_eq!(says.as_deref(), expected, "{what}: the control");
+        let mut git = GitResolver::new();
+        assert_eq!(git.worktree_facts(&repo).branch, says, "{what}");
+        let project = git.project(&repo);
+        assert_eq!(project.git_error, None, "{what}");
+        assert_eq!(project.main_root, repo, "{what}");
+        assert_eq!(project.name_source, NameSource::Origin, "{what}");
+    };
+    let set = |args: &[&str]| {
+        git_in(&repo, args);
+    };
+    check("a branch", Some("main"));
+    fs::write(repo.join("HEAD"), "a file\n").unwrap();
+    check("a file named HEAD", Some("main"));
+    set(&["update-ref", "refs/tags/main", "HEAD"]);
+    check("a tag with the name of the branch", Some("heads/main"));
+    set(&["update-ref", "-d", "refs/tags/main"]);
+    for other in ["refs/tags/HEAD", "refs/heads/HEAD"] {
+        set(&["update-ref", other, "refs/heads/main"]);
+        check(other, Some("main"));
+        set(&["update-ref", "-d", other]);
+    }
+    set(&["symbolic-ref", "HEAD", "refs/heads/feat/unborn"]);
+    check("no commits, with a file named HEAD", Some("feat/unborn"));
+    set(&["symbolic-ref", "HEAD", "refs/heads/main"]);
+    set(&["update-ref", "--no-deref", "HEAD", "refs/heads/main"]);
+    check("detached", None);
 }

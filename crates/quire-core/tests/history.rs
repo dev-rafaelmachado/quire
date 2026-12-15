@@ -595,10 +595,17 @@ fn discovery_has_the_hardening_of_the_history() {
             calls.display()
         ),
     );
+    // A repository without commits takes the command of its own for the branch.
+    let unborn = f.root().join("unborn");
+    fs::create_dir(&unborn).unwrap();
+    git(&unborn, &["init", "-q", "-b", "main"]);
     // Retried: "Text file busy" while another test thread forks.
     for _ in 0..50 {
         let mut git = GitResolver::with_binary(&fake);
-        if git.project(&lab).git_error.is_none() && git.worktrees(&lab).is_ok() {
+        if git.project(&lab).git_error.is_none()
+            && git.worktrees(&lab).is_ok()
+            && git.project(&unborn).git_error.is_none()
+        {
             break;
         }
         let _ = fs::remove_file(&calls);
@@ -609,7 +616,7 @@ fn discovery_has_the_hardening_of_the_history() {
     for sub in [
         "rev-parse",
         "symbolic-ref",
-        "config --no-includes --get",
+        "config -z --no-includes --get-regexp",
         "worktree list",
     ] {
         assert!(calls.contains(sub), "{sub} did not run: {calls}");
