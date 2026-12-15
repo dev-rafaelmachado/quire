@@ -442,6 +442,8 @@ export const ptBR = {
     invalid_path: "caminho inválido",
     commit_not_found: "commit não encontrado neste repositório (clone raso ou outro repositório)",
     ambiguous_hash: "o hash é ambíguo: mais de um commit começa com ele",
+    content_not_local:
+      "parte deste histórico não está nesta máquina (clone parcial). O Quire não baixa nada: abra o commit com o git no terminal e tente de novo",
     git_failed: "o git falhou ao ler o histórico",
     unknown: "Erro inesperado",
     details: "Detalhes",
@@ -713,6 +715,7 @@ export const ptBR = {
     viewAt: "Ver {file} em {hash}",
     fileBanner: "{file} no commit",
     fileAbsent: "O arquivo não existe neste commit ou não é texto.",
+    notLocal: "O conteúdo desta versão não está nesta máquina (clone parcial). O Quire não baixa nada: abra o commit com o git no terminal e tente de novo.",
     backToCurrent: "Voltar à versão atual",
     compareTitle: "De {from} para {to}",
     compareDiskTitle: "De {from} para a versão atual em disco",

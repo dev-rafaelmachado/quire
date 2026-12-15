@@ -444,6 +444,8 @@ export const en: Catalog = {
     invalid_path: "invalid path",
     commit_not_found: "commit not found in this repository (shallow clone or another repository)",
     ambiguous_hash: "the hash is ambiguous: more than one commit starts with it",
+    content_not_local:
+      "part of this history is not on this machine (partial clone). Quire downloads nothing: open the commit with git in a terminal and try again",
     git_failed: "git failed to read the history",
     unknown: "Unexpected error",
     details: "Details",
@@ -715,6 +717,7 @@ export const en: Catalog = {
     viewAt: "See {file} at {hash}",
     fileBanner: "{file} at commit",
     fileAbsent: "The file is not in this commit or is not text.",
+    notLocal: "The content of this version is not on this machine (partial clone). Quire downloads nothing: open the commit with git in a terminal and try again.",
     backToCurrent: "Back to the current version",
     compareTitle: "From {from} to {to}",
     compareDiskTitle: "From {from} to the current version on disk",

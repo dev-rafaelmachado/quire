@@ -14,6 +14,7 @@ pub mod fingerprint;
 pub mod fs_kind;
 pub mod gate;
 pub mod git;
+mod gitcmd;
 pub mod history;
 pub mod index;
 pub mod lint;

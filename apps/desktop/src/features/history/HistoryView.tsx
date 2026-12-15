@@ -21,7 +21,7 @@ function when(c: Commit): string {
 
 /** An error with "Tentar de novo" for the ones that can pass (HIS-06). */
 function Failure({ error, onRetry }: { error: CmdError; onRetry: () => void }) {
-  const retry = error.code === "git_timeout" || error.code === "git_failed" || error.code === "cancelled";
+  const retry = ["git_timeout", "git_failed", "cancelled", "content_not_local"].includes(error.code);
   return (
     <div role="alert" className="flex flex-wrap items-center gap-2 px-3 py-2 text-[13px] text-warn">
       <ErrorText error={error} />
@@ -110,7 +110,13 @@ function Diffs({ files }: { files: FileDiff[] }) {
             {f.name}
             <span className="font-sans text-xs text-muted">{t(`history.status.${f.status}` as "history.status.modified")}</span>
           </h3>
-          <DiffView after={f.after ?? ""} before={f.before ?? ""} label={t("history.diffLabel", { file: f.name })} />
+          {f.notLocal ? (
+            <p role="note" className="m-0 text-[13px] text-warn">
+              {t("history.notLocal")}
+            </p>
+          ) : (
+            <DiffView after={f.after ?? ""} before={f.before ?? ""} label={t("history.diffLabel", { file: f.name })} />
+          )}
         </section>
       ))}
     </div>
@@ -138,9 +144,17 @@ function Pane() {
       if (!d) return null;
       const specFiles: FileDiff[] = d.specFiles.map((f) => ({
         name: f.path.slice(f.path.lastIndexOf("/") + 1),
-        status: f.before === null ? "added" : f.after === null ? "deleted" : "modified",
+        // A side that is not on this machine is `null` too, so there the status comes from the list.
+        status: f.notLocal
+          ? (d.files.find((c) => c.path === f.path)?.status ?? "modified")
+          : f.before === null
+            ? "added"
+            : f.after === null
+              ? "deleted"
+              : "modified",
         before: f.before,
         after: f.after,
+        notLocal: f.notLocal,
       }));
       return (
         <div className="flex flex-col gap-4">

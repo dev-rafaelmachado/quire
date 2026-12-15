@@ -775,6 +775,8 @@ export type FileVersions_Deserialize = {
 	path: string,
 	before?: string | null,
 	after?: string | null,
+	/**  The content of a side is not on this machine (partial clone): that side is `None`. */
+	notLocal: boolean,
 };
 
 /**  A file of the spec folder before and after a change; `None` when absent or binary. */
@@ -782,6 +784,8 @@ export type FileVersions_Serialize = {
 	path: string,
 	before: string | null,
 	after: string | null,
+	/**  The content of a side is not on this machine (partial clone): that side is `None`. */
+	notLocal: boolean,
 };
 
 /**  Totals for the gates header and filters (GAT-03). Skipped lines are not runs (GAT-02). */

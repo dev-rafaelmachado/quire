@@ -11,6 +11,8 @@ export interface FileDiff {
   status: Change["status"];
   before: string | null;
   after: string | null;
+  /** A side exists, but its content is not on this machine (partial clone). */
+  notLocal?: boolean;
 }
 
 export type Pane =

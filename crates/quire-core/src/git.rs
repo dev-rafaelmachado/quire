@@ -1,13 +1,13 @@
 //! Project identity and worktree discovery through the system `git` binary (TD-03).
 //!
 //! Every call has a timeout, never takes optional locks (agents may be committing at the same
-//! time) and ignores `GIT_DIR`-style variables from the environment. Results are cached per
+//! time) and has the same hardening as the history (`gitcmd`, TD-31). Results are cached per
 //! repository for the lifetime of a [`GitResolver`], which is meant to live for one scan.
 
 use std::collections::HashMap;
 use std::io::Read;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 use std::time::{Duration, Instant};
 
 pub use crate::error::GitError;
@@ -207,16 +207,8 @@ impl GitResolver {
 
     /// Runs `git -C dir args...` with a timeout and returns stdout.
     fn run(&self, dir: &Path, args: &[&str]) -> Result<String, GitError> {
-        let mut child = Command::new(&self.binary)
-            .arg("-C")
-            .arg(dir)
+        let mut child = crate::gitcmd::command(&self.binary, dir)
             .args(args)
-            .env("GIT_OPTIONAL_LOCKS", "0")
-            .env("LC_ALL", "C")
-            .env_remove("GIT_DIR")
-            .env_remove("GIT_WORK_TREE")
-            .env_remove("GIT_COMMON_DIR")
-            .env_remove("GIT_INDEX_FILE")
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
