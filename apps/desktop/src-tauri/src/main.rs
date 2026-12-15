@@ -3439,7 +3439,8 @@ mod tests {
         let root_text = root.to_string_lossy();
         let root_text = root_text.strip_prefix(r"\\?\").unwrap_or(&root_text);
         let slashes = |s: &str| s.replace('\\', "/");
-        let times = |text: &str| slashes(text).matches(&slashes(root_text)).count();
+        let folded = |s: &str| slashes(s).to_lowercase();
+        let times = |text: &str| folded(text).matches(&folded(root_text)).count();
         let options = |absolute: bool| json!({ "locale": "pt-BR", "absolutePath": absolute });
         let build = |target: Value, options: Value| {
             invoke(
@@ -3476,19 +3477,33 @@ mod tests {
         // The path of the copy in the source is hidden in every form it can be written.
         let tasks_md = dir.join("tasks.md");
         let tasks = std::fs::read_to_string(&tasks_md).unwrap();
-        for form in [
+        let mut written = vec![
             root.to_string_lossy().into_owned(),
             root_text.to_owned(),
             slashes(root_text),
-        ] {
+        ];
+        // On Linux another case is another folder.
+        if cfg!(windows) {
+            written.extend([root_text.to_uppercase(), folded(root_text)]);
+        }
+        for form in written {
             let own = tasks.replacen("- [x] T1: ", &format!("- [x] T1: {form}/x.md "), 1);
             assert_eq!(times(&own), 1);
             std::fs::write(&tasks_md, own).unwrap();
             let got = build(task.clone(), options(false)).unwrap();
             let got = got["text"].as_str().unwrap();
             assert_eq!(times(got), 0, "{got}");
-            assert!(got.contains("[oculto: caminho local] Tabela"), "{got}");
+            // Without quotes, what follows the path on its line goes too.
+            assert!(got.contains(": [oculto: caminho local]\n"), "{got}");
         }
+        // A Windows path with spaces, down to its last name.
+        let other = r"ver c:\USERS\Zeta Quux\Cliente Novo Sul";
+        let own = tasks.replacen("- [x] T1: ", &format!("- [x] T1: {other} "), 1);
+        std::fs::write(&tasks_md, own).unwrap();
+        let got = build(task.clone(), options(false)).unwrap();
+        let got = got["text"].as_str().unwrap();
+        assert!(got.contains(": ver [oculto: caminho local]\n"), "{got}");
+        assert!(!got.contains("Quux") && !got.contains("Novo Sul"), "{got}");
         std::fs::write(&tasks_md, tasks).unwrap();
 
         let off = build(task.clone(), options(false)).unwrap();

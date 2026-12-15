@@ -495,8 +495,9 @@ fn ctx_03_known_folders_are_hidden_whole_with_the_option_on_or_off() {
         .push((LeakKind::Home, "/dados/Ana Maria Lima".to_owned()));
     for o in [PT, PT_ABSOLUTE] {
         let got = c.build(&task("T2"), &o).unwrap();
+        // Without quotes nothing says where it ends: the rest of the line goes too.
         assert!(
-            got.text.contains("- ver [oculto: caminho local] aqui\n"),
+            got.text.contains("- ver [oculto: caminho local]\n"),
             "{}",
             got.text
         );
@@ -505,6 +506,55 @@ fn ctx_03_known_folders_are_hidden_whole_with_the_option_on_or_off() {
             (got.hidden[0].kind, got.hidden[0].count),
             (HiddenKind::LocalPath, 1)
         );
+    }
+}
+
+/// Finding of Cipher: the folders of a Windows machine, in another case and with other bars, with
+/// and without quotes, in a title, an item and a listed reference.
+#[test]
+fn ctx_03_no_piece_of_a_windows_path_stays_in_the_preview() {
+    let root = r"\\?\C:\Users\Zeta Maria Quux\Cliente Novo Sul";
+    for (path, in_quotes) in [
+        (r"c:\USERS\zeta maria quux\CLIENTE novo sul", false),
+        (
+            r"C:/Users\ZETA MARIA QUUX/Cliente Novo Sul\Plano Geral Dois",
+            true,
+        ),
+        (r"C:\\Users\\Zeta Maria Quux\\Cliente Novo Sul\\x.md", false),
+        (r"\\?\c:\users\Zeta Maria Quux\cliente Novo Sul", true),
+        (r"D:\Zeta\Cliente Novo Sul\Plano Geral Dois", false),
+    ] {
+        let (text, want) = if in_quotes {
+            (
+                format!("ver `{path}` aqui"),
+                "ver `[oculto: caminho local]` aqui",
+            )
+        } else {
+            (format!("ver {path} aqui"), "ver [oculto: caminho local]")
+        };
+        let tasks = TASKS
+            .replace("o teste passa", &text)
+            .replace("T2: Negar o token expirado", &format!("T2: Negar, {text}"))
+            .replace("[plano](plano.md#etapa-dois)", &format!("[x](<{path}>)"));
+        let mut c = copy(SPEC, &tasks);
+        let forms = inspect::forms(Path::new(root)).into_iter();
+        c.places.extend(forms.map(|f| (LeakKind::Repository, f)));
+        for t in [task("T2"), ContextTarget::Spec] {
+            let off = c.build(&t, &PT).unwrap();
+            let on = c.build(&t, &PT_ABSOLUTE).unwrap();
+            let line = format!("Pasta da cópia: {}\n", plain(&c.root));
+            assert_eq!(on.text.replacen(&line, "", 1), off.text);
+            assert!(
+                off.text.contains(&format!("Negar, {want}\n")),
+                "{}",
+                off.text
+            );
+            assert_eq!(times(&off.text, &c.root), 0);
+            let low = off.text.to_lowercase();
+            for name in ["zeta", "maria", "quux", "cliente", "novo", "sul", "geral"] {
+                assert!(!low.contains(name), "{name} of {path}\n{}", off.text);
+            }
+        }
     }
 }
 
@@ -530,7 +580,7 @@ fn ctx_07_counts_references_out_of_the_worktree() {
     let got = c.build(&ContextTarget::Spec, &PT).unwrap();
     assert!(
         got.text
-            .contains("Próxima tarefa: T2 · [oculto: caminho local] Negar"),
+            .contains("Próxima tarefa: T2 · [oculto: caminho local]\n"),
         "{}",
         got.text
     );
@@ -543,17 +593,17 @@ fn hidden_pieces_say_their_kind_in_the_language_of_the_app() {
     let secret = format!("ghp_{}", "a1B2c3D4e5F6g7H8");
     let tasks = TASKS.replace(
         "o teste passa",
-        &format!("{secret} em /home/x/y e git@github.com:a/b.git"),
+        &format!("{secret} em `/home/x/y` e git@github.com:a/b.git"),
     );
     let c = copy(SPEC, &tasks);
     let pt = c.build(&task("T2"), &PT).unwrap();
     assert!(pt.text.contains(
-        "- [oculto: segredo] em [oculto: caminho local] e [oculto: endereço de remoto]\n"
+        "- [oculto: segredo] em `[oculto: caminho local]` e [oculto: endereço de remoto]\n"
     ));
     let en = c.build(&task("T2"), &EN).unwrap();
     assert!(
         en.text
-            .contains("- [hidden: secret] em [hidden: local path] e [hidden: remote address]\n")
+            .contains("- [hidden: secret] em `[hidden: local path]` e [hidden: remote address]\n")
     );
     assert_eq!(
         serde_json::to_value(&pt.hidden).unwrap(),
@@ -562,6 +612,14 @@ fn hidden_pieces_say_their_kind_in_the_language_of_the_app() {
             { "kind": "localPath", "count": 1 },
             { "kind": "remoteUrl", "count": 1 },
         ])
+    );
+    // Without quotes the path takes the rest of the line along.
+    let text = format!("{secret} em /home/x/y e git@github.com:a/b.git");
+    let c = copy(SPEC, &TASKS.replace("o teste passa", &text));
+    let got = c.build(&task("T2"), &PT).unwrap().text;
+    assert!(
+        got.contains("- [oculto: segredo] em [oculto: caminho local]\n"),
+        "{got}"
     );
 }
 

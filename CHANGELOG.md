@@ -29,9 +29,12 @@ Windows installer accepts only numeric versions.
   the summary gives the reason instead of a list, naming the branch: no `spec.md`, one that
   points outside the worktree (not followed), or one that cannot be read; a `spec.md` with no ids
   says so. The file list and the line diff stay. It only reads, in the two worktrees.
+- **Paths are hidden whole in the context:** a Windows folder is recognized in any case and with
+  any mix of `/` and `\`. A path without quotes is hidden to the end of its line, with the words
+  after it, because a name may have spaces; write it between quotes or backticks to keep them.
 - **Known limit, the filter of the context:** it recognizes known formats and names. A secret
-  with neither, a path with spaces and no quotes outside the folders Quire knows, and the
-  addresses of ordinary sites pass. Read the text before copying.
+  with neither, the second line of a path broken in two and the addresses of ordinary sites pass.
+  Read the text before copying.
 - **`quire status` (experimental):** prints what the app knows about each spec under the folders
   you give, as text or JSON, without a window: copies, header status, progress, next task, last
   gate, lint counts, why it needs you and what could not be told. `--spec` adds the tasks and the
