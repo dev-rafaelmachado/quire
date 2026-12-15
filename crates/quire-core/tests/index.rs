@@ -151,7 +151,7 @@ fn cache_holds_what_the_list_needs() {
         .iter()
         .find(|s| s.folder == "acme-170-rate-limit")
         .unwrap();
-    assert_eq!(s170.versions_badge, Some(3));
+    assert_eq!(s170.versions_badge, Some(2), "2 versions in 3 copies");
     let d170 = s170.default_instance().unwrap();
     assert_eq!(d170.branch.as_deref(), Some("feat/acme-170-rate-limit"));
     assert_eq!(d170.progress, Some((2, 3)));
@@ -190,7 +190,7 @@ fn second_scan_without_changes_rereads_nothing_and_changes_are_picked_up() {
         .flat_map(|p| &p.specs)
         .find(|s| s.folder == "acme-142-service-tokens")
         .unwrap();
-    assert_eq!(s.versions_badge, Some(3), "now one copy diverges");
+    assert_eq!(s.versions_badge, Some(2), "now one copy diverges");
     assert_eq!(
         s.default_instance().unwrap().progress,
         Some((8, 8)),

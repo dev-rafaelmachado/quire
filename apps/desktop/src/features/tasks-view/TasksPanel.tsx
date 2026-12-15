@@ -301,7 +301,7 @@ export function NextButton({ view }: { view: TasksView }) {
   const reason = view.total === 0 ? t("tasks.noNextEmpty") : t("tasks.noNextDone");
   return (
     <>
-      <Button aria-disabled="true" aria-describedby={why} {...tooltipProps(reason)} icon={<ArrowDownToLine aria-hidden="true" className="size-3.5" />} className="aria-disabled:cursor-not-allowed aria-disabled:opacity-60 aria-disabled:hover:bg-panel">
+      <Button aria-disabled="true" aria-describedby={why} {...tooltipProps(reason)} icon={<ArrowDownToLine aria-hidden="true" className="size-3.5" />} className="aria-disabled:cursor-not-allowed aria-disabled:hover:bg-panel">
         {t("tasks.goNextNone")}
       </Button>
       <span id={why} className="sr-only">

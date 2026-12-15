@@ -2452,7 +2452,10 @@ export type SpecSummary_Deserialize = {
 	 *  content is the same (DUP-04, DEF-01).
 	 */
 	defaultIndex: number,
-	/**  "N versões" badge (DUP-03). */
+	/**
+	 *  "N versões" badge (DUP-03): different contents among the copies, as the queue counts them
+	 *  (FIL-03); `None` when they all agree.
+	 */
 	versionsBadge?: number | null,
 };
 
@@ -2467,7 +2470,10 @@ export type SpecSummary_Serialize = {
 	 *  content is the same (DUP-04, DEF-01).
 	 */
 	defaultIndex: number,
-	/**  "N versões" badge (DUP-03). */
+	/**
+	 *  "N versões" badge (DUP-03): different contents among the copies, as the queue counts them
+	 *  (FIL-03); `None` when they all agree.
+	 */
 	versionsBadge: number | null,
 };
 

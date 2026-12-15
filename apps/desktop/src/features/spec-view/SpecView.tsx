@@ -576,6 +576,14 @@ export function useRightColumn(): { kind: "tasks" | "lessons" | "outline" | "ref
   return { kind: hasOutline ? "outline" : null, width: 248 };
 }
 
+/** Drops what the reader asked to see in the right column (problems, references). Its panel over
+ *  the content has a single close button (LZO-04): closing it leaves the file's own column, so the
+ *  outline is there the next time. */
+export function closeAsked(): void {
+  useProblems.getState().setOpen(false);
+  useReferences.getState().closePanel();
+}
+
 /** Right column: task detail, lessons beside the gates, or the outline of the file. */
 export function SpecRight() {
   const { kind } = useRightColumn();
