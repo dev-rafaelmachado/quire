@@ -39,10 +39,12 @@ Windows installer accepts only numeric versions.
   you give, as text or JSON, without a window: copies, header status, progress, next task, last
   gate, lint counts, why it needs you and what could not be told. `--spec` adds the tasks and the
   requirements of one spec. It reads neither the index nor what you marked as seen, writes
-  nothing and includes no text of the documents.
+  nothing and includes no text of the documents. Neither it, `quire mcp` nor `quire lint` runs
+  `git`; they read a `.git` only when all of it is under the folders given, else the project has
+  the name of its folder and the branch is unknown (`git-not-followed`).
 - **`quire mcp` (experimental):** a read-only server for a local agent, over standard input and
   output, with two tools, `quire_status` and `quire_lint`. The folders are fixed when it starts
-  and the tools take no path. Quire uses no network, but the connected agent may send what it
+  (another folder put in the place of one is refused) and the tools take no path. Quire uses no network, but the connected agent may send what it
   receives to its model provider: read the README before you turn it on.
 - **Both work in the standalone Linux binary** and in the Windows console helper. To open a
   folder that is called `status` or `mcp`, write `quire ./status`.

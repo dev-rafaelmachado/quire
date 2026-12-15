@@ -239,3 +239,39 @@ fn the_branch_is_the_one_symbolic_ref_gives() {
     set(&["update-ref", "--no-deref", "HEAD", "refs/heads/main"]);
     check("detached", None);
 }
+
+/// The resolver of the console commands gives what git says, for a repository git made.
+#[test]
+fn the_files_say_what_git_says() {
+    let fx = common::Fixtures::new();
+    let mut git = GitResolver::new();
+    let mut files = GitResolver::within(&[fx.root().canonicalize().unwrap()]);
+    let trees = [
+        "projects/acme_gateway",
+        "projects/.worktrees/acme-142/acme_gateway",
+        "external/acme-170/acme_gateway",
+        "projects/acme_billing",
+    ];
+    for tree in trees {
+        let at = fx.path(tree).canonicalize().unwrap();
+        let (a, b) = (git.project(&at), files.project(&at));
+        assert_eq!((a.name, a.name_source), (b.name, b.name_source), "{tree}");
+        assert_eq!((a.origin_url, a.git_error), (b.origin_url, b.git_error));
+        let same = |a: &Path, b: &Path| a.canonicalize().unwrap() == b.canonicalize().unwrap();
+        assert!(same(&a.key, &b.key) && same(&a.main_root, &b.main_root));
+        let (a, b) = (git.worktree_facts(&at), files.worktree_facts(&at));
+        assert_eq!((a.branch, a.linked), (b.branch, b.linked), "{tree}");
+        assert!(files.head_is_known(&at));
+        let mut listed: Vec<_> = git.worktrees(&at).unwrap();
+        listed.retain(|w| !w.prunable);
+        let mut listed: Vec<_> = listed
+            .iter()
+            .map(|w| w.path.canonicalize().unwrap())
+            .collect();
+        let known = files.known_worktrees(&at).unwrap();
+        let mut here = known.here;
+        listed.sort();
+        here.sort();
+        assert_eq!((listed, false), (here, known.elsewhere), "{tree}");
+    }
+}

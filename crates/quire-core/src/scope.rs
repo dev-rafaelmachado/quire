@@ -17,12 +17,17 @@
 //!
 //! A folder is listed through [`Dir`]: it is opened first, the open folder is proven to be inside
 //! the worktree, and the names come from it, never from a second look at the path (ESC-01).
+//!
+//! A folder can be pinned ([`Pin`]): then whatever is read under its path is of that same folder,
+//! not of another one put in its place (MCP-03).
 
 mod dir;
+mod pin;
 #[cfg(test)]
 mod routes;
 
-pub use dir::{Dir, Item, Kind, RemoveError, Stat};
+pub use dir::{Dir, Item, Kind, Plain, RemoveError, Stat};
+pub use pin::Pin;
 
 use std::fs::{self, File};
 use std::io::{self, Read};
@@ -145,7 +150,10 @@ pub fn check(worktree: &Path, path: &Path) -> Scope {
     let Ok(root) = worktree.canonicalize() else {
         return Scope::Missing;
     };
-    check_in(&root, path)
+    let found = check_in(&root, path);
+    // Only noted in the pin: what is opened because of the answer is refused.
+    let _ = pin::over(worktree, path).confirm();
+    found
 }
 
 /// [`check`] against a root already resolved, so one operation looks at one worktree all along.
@@ -189,17 +197,18 @@ fn open_nonblocking(path: &Path) -> io::Result<File> {
     options.open(path)
 }
 
-#[cfg(not(test))]
+#[cfg(not(any(test, feature = "test-hooks")))]
 pub(crate) fn between_hook(_: &Path, _: usize) {}
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-hooks"))]
 pub(crate) use swap_hook::run as between_hook;
 
 /// Tests of the callers of [`open_checked`] (index, compare, save) move a target between the open
 /// and the second check of every scoped read on their thread, as `open_checked_with` does here;
-/// [`open_chosen`] runs the hook too, with attempt 0.
-#[cfg(test)]
-pub(crate) mod swap_hook {
+/// [`open_chosen`] runs the hook too, with attempt 0. The tests of `quire-cli` use it through the
+/// feature `test-hooks`, which no program turns on.
+#[cfg(any(test, feature = "test-hooks"))]
+pub mod swap_hook {
     use std::cell::RefCell;
     use std::path::Path;
 
@@ -212,7 +221,7 @@ pub(crate) mod swap_hook {
     /// Removes the hook when dropped.
     // The swap tests that use it build symlinks, so they are Unix-only.
     #[cfg_attr(not(unix), allow(dead_code))]
-    pub(crate) struct Installed;
+    pub struct Installed;
 
     impl Drop for Installed {
         fn drop(&mut self) {
@@ -223,7 +232,7 @@ pub(crate) mod swap_hook {
     /// Runs `hook` with the path asked for and the attempt, on this thread, until dropped.
     #[cfg_attr(not(unix), allow(dead_code))]
     #[must_use]
-    pub(crate) fn install(hook: impl FnMut(&Path, usize) + 'static) -> Installed {
+    pub fn install(hook: impl FnMut(&Path, usize) + 'static) -> Installed {
         HOOK.with(|h| *h.borrow_mut() = Some(Box::new(hook)));
         Installed
     }
@@ -308,6 +317,19 @@ pub(crate) mod folder_link {
 fn open_checked_with(
     worktree: &Path,
     path: &Path,
+    between: impl FnMut(usize),
+) -> Result<(File, PathBuf, fs::Metadata), ScopeError> {
+    let held = pin::over(worktree, path);
+    if held.any() {
+        between_hook(path, pin::BEFORE);
+    }
+    held.judge(open_held(worktree, path, &held, between))
+}
+
+fn open_held(
+    worktree: &Path,
+    path: &Path,
+    held: &pin::Held,
     mut between: impl FnMut(usize),
 ) -> Result<(File, PathBuf, fs::Metadata), ScopeError> {
     for attempt in 0..ATTEMPTS {
@@ -325,7 +347,7 @@ fn open_checked_with(
             Err(e) if e.kind() == io::ErrorKind::NotFound => continue,
             Err(e) => return Err(e.into()),
         }
-        let file = match open_nonblocking(&real) {
+        let file = match held.file(&real) {
             Ok(f) => f,
             // Removed or replaced between the check and the open: check again.
             Err(e) if e.kind() == io::ErrorKind::NotFound => continue,

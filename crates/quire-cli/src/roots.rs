@@ -2,8 +2,11 @@
 //! (CLJ-01, CLJ-07, MCP-03), and how a path under them is printed.
 
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
-use crate::lint::{self, Env, Fail, display};
+use quire_core::scope::Pin;
+
+use crate::lint::{self, Asked, Env, Fail, display};
 use crate::scrub::Scrub;
 
 /// The paths of the command line, resolved.
@@ -12,9 +15,14 @@ pub(crate) struct Roots {
     /// Each path inside its project, resolved at the start, in the order given. A link inside
     /// `.specs` stays as typed, so one that leads out of the project is refused, not followed
     /// to the other one (ESC-01).
-    pub(crate) asked: Vec<PathBuf>,
+    asked: Vec<PathBuf>,
+    /// Those that can hold a spec, as they were found at the start.
+    pub(crate) located: Vec<Asked>,
     /// Where each of them led at the start.
     real: Vec<Option<PathBuf>>,
+    /// Which folders they and their bases were at the start. While these live, nothing under
+    /// them is opened from another folder.
+    pins: Vec<Arc<Pin>>,
     /// What the printed paths are relative to: the path itself or, for one inside `.specs`,
     /// the folder that holds `.specs`.
     bases: Vec<PathBuf>,
@@ -30,11 +38,14 @@ impl Roots {
             paths.to_vec()
         };
         let (mut asked, mut bases) = (Vec::new(), Vec::new());
+        let (mut located, mut pins) = (Vec::new(), Vec::new());
         for (i, p) in typed.iter().enumerate() {
             match open_one(&env.cwd.join(p)) {
-                Ok((at, base)) => {
-                    asked.push(at);
-                    bases.push(base);
+                Ok(one) => {
+                    asked.push(one.at);
+                    bases.push(one.base);
+                    located.extend(one.located);
+                    pins.extend(one.pins);
                 }
                 Err(e) => {
                     return Err((
@@ -49,7 +60,13 @@ impl Roots {
             bases.truncate(1);
         }
         let real = asked.iter().map(|a| a.canonicalize().ok()).collect();
-        Ok(Self { asked, real, bases })
+        Ok(Self {
+            asked,
+            located,
+            real,
+            pins,
+            bases,
+        })
     }
 
     /// The name of the base `i`: nothing when there is only one.
@@ -82,13 +99,21 @@ impl Roots {
         self.asked.iter().any(|a| p.starts_with(a))
     }
 
-    /// Whether every root still resolves to the place it did at the start: one replaced by a
-    /// link is refused instead of followed (MCP-03).
+    /// Starts a new reading: a change seen in the last one, and undone since, does not count.
+    pub(crate) fn renew(&self) {
+        self.pins.iter().for_each(|p| p.renew());
+    }
+
+    /// Whether every root still resolves to the place it did at the start, is the same folder,
+    /// and was so for every read since [`Roots::renew`]: one replaced by a link or by another
+    /// folder is refused instead of followed (MCP-03).
     pub(crate) fn unchanged(&self) -> bool {
-        self.asked
-            .iter()
-            .zip(&self.real)
-            .all(|(a, real)| &a.canonicalize().ok() == real)
+        self.pins.iter().all(|p| p.kept())
+            && self
+                .asked
+                .iter()
+                .zip(&self.real)
+                .all(|(a, real)| &a.canonicalize().ok() == real)
     }
 
     /// The filter of the answers and diagnostics about these roots.
@@ -104,17 +129,40 @@ impl Roots {
     }
 }
 
-/// One path asked, inside its project, and what its printed paths are relative to.
-fn open_one(path: &Path) -> std::io::Result<(PathBuf, PathBuf)> {
+/// One path of the command line, resolved.
+struct One {
+    /// The path inside its project.
+    at: PathBuf,
+    /// What its printed paths are relative to.
+    base: PathBuf,
+    located: Option<Asked>,
+    pins: Vec<Arc<Pin>>,
+}
+
+fn open_one(path: &Path) -> std::io::Result<One> {
     let Some(asked) = lint::locate(path)? else {
         // A file outside `.specs` holds no spec.
         let real = path.canonicalize()?;
-        return Ok((real.clone(), real));
+        return Ok(One {
+            at: real.clone(),
+            base: real,
+            located: None,
+            pins: Vec::new(),
+        });
     };
+    let mut pins = vec![Pin::new(&asked.root)?];
     if asked.refused.is_none() && asked.at.is_dir() {
         std::fs::read_dir(&asked.at)?;
+        if asked.at != asked.root {
+            pins.push(Pin::new(&asked.at)?);
+        }
     }
-    Ok((asked.at, asked.root))
+    Ok(One {
+        at: asked.at.clone(),
+        base: asked.root.clone(),
+        located: Some(asked),
+        pins,
+    })
 }
 
 /// The filter for what goes wrong before there are roots.

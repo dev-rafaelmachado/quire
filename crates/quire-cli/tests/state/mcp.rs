@@ -10,7 +10,7 @@ use crate::status::assert_hostile;
 use crate::*;
 
 /// A running server, spoken to like a client does: one message, one answer.
-struct Session {
+pub struct Session {
     child: Child,
     input: Option<ChildStdin>,
     output: BufReader<ChildStdout>,
@@ -18,7 +18,7 @@ struct Session {
 
 impl Session {
     /// Starts the server and shakes hands.
-    fn start(lab: &Lab, args: &[&str]) -> Self {
+    pub fn start(lab: &Lab, args: &[&str]) -> Self {
         let mut all = vec!["mcp"];
         all.extend(args);
         let mut child = lab
@@ -80,14 +80,14 @@ impl Session {
         result
     }
 
-    fn ok(&mut self, tool: &str, arguments: &Value) -> Value {
+    pub fn ok(&mut self, tool: &str, arguments: &Value) -> Value {
         let r = self.call(tool, arguments);
         assert_eq!(r["isError"], false, "{r}");
         r["structuredContent"].clone()
     }
 
     /// The code of the error a call must give.
-    fn refused(&mut self, tool: &str, arguments: &Value) -> Value {
+    pub fn refused(&mut self, tool: &str, arguments: &Value) -> Value {
         let r = self.call(tool, arguments);
         assert_eq!(r["isError"], true, "{r}");
         r["structuredContent"].clone()
@@ -95,7 +95,7 @@ impl Session {
 
     /// Closes the input: the server ends by itself, with 0 and nothing more on stdout
     /// (MCP-05). Gives what it said on stderr.
-    fn close(mut self) -> String {
+    pub fn close(mut self) -> String {
         drop(self.input.take());
         let mut rest = String::new();
         std::io::Read::read_to_string(&mut self.output, &mut rest).unwrap();
@@ -330,6 +330,36 @@ fn a_root_replaced_after_the_start_is_refused() {
         assert_eq!(s.refused(tool, &json!({}))["error"], "root-changed");
     }
     s.close();
+}
+
+#[test]
+fn another_folder_with_the_name_of_the_root_is_refused() {
+    // MCP-03: the folder is the one of the start, not whatever has its name.
+    let lab = Lab::empty();
+    let root = lab.repo("acme_here");
+    let spec = ".specs/features/her-1-here/spec.md";
+    write(&root.join(spec), "# HER-1 — Here\n");
+    let other = lab.outside().join("other");
+    write(&other.join(spec), &format!("# {OUTSIDE}\n"));
+    write(
+        &other.join(format!(".specs/features/{OUTSIDE}/spec.md")),
+        "# x\n",
+    );
+    let aside = lab.root.join("aside");
+    let mut s = Session::start(&lab, &["acme_here"]);
+    let before = s.ok("quire_status", &json!({}));
+    fs::rename(&root, &aside).unwrap();
+    fs::rename(&other, &root).unwrap();
+    for tool in ["quire_status", "quire_lint"] {
+        assert_eq!(s.refused(tool, &json!({}))["error"], "root-changed");
+    }
+    // The first one again: nothing has to be started again.
+    fs::rename(&root, &other).unwrap();
+    fs::rename(&aside, &root).unwrap();
+    assert_eq!(s.ok("quire_status", &json!({})), before);
+    s.ok("quire_lint", &json!({}));
+    let said = s.close();
+    assert!(!said.contains(OUTSIDE), "{said}");
 }
 
 #[test]

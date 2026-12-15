@@ -84,6 +84,25 @@ No Windows, a raiz de um projeto não pode ser renomeada enquanto a sua `.specs`
 - **Motivo em palavras (MSG-03):** o texto do `quire lint` e o painel dizem por que o link ou a referência não funciona. O código (`outside_repo` e os outros) continua em `params.reason` no `--format json`, porque scripts dependem dele. Um alvo que existe, mas é pasta ou arquivo especial, ganhou o código `not_a_file`; antes era dado como ausente.
 - **Arquivo especial (MSG-04):** pipe, socket e dispositivo nunca são abertos para leitura. A spec continua na lista e diz que o arquivo não foi lido; o `quire lint` sai com 3 e usa o motivo `special-file` em `skipped`. O Windows não tem arquivo desse tipo, então o teste é só do Linux.
 
+## SKI-56: Git e pastas dos comandos de console
+
+**Git só dentro das pastas dadas.** `quire lint`, `quire status` e `quire mcp` não executam `git`. Eles leem como texto poucos arquivos do `.git` (`git/files.rs`), um nome por vez e sem seguir link, e só quando o `.git` está provado dentro das pastas dadas. Um caminho escrito nesses arquivos é julgado primeiro como texto: se sai das pastas, ou tem forma de rede ou de dispositivo, o sistema nem é perguntado sobre ele. Fora disso, o projeto tem o nome da sua pasta e o estado diz `git-not-followed`.
+
+**A pasta é a mesma do início (MCP-03).** O `quire mcp` e o `quire status` guardam a identidade de cada pasta dada (`scope/pin.rs`) e a comparam a cada abertura e no fim da leitura. Outra pasta com o mesmo nome recusa a chamada inteira, sem resultado e sem diagnóstico, mesmo quando a troca já foi desfeita.
+
+O que continua possível:
+
+- Submódulo, worktree ligada cujo repositório principal está fora das pastas dadas, e subpasta de um repositório ficam sem branch e com o nome da própria pasta.
+- A procura por `.specs` e as perguntas "este arquivo existe?" vão pelo caminho. Uma troca desfeita no meio delas pode esconder uma spec ou dar um arquivo como ausente; nenhum texto da outra pasta é lido.
+- Um `--config` guardado dentro de uma das pastas dadas é lido pelo caminho, sem a conferência de identidade.
+- Num sistema de arquivos que não identifica as pastas, só o caminho é comparado.
+- O destino de um link dentro da spec é resolvido, e nunca lido, para dizer que sai do projeto. No Windows, um link para um endereço de rede pode gerar uma consulta a ele. É a mesma regra do app.
+
+| Critério | Testes |
+| --- | --- |
+| Git só dentro das pastas | `git/files.rs`, com destaque para `nothing_out_of_the_folders_is_asked_for` e `nothing_above_the_folder_given_is_asked_for`; `tests/state/git.rs` do `quire-cli`; `linked_rules_are_not_looked_at_by_the_console_commands` em `scan.rs` |
+| A mesma pasta do início | `scope/pin.rs`; `the_status_never_tells_of_*` e `the_lint_never_tells_of_*` em `mcp.rs`, com a troca em cada momento da leitura; `another_folder_with_the_name_of_the_root_is_refused` em `tests/state/mcp.rs` |
+
 ## Tech Decisions
 
 - **TD-40 Protocolo MCP escrito sobre `serde_json`, sem o `rmcp` (SKI-56, MCP-01 a MCP-06):** o `quire mcp` precisa de quatro métodos (`initialize`, `ping`, `tools/list`, `tools/call`) de JSON-RPC 2.0, uma mensagem por linha, sobre a entrada e a saída padrão. O SDK oficial em Rust foi avaliado e não entra. Medido com o `rmcp` 3.14.0 (Apache-2.0, MSRV 1.88), `default-features = false`, features `server` e `transport-io`: 63 crates na árvore, cerca de 44 que o `quire-cli` não tem e 13 novos no workspace; liga `tokio/net` (`mio`, `socket2`) sempre, ou seja, código de socket dentro do binário que promete não usar rede; a leitura padrão da entrada não limita o tamanho da linha, e o limite (doc 09) teria de ser escrito por nós de qualquer forma; um servidor mínimo só com ele dá 1.685.872 bytes em release, contra 5.843.320 do `quire-cli` inteiro antes da mudança. A versão própria (`crates/quire-cli/src/mcp.rs`) é síncrona, não acrescenta dependência, lê no máximo 1 MiB por mensagem, recusa resultado acima de 4 MiB e continua depois de uma mensagem inválida. Custo aceito: acompanhar o protocolo à mão. Responde às versões 2024-11-05, 2025-03-26, 2025-06-18 e 2025-11-25; um cliente que só fale uma versão posterior, sem `initialize`, recebe "method not found" e não conecta. Reavaliar o `rmcp` se o servidor passar a precisar de recursos, notificações, tarefas longas ou outro transporte, ou se o SDK deixar de exigir `tokio/net` no modo stdio.

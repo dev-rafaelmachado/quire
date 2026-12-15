@@ -28,7 +28,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
-use super::{ATTEMPTS, FileId, Scope, ScopeError, between_hook, check_in};
+use super::{ATTEMPTS, FileId, Scope, ScopeError, between_hook, check_in, pin};
 
 /// What an entry of a folder is, without following it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -54,6 +54,17 @@ pub enum Item {
     Broken,
     /// Gone since the listing.
     Missing,
+}
+
+/// An entry opened without following it ([`Dir::plain`]).
+#[derive(Debug)]
+pub enum Plain {
+    Folder(Dir),
+    /// A regular file, open for reading.
+    File(File),
+    /// A link, named pipe, socket or device. It was not opened, and where a link leads was not
+    /// asked.
+    Other,
 }
 
 /// Size and time of an entry, and which one it is.
@@ -98,10 +109,18 @@ impl Dir {
     /// broken link, not a folder, not readable, or changing while it was opened. A link to a
     /// folder of the same worktree is followed.
     pub fn open(worktree: &Path, path: &Path) -> Result<Self, ScopeError> {
+        let held = pin::over(worktree, path);
+        if held.any() {
+            between_hook(path, pin::BEFORE);
+        }
+        held.judge(Self::open_held(worktree, path, &held))
+    }
+
+    fn open_held(worktree: &Path, path: &Path, held: &pin::Held) -> Result<Self, ScopeError> {
         let root = worktree.canonicalize().map_err(|_| ScopeError::Missing)?;
         for attempt in 0..ATTEMPTS {
             let real = inside(&root, path)?;
-            let handle = match sys::open(&root, &real) {
+            let handle = match held.folder(&root, &real) {
                 Ok(handle) => handle,
                 Err(e) => match fs::metadata(&real) {
                     Ok(m) if !m.is_dir() => return Err(ScopeError::NotAFolder),
@@ -123,7 +142,9 @@ impl Dir {
     pub fn child(&self, name: &OsStr) -> Result<Self, ScopeError> {
         let real = self.real.join(single(name)?);
         between_hook(&real, 0);
-        match sys::open_child(&self.handle, &real, name) {
+        let opened = sys::open_child(&self.handle, &real, name);
+        pin::over(&self.root, &real).confirm()?;
+        match opened {
             Ok(handle) => Ok(Self {
                 handle,
                 root: self.root.clone(),
@@ -136,6 +157,31 @@ impl Dir {
             }
             Err(e) => Err(e.into()),
         }
+    }
+
+    /// Opens the entry `name` of this folder when it is a folder or a regular file itself, or
+    /// `None` when there is none. A link is never followed, not even to say where it leads, so a
+    /// target outside, or on another machine, is not asked for.
+    pub fn plain(&self, name: &OsStr) -> io::Result<Option<Plain>> {
+        let name = single(name)?;
+        let at = self.real.join(name);
+        between_hook(&at, 0);
+        let opened = sys::open_plain(&self.handle, &at, name);
+        // Only noted in the pin: what was opened is of the folder already open.
+        let _ = pin::over(&self.root, &at).confirm();
+        let opened = match opened {
+            Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
+            opened => opened?,
+        };
+        Ok(Some(match opened {
+            Some((handle, real, true)) => Plain::Folder(Self {
+                handle,
+                root: self.root.clone(),
+                real,
+            }),
+            Some((file, _, false)) => Plain::File(file),
+            None => Plain::Other,
+        }))
     }
 
     /// Where the folder is, with every link resolved.
@@ -270,7 +316,7 @@ fn single(name: &OsStr) -> io::Result<&OsStr> {
 }
 
 #[cfg(unix)]
-mod sys {
+pub(super) mod sys {
     use super::{ATTEMPTS, FileId, Kind, RemoveError, Stat, between_hook};
     use crate::write::{rename_new_in, temp_name};
     use std::ffi::{OsStr, OsString};
@@ -279,7 +325,7 @@ mod sys {
     use std::io;
     use std::os::unix::ffi::OsStringExt;
     use std::os::unix::fs::MetadataExt;
-    use std::path::Path;
+    use std::path::{Path, PathBuf};
     use std::time::{Duration, SystemTime};
 
     use rustix::fs::{AtFlags, FileType, Mode, OFlags};
@@ -294,8 +340,14 @@ mod sys {
     #[cfg(not(any(target_os = "linux", target_os = "android")))]
     const PASS: OFlags = FOLDER;
 
+    /// For a file. It does not wait on a named pipe put there since the last look.
+    const READ: OFlags = OFlags::RDONLY
+        .union(OFlags::NOFOLLOW)
+        .union(OFlags::NONBLOCK)
+        .union(OFlags::CLOEXEC);
+
     /// Opens `real` (resolved, inside `root`) from `root` down, following no link.
-    pub(super) fn open(root: &Path, real: &Path) -> io::Result<File> {
+    pub(in crate::scope) fn open(root: &Path, real: &Path) -> io::Result<File> {
         let names: Vec<&OsStr> = real
             .strip_prefix(root)
             .map_err(io::Error::other)?
@@ -309,8 +361,59 @@ mod sys {
         Ok(File::from(at))
     }
 
+    /// Opens the folder `at` itself, only to know which one it is and to open what is in it.
+    pub(in crate::scope) fn stand(at: &Path) -> io::Result<File> {
+        Ok(rustix::fs::open(at, PASS, Mode::empty())?.into())
+    }
+
+    /// Opens the folder `rest`, from the folder `top` down, following no link. Empty is `top`.
+    pub(in crate::scope) fn open_folder_under(top: &File, rest: &Path) -> io::Result<File> {
+        under(top, rest, FOLDER)
+    }
+
+    /// Opens the file `rest`, as [`open_folder_under`], without waiting on a named pipe.
+    pub(in crate::scope) fn open_file_under(top: &File, rest: &Path) -> io::Result<File> {
+        under(top, rest, READ)
+    }
+
+    fn under(top: &File, rest: &Path, last: OFlags) -> io::Result<File> {
+        let name = rest.file_name().unwrap_or(OsStr::new("."));
+        let mut way: Option<File> = None;
+        for folder in rest.parent().unwrap_or(Path::new("")) {
+            let at = way.as_ref().unwrap_or(top);
+            way = Some(rustix::fs::openat(at, folder, PASS, Mode::empty())?.into());
+        }
+        let at = way.as_ref().unwrap_or(top);
+        Ok(rustix::fs::openat(at, name, last, Mode::empty())?.into())
+    }
+
     pub(super) fn open_child(dir: &File, _: &Path, name: &OsStr) -> io::Result<File> {
         Ok(rustix::fs::openat(dir, name, FOLDER, Mode::empty())?.into())
+    }
+
+    /// Opens the entry `name`, at `at`, and says whether it is a folder. `None` for a link and for
+    /// what is neither a folder nor a regular file, which are not opened.
+    pub(super) fn open_plain(
+        dir: &File,
+        at: &Path,
+        name: &OsStr,
+    ) -> io::Result<Option<(File, PathBuf, bool)>> {
+        let flags = match stat(dir, at, name)?.kind {
+            Kind::Folder => FOLDER,
+            Kind::File => READ,
+            Kind::Link | Kind::Special => return Ok(None),
+        };
+        let file = match rustix::fs::openat(dir, name, flags, Mode::empty()) {
+            Ok(fd) => File::from(fd),
+            Err(e) => {
+                let e = io::Error::from(e);
+                // A link by now.
+                let link = matches!(e.raw_os_error(), Some(libc::ELOOP | libc::ENOTDIR));
+                return if link { Ok(None) } else { Err(e) };
+            }
+        };
+        let m = file.metadata()?;
+        Ok((m.is_dir() || m.is_file()).then(|| (file, at.to_path_buf(), m.is_dir())))
     }
 
     /// Whether an open failed because the folder is gone, or is something else now.
@@ -328,7 +431,7 @@ mod sys {
             .is_ok_and(|now| (now.dev(), now.ino()) == (open.dev(), open.ino())))
     }
 
-    pub(super) fn folder_id(dir: &File) -> io::Result<Option<FileId>> {
+    pub(in crate::scope) fn folder_id(dir: &File) -> io::Result<Option<FileId>> {
         let m = dir.metadata()?;
         Ok((m.ino() != 0).then(|| FileId(m.dev(), m.ino())))
     }
@@ -454,14 +557,14 @@ mod sys {
 }
 
 #[cfg(windows)]
-mod sys {
+pub(super) mod sys {
     use super::{FileId, Kind, RemoveError, Stat};
     use quire_win_acl::folder::{self, ItemKind};
     use std::ffi::{OsStr, OsString};
     use std::fs::{File, OpenOptions};
     use std::io;
     use std::os::windows::fs::OpenOptionsExt;
-    use std::path::Path;
+    use std::path::{Path, PathBuf};
 
     const FILE_LIST_DIRECTORY: u32 = 0x0001;
     const FILE_READ_ATTRIBUTES: u32 = 0x0080;
@@ -477,7 +580,7 @@ mod sys {
 
     /// Opens the folder at `real` and proves with the handle that it is that one: a junction put
     /// on the way takes the open elsewhere, and the system says where.
-    pub(super) fn open(root: &Path, real: &Path) -> io::Result<File> {
+    pub(in crate::scope) fn open(root: &Path, real: &Path) -> io::Result<File> {
         let dir = OpenOptions::new()
             .access_mode(FILE_LIST_DIRECTORY | FILE_READ_ATTRIBUTES)
             .custom_flags(BACKUP_SEMANTICS)
@@ -489,8 +592,46 @@ mod sys {
         Ok(dir)
     }
 
+    /// Opens the folder `at` itself, only to know which one it is. A link is an error.
+    pub(in crate::scope) fn stand(at: &Path) -> io::Result<File> {
+        let dir = OpenOptions::new()
+            .access_mode(FILE_READ_ATTRIBUTES)
+            .custom_flags(BACKUP_SEMANTICS | OPEN_REPARSE_POINT)
+            .open(at)?;
+        if dir.metadata()?.is_dir() {
+            Ok(dir)
+        } else {
+            Err(gone())
+        }
+    }
+
     pub(super) fn open_child(_: &File, real: &Path, _: &OsStr) -> io::Result<File> {
         open(real, real)
+    }
+
+    /// Opens the entry `name` and says where it is and whether it is a folder. `None` for a link.
+    /// The entry itself is opened, never what a link leads to, and the system has to place it in
+    /// the open folder under this name, whatever its upper and lower case.
+    pub(super) fn open_plain(
+        dir: &File,
+        _: &Path,
+        name: &OsStr,
+    ) -> io::Result<Option<(File, PathBuf, bool)>> {
+        let folder = folder::final_path(dir)?;
+        // The right to list a folder is the one to read a file.
+        let file = OpenOptions::new()
+            .access_mode(FILE_LIST_DIRECTORY | FILE_READ_ATTRIBUTES)
+            .custom_flags(BACKUP_SEMANTICS | OPEN_REPARSE_POINT)
+            .open(folder.join(name))?;
+        let m = file.metadata()?;
+        if m.is_symlink() {
+            return Ok(None);
+        }
+        let there = folder::final_path(&file)?;
+        let lower = |n: &OsStr| n.to_string_lossy().to_lowercase();
+        let here = there.parent() == Some(folder.as_path())
+            && there.file_name().is_some_and(|n| lower(n) == lower(name));
+        Ok(here.then(|| (file, there, m.is_dir())))
     }
 
     pub(super) fn moved(e: &io::Error) -> bool {
@@ -521,7 +662,7 @@ mod sys {
         Ok(folder::identity(file)?.map(|(volume, index)| FileId(u64::from(volume), index)))
     }
 
-    pub(super) fn folder_id(dir: &File) -> io::Result<Option<FileId>> {
+    pub(in crate::scope) fn folder_id(dir: &File) -> io::Result<Option<FileId>> {
         id(dir)
     }
 
