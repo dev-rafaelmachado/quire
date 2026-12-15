@@ -3,7 +3,7 @@ import { useEffect, useRef } from "react";
 import { t } from "../../lib/i18n";
 import { ErrorText, IconButton } from "../../ui";
 import { useSpecView } from "../spec-view/store";
-import { useWorkspace } from "../workspace/store";
+import { specsUnknown, useWorkspace } from "../workspace/store";
 import type { SearchGroup, SearchHit } from "../../lib/ipc";
 import { HitNotice } from "./HitNotice";
 import { Snippet } from "./Snippet";
@@ -27,6 +27,7 @@ export function SearchPanel() {
   const notice = useSearch((s) => s.notice);
   const { setText, setFilters, setOpen } = useSearch.getState();
   const projects = useWorkspace((s) => s.projects);
+  const unknown = useWorkspace(specsUnknown);
   const specOpen = useSpecView((s) => s.specId !== null);
   const input = useRef<HTMLInputElement>(null);
   useEffect(() => {
@@ -101,7 +102,7 @@ export function SearchPanel() {
           {results === null
             ? t("search.hint")
             : hits === 0
-              ? t("search.none")
+              ? t(unknown ? "queue.configTitle" : "search.none")
               : `${t("search.count", { n: hits })} · ${t("search.specs", { n: results.groups.length })}${results.truncated ? ` · ${t("search.truncated")}` : ""}`}
         </p>
         {results?.groups.map((g) => (

@@ -102,4 +102,14 @@ describe("command line navigation", () => {
     applyCliOpen({ kind: "notFound", query: "NOPE-1" });
     expect(useSpecView.getState().notice).toBe("Nenhuma spec encontrada para NOPE-1.");
   });
+
+  it("does not say nothing matches when the config could not be read: the home screen says why (MSG-01)", () => {
+    const config = { path: "/home/dev/.config/quire/config.toml", error: { code: "config_parse", message: "config.toml line 2, column 1: x" }, scanPaths: [], pollIntervalMs: 3000, projects: [], presets: [], theme: null, language: null, scanPathStatus: [], editable: false, rememberSeen: true, onOpen: "home" as const, recents: 8 };
+    useWorkspace.setState({ projects: [], config });
+    applyCliOpen({ kind: "notFound", query: "ACME-200" });
+    expect(useSpecView.getState().notice).toBeNull();
+    useWorkspace.setState({ config: { ...config, error: null } });
+    applyCliOpen({ kind: "notFound", query: "ACME-200" });
+    expect(useSpecView.getState().notice).toBe("Nenhuma spec encontrada para ACME-200.");
+  });
 });

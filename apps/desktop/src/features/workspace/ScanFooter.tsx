@@ -17,7 +17,11 @@ export function ScanFooter() {
   let label = t("scan.idle");
   let title: string | undefined;
   const running = scan?.phase === "scanning" || scan?.phase === "indexing";
-  if (paths.length === 0 && config) {
+  if (config?.error) {
+    // The folders are unknown, not missing (MSG-01); the reason is in the line below.
+    tone = "warn";
+    label = t("scan.configUnread");
+  } else if (paths.length === 0 && config) {
     tone = "warn";
     label = t("scan.noScanPaths");
   } else if (scan?.phase === "scanning") {

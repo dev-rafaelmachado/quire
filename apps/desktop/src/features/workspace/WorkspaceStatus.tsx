@@ -4,7 +4,7 @@ import type { StatusError, WatchStatus } from "../../lib/ipc";
 import { type DotTone, StatusDot, tooltipProps } from "../../ui";
 import { useZoom } from "../../app/zoom";
 import { counts } from "./model";
-import { useWorkspace } from "./store";
+import { specsUnknown, useWorkspace } from "./store";
 
 const WATCH_DETAILS = "watcher-details";
 
@@ -121,6 +121,7 @@ function WatcherButton({ watch, tone }: { watch: WatchStatus | null; tone: DotTo
  *  the index state on the right (RL-16). */
 export function WorkspaceStatus() {
   const projects = useWorkspace((s) => s.projects);
+  const unknown = useWorkspace(specsUnknown);
   const scan = useWorkspace((s) => s.scan);
   const watch = useWorkspace((s) => s.watch);
   const storage = useWorkspace((s) => s.storage);
@@ -173,9 +174,7 @@ export function WorkspaceStatus() {
           {zoom !== null ? t("statusbar.zoom", { percent: zoom }) : null}
         </span>
         {zoom !== null ? " · " : null}
-        {countsText(projects)}
-        {" · "}
-        {updating ? t("statusbar.indexUpdating") : t("statusbar.indexFresh")}
+        {unknown ? t("scan.configUnread") : `${countsText(projects)} · ${updating ? t("statusbar.indexUpdating") : t("statusbar.indexFresh")}`}
       </span>
     </>
   );

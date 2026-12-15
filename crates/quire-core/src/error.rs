@@ -1,6 +1,6 @@
 //! Typed errors of the core library.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 /// Why a scan path could not be scanned (DSC-05). Reported per path; other paths go on.
 #[derive(Debug, thiserror::Error, Clone, PartialEq, Eq)]
@@ -60,23 +60,46 @@ pub enum GitError {
     UnexpectedOutput(String),
 }
 
-/// Invalid or unreadable `config.toml`. Positions are 1-based.
+/// Invalid or unreadable `config.toml`. Positions are 1-based; line 0 means that the parser gave
+/// no place, see [`ConfigError::position`].
 #[derive(Debug, thiserror::Error, Clone, PartialEq, Eq)]
 pub enum ConfigError {
-    #[error("config.toml line {line}, column {column}: {message}")]
+    /// Not TOML.
+    #[error("{}", at(*line, *column, message))]
     Parse {
         line: usize,
         column: usize,
         message: String,
     },
-    #[error("config.toml line {line}, column {column}: {message}")]
+    /// TOML that does not say something Quire accepts.
+    #[error("{}", at(*line, *column, message))]
     Invalid {
         line: usize,
         column: usize,
+        reason: InvalidReason,
         message: String,
     },
     #[error("cannot read {path}: {message}")]
+    Denied { path: PathBuf, message: String },
+    #[error("cannot read {path}: {message}")]
     Io { path: PathBuf, message: String },
+}
+
+/// What is wrong in a [`ConfigError::Invalid`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum InvalidReason {
+    Value,
+    UnknownKey,
+    PresetCycle,
+    UnknownPreset,
+}
+
+fn at(line: usize, column: usize, message: &str) -> String {
+    if line == 0 {
+        format!("config.toml: {message}")
+    } else {
+        format!("config.toml line {line}, column {column}: {message}")
+    }
 }
 
 impl ConfigError {
@@ -84,8 +107,32 @@ impl ConfigError {
     pub fn code(&self) -> &'static str {
         match self {
             Self::Parse { .. } => "config_parse",
-            Self::Invalid { .. } => "config_invalid",
+            Self::Invalid { reason, .. } => match reason {
+                InvalidReason::Value => "config_invalid",
+                InvalidReason::UnknownKey => "config_unknown_key",
+                InvalidReason::PresetCycle => "config_preset_cycle",
+                InvalidReason::UnknownPreset => "config_unknown_preset",
+            },
+            Self::Denied { .. } => "config_denied",
             Self::Io { .. } => "config_io",
+        }
+    }
+
+    /// Line and column of the problem; `None` when there is none to tell (MSG-01).
+    pub fn position(&self) -> Option<(usize, usize)> {
+        match self {
+            Self::Parse { line, column, .. } | Self::Invalid { line, column, .. } if *line > 0 => {
+                Some((*line, *column))
+            }
+            _ => None,
+        }
+    }
+
+    pub(crate) fn from_io(path: &Path, err: &std::io::Error) -> Self {
+        let (path, message) = (path.to_path_buf(), err.to_string());
+        match err.kind() {
+            std::io::ErrorKind::PermissionDenied => Self::Denied { path, message },
+            _ => Self::Io { path, message },
         }
     }
 }
@@ -130,4 +177,28 @@ impl IndexError {
 pub enum WatchError {
     #[error("cannot start the file watcher: {0}")]
     Start(String),
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{ConfigError, InvalidReason};
+
+    #[test]
+    fn a_line_is_only_given_when_known() {
+        let known = ConfigError::Invalid {
+            line: 3,
+            column: 10,
+            reason: InvalidReason::Value,
+            message: "bad".into(),
+        };
+        assert_eq!(known.position(), Some((3, 10)));
+        assert_eq!(known.to_string(), "config.toml line 3, column 10: bad");
+        let unknown = ConfigError::Parse {
+            line: 0,
+            column: 0,
+            message: "bad".into(),
+        };
+        assert_eq!(unknown.position(), None);
+        assert_eq!(unknown.to_string(), "config.toml: bad");
+    }
 }

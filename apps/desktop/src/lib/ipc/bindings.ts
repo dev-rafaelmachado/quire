@@ -11,6 +11,11 @@ import * as __TAURI_EVENT from "@tauri-apps/api/event";
 export const commands = {
 	getConfig: (options?: InvokeOptions) => __TAURI_INVOKE<ConfigView_Serialize>("get_config", undefined, options),
 	/**
+	 *  Reads `config.toml` again, after the user fixed it (MSG-01): a valid file is applied as a save
+	 *  would be, a bad one is reported as it is now. Never writes the file.
+	 */
+	reloadConfig: (options?: InvokeOptions) => __TAURI_INVOKE<ConfigView_Serialize>("reload_config", undefined, options),
+	/**
 	 *  Saves the preferences into `config.toml` (an explicit user action) and applies them
 	 *  without a restart: new scan paths, presets and watch interval trigger a rescan (T23).
 	 */
@@ -423,6 +428,8 @@ export type ConfigView_Deserialize = {
 	path?: string | null,
 	/**  Why `config.toml` was ignored, if it was. */
 	error?: CmdError | null,
+	/**  Where in the file `error` is; absent when that is not known (MSG-01). */
+	errorAt?: FilePosition | null,
 	scanPaths: string[],
 	pollIntervalMs: number,
 	projects: ProjectConfigView_Deserialize[],
@@ -447,6 +454,8 @@ export type ConfigView_Serialize = {
 	path: string | null,
 	/**  Why `config.toml` was ignored, if it was. */
 	error: CmdError | null,
+	/**  Where in the file `error` is; absent when that is not known (MSG-01). */
+	errorAt?: FilePosition,
 	scanPaths: string[],
 	pollIntervalMs: number,
 	projects: ProjectConfigView_Serialize[],
@@ -760,6 +769,12 @@ export type FileEntry_Serialize = {
 };
 
 export type FileKind = "markdown" | "json" | "jsonl" | "text" | "binary";
+
+/**  1-based, as editors count. */
+export type FilePosition = {
+	line: number,
+	column: number,
+};
 
 /**  The "seen" state of one Markdown file of a spec copy (for the badges of A3c). */
 export type FileSeen = {
@@ -2445,6 +2460,33 @@ export type SpecSummary_Serialize = {
 
 /**  The list in the index changed; the sidebar should call `list_projects` again. */
 export type SpecsChanged = null;
+
+/**  What the window shows. */
+export type StartErrorView = StartErrorView_Serialize | StartErrorView_Deserialize;
+
+/**  What the window shows. */
+export type StartErrorView_Deserialize = {
+	error: CmdError,
+	/**  The index path in question. */
+	path?: string | null,
+	/**  Where that path leads, or the repository it is in, when that is what is wrong. */
+	place?: string | null,
+	/**  As in `config.toml`; `null` follows the system. */
+	language?: string | null,
+	theme?: string | null,
+};
+
+/**  What the window shows. */
+export type StartErrorView_Serialize = {
+	error: CmdError,
+	/**  The index path in question. */
+	path: string | null,
+	/**  Where that path leads, or the repository it is in, when that is what is wrong. */
+	place: string | null,
+	/**  As in `config.toml`; `null` follows the system. */
+	language: string | null,
+	theme: string | null,
+};
 
 /**
  *  A failure shown in the status bar. `code` is one of `scan_failed`, `index_busy` (another
