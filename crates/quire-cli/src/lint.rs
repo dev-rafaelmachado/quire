@@ -100,10 +100,11 @@ struct JsonReport<'a> {
 }
 
 /// Fails with the exit code and the message for stderr.
-type Fail = (i32, String);
+pub(crate) type Fail = (i32, String);
 
-fn load_config(a: &LintArgs, env: &Env) -> Result<Config, Fail> {
-    let path = match (&a.config, &env.config_var) {
+/// The configuration to read: `--config` first, then `QUIRE_CONFIG`, then the default file.
+pub(crate) fn load_config(arg: Option<&Path>, env: &Env) -> Result<Config, Fail> {
+    let path = match (arg, &env.config_var) {
         (Some(p), _) => Some(env.cwd.join(p)),
         (None, Some(v)) => {
             let p = PathBuf::from(v);
@@ -119,7 +120,7 @@ fn load_config(a: &LintArgs, env: &Env) -> Result<Config, Fail> {
     };
     match path {
         // `--config` names a file that must exist; the default one may be missing.
-        Some(p) if a.config.is_some() && !p.is_file() => {
+        Some(p) if arg.is_some() && !p.is_file() => {
             Err((3, format!("cannot read the configuration {}", p.display())))
         }
         Some(p) => Config::load(&p).map_err(|e| (3, format!("{}: {e}", p.display()))),
@@ -136,7 +137,7 @@ fn specs_parent(p: &Path) -> Option<&Path> {
 
 /// The repository root: going up to a `.git` folder or worktree file, without running git;
 /// without one, the folder that holds `.specs` (TD-30).
-fn repo_root(specs_parent: &Path) -> PathBuf {
+pub(crate) fn repo_root(specs_parent: &Path) -> PathBuf {
     specs_parent
         .ancestors()
         .find(|a| a.join(".git").exists())
@@ -179,7 +180,7 @@ fn origin_url(common: &Path) -> Option<String> {
 
 /// The project name the app would give the repository (DUP-01): the `origin` name, else the
 /// folder of the main working tree.
-fn project_name(root: &Path) -> String {
+pub(crate) fn project_name(root: &Path) -> String {
     let common = common_dir(root);
     if let Some(name) = common
         .as_deref()
@@ -211,7 +212,7 @@ fn plain(p: &Path) -> PathBuf {
 }
 
 /// How a path is printed: relative to the working directory when under it, with `/`.
-fn display(p: &Path, cwd: &Path) -> String {
+pub(crate) fn display(p: &Path, cwd: &Path) -> String {
     let p = plain(p);
     let shown = p.strip_prefix(plain(cwd)).unwrap_or(&p);
     let parts: Vec<String> = shown
@@ -228,14 +229,14 @@ fn display(p: &Path, cwd: &Path) -> String {
     }
 }
 
-struct Found {
+pub(crate) struct Found {
     /// Spec folders under the paths asked, by folder.
-    specs: BTreeMap<PathBuf, Discovery>,
+    pub(crate) specs: BTreeMap<PathBuf, Discovery>,
     /// Every spec folder of each `.specs` parent, for the preset suggestion (PST-01).
-    all: BTreeMap<PathBuf, Vec<Vec<String>>>,
+    pub(crate) all: BTreeMap<PathBuf, Vec<Vec<String>>>,
 }
 
-fn find(paths: &[PathBuf], config: &Config) -> Result<Found, Fail> {
+pub(crate) fn find(paths: &[PathBuf], config: &Config) -> Result<Found, Fail> {
     let filter = config.scan_filter();
     // Each scan root once, even when several paths fall under it.
     let mut roots: BTreeMap<PathBuf, Vec<Discovery>> = BTreeMap::new();
@@ -281,13 +282,13 @@ fn find(paths: &[PathBuf], config: &Config) -> Result<Found, Fail> {
 }
 
 /// Which preset holds for one repository, and why (said on stderr).
-fn choose<'c>(
-    a: &LintArgs,
+pub(crate) fn choose<'c>(
+    preset_arg: Option<&str>,
     config: &'c Config,
     project: &str,
     folders: &[Vec<String>],
 ) -> (&'c Preset, &'static str) {
-    if let Some(p) = a.preset.as_ref().and_then(|n| config.preset(n)) {
+    if let Some(p) = preset_arg.and_then(|n| config.preset(n)) {
         return (p, "--preset");
     }
     if config.has_explicit_preset(project) {
@@ -298,6 +299,63 @@ fn choose<'c>(
         return (p, "detected");
     }
     (config.preset_for(project), "default")
+}
+
+/// The lint levels of one spec folder, saying each configuration warning once (shared by
+/// `quire lint` and `quire status`, so both read the configuration the same way).
+pub(crate) fn warn_levels(
+    config: &Config,
+    project: &str,
+    preset: &Preset,
+    folder: &str,
+    warned: &mut BTreeSet<(String, String)>,
+    err: &mut dyn Write,
+) -> Levels {
+    let (levels, warnings) = Levels::resolve(config, project, &preset.name, folder);
+    for w in warnings {
+        if warned.insert((w.scope.clone(), w.key.clone())) {
+            let value = w
+                .value
+                .as_deref()
+                .map(|v| format!(" ({v})"))
+                .unwrap_or_default();
+            // The old name of `sdd` (T33): the entry to update, never the old name itself.
+            let legacy = match w.code.as_str() {
+                "legacy_preset_name" => Some(format!(
+                    "{}.{}: old preset name; use \"{}\"",
+                    w.scope,
+                    w.key,
+                    preset::SDD
+                )),
+                "legacy_preset_table" => Some(format!(
+                    "a preset table uses the old name; rename it to [{}.{}]",
+                    w.scope, w.key
+                )),
+                "legacy_preset_table_ignored" => Some(format!(
+                    "a preset table with the old name is ignored because [{0}.{1}] exists; \
+                     move what you still need to [{0}.{1}] and delete it",
+                    w.scope, w.key
+                )),
+                _ => None,
+            };
+            if let Some(text) = legacy {
+                let _ = writeln!(err, "quire: config: {text}");
+                continue;
+            }
+            let what = match w.code.as_str() {
+                "unknown_rule" => "unknown rule",
+                "unknown_state_key" => "unknown state key",
+                "invalid_phrase" => "invalid phrase for",
+                _ => "unknown level for",
+            };
+            let _ = writeln!(
+                err,
+                "quire: config: {}: {what} {}{value}, ignored",
+                w.scope, w.key
+            );
+        }
+    }
+    levels
 }
 
 /// Runs `quire lint` and returns the exit code.
@@ -317,7 +375,7 @@ fn lint_all(
     out: &mut dyn Write,
     err: &mut dyn Write,
 ) -> Result<i32, Fail> {
-    let config = load_config(a, env)?;
+    let config = load_config(a.config.as_deref(), env)?;
     if let Some(name) = &a.preset
         && config.preset(name).is_none()
     {
@@ -344,7 +402,7 @@ fn lint_all(
         let entry = presets.entry(d.repo_root.clone()).or_insert_with(|| {
             let project = project_name(&repo_root(&d.repo_root));
             let folders = found.all.get(&d.repo_root).map_or(&[][..], Vec::as_slice);
-            let (p, why) = choose(a, &config, &project, folders);
+            let (p, why) = choose(a.preset.as_deref(), &config, &project, folders);
             let _ = writeln!(
                 err,
                 "quire: {}: preset {} ({why})",
@@ -354,50 +412,7 @@ fn lint_all(
             (p, project)
         });
         let (preset, project) = (entry.0, entry.1.clone());
-        let (levels, warnings) = Levels::resolve(&config, &project, &preset.name, &d.folder);
-        for w in warnings {
-            if warned.insert((w.scope.clone(), w.key.clone())) {
-                let value = w
-                    .value
-                    .as_deref()
-                    .map(|v| format!(" ({v})"))
-                    .unwrap_or_default();
-                // The old name of `sdd` (T33): the entry to update, never the old name itself.
-                let legacy = match w.code.as_str() {
-                    "legacy_preset_name" => Some(format!(
-                        "{}.{}: old preset name; use \"{}\"",
-                        w.scope,
-                        w.key,
-                        preset::SDD
-                    )),
-                    "legacy_preset_table" => Some(format!(
-                        "a preset table uses the old name; rename it to [{}.{}]",
-                        w.scope, w.key
-                    )),
-                    "legacy_preset_table_ignored" => Some(format!(
-                        "a preset table with the old name is ignored because [{0}.{1}] exists; \
-                         move what you still need to [{0}.{1}] and delete it",
-                        w.scope, w.key
-                    )),
-                    _ => None,
-                };
-                if let Some(text) = legacy {
-                    let _ = writeln!(err, "quire: config: {text}");
-                    continue;
-                }
-                let what = match w.code.as_str() {
-                    "unknown_rule" => "unknown rule",
-                    "unknown_state_key" => "unknown state key",
-                    "invalid_phrase" => "invalid phrase for",
-                    _ => "unknown level for",
-                };
-                let _ = writeln!(
-                    err,
-                    "quire: config: {}: {what} {}{value}, ignored",
-                    w.scope, w.key
-                );
-            }
-        }
+        let levels = warn_levels(&config, &project, preset, &d.folder, &mut warned, err);
         let input = SpecInput::read(&d.spec_dir, &repo_root(&d.repo_root));
         for s in &input.skipped {
             let (reason, error) = match &s.reason {
