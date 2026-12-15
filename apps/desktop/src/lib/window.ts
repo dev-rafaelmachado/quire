@@ -10,6 +10,12 @@ export function setWindowTitle(title: string): void {
     });
 }
 
+/** Closes the window. Outside Tauri, nothing happens. */
+export function closeWindow(): void {
+  if (typeof window === "undefined" || !("__TAURI_INTERNALS__" in window)) return;
+  void import("@tauri-apps/api/window").then(({ getCurrentWindow }) => getCurrentWindow().destroy());
+}
+
 /** Calls `ask(close)` instead of closing when `blocked()` (unsaved changes, SAV-06); `close`
  *  then destroys the window. Returns the cleanup. Outside Tauri, nothing happens. */
 export function onWindowClose(blocked: () => boolean, ask: (close: () => void) => void): () => void {

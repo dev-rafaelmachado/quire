@@ -17,6 +17,7 @@ mod live;
 mod references;
 mod resume_view;
 mod search;
+mod start_error;
 mod state;
 mod triage_view;
 mod user_state;
@@ -106,6 +107,8 @@ fn specta_builder() -> tauri_specta::Builder<Rt> {
             user_state::UserStateStatus,
             triage_view::TriageChanged
         ])
+        // Given to the page when the app cannot start (MSG-02); no command returns it.
+        .typ::<start_error::StartErrorView>()
 }
 
 /// Generated TypeScript bindings, checked in and kept in sync by a test.
@@ -140,6 +143,12 @@ fn answer_before_tauri(
     quire_cli::answer_before_app(args, env, out, err)
 }
 
+/// The embedded configuration and assets, expanded only here so the binary has them once.
+#[cfg(not(test))]
+fn context() -> tauri::Context {
+    tauri::generate_context!()
+}
+
 #[cfg(not(test))]
 fn main() {
     use tauri::Manager;
@@ -158,7 +167,12 @@ fn main() {
     let state = match state::AppState::load() {
         Ok(s) => s,
         Err(e) => {
-            eprintln!("quire: cannot start: {e}");
+            eprintln!("quire: cannot start: {}", e.error);
+            if start_error::opens_window(&args, start_error::has_display())
+                && let Err(e) = start_error::show(&e.view(), context())
+            {
+                eprintln!("quire: cannot show the error in a window: {e}");
+            }
             std::process::exit(1);
         }
     };
@@ -202,7 +216,7 @@ fn main() {
             let _ = app.get_webview_window("main");
             Ok(())
         })
-        .run(tauri::generate_context!())
+        .run(context())
         .expect("error while running the Quire application");
 }
 
@@ -2005,7 +2019,8 @@ mod tests {
         )
         .err()
         .unwrap();
-        assert!(err.contains("absolute"), "{err}");
+        assert_eq!(err.error.code(), "index_env_relative");
+        assert!(err.error.to_string().contains("absolute"), "{err:?}");
         let inside = tmp.path().join(".specs").join("index.sqlite");
         let err = state::AppState::from_env(
             Some(cfg.clone().into_os_string()),
@@ -2013,7 +2028,8 @@ mod tests {
         )
         .err()
         .unwrap();
-        assert!(err.contains(".specs"), "{err}");
+        assert_eq!(err.error.code(), "index_env_in_specs");
+        assert!(err.error.to_string().contains(".specs"), "{err:?}");
         assert!(!Path::new(&rel_dir).exists());
         assert!(!inside.exists() && !tmp.path().join(".specs").exists());
 

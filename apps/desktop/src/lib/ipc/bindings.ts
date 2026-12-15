@@ -2455,6 +2455,33 @@ export type SpecSummary_Serialize = {
 /**  The list in the index changed; the sidebar should call `list_projects` again. */
 export type SpecsChanged = null;
 
+/**  What the window shows. */
+export type StartErrorView = StartErrorView_Serialize | StartErrorView_Deserialize;
+
+/**  What the window shows. */
+export type StartErrorView_Deserialize = {
+	error: CmdError,
+	/**  The index path in question. */
+	path?: string | null,
+	/**  Where that path leads, or the repository it is in, when that is what is wrong. */
+	place?: string | null,
+	/**  As in `config.toml`; `null` follows the system. */
+	language?: string | null,
+	theme?: string | null,
+};
+
+/**  What the window shows. */
+export type StartErrorView_Serialize = {
+	error: CmdError,
+	/**  The index path in question. */
+	path: string | null,
+	/**  Where that path leads, or the repository it is in, when that is what is wrong. */
+	place: string | null,
+	/**  As in `config.toml`; `null` follows the system. */
+	language: string | null,
+	theme: string | null,
+};
+
 /**
  *  A failure shown in the status bar. `code` is one of `scan_failed`, `index_busy` (another
  *  connection kept the index locked, for the scan or for the watcher's read of the

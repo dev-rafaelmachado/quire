@@ -814,7 +814,7 @@ function ConfigUnread({ config, error, onRead }: { config: ConfigView; error: Cm
   return (
     <Centered icon={<FileX aria-hidden="true" className="size-8 text-err" />} title={t("queue.configTitle")}>
       <div role="alert" className="flex max-w-full flex-col items-center gap-1 text-[12.5px]">
-        <p className="m-0">{t("queue.configCause", { cause: errorText(error) })}</p>
+        <p className="m-0">{t("errors.cause", { cause: errorText(error) })}</p>
         {config.path ? (
           <p className="m-0 text-muted">
             <span className="font-code text-xs break-all">{config.path}</span>
