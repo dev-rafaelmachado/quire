@@ -2061,8 +2061,8 @@ export type SearchHit = SearchHit_Serialize | SearchHit_Deserialize;
 
 export type SearchHit_Deserialize = {
 	/**
-	 *  The instance to open: the default copy when the section is in it, else the first copy
-	 *  that holds it (design, "Agrupamento").
+	 *  The instance to open: the default copy when the section is in it, else the default among
+	 *  the copies that hold it (design, "Agrupamento"; DUP-04, DEF-04).
 	 */
 	instanceId: number,
 	file: string,
@@ -2080,8 +2080,8 @@ export type SearchHit_Deserialize = {
 
 export type SearchHit_Serialize = {
 	/**
-	 *  The instance to open: the default copy when the section is in it, else the first copy
-	 *  that holds it (design, "Agrupamento").
+	 *  The instance to open: the default copy when the section is in it, else the default among
+	 *  the copies that hold it (design, "Agrupamento"; DUP-04, DEF-04).
 	 */
 	instanceId: number,
 	file: string,
@@ -2364,7 +2364,7 @@ export type SpecLink = SpecLink_Serialize | SpecLink_Deserialize;
 /**  A spec an issue key leads to. */
 export type SpecLink_Deserialize = {
 	specId: number,
-	/**  The copy to open: the most recently modified one (DUP-04). */
+	/**  The copy to open: the spec's default one (DUP-04, DEF-04). */
 	instanceId: number,
 	projectId: number,
 	project: string,
@@ -2377,7 +2377,7 @@ export type SpecLink_Deserialize = {
 /**  A spec an issue key leads to. */
 export type SpecLink_Serialize = {
 	specId: number,
-	/**  The copy to open: the most recently modified one (DUP-04). */
+	/**  The copy to open: the spec's default one (DUP-04, DEF-04). */
 	instanceId: number,
 	projectId: number,
 	project: string,
@@ -2419,7 +2419,10 @@ export type SpecSummary_Deserialize = {
 	issueKey?: string | null,
 	/**  Sorted by path. */
 	instances: InstanceSummary_Deserialize[],
-	/**  Index into `instances` (DUP-04). */
+	/**
+	 *  Index into `instances` of the copy to open: the newest one, or the main checkout when its
+	 *  content is the same (DUP-04, DEF-01).
+	 */
 	defaultIndex: number,
 	/**  "N versões" badge (DUP-03). */
 	versionsBadge?: number | null,
@@ -2431,7 +2434,10 @@ export type SpecSummary_Serialize = {
 	issueKey: string | null,
 	/**  Sorted by path. */
 	instances: InstanceSummary_Serialize[],
-	/**  Index into `instances` (DUP-04). */
+	/**
+	 *  Index into `instances` of the copy to open: the newest one, or the main checkout when its
+	 *  content is the same (DUP-04, DEF-01).
+	 */
 	defaultIndex: number,
 	/**  "N versões" badge (DUP-03). */
 	versionsBadge: number | null,

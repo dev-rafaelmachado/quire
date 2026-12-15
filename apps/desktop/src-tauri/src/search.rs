@@ -25,8 +25,8 @@ pub struct SearchInput {
 #[derive(Debug, Clone, Serialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub struct SearchHit {
-    /// The instance to open: the default copy when the section is in it, else the first copy
-    /// that holds it (design, "Agrupamento").
+    /// The instance to open: the default copy when the section is in it, else the default among
+    /// the copies that hold it (design, "Agrupamento"; DUP-04, DEF-04).
     pub instance_id: u32,
     pub file: String,
     pub heading: String,
@@ -85,7 +85,6 @@ pub async fn search(
         })
         .map_err(|e| err("index", e))?;
     let list = index.list().map_err(|e| err("index", e))?;
-    drop(index);
 
     // Spec facts from the list (which copy is the default, titles, project names).
     let mut specs = HashMap::new();
@@ -124,10 +123,13 @@ pub async fn search(
         }
         hits += 1;
         let copies = holders.get(&key).map(Vec::as_slice).unwrap_or(&[]);
-        let instance = default
-            .filter(|d| copies.contains(d))
-            .or_else(|| copies.first().copied())
-            .unwrap_or(r.instance_id);
+        let instance = match default.filter(|d| copies.contains(d)) {
+            Some(d) => d,
+            None => index
+                .copy_to_open(r.spec_id, copies)
+                .map_err(|e| err("index", e))?
+                .unwrap_or(r.instance_id),
+        };
         let g = *at.entry(r.spec_id).or_insert_with(|| {
             groups.push(SearchGroup {
                 spec_id: id32(r.spec_id),
@@ -158,6 +160,7 @@ pub async fn search(
             });
         }
     }
+    drop(index);
     let unique: HashSet<_> = rows
         .iter()
         .map(|r| (r.spec_id, r.section, r.file.clone()))
