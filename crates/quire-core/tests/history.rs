@@ -13,6 +13,7 @@ use std::process::{Command, Stdio};
 use std::time::Duration;
 
 use common::Fixtures;
+#[cfg(unix)]
 use quire_core::GitError;
 use quire_core::git::GitResolver;
 use quire_core::history::{Cancel, ChangeStatus, History, HistoryError, PAGE};
@@ -822,6 +823,7 @@ fn every_operation_is_refused(h: &History, repo: &Path, code: &str) {
     assert!(!m.ran.exists(), "git tried to reach the remote");
 }
 
+#[cfg(unix)]
 fn every_operation_is_read(h: &History, repo: &Path) {
     for (name, answer) in each_operation(h, repo) {
         answer.unwrap_or_else(|e| panic!("{name}: {e}"));
