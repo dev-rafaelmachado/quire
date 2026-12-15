@@ -160,7 +160,7 @@ Trocar de cópia à mão continua valendo até o fim da sessão. Um motivo da fi
 ### SKI-45: lint visível enquanto edito (LED, story B5)
 - **LED-01:** QUANDO um arquivo tem problemas ENTÃO o editor DEVE mostrar marca na calha e sublinhado, com mensagem ao passar o mouse e por teclado; ícone e palavra, não só cor.
 - **LED-02:** QUANDO há salvamento ou recarga externa ENTÃO a lista DEVE ser atualizada; NÃO recalcula a cada tecla.
-- **LED-03:** cada diagnóstico DEVE ficar vinculado à cópia, ao arquivo e à versão analisada. Enquanto divergirem do buffer, DEVE aparecer "resultado desatualizado (antes da última gravação)" e o salto de linha é suspenso ou mapeado de modo verificável. Após conflito, a resposta antiga é ignorada.
+- **LED-03:** cada diagnóstico DEVE ficar vinculado à cópia, ao arquivo e à versão analisada. Enquanto divergirem do buffer, DEVE aparecer "resultado desatualizado (antes da última gravação)" as marcas acompanham o texto editado e o salto continua valendo no arquivo aberto; se a linha marcada foi apagada, o item fica desabilitado com "linha alterada". Após conflito, a resposta antiga é ignorada.
 - **LED-04:** a barra de edição DEVE mostrar um contador clicável com lista rápida (`arquivo:linha`) que salta para a linha, quando válido.
 - **LED-05:** no modo Dividir, o índice DEVE continuar disponível na prévia.
 - **LED-06:** DEVE haver estados de carregando e de erro do lint; editar e executar o lint NÃO grava nem transmite o buffer.
@@ -174,7 +174,7 @@ Trocar de cópia à mão continua valendo até o fim da sessão. Um motivo da fi
 ### SKI-44: copiar contexto (CTX, story A5)
 - **CTX-01:** QUANDO aciono "Copiar contexto" ENTÃO o sistema DEVE abrir uma prévia com o texto simples final: chave e título da spec, tarefa (id, título, "Pronto quando", "Depende de"), critérios com id, referências resolvidas, repositório, branch·worktree e `arquivo:linha`. Abrir a prévia não toca a área de transferência.
 - **CTX-02:** os caminhos DEVEM ser relativos à cópia por padrão; "incluir caminho absoluto" começa desligada em cada prévia.
-- **CTX-03:** o texto final, inclusive campos livres, DEVE ser inspecionado, avisando os caminhos locais reconhecidos antes de copiar, pela checagem do export.
+- **CTX-03:** o texto final, inclusive campos livres, DEVE ser inspecionado, **ocultando** na prévia os segredos e os caminhos locais reconhecidos e avisando quantos de cada tipo, sem mostrar o valor. A exceção é o caminho da própria cópia, quando a pessoa liga "incluir caminho absoluto".
 - **CTX-04:** QUANDO clico em "Copiar" ENTÃO DEVE escrever exatamente o texto exibido; "Cancelar" preserva o conteúdo anterior da área de transferência.
 - **CTX-05:** QUANDO a origem muda com a prévia aberta ENTÃO a prévia DEVE ficar marcada como desatualizada ou pedir atualização e nova revisão antes de copiar.
 - **CTX-06:** QUANDO a tarefa não tem `Requirement` ENTÃO a prévia DEVE dizer "sem critério vinculado".
