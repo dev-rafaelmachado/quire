@@ -1,10 +1,11 @@
-import { ChevronDown, ChevronRight } from "lucide-react";
+import { ChevronDown, ChevronRight, ClipboardCopy } from "lucide-react";
 import { useId, useLayoutEffect, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import { SHORT_HEIGHT, useWindowHeight } from "../../app/viewport";
 import { t } from "../../lib/i18n";
 import type { SpecDetail } from "../../lib/ipc";
-import { tooltipProps } from "../../ui";
+import { IconButton, tooltipProps } from "../../ui";
+import { useCopyContext } from "../copy-context/store";
 import { SeenMenu } from "../seen/SeenMenu";
 import { displayed } from "../spec-view/labels";
 import { hasMeta, MetaStrip } from "../spec-view/MetaStrip";
@@ -131,6 +132,14 @@ export function SpecHeader({ detail }: { detail: SpecDetail }) {
               <span className="truncate">{t("statusStrip.meta")}</span>
             </button>
           ) : null}
+          {/* The preview of the spec's context (SKI-44): icon only, so it never folds the strip. */}
+          <IconButton
+            key="copy"
+            data-copy-context="spec"
+            label={t("copyContext.openSpec")}
+            icon={<ClipboardCopy aria-hidden="true" className="size-4" />}
+            onClick={() => useCopyContext.getState().show({ instanceId, target: { kind: "spec" }, name: detail.spec.issueKey ?? detail.spec.folder })}
+          />
           <MoreMenu key="more" detail={detail} seen={folded} meta={folded && meta ? { open: metaOpen, toggle: () => setMetaOpen(!metaOpen) } : undefined} />
         </div>
       </StatusStrip>

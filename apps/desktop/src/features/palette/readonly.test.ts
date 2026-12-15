@@ -76,6 +76,9 @@ const READERS = [
   "changedSummary",
   "triageQueue",
   "externalLink",
+  "copyContext",
+  "copyContextCurrent",
+  "compareRequirements",
 ];
 
 const calls: string[] = [];

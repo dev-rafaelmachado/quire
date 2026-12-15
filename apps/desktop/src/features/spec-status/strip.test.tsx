@@ -397,14 +397,21 @@ describe("spec header", () => {
     useSpecStatus.setState({ instanceId: 9, status: read(), error: null });
     render(<SpecHeader detail={detail()} />);
     const more = screen.getByRole("button", { name: "Mais ações" });
+    const copy = screen.getByRole("button", { name: "Copiar contexto da spec" });
+    // Right before "···" (SKI-44).
+    expect(copy.nextElementSibling?.contains(more)).toBe(true);
     const group = more.closest("div.ml-auto") as HTMLElement;
     expect(group.className).toContain("max-w-full");
     expect(group.className).toContain("flex-wrap");
     expect(group.className).not.toContain("flex-none");
     for (const button of within(group).getAllByRole("button")) {
       expect(tipOf(button)).toBeTruthy();
-      // The text actions shrink to an ellipsis; "···" is an icon of fixed size.
-      if (button !== more) {
+      // The text actions shrink to an ellipsis; "Copiar contexto da spec" and "···" are icons of
+      // fixed size.
+      if (button === copy) {
+        expect(button.className).toContain("flex-none");
+        expect(button.textContent).toBe("");
+      } else if (button !== more) {
         expect(button.className).toContain("min-w-0");
         expect(button.querySelector(".truncate")).not.toBeNull();
       }

@@ -26,6 +26,7 @@ Coding agents write faster than you can read. Point Quire at your project folder
 - **Searches every spec.** Full-text search (accents and case ignored, prefix on the last word) grouped by spec, filtered by project, file or the open spec, straight to the section.
 - **Command palette.** Ctrl+K anywhere, or the search field at the top: open a spec, switch tab or copy, change mode, save, search (`/` + words), switch theme.
 - **Checks tasks, if you want.** Per project and off by default, the `tasks.md` tab can check and uncheck tasks; only the character between the brackets changes.
+- **Copies the context of a task or spec.** A preview of the exact text, with the recognized secrets and local paths already hidden, before anything reaches the clipboard. See "Copying the context" below.
 - **Follows references.** Requirement IDs, issue keys, `AD-xxx` decisions and `file:line` are links: from a task to its criterion, from a criterion to the tasks, commits, validation line and gates that back it, and back again with Alt+← / Alt+→. See "References" below.
 - **Checks the structure.** A lint panel per spec (duplicate or unknown IDs, criteria without tasks, broken references, dead links, progress out of sync…), live as files change, marked on their lines in the editor (F8 goes to the next), and `quire lint` for CI.
 - **Answers scripts and agents.** `quire status` prints what the app knows about each spec, as text or JSON, and `quire mcp` offers the same, read-only, to a local agent. Both are experimental. See "State for scripts and agents" below.
@@ -58,6 +59,16 @@ With the `sdd` preset, Quire knows four kinds of reference: requirement IDs (`AU
 - **Back and forward.** Alt+← and Alt+→, the mouse side buttons or the arrows at the top return to where you were, with the same tab and scroll.
 
 Plain text never counts: `TD-07` in a sentence is not a reference unless it is a requirement of that spec. A change only in `.specs/STATE.md` is picked up at the next reconciliation of a spec of that repository or by the rescan button, because the watcher does not watch that file.
+
+## Copying the context
+
+"Copiar contexto" in the panel of a task, or its icon in the status strip of a spec, builds a text you can paste in a conversation, a review or an agent: for a task, its title, when it is done, what it depends on, its criteria and where its references lead (files, decisions, other specs); for a spec, the status, the progress, the next task and the ids of its requirements. Both name the repository, the branch and the file or folder, with paths relative to the copy. A task with no requirement says "sem critério vinculado", and a file that could not be read shows as unknown.
+
+A preview always comes first, and opening it copies nothing. "Copiar" writes exactly the text on screen, as plain text; cancelling keeps what the clipboard had. If a file behind the text changes while the preview is open, it is marked out of date and you refresh and review it before copying. If the system refuses the clipboard, the text stays selected so you can copy it by hand. Quire does not read the clipboard, and sends and runs nothing.
+
+**What is hidden.** Secrets, local paths and addresses of Git remotes are replaced in the text by a marker, and the preview counts them by kind without showing them: private keys, tokens with a known format (AWS, GitHub, GitLab, Slack, Stripe, Google, npm and others), JWTs, credentials in an address or a header, values next to names such as `password=` or `token=`, long random strings, and the paths of your machine. "Incluir caminho absoluto" adds the folder of the copy and is off every time the preview opens.
+
+**What is not.** The filter recognizes formats and names; it does not understand the text. A secret written as an ordinary word, a hash in lowercase, a path with spaces and no quotes outside the folders Quire knows, and the address of an ordinary site all pass. Read the text before you copy it: other programs and the clipboard history can read it afterwards.
 
 ## Lint
 

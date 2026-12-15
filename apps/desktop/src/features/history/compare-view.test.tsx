@@ -74,6 +74,7 @@ const handlers: Record<string, (...a: unknown[]) => unknown> = {
     return { name, kind: "markdown", size: text?.length ?? 0, text, large: false };
   },
   referencesAt: () => [],
+  compareRequirements: () => ({ beforeBranch: "main", afterBranch: "feat/acme-170-rate-limit", outcome: { kind: "noIds" } }),
   orphanTemps: () => [],
 };
 vi.mock("../../lib/ipc", () => ({
@@ -143,7 +144,7 @@ describe("compare copies", () => {
     expect(called.filter((c) => c.startsWith("history"))).toEqual([]);
     // `recordVisit` is the resume bookkeeping (T13): it fires 600 ms after an open, so a slow
     // run sees it and a fast one does not. It writes navigation.json and never touches git.
-    expect(new Set(called.filter((c) => c !== "recordVisit"))).toEqual(new Set(["getSpec", "readFile"]));
+    expect(new Set(called.filter((c) => c !== "recordVisit"))).toEqual(new Set(["getSpec", "readFile", "compareRequirements"]));
   });
 
   it("at 1280 px the header of the comparison still cuts the branch before the project (LZO-07)", async () => {

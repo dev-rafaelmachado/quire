@@ -5,6 +5,7 @@ import { currentEditor } from "../features/editor/EditorPane";
 import type { EditorHandle } from "../features/editor/codemirror";
 import { useEditor } from "../features/editor/store";
 import { useConflict } from "../features/conflict/store";
+import { useCopyContext } from "../features/copy-context/store";
 import { useExport } from "../features/export/store";
 import { setContentSource, useContent } from "../features/palette/content";
 import { useCompare } from "../features/history/compare";
@@ -22,6 +23,7 @@ import { holdLogs, useLogs } from "../features/logs-view/store";
 import { defaultExpanded, phaseKey } from "../features/tasks-view/model";
 import { useTasks } from "../features/tasks-view/store";
 import { guard, useUnsaved } from "../features/unsaved/store";
+import { setClipboardWriter } from "../lib/clipboard";
 import { devParam } from "../lib/devParams";
 import { t } from "../lib/i18n";
 import { commands, type CopyChanged, type ExternalLink, type SpecStatus, type TasksView } from "../lib/ipc";
@@ -618,6 +620,32 @@ function externalHook(): void {
   });
 }
 
+const CONTEXT_DEMOS = ["copied", "copyrefused", "copystale", "copyfail"] as const;
+
+/** `?context=spec|task` (the task with `&tab=tasks.md`): the preview of "Copiar contexto" (SKI-44)
+ *  with the real text, opened by its own button. With `&demo=copied|copyrefused|copystale|copyfail`
+ *  it goes on to that state: "Copiar" with a clipboard that only pretends to take (or refuse) the
+ *  text, the source changed, or a text that could not be built. The system clipboard is never
+ *  written. */
+function contextHook(): void {
+  const kind = devParam("context");
+  if (kind !== "spec" && kind !== "task") return;
+  const demo = CONTEXT_DEMOS.find((d) => d === devParam("demo"));
+  if (demo === "copied") setClipboardWriter(() => Promise.resolve());
+  if (demo === "copyrefused") setClipboardWriter(() => Promise.reject(new Error("demo")));
+  whenSettled(() => {
+    document.querySelector<HTMLElement>(`[data-copy-context="${kind}"]`)?.click();
+    if (!demo) return;
+    const unsubscribe = useCopyContext.subscribe((s) => {
+      if (s.phase !== "ready") return;
+      unsubscribe();
+      if (demo === "copystale") useCopyContext.setState({ stale: true });
+      else if (demo === "copyfail") useCopyContext.setState({ phase: "failed", preview: null, error: DEMO_IO });
+      else void useCopyContext.getState().copy();
+    });
+  });
+}
+
 /** Runs `fn` once the spec is on screen and the window has kept its size for 2 s (the screenshot
  *  script resizes it after launch), like `?click=`. */
 function whenSettled(fn: () => void): void {
@@ -713,6 +741,7 @@ export function startDevHooks(): void {
   statusHook();
   exportHook();
   compareHook();
+  contextHook();
   usesHook();
   problemsHook();
   historyHook();

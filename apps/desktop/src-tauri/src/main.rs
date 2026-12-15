@@ -7,6 +7,8 @@
 mod cli;
 mod cli_delivery;
 mod commands;
+mod context_view;
+mod diff_view;
 mod edit;
 mod events;
 mod export_view;
@@ -96,6 +98,9 @@ fn specta_builder() -> tauri_specta::Builder<Rt> {
             triage_view::triage_queue,
             triage_view::triage_resolve::<Rt>,
             triage_view::triage_compare::<Rt>,
+            context_view::copy_context,
+            context_view::copy_context_current,
+            diff_view::compare_requirements,
         ])
         .events(tauri_specta::collect_events![
             events::ScanProgress,
@@ -3381,6 +3386,119 @@ mod tests {
             .filter(|k| main.get(*k) != ext.get(*k))
             .collect();
         assert_eq!(differ, ["tasks.md"]);
+    }
+
+    #[test]
+    fn copy_context_over_ipc() {
+        // SKI-44: the text of one copy, relative by default; a changed file makes it stale.
+        let (app, webview, _tmp) = app_on_fixtures("copy-context");
+        scan_and_wait(&app, &webview);
+        let (id, dir) = acme_142(&webview);
+        let root = dir.ancestors().nth(3).unwrap().to_path_buf();
+        let root_text = root.to_string_lossy().into_owned();
+        let options = |absolute: bool| json!({ "locale": "pt-BR", "absolutePath": absolute });
+        let build = |target: Value, options: Value| {
+            invoke(
+                &webview,
+                "copy_context",
+                json!({ "instanceId": id, "target": target, "options": options }),
+            )
+        };
+        let spec = build(json!({ "kind": "spec" }), options(false)).unwrap();
+        let text = spec["text"].as_str().unwrap();
+        assert!(text.contains("\nPasta: .specs/features/acme-142-service-tokens/\n"));
+        assert!(!text.contains(&root_text), "{text}");
+        let task = json!({ "kind": "task", "id": "T1" });
+        let on = build(task.clone(), options(true)).unwrap();
+        assert_eq!(on["text"].as_str().unwrap().matches(&*root_text).count(), 1);
+        let code = |target: Value| build(target, options(false)).unwrap_err()["code"].clone();
+        assert_eq!(
+            code(json!({ "kind": "task", "id": "T99" })),
+            "task_not_found"
+        );
+        assert_eq!(
+            code(json!({ "kind": "criterion", "id": "TOK-99" })),
+            "criterion_not_found"
+        );
+        // The option is off when the interface does not send it (CTX-02).
+        let default = build(task.clone(), json!({ "locale": "en" })).unwrap();
+        assert!(!default["text"].as_str().unwrap().contains(&root_text));
+
+        let off = build(task.clone(), options(false)).unwrap();
+        let current = || {
+            invoke(
+                &webview,
+                "copy_context_current",
+                json!({ "instanceId": id, "target": task, "options": options(false), "version": off["version"] }),
+            )
+            .unwrap()["kind"]
+                .clone()
+        };
+        assert_eq!(current(), "current");
+        let spec_md = dir.join("spec.md");
+        let before = std::fs::read_to_string(&spec_md).unwrap();
+        std::fs::write(&spec_md, format!("{before}\nMais uma linha.\n")).unwrap();
+        assert_eq!(current(), "stale");
+    }
+
+    #[test]
+    fn compare_requirements_over_ipc() {
+        // SKI-55: "Antes" and "Depois" in the order of the arguments, with both branches.
+        let (app, webview, _tmp) = app_on_fixtures("compare-requirements");
+        scan_and_wait(&app, &webview);
+        let list = invoke(&webview, "list_projects", json!({})).unwrap();
+        let spec = spec_of(&list, "acme-142-service-tokens").unwrap();
+        let copies = spec["instances"].as_array().unwrap();
+        let (one, two) = (&copies[0], &copies[1]);
+        let compare = |before: &Value, after: &Value| {
+            invoke(
+                &webview,
+                "compare_requirements",
+                json!({ "beforeId": before["id"], "afterId": after["id"] }),
+            )
+        };
+        let spec_md = |copy: &Value| PathBuf::from(copy["path"].as_str().unwrap()).join("spec.md");
+        std::fs::write(spec_md(one), "1. a <!-- TOK-01 -->\n2. b <!-- TOK-02 -->\n").unwrap();
+        std::fs::write(
+            spec_md(two),
+            "1. a2 <!-- TOK-01 -->\n2. c <!-- TOK-03 -->\n",
+        )
+        .unwrap();
+        let ids = |v: &Value, list: &str| -> Vec<Value> {
+            let items = v["outcome"]["changes"][list].as_array().unwrap();
+            items.iter().map(|i| i["id"].clone()).collect()
+        };
+        for (before, after, added, removed) in [
+            (one, two, "TOK-03", "TOK-02"),
+            (two, one, "TOK-02", "TOK-03"),
+        ] {
+            let got = compare(before, after).unwrap();
+            assert_eq!(got["beforeBranch"], before["branch"]);
+            assert_eq!(got["afterBranch"], after["branch"]);
+            assert_ne!(got["beforeBranch"], got["afterBranch"]);
+            assert_eq!(got["outcome"]["kind"], "compared");
+            assert_eq!(ids(&got, "added"), [added]);
+            assert_eq!(ids(&got, "removed"), [removed]);
+            assert_eq!(ids(&got, "changed"), ["TOK-01"]);
+        }
+
+        // Without spec.md it is a result with the reason, and the other files still compare.
+        std::fs::remove_file(spec_md(two)).unwrap();
+        let got = compare(one, two).unwrap();
+        assert_eq!(got["outcome"]["kind"], "notRead");
+        assert_eq!(
+            got["outcome"]["unread"],
+            json!([{ "side": "after", "branch": two["branch"], "problem": "missing" }])
+        );
+        let tasks = json!({ "instanceId": two["id"], "name": "tasks.md" });
+        assert!(invoke(&webview, "read_file", tasks).unwrap()["text"].is_string());
+
+        // Copies of two specs are not a pair.
+        let other = spec_of(&list, "acme-170-rate-limit").unwrap();
+        let got = compare(one, &other["instances"][0]);
+        assert_eq!(got.unwrap_err()["code"], "invalid");
+        let unknown = json!({ "id": 999_999 });
+        assert_eq!(compare(one, &unknown).unwrap_err()["code"], "not_found");
     }
 
     #[test]

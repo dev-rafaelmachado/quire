@@ -248,6 +248,18 @@ export const commands = {
 	 *  requested so the queue follows. Never another copy.
 	 */
 	triageCompare: (target: PairTarget, options?: InvokeOptions) => __TAURI_INVOKE<PairResolutionView_Serialize>("triage_compare", { target }, options),
+	/**  The text of a spec, a task or a criterion of one copy (CTX-01), already filtered. */
+	copyContext: (instanceId: number, target: ContextTarget, options: ContextOptions_Deserialize, _options?: InvokeOptions) => __TAURI_INVOKE<CopyContext>("copy_context", { instanceId, target, options }, _options),
+	/**
+	 *  Whether the text reviewed as `version` is still the one to copy (CTX-05). Takes what was given
+	 *  to [`copy_context`].
+	 */
+	copyContextCurrent: (instanceId: number, target: ContextTarget, options: ContextOptions_Deserialize, version: string, _options?: InvokeOptions) => __TAURI_INVOKE<ContextFreshness>("copy_context_current", { instanceId, target, options, version }, _options),
+	/**
+	 *  What changed in the requirements from the copy `before_id` to the copy `after_id` of the same
+	 *  spec (DIF-01). A `spec.md` that cannot be compared is part of the result (DIF-06).
+	 */
+	compareRequirements: (beforeId: number, afterId: number, options?: InvokeOptions) => __TAURI_INVOKE<RequirementDiff_Serialize>("compare_requirements", { beforeId, afterId }, options),
 };
 
 /** Events */
@@ -482,6 +494,44 @@ export type ConfigView_Serialize = {
 	recents: number,
 };
 
+/**  Whether a reviewed text still matches its source. */
+export type ContextFreshness = 
+/**  What was reviewed can be copied. */
+{ kind: "current" } | 
+/**  The source changed: refresh and review again before copying. */
+{ kind: "stale" } | 
+/**  The text can no longer be built: the task is gone, the file is unreadable. */
+{ kind: "unavailable"; reason: string };
+
+/**
+ *  Options of one preview. `absolute_path` starts off in every preview (CTX-02): nothing here
+ *  remembers it.
+ */
+export type ContextOptions = ContextOptions_Serialize | ContextOptions_Deserialize;
+
+/**
+ *  Options of one preview. `absolute_path` starts off in every preview (CTX-02): nothing here
+ *  remembers it.
+ */
+export type ContextOptions_Deserialize = {
+	locale: Locale,
+	/**  Adds the absolute path of the selected copy, and nothing else. */
+	absolutePath?: boolean,
+};
+
+/**
+ *  Options of one preview. `absolute_path` starts off in every preview (CTX-02): nothing here
+ *  remembers it.
+ */
+export type ContextOptions_Serialize = {
+	locale: Locale,
+	/**  Adds the absolute path of the selected copy, and nothing else. */
+	absolutePath: boolean,
+};
+
+/**  What to describe. */
+export type ContextTarget = { kind: "spec" } | { kind: "task"; id: string } | { kind: "criterion"; id: string };
+
 /**  A copy of a spec with Markdown files whose disk version is not the one seen (CHG-01). */
 export type CopyChanged = CopyChanged_Serialize | CopyChanged_Deserialize;
 
@@ -505,6 +555,25 @@ export type CopyChanged_Serialize = {
 	changedAt: number | null,
 	/**  Oldest of their marks: "visto em…". */
 	seenAt: number | null,
+};
+
+/**  The finished text and what the preview says about it. */
+export type CopyContext = {
+	/**  Copied exactly as it is (CTX-04). */
+	text: string,
+	/**  Opaque: hand it back to know whether the source is still the reviewed one (CTX-05). */
+	version: string,
+	/**  Files of the copy that were read, relative to it. */
+	files: string[],
+	unread: UnreadFile[],
+	/**  What was hidden, by kind: never the value. */
+	hidden: Hidden[],
+	/**  References that do not resolve in this copy. */
+	unresolved: number,
+	/**  References that lead out of the worktree: they were not read (CTX-07). */
+	outsideReferences: number,
+	/**  The task names no requirement (CTX-06). */
+	withoutCriterion: boolean,
 };
 
 /**
@@ -948,6 +1017,21 @@ export type HeaderField_Serialize = {
 	line: number,
 };
 
+/**  How many pieces of one kind were hidden. */
+export type Hidden = {
+	kind: HiddenKind,
+	count: number,
+};
+
+/**  Why a piece of text was hidden, in order of precedence when two reasons overlap. */
+export type HiddenKind = 
+/**  A password, token or key. */
+"secret" | 
+/**  An absolute path, one from the home folder, or a relative one that leaves the copy. */
+"localPath" | 
+/**  The address of a git remote. */
+"remoteUrl";
+
 /**  Main checkout or linked worktree (DUP-05). */
 export type InstanceKind = "checkout" | "worktree";
 
@@ -1085,6 +1169,12 @@ export type LessonsView_Serialize = {
 	skippedLines: number[],
 };
 
+/**  First and last line of a criterion in one copy, 1-based. */
+export type LineRange = {
+	first: number,
+	last: number,
+};
+
 /**  What the link says and where it leads, without reading the destination. */
 export type LinkState = 
 /**  Leads to a regular file out of the worktree. */
@@ -1202,6 +1292,12 @@ export type ListFilter_Serialize = {
 	/**  Case-insensitive match on folder, issue key or title. */
 	text: string | null,
 };
+
+/**
+ *  The language of the labels: the one the interface is showing. `pt-BR` is the source and `en`
+ *  its mirror, as in the catalogs.
+ */
+export type Locale = "pt-BR" | "en";
 
 export type LogPage = {
 	commits: Commit[],
@@ -1440,6 +1536,9 @@ export type PairResolutionView_Serialize = {
 	/**  The two copies as the index has them now; only with `diverged`. */
 	pair: [CopyRef_Serialize, CopyRef_Serialize] | null,
 };
+
+/**  The pair has an order: "Antes" and "Depois". */
+export type PairSide = "before" | "after";
 
 /**  Two copies of a spec to compare, picked from its divergence (R3 identities). */
 export type PairTarget = {
@@ -1833,6 +1932,118 @@ export type ReferencedByInput = {
 	kind: UsedKind,
 	key: string,
 };
+
+/**  An id that appears more than once in a copy, so it was not compared (DIF-05). */
+export type RepeatedRequirement = {
+	id: string,
+	/**  The copies where it repeats, "Antes" first. Never empty. */
+	repeatedIn: PairSide[],
+	/**  Every place of the id in each copy; a copy may have one or none. */
+	before: LineRange[],
+	after: LineRange[],
+};
+
+/**  What the comparison found. */
+export type RequirementChanges = RequirementChanges_Serialize | RequirementChanges_Deserialize;
+
+/**  What the comparison found. */
+export type RequirementChanges_Deserialize = {
+	/**  In both copies with another text, in the order of "Depois". */
+	changed: RequirementItem_Deserialize[],
+	/**  Only in "Depois", in its order. */
+	added: RequirementItem_Deserialize[],
+	/**  Only in "Antes", in its order. */
+	removed: RequirementItem_Deserialize[],
+	repeated: RepeatedRequirement[],
+	/**  "Há mudanças fora dos requisitos" (DIF-04). */
+	outsideChanged: boolean,
+	specMd: SpecMdRelation,
+};
+
+/**  What the comparison found. */
+export type RequirementChanges_Serialize = {
+	/**  In both copies with another text, in the order of "Depois". */
+	changed: RequirementItem_Serialize[],
+	/**  Only in "Depois", in its order. */
+	added: RequirementItem_Serialize[],
+	/**  Only in "Antes", in its order. */
+	removed: RequirementItem_Serialize[],
+	repeated: RepeatedRequirement[],
+	/**  "Há mudanças fora dos requisitos" (DIF-04). */
+	outsideChanged: boolean,
+	specMd: SpecMdRelation,
+};
+
+/**
+ *  The summary of a pair of copies. Reasons not to compare are part of the result, not errors, so
+ *  they never stop the file list and the line diff.
+ */
+export type RequirementDiff = RequirementDiff_Serialize | RequirementDiff_Deserialize;
+
+/**
+ *  The summary of a pair of copies. Reasons not to compare are part of the result, not errors, so
+ *  they never stop the file list and the line diff.
+ */
+export type RequirementDiff_Deserialize = {
+	beforeBranch?: string | null,
+	afterBranch?: string | null,
+	outcome: RequirementOutcome_Deserialize,
+};
+
+/**
+ *  The summary of a pair of copies. Reasons not to compare are part of the result, not errors, so
+ *  they never stop the file list and the line diff.
+ */
+export type RequirementDiff_Serialize = {
+	beforeBranch: string | null,
+	afterBranch: string | null,
+	outcome: RequirementOutcome_Serialize,
+};
+
+/**  A requirement only in one copy, or with another text. */
+export type RequirementItem = RequirementItem_Serialize | RequirementItem_Deserialize;
+
+/**  A requirement only in one copy, or with another text. */
+export type RequirementItem_Deserialize = {
+	id: string,
+	/**  The whole criterion on one line, from "Depois"; from "Antes" when it was removed. */
+	text: string,
+	/**  Where it is in "Antes": `None` when it is new. */
+	before?: LineRange | null,
+	/**  Where it is in "Depois": `None` when it was removed. */
+	after?: LineRange | null,
+};
+
+/**  A requirement only in one copy, or with another text. */
+export type RequirementItem_Serialize = {
+	id: string,
+	/**  The whole criterion on one line, from "Depois"; from "Antes" when it was removed. */
+	text: string,
+	/**  Where it is in "Antes": `None` when it is new. */
+	before: LineRange | null,
+	/**  Where it is in "Depois": `None` when it was removed. */
+	after: LineRange | null,
+};
+
+export type RequirementOutcome = RequirementOutcome_Serialize | RequirementOutcome_Deserialize;
+
+export type RequirementOutcome_Deserialize = { kind: "compared"; changes: RequirementChanges_Deserialize } | 
+/**
+ *  Both files were read and neither has a requirement id. When only one has ids they are
+ *  compared: all of them are new, or removed.
+ */
+{ kind: "noIds" } | 
+/**  At least one `spec.md` was not read; "Antes" first. */
+{ kind: "notRead"; unread: UnreadSpecMd_Deserialize[] };
+
+export type RequirementOutcome_Serialize = { kind: "compared"; changes: RequirementChanges_Serialize } | 
+/**
+ *  Both files were read and neither has a requirement id. When only one has ids they are
+ *  compared: all of them are new, or removed.
+ */
+{ kind: "noIds" } | 
+/**  At least one `spec.md` was not read; "Antes" first. */
+{ kind: "notRead"; unread: UnreadSpecMd_Serialize[] };
 
 /**  Where a reason's origin is now. */
 export type Resolution = Resolution_Serialize | Resolution_Deserialize;
@@ -2433,6 +2644,25 @@ export type SpecLink_Serialize = {
 	otherProject: boolean,
 };
 
+/**  Why the `spec.md` of a copy was not read (DIF-06). */
+export type SpecMdProblem = 
+/**  "Sem spec.md". */
+"missing" | 
+/**  The link leads out of the worktree, so it was not followed. */
+"outsideWorktree" | 
+/**  A broken link, an I/O error or a file that is not UTF-8 text. */
+"unreadable";
+
+/**  How the two `spec.md` files relate as files, whatever the lists say. */
+export type SpecMdRelation = 
+/**  The same text; only line ends may differ, as in the line diff. */
+"identical" | 
+/**
+ *  The line diff shows something, but it is only spaces, blank lines, or the position
+ *  and the list number of criteria.
+ */
+"layoutOnly" | "different";
+
 /**
  *  Tasks and gate of one copy. The lint count comes from the lint itself (LNT-04), which the
  *  problems panel runs anyway when the copy opens.
@@ -2733,6 +2963,30 @@ export type UnknownCause =
 "gate-outcome-unknown" | 
 /**  Change detection (A3c) did not feed this copy. */
 "not-tracked";
+
+/**  A file of the spec that could not be used, and why (a stable code of [`ScopeError`]). */
+export type UnreadFile = {
+	/**  Relative to the copy. */
+	path: string,
+	reason: string,
+};
+
+/**  A copy whose `spec.md` could not be compared. */
+export type UnreadSpecMd = UnreadSpecMd_Serialize | UnreadSpecMd_Deserialize;
+
+/**  A copy whose `spec.md` could not be compared. */
+export type UnreadSpecMd_Deserialize = {
+	side: PairSide,
+	branch?: string | null,
+	problem: SpecMdProblem,
+};
+
+/**  A copy whose `spec.md` could not be compared. */
+export type UnreadSpecMd_Serialize = {
+	side: PairSide,
+	branch: string | null,
+	problem: SpecMdProblem,
+};
 
 /**
  *  A copy whose state could not be recognised: neither its tasks nor its summary were read

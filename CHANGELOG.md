@@ -6,6 +6,18 @@ Windows installer accepts only numeric versions.
 
 ## v0.4.2
 
+- **Copy the context (SKI-44):** "Copiar contexto", in the panel of a task and in the status
+  strip of a spec, opens a preview of the finished text: the criteria, dependencies and references
+  of a task, or the status, progress, next task and requirements of a spec, with paths relative
+  to the copy. Nothing reaches the clipboard until
+  "Copiar", and what is copied is exactly the text on screen. Secrets and local paths Quire
+  recognizes are already hidden in the preview, counted by kind and never shown; the absolute
+  path of the copy is included only if you turn it on, in that preview. If the source changes,
+  the preview says so and has to be refreshed before it can be copied. If the clipboard refuses,
+  the text stays selected for a manual copy. Nothing outside the worktree is read.
+- **Known limit, the filter of the context:** it recognizes known formats and names. A secret
+  with neither, a path with spaces and no quotes outside the folders Quire knows, and the
+  addresses of ordinary sites pass. Read the text before copying.
 - **`quire status` (experimental):** prints what the app knows about each spec under the folders
   you give, as text or JSON, without a window: copies, header status, progress, next task, last
   gate, lint counts, why it needs you and what could not be told. `--spec` adds the tasks and the

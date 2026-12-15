@@ -137,9 +137,9 @@ fn mask(line: &str, ranges: &[(usize, usize)]) -> String {
 /// Byte ranges of HTML comments (`<!-- -->`, with `open` carrying a comment across lines) and of
 /// inline code spans in `line`.
 /// Byte ranges `(start, end)` in a line.
-type Spans = Vec<(usize, usize)>;
+pub(crate) type Spans = Vec<(usize, usize)>;
 
-fn comments_and_code(line: &str, open: &mut bool) -> (Spans, Spans) {
+pub(crate) fn comments_and_code(line: &str, open: &mut bool) -> (Spans, Spans) {
     let mut comments = Vec::new();
     let mut code = Vec::new();
     let mut i = 0;

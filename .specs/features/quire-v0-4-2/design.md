@@ -36,6 +36,7 @@ Levantadas com `rg -n "read_dir|WalkDir|WalkBuilder|list_open|canonicalize" crat
 | Arquivos da pasta ao indexar | `index.rs`, `write` e `stat_files` | indexação | Sim. A pasta é provada de novo, porque pode ter mudado desde a varredura. Não lista: mede os nomes já achados. |
 | Arquivos da spec no lint | `lint/mod.rs`, `SpecInput::read` | painel de problemas, fila, `quire lint` | Sim |
 | Estado de `features` e das specs no watcher | `watch.rs`, `snapshot` | watcher, no início e a cada evento | Sim |
+| Specs vizinhas, para dizer onde fica a spec que uma tarefa cita | `context.rs`, `folder_of` | "Copiar contexto" (SKI-44) | Sim. Só os nomes das pastas são lidos, e um link para fora não conta como spec desta cópia. |
 | Temporários deixados na spec | `write.rs`, `orphan_temps` e `remove_orphan_temp` | aviso de temporários | Sim, na listagem e de novo no clique |
 | Observação do sistema (`notify`, nativa e por polling) | `watch.rs`, `SpecWatcher::start` | watcher | Em parte. O `notify` recebe caminhos e enumera por conta própria, sem seguir links. Cada alvo é conferido antes e depois de ligado, e o que leva para fora é desligado e aparece na barra de status. O conteúdo das specs vem só de `snapshot`. |
 | Pastas de busca e o que há nelas até achar projetos | `scan.rs`, `walk` (`WalkBuilder`, `follow_links(false)`) | varredura do app, `quire lint` | Não se aplica: ainda não há projeto. O escopo aqui é a pasta que a pessoa configurou ou passou ao comando. Links não são seguidos, `.specs` é pulado e nenhum nome vai para a saída, só o dos projetos. |
@@ -66,6 +67,7 @@ Quem consegue fazer essas trocas já escreve na pasta do projeto com a conta da 
 | --- | --- |
 | ESC-01 e ESC-03 | `esc_01_*` e `esc_01_esc_03_*` em `scope/dir.rs` e `scope/routes.rs` (varredura, índice, listagem, lint e watcher, com troca no meio); `tests/lint.rs` do `quire-cli`; `WorkspaceStatus.test.tsx` |
 | ESC-02 | `esc_02_*` em `scope/dir.rs` e `scope/routes.rs`, com um temporário de mesmo nome no destino externo que precisa continuar lá |
+| ESC-01 no "Copiar contexto" | `esc_01_ctx_07_*` em `scope/routes.rs` e `ctx_07_*` em `tests/context.rs` |
 | ESC-04 | `esc_04_*` em `scope/dir.rs` e `scope/routes.rs` |
 
 Os de `scope/` rodam nos dois sistemas: link simbólico no Linux, junção no Windows.
