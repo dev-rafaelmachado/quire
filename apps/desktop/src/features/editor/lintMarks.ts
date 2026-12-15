@@ -325,7 +325,9 @@ function step(view: EditorView, dir: 1 | -1): boolean {
   return true;
 }
 
-const underline = (style: string, color: string) => ({ textDecoration: `underline ${style} ${color}`, textDecorationThickness: "1px", textUnderlineOffset: "4px", textDecorationSkipInk: "none" });
+// One property at a time: the WebKit in the Linux package (2.50) takes only the line in the
+// `text-decoration` shorthand, so a style or a colour there would leave no line at all.
+const underline = (style: string, color: string) => ({ textDecorationLine: "underline", textDecorationStyle: style, textDecorationColor: color, textDecorationThickness: "1px", textUnderlineOffset: "4px", textDecorationSkipInk: "none" });
 const MUTED = "var(--muted)";
 
 const theme = EditorView.theme({
