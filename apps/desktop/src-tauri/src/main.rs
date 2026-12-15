@@ -694,43 +694,61 @@ mod tests {
         }
     }
 
-    /// ESC-01, ESC-03: folders that came to lead out of their project while the app runs are not
-    /// watched, the watcher says so by their own names, and it looks again when they are back:
-    /// the `.specs` of a project, then the whole project.
-    #[test]
-    fn esc_01_esc_03_the_watcher_says_what_it_refuses_and_looks_again() {
-        let (app, webview, tmp) = app_on_fixtures("watch-refused");
-        scan_and_wait(&app, &webview);
-        let root = acme_142(&webview)
+    /// The root of `acme_gateway` in the app of [`app_on_fixtures`], after a scan, and a folder out
+    /// of every project with a spec named `secret-1`.
+    fn a_project_and_a_secret_place(
+        app: &tauri::App<MockRuntime>,
+        webview: &WebviewWindow<MockRuntime>,
+        tmp: &std::path::Path,
+    ) -> (PathBuf, PathBuf) {
+        scan_and_wait(app, webview);
+        let root = acme_142(webview)
             .1
             .ancestors()
             .nth(3)
             .unwrap()
             .to_path_buf();
-        let away = tmp.path().canonicalize().unwrap().join("secret-place");
+        let away = tmp.canonicalize().unwrap().join("secret-place");
         std::fs::create_dir_all(away.join("features/secret-1")).unwrap();
         std::fs::write(away.join("features/secret-1/spec.md"), "# Secret\n").unwrap();
-        let status = || invoke(&webview, "get_watch_status", json!({})).unwrap();
-        let wait = |refused: &[&std::path::Path]| {
-            let expected: Vec<Value> = refused.iter().map(|p| json!(p)).collect();
-            let until = std::time::Instant::now() + Duration::from_secs(20);
-            loop {
-                let now = status();
-                let said = now["refused"].as_array().unwrap();
-                let paths: Vec<Value> = said.iter().map(|e| e["path"].clone()).collect();
-                if paths == expected {
-                    assert!(said.iter().all(|e| e["code"] == "folder_outside"), "{now}");
-                    assert!(!now.to_string().contains("secret"), "{now}");
-                    return now;
-                }
-                assert!(
-                    std::time::Instant::now() < until,
-                    "expected {expected:?}: {now}\n{}",
-                    crate::live::raw_events(app.handle()).join("\n")
-                );
-                std::thread::sleep(Duration::from_millis(50));
+        (root, away)
+    }
+
+    /// Waits until the watcher refuses these folders and no other, and returns its status.
+    fn wait_refused(
+        app: &tauri::App<MockRuntime>,
+        webview: &WebviewWindow<MockRuntime>,
+        refused: &[&std::path::Path],
+    ) -> Value {
+        let expected: Vec<Value> = refused.iter().map(|p| json!(p)).collect();
+        let until = std::time::Instant::now() + Duration::from_secs(20);
+        loop {
+            let now = invoke(webview, "get_watch_status", json!({})).unwrap();
+            let said = now["refused"].as_array().unwrap();
+            let paths: Vec<Value> = said.iter().map(|e| e["path"].clone()).collect();
+            if paths == expected {
+                assert!(said.iter().all(|e| e["code"] == "folder_outside"), "{now}");
+                assert!(!now.to_string().contains("secret"), "{now}");
+                return now;
             }
-        };
+            assert!(
+                std::time::Instant::now() < until,
+                "expected {expected:?}: {now}\n{}",
+                crate::live::raw_events(app.handle()).join("\n")
+            );
+            std::thread::sleep(Duration::from_millis(50));
+        }
+    }
+
+    /// ESC-01, ESC-03: folders that came to lead out of their project while the app runs are not
+    /// watched, the watcher says so by their own names, and it looks again when they are back:
+    /// the `.specs` of a project, then the whole project. Windows does not let the project be
+    /// swapped while its `.specs` is watched; see the next test for when it does.
+    #[test]
+    fn esc_01_esc_03_the_watcher_says_what_it_refuses_and_looks_again() {
+        let (app, webview, tmp) = app_on_fixtures("watch-refused");
+        let (root, away) = a_project_and_a_secret_place(&app, &webview, tmp.path());
+        let wait = |refused: &[&std::path::Path]| wait_refused(&app, &webview, refused);
         let repos = wait(&[])["repos"].as_u64().unwrap();
 
         let specs = root.join(".specs");
@@ -746,12 +764,61 @@ mod tests {
         wait_scan(&app);
 
         // The root itself: the scan does not follow it, and the status says why it is gone.
+        #[cfg(unix)]
+        {
+            swap_folder(&root, &aside, &away);
+            scan_and_wait(&app, &webview);
+            assert!(wait(&[&root])["repos"].as_u64().unwrap() < repos);
+            remove_folder_link(&root);
+            rename_folder(&aside, &root);
+        }
+        // Windows does not rename a folder while something under it is open, and the watch of
+        // `.specs` keeps it open. Asked for a whole second, so that a scan or a `git` that had
+        // a file open for an instant is not what refused it.
+        #[cfg(windows)]
+        {
+            assert_eq!(wait(&[])["polled"], 0, "a polled folder is not kept open");
+            for _ in 0..20 {
+                let e = std::fs::rename(&root, &aside).unwrap_err();
+                assert_eq!(e.raw_os_error(), Some(5), "ERROR_ACCESS_DENIED: {e}");
+                std::thread::sleep(Duration::from_millis(50));
+            }
+            assert!(specs.is_dir() && !aside.exists());
+        }
+        scan_and_wait(&app, &webview);
+        assert_eq!(wait(&[])["repos"].as_u64().unwrap(), repos);
+    }
+
+    /// ESC-01, ESC-03: the whole project is swapped while its `.specs` is already refused, the
+    /// one way to do it on Windows with the app open. The old `.specs` stays inside the project:
+    /// a watch of it that was not let go would not let Windows rename the project.
+    #[test]
+    fn esc_01_esc_03_a_project_swapped_while_its_specs_are_refused_is_refused_as_a_whole() {
+        let (app, webview, tmp) = app_on_fixtures("watch-refused-root");
+        let (root, away) = a_project_and_a_secret_place(&app, &webview, tmp.path());
+        let wait = |refused: &[&std::path::Path]| wait_refused(&app, &webview, refused);
+        let repos = wait(&[])["repos"].as_u64().unwrap();
+
+        let specs = root.join(".specs");
+        let old_specs = root.join("old-specs");
+        swap_folder(&specs, &old_specs, &away);
+        assert_eq!(wait(&[&specs])["repos"].as_u64().unwrap(), repos);
+        wait_scan(&app);
+
+        let aside = tmp.path().join("aside");
         swap_folder(&root, &aside, &away);
         scan_and_wait(&app, &webview);
         assert!(wait(&[&root])["repos"].as_u64().unwrap() < repos);
+        let list = invoke(&webview, "list_projects", json!({})).unwrap();
+        assert!(!list.to_string().contains("secret"), "{list}");
+
+        // Put back one at a time: each refusal goes away with its own cause.
         remove_folder_link(&root);
         rename_folder(&aside, &root);
         scan_and_wait(&app, &webview);
+        assert_eq!(wait(&[&specs])["repos"].as_u64().unwrap(), repos);
+        remove_folder_link(&specs);
+        rename_folder(&old_specs, &specs);
         assert_eq!(wait(&[])["repos"].as_u64().unwrap(), repos);
     }
 

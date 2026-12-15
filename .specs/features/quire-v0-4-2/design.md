@@ -70,6 +70,8 @@ Quem consegue fazer essas trocas já escreve na pasta do projeto com a conta da 
 
 Os de `scope/` rodam nos dois sistemas: link simbólico no Linux, junção no Windows.
 
+No Windows, a raiz de um projeto não pode ser renomeada enquanto a sua `.specs` é observada: a observação mantém a pasta aberta, e o sistema recusa renomear uma pasta com algo aberto dentro dela. Por isso o teste do app (`main.rs`) prova essa recusa e troca a raiz em outro momento, quando a `.specs` já foi recusada e só a raiz está aberta.
+
 ## SKI-49: lint em linguagem comum e arquivo especial (MSG-03, MSG-04)
 
 - **Motivo em palavras (MSG-03):** o texto do `quire lint` e o painel dizem por que o link ou a referência não funciona. O código (`outside_repo` e os outros) continua em `params.reason` no `--format json`, porque scripts dependem dele. Um alvo que existe, mas é pasta ou arquivo especial, ganhou o código `not_a_file`; antes era dado como ausente.

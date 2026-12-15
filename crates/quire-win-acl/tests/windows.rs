@@ -42,6 +42,37 @@ fn deny(path: &Path, who: &str, rights: &str) {
     assert!(out.status.success(), "icacls /deny {rights}: {out:?}");
 }
 
+/// The entries of the list of `path`, each `account:(flags)(rights)` as icacls writes it.
+fn entries(path: &Path) -> Vec<String> {
+    let out = icacls(path, &[]);
+    assert!(out.status.success(), "icacls: {out:?}");
+    parse_entries(
+        &path.to_string_lossy(),
+        &String::from_utf8_lossy(&out.stdout),
+    )
+}
+
+/// icacls writes the path before the first entry and an empty line after the last one. The `(I)`
+/// of an entry that came from above is left out: Windows puts it on the same accounts and rights
+/// when it works out the inheritance again, as a change to the list of a parent makes it do.
+fn parse_entries(path: &str, text: &str) -> Vec<String> {
+    let text = text.strip_prefix(path).expect("the path comes first");
+    let found: Vec<String> = text
+        .lines()
+        .map(str::trim)
+        .take_while(|line| !line.is_empty())
+        .map(|line| line.replacen(":(I)", ":", 1))
+        .collect();
+    assert!(found.iter().all(|e| e.contains(":(")), "{text}");
+    assert!(!found.is_empty(), "{text}");
+    found
+}
+
+/// The account of an entry of [`entries`].
+fn account(entry: &str) -> &str {
+    entry.split_once(":(").unwrap().0
+}
+
 /// The list of every folder from `path` up, to tell why a machine refuses it.
 fn lists(path: &Path) -> String {
     path.ancestors()
@@ -214,6 +245,30 @@ fn win_01_each_right_to_change_a_folder_on_the_way_refuses_it() {
 }
 
 #[test]
+fn only_the_mark_of_an_inherited_entry_is_left_out_of_a_comparison() {
+    let text = |first: &str, second: &str| {
+        format!(
+            "C:\\a b\\c NT AUTHORITY\\SYSTEM:{first}\r\n          PC\\someone:{second}\r\n\r\n\
+             Successfully processed 1 files; Failed processing 0 files\r\n"
+        )
+    };
+    let read = |first, second| parse_entries(r"C:\a b\c", &text(first, second));
+    let before = read("(OI)(CI)(F)", "(OI)(CI)(F)");
+    assert_eq!(
+        before,
+        [
+            r"NT AUTHORITY\SYSTEM:(OI)(CI)(F)",
+            r"PC\someone:(OI)(CI)(F)"
+        ]
+    );
+    assert_eq!(account(&before[0]), r"NT AUTHORITY\SYSTEM");
+    assert_eq!(read("(I)(OI)(CI)(F)", "(I)(OI)(CI)(F)"), before);
+    for other in ["(I)(OI)(CI)(M)", "(I)(CI)(F)", "(DENY)(OI)(CI)(F)"] {
+        assert_ne!(read("(I)(OI)(CI)(F)", other), before, "{other}");
+    }
+}
+
+#[test]
 fn win_02_delete_child_on_the_grandparent_alone_refuses_the_state() {
     // M3: whoever may delete the children of `grandparent` may replace `parent`, and with it
     // the state. Nothing in the lists of `parent` and of the state tells.
@@ -221,11 +276,26 @@ fn win_02_delete_child_on_the_grandparent_alone_refuses_the_state() {
     let grandparent = folder(tmp.path(), "grandparent");
     let parent = folder(&grandparent, "parent");
     let dir = legacy(&parent);
-    let below = || [&parent, &dir].map(|p| (access_of(p).unwrap(), icacls(p, &[]).stdout));
+    let below = || [&parent, &dir].map(|p| (access_of(p).unwrap(), entries(p)));
     let before = below();
+    let above = entries(&grandparent);
 
     grant(&grandparent, USERS, "(DC)");
     assert_eq!(below(), before);
+    // The name of `USERS` depends on the language: it is the account `grandparent` gained.
+    let gained: Vec<String> = entries(&grandparent)
+        .into_iter()
+        .filter(|e| !above.contains(e))
+        .collect();
+    let [users] = &gained[..] else {
+        panic!("one entry was granted: {above:?} {gained:?}");
+    };
+    for (_, entries) in below() {
+        assert!(
+            !entries.iter().any(|e| account(e) == account(users)),
+            "{users} in {entries:?}"
+        );
+    }
     refused(Route::open(&dir), Exposure::Entry, "state found");
     refused(
         Route::open(&parent.join("new")),
