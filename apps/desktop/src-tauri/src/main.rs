@@ -136,9 +136,10 @@ fn on_second_instance(app: &tauri::AppHandle, argv: Vec<String>, cwd: String) {
     }
 }
 
-/// `quire lint …`, help, version and argument errors are answered here and the process exits,
-/// before anything of the app exists: no window, no single-instance (so a running app never
-/// receives them), no index (LNT-07, CLI-05, TD-30). `None` for the calls that open the app.
+/// `quire lint …`, `quire status …`, `quire mcp …`, help, version and argument errors are
+/// answered here and the process exits, before anything of the app exists: no window, no
+/// single-instance (so a running app never receives them), no index (LNT-07, CLJ-04, CLI-05,
+/// TD-30). `None` for the calls that open the app.
 fn answer_before_tauri(
     args: &[std::ffi::OsString],
     env: &quire_cli::lint::Env,
@@ -699,43 +700,61 @@ mod tests {
         }
     }
 
-    /// ESC-01, ESC-03: folders that came to lead out of their project while the app runs are not
-    /// watched, the watcher says so by their own names, and it looks again when they are back:
-    /// the `.specs` of a project, then the whole project.
-    #[test]
-    fn esc_01_esc_03_the_watcher_says_what_it_refuses_and_looks_again() {
-        let (app, webview, tmp) = app_on_fixtures("watch-refused");
-        scan_and_wait(&app, &webview);
-        let root = acme_142(&webview)
+    /// The root of `acme_gateway` in the app of [`app_on_fixtures`], after a scan, and a folder out
+    /// of every project with a spec named `secret-1`.
+    fn a_project_and_a_secret_place(
+        app: &tauri::App<MockRuntime>,
+        webview: &WebviewWindow<MockRuntime>,
+        tmp: &std::path::Path,
+    ) -> (PathBuf, PathBuf) {
+        scan_and_wait(app, webview);
+        let root = acme_142(webview)
             .1
             .ancestors()
             .nth(3)
             .unwrap()
             .to_path_buf();
-        let away = tmp.path().canonicalize().unwrap().join("secret-place");
+        let away = tmp.canonicalize().unwrap().join("secret-place");
         std::fs::create_dir_all(away.join("features/secret-1")).unwrap();
         std::fs::write(away.join("features/secret-1/spec.md"), "# Secret\n").unwrap();
-        let status = || invoke(&webview, "get_watch_status", json!({})).unwrap();
-        let wait = |refused: &[&std::path::Path]| {
-            let expected: Vec<Value> = refused.iter().map(|p| json!(p)).collect();
-            let until = std::time::Instant::now() + Duration::from_secs(20);
-            loop {
-                let now = status();
-                let said = now["refused"].as_array().unwrap();
-                let paths: Vec<Value> = said.iter().map(|e| e["path"].clone()).collect();
-                if paths == expected {
-                    assert!(said.iter().all(|e| e["code"] == "folder_outside"), "{now}");
-                    assert!(!now.to_string().contains("secret"), "{now}");
-                    return now;
-                }
-                assert!(
-                    std::time::Instant::now() < until,
-                    "expected {expected:?}: {now}\n{}",
-                    crate::live::raw_events(app.handle()).join("\n")
-                );
-                std::thread::sleep(Duration::from_millis(50));
+        (root, away)
+    }
+
+    /// Waits until the watcher refuses these folders and no other, and returns its status.
+    fn wait_refused(
+        app: &tauri::App<MockRuntime>,
+        webview: &WebviewWindow<MockRuntime>,
+        refused: &[&std::path::Path],
+    ) -> Value {
+        let expected: Vec<Value> = refused.iter().map(|p| json!(p)).collect();
+        let until = std::time::Instant::now() + Duration::from_secs(20);
+        loop {
+            let now = invoke(webview, "get_watch_status", json!({})).unwrap();
+            let said = now["refused"].as_array().unwrap();
+            let paths: Vec<Value> = said.iter().map(|e| e["path"].clone()).collect();
+            if paths == expected {
+                assert!(said.iter().all(|e| e["code"] == "folder_outside"), "{now}");
+                assert!(!now.to_string().contains("secret"), "{now}");
+                return now;
             }
-        };
+            assert!(
+                std::time::Instant::now() < until,
+                "expected {expected:?}: {now}\n{}",
+                crate::live::raw_events(app.handle()).join("\n")
+            );
+            std::thread::sleep(Duration::from_millis(50));
+        }
+    }
+
+    /// ESC-01, ESC-03: folders that came to lead out of their project while the app runs are not
+    /// watched, the watcher says so by their own names, and it looks again when they are back:
+    /// the `.specs` of a project, then the whole project. Windows does not let the project be
+    /// swapped while its `.specs` is watched; see the next test for when it does.
+    #[test]
+    fn esc_01_esc_03_the_watcher_says_what_it_refuses_and_looks_again() {
+        let (app, webview, tmp) = app_on_fixtures("watch-refused");
+        let (root, away) = a_project_and_a_secret_place(&app, &webview, tmp.path());
+        let wait = |refused: &[&std::path::Path]| wait_refused(&app, &webview, refused);
         let repos = wait(&[])["repos"].as_u64().unwrap();
 
         let specs = root.join(".specs");
@@ -751,12 +770,61 @@ mod tests {
         wait_scan(&app);
 
         // The root itself: the scan does not follow it, and the status says why it is gone.
+        #[cfg(unix)]
+        {
+            swap_folder(&root, &aside, &away);
+            scan_and_wait(&app, &webview);
+            assert!(wait(&[&root])["repos"].as_u64().unwrap() < repos);
+            remove_folder_link(&root);
+            rename_folder(&aside, &root);
+        }
+        // Windows does not rename a folder while something under it is open, and the watch of
+        // `.specs` keeps it open. Asked for a whole second, so that a scan or a `git` that had
+        // a file open for an instant is not what refused it.
+        #[cfg(windows)]
+        {
+            assert_eq!(wait(&[])["polled"], 0, "a polled folder is not kept open");
+            for _ in 0..20 {
+                let e = std::fs::rename(&root, &aside).unwrap_err();
+                assert_eq!(e.raw_os_error(), Some(5), "ERROR_ACCESS_DENIED: {e}");
+                std::thread::sleep(Duration::from_millis(50));
+            }
+            assert!(specs.is_dir() && !aside.exists());
+        }
+        scan_and_wait(&app, &webview);
+        assert_eq!(wait(&[])["repos"].as_u64().unwrap(), repos);
+    }
+
+    /// ESC-01, ESC-03: the whole project is swapped while its `.specs` is already refused, the
+    /// one way to do it on Windows with the app open. The old `.specs` stays inside the project:
+    /// a watch of it that was not let go would not let Windows rename the project.
+    #[test]
+    fn esc_01_esc_03_a_project_swapped_while_its_specs_are_refused_is_refused_as_a_whole() {
+        let (app, webview, tmp) = app_on_fixtures("watch-refused-root");
+        let (root, away) = a_project_and_a_secret_place(&app, &webview, tmp.path());
+        let wait = |refused: &[&std::path::Path]| wait_refused(&app, &webview, refused);
+        let repos = wait(&[])["repos"].as_u64().unwrap();
+
+        let specs = root.join(".specs");
+        let old_specs = root.join("old-specs");
+        swap_folder(&specs, &old_specs, &away);
+        assert_eq!(wait(&[&specs])["repos"].as_u64().unwrap(), repos);
+        wait_scan(&app);
+
+        let aside = tmp.path().join("aside");
         swap_folder(&root, &aside, &away);
         scan_and_wait(&app, &webview);
         assert!(wait(&[&root])["repos"].as_u64().unwrap() < repos);
+        let list = invoke(&webview, "list_projects", json!({})).unwrap();
+        assert!(!list.to_string().contains("secret"), "{list}");
+
+        // Put back one at a time: each refusal goes away with its own cause.
         remove_folder_link(&root);
         rename_folder(&aside, &root);
         scan_and_wait(&app, &webview);
+        assert_eq!(wait(&[&specs])["repos"].as_u64().unwrap(), repos);
+        remove_folder_link(&specs);
+        rename_folder(&old_specs, &specs);
         assert_eq!(wait(&[])["repos"].as_u64().unwrap(), repos);
     }
 
@@ -831,7 +899,8 @@ mod tests {
     fn saving_one_identical_copy_makes_the_versions_badge_appear() {
         // INS-03: ACME-142 has identical copies in the fixtures (three: main, the acme-142
         // worktree and the acme-170 one); a save in one of them makes them diverge, and the
-        // badge appears within 2 s with the number of copies, as in DUP-03 of v0.1.
+        // badge appears within 2 s with the number of versions: the new one and the one the other
+        // copies share (FIL-03).
         let (app, webview, _tmp) = app_on_fixtures("versions");
         scan_and_wait(&app, &webview);
         let spec_of = |w: &WebviewWindow<MockRuntime>| -> Value {
@@ -846,7 +915,7 @@ mod tests {
         };
         let before = spec_of(&webview);
         assert_eq!(before["versionsBadge"], Value::Null, "{before}");
-        assert!(before["instances"].as_array().unwrap().len() >= 2);
+        assert!(before["instances"].as_array().unwrap().len() > 2);
         let (instance_id, _) = acme_142(&webview);
         let file = invoke(
             &webview,
@@ -860,15 +929,14 @@ mod tests {
             "format": file["format"], "base": file["fingerprint"], "confirmMixed": false } })).unwrap();
         wait_scan(&app);
         let after = spec_of(&webview);
-        let copies = after["instances"].as_array().unwrap().len();
-        assert_eq!(after["versionsBadge"], json!(copies), "{after}");
+        assert_eq!(after["versionsBadge"], 2, "{after}");
         let detail = invoke(
             &webview,
             "get_spec",
             json!({ "specId": after["id"], "instanceId": instance_id }),
         )
         .unwrap();
-        assert_eq!(detail["spec"]["versionsBadge"], json!(copies));
+        assert_eq!(detail["spec"]["versionsBadge"], 2);
         assert!(t0.elapsed() < Duration::from_secs(2), "{:?}", t0.elapsed());
     }
 
@@ -1225,6 +1293,68 @@ mod tests {
         )
         .unwrap_err();
         assert_eq!(refused["code"], "outside_repo");
+    }
+
+    /// Every file under `root` with its bytes.
+    fn tree_of(root: &std::path::Path) -> std::collections::BTreeMap<std::path::PathBuf, Vec<u8>> {
+        let mut out = std::collections::BTreeMap::new();
+        let mut stack = vec![root.to_path_buf()];
+        while let Some(d) = stack.pop() {
+            for e in std::fs::read_dir(&d).unwrap() {
+                let p = e.unwrap().path();
+                if p.is_dir() {
+                    stack.push(p);
+                } else {
+                    let bytes = std::fs::read(&p).unwrap();
+                    out.insert(p, bytes);
+                }
+            }
+        }
+        out
+    }
+
+    #[test]
+    fn a_lint_says_which_version_of_each_file_it_read_and_writes_nothing() {
+        // LED-03, LED-06: the version in the report is the one the editor opens the file with, so
+        // the UI can tell a result for the text on screen from an older one.
+        let config = "scan_paths = [\"ws/lab\"]\n[projects.acme_lab]\npreset = \"sdd\"\n";
+        let (app, webview, tmp) = app_on_fixtures_with("lint-version", config);
+        scan_and_wait(&app, &webview);
+        let list = invoke(&webview, "list_projects", json!({})).unwrap();
+        let defects = instance_at(&list, "lab/acme_lab/.specs/features/spec-11-defects");
+        let lab = tmp.path().join("ws").join("lab");
+        let spec = lab
+            .join("acme_lab")
+            .join(".specs")
+            .join("features")
+            .join("spec-11-defects")
+            .join("spec.md");
+        let before = tree_of(&lab);
+        let lint = || invoke(&webview, "lint_spec", json!({ "instanceId": defects })).unwrap();
+        let opened = || {
+            let args = json!({ "instanceId": defects, "name": "spec.md" });
+            invoke(&webview, "open_for_edit", args).unwrap()["fingerprint"].clone()
+        };
+        let version = |report: &Value| {
+            report["files"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|f| f["name"] == "spec.md")
+                .unwrap()["fingerprint"]
+                .clone()
+        };
+        let first = version(&lint());
+        assert!(first.is_string());
+        assert_eq!(first, opened());
+        assert_eq!(tree_of(&lab), before, "opening and linting write nothing");
+
+        // Saved by another program with CRLF: the next lint names the new version.
+        let text = std::fs::read_to_string(&spec).unwrap();
+        std::fs::write(&spec, text.replace('\n', "\r\n")).unwrap();
+        let second = version(&lint());
+        assert_ne!(second, first);
+        assert_eq!(second, opened());
     }
 
     #[test]
@@ -3046,6 +3176,16 @@ mod tests {
             vec!["lint", "--format", "xml"],
             vec!["lint", "--fail-on"],
             vec!["lint", "a", "b", "--format", "json", "--fail-on", "warning"],
+            vec!["status", "--help"],
+            vec!["help", "status"],
+            vec!["status", "--format", "xml"],
+            vec!["status", "--spec"],
+            vec!["status", "a", "b", "--spec", "X", "--format", "json"],
+            vec!["mcp", "--help"],
+            vec!["help", "mcp"],
+            vec!["mcp"],
+            vec!["mcp", "a", "--format", "json"],
+            vec!["mcp", "a", "b", "--preset", "sdd"],
         ] {
             let argv: Vec<std::ffi::OsString> = std::iter::once("quire")
                 .chain(args.iter().copied())
@@ -3058,7 +3198,9 @@ mod tests {
                     None
                 }
                 // Runs in the helper; the app runs it before Tauri (see the next test).
-                quire_cli::Outcome::Lint(_) => None,
+                quire_cli::Outcome::Lint(_)
+                | quire_cli::Outcome::Status(_)
+                | quire_cli::Outcome::Mcp(_) => None,
             };
             // The mock app may carry another package name; the helper always says `quire`.
             let ours = app_answer(&app, &args)
@@ -3086,7 +3228,7 @@ mod tests {
     }
 
     #[test]
-    fn quire_lint_runs_before_the_app_and_answers_like_the_helper() {
+    fn the_window_less_commands_run_before_the_app_and_answer_like_the_helper() {
         // LNT-07, TD-30: the app's `main` answers `lint` before Tauri, so a running instance
         // never receives it; its output and code are the console helper's, byte for byte.
         let tmp = tempfile::tempdir().unwrap();
@@ -3116,6 +3258,14 @@ mod tests {
             vec!["lint", "--format", "xml"],
             vec!["lint", "--help"],
             vec!["lint", "nope"],
+            // CLJ-01, MCP-01: the other two commands take the same way. `mcp` only where it
+            // stops before reading the standard input of the test.
+            vec!["status"],
+            vec!["status", "--format", "json", "--spec", "SPEC-10"],
+            vec!["status", "--format", "xml"],
+            vec!["status", "nope"],
+            vec!["mcp"],
+            vec!["mcp", "nope"],
         ] {
             let argv: Vec<std::ffi::OsString> = std::iter::once("quire")
                 .chain(args.iter().copied())
@@ -3128,7 +3278,7 @@ mod tests {
                 &argv,
                 Path::new("quire-cli"),
                 &env,
-                |_, _| panic!("lint must not start the app"),
+                |_, _| panic!("{args:?} must not start the app"),
                 &mut h_out,
                 &mut h_err,
             );
@@ -3681,7 +3831,7 @@ mod tests {
             .iter()
             .find(|s| s["folder"] == "acme-170-rate-limit")
             .unwrap();
-        assert_eq!(s170["versionsBadge"], 3);
+        assert_eq!(s170["versionsBadge"], 2);
         assert_eq!(s170["issueKey"], "ACME-170");
         let default = &s170["instances"][s170["defaultIndex"].as_u64().unwrap() as usize];
         assert_eq!(default["kind"], "worktree");

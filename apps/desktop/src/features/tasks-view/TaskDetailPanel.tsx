@@ -1,5 +1,6 @@
-import { CircleCheck, CircleDashed, ClipboardCopy, FileQuestion, HelpCircle, Lock, PartyPopper, X } from "lucide-react";
+import { ArrowLeft, CircleCheck, CircleDashed, ClipboardCopy, FileQuestion, HelpCircle, Lock, PartyPopper, X } from "lucide-react";
 import type { ReactNode } from "react";
+import { useOverContent } from "../../app/columns";
 import { t } from "../../lib/i18n";
 import { failureReason } from "../../lib/i18n/errors";
 import type { TasksView } from "../../lib/ipc";
@@ -34,6 +35,7 @@ export function TaskDetailPanel() {
   const loading = useTasks((s) => s.loading);
   const instanceId = useTasks((s) => s.instanceId);
   const close = useTasks((s) => s.clearSelection);
+  const overContent = useOverContent();
   if (!view) return loading ? <DetailSkeleton /> : null;
   if (!selected) {
     if (view.total === 0) {
@@ -68,6 +70,10 @@ export function TaskDetailPanel() {
     <section aria-label={t("tasks.detail")} className="flex min-h-0 flex-1 flex-col">
       <div className="flex min-h-0 flex-1 flex-col gap-5 overflow-y-auto px-4 pt-4 pb-4">
         <div className="flex flex-wrap items-center gap-2">
+          {/* Back to the summary of the tasks (TSK-01): without it, a selection could never be
+              undone and the phases overview would be out of reach. Over the content it is an arrow:
+              the only X there closes the panel (LZO-04). */}
+          {overContent ? <IconButton label={t("tasks.backToSummary")} tip={t("tasks.backToSummary")} icon={<ArrowLeft className="size-3.5" />} onClick={close} className="-ml-1.5" /> : null}
           <Chip mono>{selected}</Chip>
           <Chip tone={mark === "done" ? "ok" : mark === "next" ? "acc" : "neutral"}>
             {t(mark === "done" ? "tasks.taskDone" : mark === "next" ? "tasks.taskNext" : "tasks.taskPending")}
@@ -75,9 +81,7 @@ export function TaskDetailPanel() {
           {commits.map((hash) => (
             <CommitChip key={hash} hash={hash} open />
           ))}
-          {/* Back to the summary of the tasks (TSK-01): without it, a selection could never be
-              undone and the phases overview would be out of reach. */}
-          <IconButton label={t("tasks.closeDetail")} tip={t("tasks.closeDetailTip")} icon={<X className="size-3.5" />} onClick={close} className="ml-auto" />
+          {overContent ? null : <IconButton label={t("tasks.closeDetail")} tip={t("tasks.closeDetailTip")} icon={<X className="size-3.5" />} onClick={close} className="ml-auto" />}
         </div>
         {task?.note ? (
           <div>

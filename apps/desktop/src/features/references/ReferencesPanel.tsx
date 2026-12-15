@@ -2,6 +2,7 @@
 // right column. Rows are grouped by spec and file in the order the index returns them (spec →
 // tasks → validation → lessons → others); every row leads to its place.
 import { X } from "lucide-react";
+import { useOverContent } from "../../app/columns";
 import { InlineMd, stripMd } from "../../lib/markdown/InlineMd";
 import { t } from "../../lib/i18n";
 import { commands, type RefUse } from "../../lib/ipc";
@@ -47,6 +48,7 @@ export function ReferencesPanel() {
   const error = useReferences((s) => s.error);
   const chain = useReferences((s) => s.chain);
   const close = useReferences((s) => s.closePanel);
+  const overContent = useOverContent();
   const goTo = useNavigation((s) => s.goTo);
   if (!panel) return null;
   const title = panel.mode === "choose" ? t("references.chooseTitle", { key: panel.key }) : t("references.usesOf", { key: panel.key });
@@ -54,7 +56,7 @@ export function ReferencesPanel() {
     <section aria-label={title} className="flex min-h-0 flex-col">
       <header className="flex items-center gap-2 border-b border-line px-4 py-3">
         <h2 className="m-0 flex-1 truncate text-[13px] font-semibold">{title}</h2>
-        <IconButton label={t("references.close")} icon={<X className="size-4" />} onClick={close} />
+        {overContent ? null : <IconButton label={t("references.close")} icon={<X className="size-4" />} onClick={close} />}
       </header>
       <div className="min-h-0 flex-1 overflow-y-auto px-2 py-2">
         {panel.mode === "choose" ? (

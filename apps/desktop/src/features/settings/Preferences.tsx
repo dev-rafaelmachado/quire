@@ -194,7 +194,7 @@ export function Preferences({ config }: { config: ConfigView }) {
                             type="button"
                             disabled={!editable}
                             onClick={() => update(r.name, { preset: suggested })}
-                            className="mt-1 block text-xs text-acc underline decoration-dotted disabled:opacity-60"
+                            className="mt-1 block text-xs text-acc underline decoration-dotted disabled:text-line-strong"
                           >
                             {t("prefs.suggested", { preset: suggested })}
                           </button>

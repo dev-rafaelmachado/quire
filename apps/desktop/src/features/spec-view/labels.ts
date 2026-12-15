@@ -1,9 +1,15 @@
+import { t } from "../../lib/i18n";
 import type { InstanceSummary, SpecDetail } from "../../lib/ipc";
 
 /** Tab label: the file name without extension (`gates.jsonl` -> `gates`). */
 export function tabLabel(file: string): string {
   const dot = file.lastIndexOf(".");
   return dot > 0 ? file.slice(0, dot) : file;
+}
+
+/** "2 versões entre 3 cópias": the words of the header and of the queue for the same count (FIL-03). */
+export function versionsText(versions: number, copies: number): string {
+  return t("queue.detail.versions", { n: versions, copies: t("queue.detail.copies", { n: copies }) });
 }
 
 /** Worktree name shown next to the branch: `parent/repo` for worktrees, `repo` for checkouts. */

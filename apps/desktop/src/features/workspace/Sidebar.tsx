@@ -197,7 +197,7 @@ function PresetSuggestion({ project, preset }: { project: ProjectSummary; preset
           setBusy(true);
           void apply(project.name, preset).finally(() => setBusy(false));
         }}
-        className="flex-none rounded-[5px] px-1.5 py-0.5 font-medium underline decoration-dotted hover:bg-acc/15 disabled:opacity-60"
+        className="flex-none rounded-[5px] px-1.5 py-0.5 font-medium underline decoration-dotted hover:bg-acc/15 disabled:text-line-strong"
       >
         {t("sidebar.usePreset", { preset })}
       </button>

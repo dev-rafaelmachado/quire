@@ -1,5 +1,8 @@
 import { useEffect, useRef, useState } from "react";
 import { t } from "../../lib/i18n";
+import { ofFile, useLint } from "../problems/analysed";
+import { useProblems } from "../problems/store";
+import { useSpecView } from "../spec-view/store";
 import type { EditorHandle } from "./codemirror";
 import { useEditor } from "./store";
 
@@ -41,6 +44,7 @@ export function EditorPane({ onChange, onReady }: { onChange?: () => void; onRea
         onDirty: (dirty) => useEditor.getState().setDirty(dirty),
         onChange: () => changeRef.current?.(),
         onSave: () => void useEditor.getState().save(),
+        onLines: (lines) => useProblems.getState().setLines(lines),
       });
       handle.current = h;
       current = h;
@@ -58,6 +62,7 @@ export function EditorPane({ onChange, onReady }: { onChange?: () => void; onRea
       if (current === handle.current) current = null;
       handle.current = null;
       useEditor.getState().setGetText(null);
+      useProblems.getState().setLines(new Map());
       setReady(false);
     };
   }, [key, loaded]);
@@ -68,8 +73,34 @@ export function EditorPane({ onChange, onReady }: { onChange?: () => void; onRea
     if (b && handle.current) handle.current.markSaved(b.savedText);
   }, [savedVersion]);
 
+  // The problems go in with the text the lint read. While its version is not the one this text
+  // came from (a save not linted yet, the other side of a conflict), the earlier marks stay,
+  // without colour (LED-02, LED-03).
+  const { report, version, muted } = useLint();
+  const base = buffer?.base ?? null;
+  const name = buffer?.name;
+  useEffect(() => {
+    const b = useEditor.getState().buffer;
+    if (!ready || !b || !handle.current) return;
+    if (report === null) handle.current.setProblems(null);
+    else if (version === undefined || version === b.base) handle.current.setProblems({ analysed: b.savedText, problems: ofFile(report, b.name) });
+  }, [ready, report, version, base, name]);
+  useEffect(() => {
+    if (ready) handle.current?.setMuted(muted);
+  }, [ready, muted]);
+
+  // A navigation to a line of this file (a problem, a reference) lands in the editor (LED-04).
+  const line = useSpecView((s) => s.flashLine);
+  const of = useSpecView((s) => s.positionOf);
+  useEffect(() => {
+    const b = useEditor.getState().buffer;
+    if (!ready || !b || line === null || of?.file !== b.name || (of.instanceId !== null && of.instanceId !== b.instanceId)) return;
+    useSpecView.getState().requestPosition({});
+    handle.current?.goToSavedLine(line);
+  }, [ready, line, of]);
+
   return (
-    <div className="relative h-full min-h-0">
+    <div className="relative isolate h-full min-h-0">
       {!ready ? <p className="absolute top-6 left-10 m-0 text-muted">{t("editor.loading")}</p> : null}
       <div ref={host} className="h-full" data-testid="editor-host" />
     </div>

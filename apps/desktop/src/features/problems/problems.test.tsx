@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 // T14 (LNT-04, LNT-05): badges and the problems panel, on the whole app with a mocked IPC.
-import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { ConfigView, LintReport, ProjectSummary, SpecDetail } from "../../lib/ipc";
 
@@ -74,6 +74,7 @@ let report: LintReport = {
     { scope: "presets.mid", key: "extends", code: "legacy_preset_name", value: null },
     { scope: "presets", key: "sdd", code: "legacy_preset_table", value: null },
   ],
+  files: [],
   errorCount: 1,
   warningCount: 1,
 };
@@ -108,6 +109,7 @@ vi.mock("../../lib/ipc", () => ({
 vi.mock("../../lib/markdown/highlight", () => ({ highlight: async () => null, cachedHighlight: () => undefined, canHighlight: () => false }));
 
 const { App } = await import("../../App");
+const { tipOf } = await import("../../ui/tooltip.testing");
 const { useSpecView } = await import("../spec-view/store");
 const { useWorkspace } = await import("../workspace/store");
 const { problemMessage } = await import("./messages");
@@ -128,17 +130,32 @@ describe("structure problems", () => {
     const panel = await screen.findByRole("region", { name: "Problemas de estrutura" });
     expect(panel.textContent).toContain("DEF-01 está definido mais de uma vez (a primeira na linha 8)");
     expect(panel.textContent).toContain("informação · criterion-without-evidence · spec.md:9");
-    expect(panel.textContent).toContain('regra desconhecida "unknwon-id"');
-    expect(panel.textContent).toContain('presets.sdd.state.note: frase inválida em ci (" … ")');
-    expect(panel.textContent).toContain('projects.acme_lab.preset: nome de preset antigo; troque por "sdd"');
-    expect(panel.textContent).toContain('presets.mid.extends: nome de preset antigo; troque por "sdd"');
-    expect(panel.textContent).toContain("Uma tabela de preset usa o nome antigo; renomeie para [presets.sdd], junto com as subtabelas .lint e .state");
+    // LZO-03: the scope and the key on a line of their own, the message under it in at most two
+    // lines. The whole text of both stays in the page, and in the tooltip for the pointer.
+    const notices = within(panel).getByRole("list", { name: "Entradas do config.toml para revisar" });
+    const shown = within(notices).getAllByRole("listitem").map((li) => {
+      const where = li.querySelector<HTMLElement>("[data-notice-where]")!;
+      const text = li.querySelector<HTMLElement>("[data-notice-text]")!;
+      expect(where.className).toContain("whitespace-nowrap");
+      // The scope is cut before the key, which says what to fix.
+      expect([...where.children].map((el) => el.className)).toEqual(["min-w-0 truncate", "max-w-full flex-none truncate"]);
+      expect(text.className.split(" ")).toContain("line-clamp-2");
+      expect(tipOf(li)).toBe(`${where.textContent}: ${text.textContent}`);
+      return [where.textContent, text.textContent];
+    });
+    expect(shown).toEqual([
+      ["projects.acme_lab.lint.unknwon-id", "Regra desconhecida"],
+      ["presets.sdd.state.note.ci", 'Frase inválida: " … "'],
+      ["projects.acme_lab.preset", 'Nome de preset antigo; troque por "sdd"'],
+      ["presets.mid.extends", 'Nome de preset antigo; troque por "sdd"'],
+      ["presets.sdd", "Tabela com o nome antigo; renomeie para [presets.sdd], com .lint e .state"],
+    ]);
     expect(panel.textContent).not.toContain("exban");
     fireEvent.click(screen.getByRole("button", { name: /T3 não tem o campo Requirement/ }));
     await waitFor(() => expect(useSpecView.getState().file).toBe("tasks.md"));
 
     // The scan thread linted again after a change: the panel and the counts follow.
-    report = { problems: report.problems.filter((p) => p.rule !== "duplicate-id"), warnings: [], errorCount: 0, warningCount: 1 };
+    report = { problems: report.problems.filter((p) => p.rule !== "duplicate-id"), warnings: [], files: [], errorCount: 0, warningCount: 1 };
     await act(async () => lintChanged?.({ payload: { instanceIds: [10] } }));
     await waitFor(() => expect(screen.queryByText(/DEF-01 está definido/)).toBeNull());
     await waitFor(() => expect(screen.getAllByLabelText("0 erros e 1 aviso de estrutura")).toHaveLength(1));

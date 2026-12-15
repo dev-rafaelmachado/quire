@@ -185,6 +185,9 @@ function SpecColumn() {
     const el = scroller.current;
     if (!el || !shownDoc) return;
     if (flashLine === null && anchor === null && scrollTo === null) return;
+    // In Editar and Dividir this column is only there until the file's editor loads, and the line
+    // is for the editor (LED-04). A file that cannot be edited goes back to Ler, and lands here.
+    if (flashLine !== null && mode !== "read") return;
     useSpecView.getState().requestPosition({});
     if (scrollTo !== null) el.scrollTop = scrollTo;
     if (anchor !== null) {
@@ -206,7 +209,7 @@ function SpecColumn() {
         window.setTimeout(() => target.classList.remove("ref-flash"), 1600);
       });
     }
-  }, [shownDoc, flashLine, anchor, scrollTo, scrollRequest, navigate]);
+  }, [shownDoc, flashLine, anchor, scrollTo, scrollRequest, navigate, mode]);
 
   // A search result: scroll to its section and highlight the terms (SRC-06).
   const pendingLine = useSpecView((s) => s.pendingLine);
@@ -574,6 +577,14 @@ export function useRightColumn(): { kind: "tasks" | "lessons" | "outline" | "ref
   if (tab === "gates.jsonl") return { kind: lessons ? "lessons" : null, width: 320 };
   if (tab === "lessons.jsonl") return { kind: null, width: 248 };
   return { kind: hasOutline ? "outline" : null, width: 248 };
+}
+
+/** Drops what the reader asked to see in the right column (problems, references). Its panel over
+ *  the content has a single close button (LZO-04): closing it leaves the file's own column, so the
+ *  outline is there the next time. */
+export function closeAsked(): void {
+  useProblems.getState().setOpen(false);
+  useReferences.getState().closePanel();
 }
 
 /** Right column: task detail, lessons beside the gates, or the outline of the file. */

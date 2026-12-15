@@ -34,7 +34,7 @@ function read(over: Partial<SpecStatus> = {}): SpecStatus {
 }
 
 function lint(errors: number, warnings: number): LintReport {
-  return { problems: [], warnings: [], errorCount: errors, warningCount: warnings };
+  return { problems: [], warnings: [], files: [], errorCount: errors, warningCount: warnings };
 }
 
 function detail(over: Partial<SpecDetail> = {}): SpecDetail {

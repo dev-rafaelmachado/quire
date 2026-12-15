@@ -101,6 +101,22 @@ export const useColumns = create<ColumnsState>((set, get) => ({
   },
 }));
 
+/** Whether the right column is open as a panel over the content. The panel brings its own close
+ *  button, so what is inside shows none (LZO-04). */
+export function useOverContent(): boolean {
+  return useColumns((s) => s.open === "right");
+}
+
+/** Shows the right column, for a click that asks for its content (LZO-02): the panel over the
+ *  content below L1, the docked column otherwise. Expanding a collapsed column is kept, like the
+ *  toggle button does. */
+export function showRight(): void {
+  const { collapsed, open, setCollapsed, setOpen } = useColumns.getState();
+  const mode = columnMode("right", window.innerWidth, collapsed.right, open);
+  if (mode === "closed") setOpen("right");
+  else if (mode === "collapsed") setCollapsed("right", false);
+}
+
 /** Waits for pending writes (tests). */
 export function settled(): Promise<unknown> {
   return writes;

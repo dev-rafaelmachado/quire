@@ -346,7 +346,7 @@ function resumeHook(): void {
 function zoomHook(): void {
   const value = devParam("zoom");
   if (value === null) return;
-  setZoom(Number(value), { save: false, notice: false });
+  setZoom(Number(value), { save: false });
 }
 
 const STATUS_DEMOS = ["statusloading", "statuserror", "statusnotasks", "statusnogates", "statusgatesunreadable", "statuslintunavailable", "statusalldone"] as const;
@@ -392,14 +392,14 @@ function specStatusHook(): void {
       }
       if (which === "statuserror") {
         useSpecStatus.setState({ instanceId: id, status: null, error: { code: "index_busy", message: "index busy: database is locked" } });
-        useProblems.setState({ instanceId: id, report: { problems: [], warnings: [], errorCount: 1, warningCount: 2 }, error: null });
+        useProblems.setState({ instanceId: id, report: { problems: [], warnings: [], files: [], errorCount: 1, warningCount: 2 }, error: null });
         return;
       }
       useSpecStatus.setState({ instanceId: id, status: demoStatus(which), error: null });
       useProblems.setState(
         which === "statuslintunavailable"
           ? { instanceId: id, report: null, error: { code: "index_busy", message: "" } }
-          : { instanceId: id, report: { problems: [], warnings: [], errorCount: 1, warningCount: 2 }, error: null },
+          : { instanceId: id, report: { problems: [], warnings: [], files: [], errorCount: 1, warningCount: 2 }, error: null },
       );
     }, 600);
   });

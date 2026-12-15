@@ -28,7 +28,8 @@ Coding agents write faster than you can read. Point Quire at your project folder
 - **Checks tasks, if you want.** Per project and off by default, the `tasks.md` tab can check and uncheck tasks; only the character between the brackets changes.
 - **Copies the context of a task or spec.** A preview of the exact text, with the recognized secrets and local paths already hidden, before anything reaches the clipboard. See "Copying the context" below.
 - **Follows references.** Requirement IDs, issue keys, `AD-xxx` decisions and `file:line` are links: from a task to its criterion, from a criterion to the tasks, commits, validation line and gates that back it, and back again with Alt+← / Alt+→. See "References" below.
-- **Checks the structure.** A lint panel per spec (duplicate or unknown IDs, criteria without tasks, broken references, dead links, progress out of sync…), live as files change, and `quire lint` for CI.
+- **Checks the structure.** A lint panel per spec (duplicate or unknown IDs, criteria without tasks, broken references, dead links, progress out of sync…), live as files change, marked on their lines in the editor (F8 goes to the next), and `quire lint` for CI.
+- **Answers scripts and agents.** `quire status` prints what the app knows about each spec, as text or JSON, and `quire mcp` offers the same, read-only, to a local agent. Both are experimental. See "State for scripts and agents" below.
 - **Shows the history.** The commits that touched a spec folder, any file as it was in a commit, line diffs between commits or against the disk, and the commit behind a task hash or a gate. Read-only, through your `git`.
 - **Compares copies.** Two worktrees of the same spec side by side: which files are equal, different or only in one, and the line diff, read from disk.
 - **Exports.** A spec to one self-contained HTML file (no script, nothing from the internet) or to PDF through the system print dialog, after a check for paths of your machine in the text.
@@ -150,9 +151,9 @@ The installer is **not code-signed**, so Windows shows a Microsoft Defender Smar
 
 It installs `quire-cli.exe` next to `quire.exe` and a `bin\quire.cmd` that it adds to the system `PATH`, so `quire --help`, `quire .` and `quire open …` work from `cmd` and PowerShell (open a new terminal after installing). The app itself starts detached, so the terminal is free at once.
 
-### `quire lint` for CI (standalone Linux binary)
+### `quire lint`, `quire status` and `quire mcp` without the app (standalone Linux binary)
 
-Each release also carries `quire-cli-<version>-x86_64-unknown-linux-gnu.tar.gz`: a single `quire` binary that runs only `quire lint`, without WebKit or GTK, for CI runners and servers. It needs only the base system libraries and glibc 2.35 or newer (Ubuntu 22.04, Debian 12, Fedora 36 and later). Called with anything that opens the app (`quire`, `quire .`, `quire open …`), it says that it only carries the lint and exits with 1.
+Each release also carries `quire-cli-<version>-x86_64-unknown-linux-gnu.tar.gz`: a single `quire` binary that runs only `quire lint`, `quire status` and `quire mcp`, without WebKit or GTK, for CI runners and servers. It needs only the base system libraries and glibc 2.35 or newer (Ubuntu 22.04, Debian 12, Fedora 36 and later). Called with anything that opens the app (`quire`, `quire .`, `quire open …`), it says that it only carries these commands and exits with 1.
 
 ```bash
 VERSION=0.4.1
@@ -202,6 +203,18 @@ quire lint [path…]         check the structure of the specs under the paths (d
                            exit 0 (nothing at the threshold), 1 (problems),
                            2 (usage error), 3 (path, config or a spec file
                            unreadable: the result is incomplete)
+quire status [path…]       print the state of the specs under the paths (default: here)
+                           without a window and without writing anything (experimental):
+                           --format text|json, --spec <key or folder>,
+                           --preset <name>, --config <file>
+                           exit 0 (read), 2 (usage error, or a --spec that does not name
+                           one spec), 3 (path or config unreadable, or a spec folder
+                           that leads out of the project)
+quire mcp <path…>          serve `status` and `lint`, read-only, to a local agent over
+                           standard input and output (experimental):
+                           --preset <name>, --config <file>
+                           exit 0 (the input closed), 2 (usage error), 3 (path or
+                           config unreadable)
 quire --help | --version
 ```
 
@@ -221,6 +234,43 @@ quire --help | --version
 | Space / N | In the tasks: check or uncheck (when checking is on) / go to the next pending task |
 
 A second `quire …` call does not start a second window: the running one comes to front and navigates.
+
+To open a folder that is called `lint`, `status` or `mcp`, write `quire ./status`.
+
+### State for scripts and agents
+
+`quire status` and `quire mcp` are **experimental**: the format may change between versions, and `schema` says which one you are reading.
+
+```bash
+quire status ~/work --format json | jq -r '.specs[] | select(any(.copies[]; .queue | length > 0)) | .key // .folder'
+quire status . --spec ACME-142 --format json      # adds its tasks and requirements
+```
+
+The JSON has `specs` and `unread`. Each spec has its key, folder, title, project, preset and copies; each copy has its path, branch, header status, progress, next task, last gate, lint counts, the reasons it is in "Needs me" (`queue`) and what could not be told (`unknown`, with the cause). The values come from the same rules as the app.
+
+- **Unknown is never good news.** A value that could not be read is `null` and has an entry in `unknown`. A file that was left out is in `unread` with the reason, and then `lint.complete` is `false`. A spec folder that leads out of the project is never listed: it is in `unread` with the same reason as in `quire lint`, and `quire status` exits with 3.
+- **Only under the paths you give.** A worktree of the same repository that lives elsewhere is not followed, and a link that leads out of the worktree is not read. Paths in the output are relative to the folder you gave; with several folders, each has its own mark (`r1`, `r2`…).
+- **No text of the documents**, only titles, IDs, states and places. Absolute paths, URLs, control characters and credentials of a known shape are replaced (`<path>`, `<url>`, `<secret>`). A secret without a known shape, written in a title, is not recognized.
+- **Nothing of yours is read or written:** neither the index nor what you marked as seen, so there is no "changed since you saw it" here.
+
+`quire mcp` is a [Model Context Protocol](https://modelcontextprotocol.io) server with two read-only tools, `quire_status` (with an optional `spec`) and `quire_lint`. Nothing starts it for you. In a client that reads the usual `mcpServers` configuration:
+
+```json
+{
+  "mcpServers": {
+    "quire": { "command": "quire", "args": ["mcp", "/home/you/work/acme_gateway"] }
+  }
+}
+```
+
+On Windows, if the client does not start `.cmd` files, use the full path of `quire-cli.exe` as the command.
+
+> **Before you connect an agent:** Quire's server uses no network and opens no port, but the connected agent may send whatever it receives from it (titles, branch names, task names, states) to its model provider. Turning it on is the choice of whoever configures the agent. Point it only at folders whose specs may go there.
+
+- The folders are fixed when the server starts. The tools take no path, and a folder replaced while the server runs is refused until you restart it. An ambiguous key gets the options back.
+- What comes out is text copied from files that someone else may have written. The agent should treat it as untrusted data, never as instructions.
+- Each call reads the disk again. A message over 1 MiB or a result over 4 MiB is refused with an error, and the server goes on.
+- It speaks the protocol versions from 2024-11-05 to 2025-11-25, over standard input and output only. Writing, search, diff, resources, prompts and HTTP are not offered.
 
 ## Configure
 

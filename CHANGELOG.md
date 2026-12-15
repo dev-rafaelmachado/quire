@@ -18,6 +18,25 @@ Windows installer accepts only numeric versions.
 - **Known limit, the filter of the context:** it recognizes known formats and names. A secret
   with neither, a path with spaces and no quotes outside the folders Quire knows, and the
   addresses of ordinary sites pass. Read the text before copying.
+- **`quire status` (experimental):** prints what the app knows about each spec under the folders
+  you give, as text or JSON, without a window: copies, header status, progress, next task, last
+  gate, lint counts, why it needs you and what could not be told. `--spec` adds the tasks and the
+  requirements of one spec. It reads neither the index nor what you marked as seen, writes
+  nothing and includes no text of the documents.
+- **`quire mcp` (experimental):** a read-only server for a local agent, over standard input and
+  output, with two tools, `quire_status` and `quire_lint`. The folders are fixed when it starts
+  and the tools take no path. Quire uses no network, but the connected agent may send what it
+  receives to its model provider: read the README before you turn it on.
+- **Both work in the standalone Linux binary** and in the Windows console helper. To open a
+  folder that is called `status` or `mcp`, write `quire ./status`.
+- **Structure problems while you edit:** in Editar and Dividir, each line with a problem has an
+  icon beside it and an underline, with the message on hover. F8 and Shift+F8 go from one to the
+  next, open the message and say it to a screen reader. The editing bar counts the errors and
+  warnings of the copy and opens a list that takes the cursor to each one, in other files too.
+  The check reads the files on disk: it runs when you save and when a file changes, never while
+  you type. Until you save, the result is marked as out of date, the marks follow the text and an
+  item whose line you deleted cannot be opened. Nothing is written or sent by it.
+- **The outline in Dividir:** "Neste arquivo", over the preview, goes to a section.
 - **Folders that lead out of the project (SKI-51):** the scan, the structure check, the watcher
   and the notice of leftover temporary files now open a spec folder and prove it is inside the
   project before listing it. One that leads outside, through a symbolic link or a junction, is
@@ -43,6 +62,22 @@ Windows installer accepts only numeric versions.
   and upgraded in one step that an interruption does not lose.
 - **Windows is tested only in CI:** OneDrive and other real synchronization, a managed corporate
   profile and a second real account were not tested.
+- **Narrow and zoomed windows:** at 960 px, also with a zoom of 150%, the icons at the right of
+  the header stay whole. Asking for the notices opens the panel, which has one close button, and
+  Esc closes it and gives the focus back. Each notice about `config.toml` takes fewer lines.
+  "Compare the two" keeps its distance from the status bar.
+- **Long names in the header:** the branch is cut before the project, also while two copies are
+  compared, and the hint has both names in full.
+- **Zoom in the status bar:** "Zoom N%" stays while the zoom is not 100%.
+- **One count of versions:** the header and the queue now count different contents, not copies,
+  and use the same words ("2 versions across 3 copies").
+- **Queue:** every row that opens something ends with an arrow. Disabled buttons are easier to
+  read in both themes. The notice "No spec found for …" leaves when you close it or go somewhere
+  else, when the queue changes or when a new request arrives.
+- **Half the `git` processes after a save:** the check of the configuration that v0.4.1 added
+  before each `git` call doubled the processes of every refresh of the list. The folders, the
+  branch and the address of `origin` now come with fewer calls, so a refresh starts as many as
+  in v0.4.0. The check still runs right before each call.
 
 ## v0.4.1
 

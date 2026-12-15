@@ -66,8 +66,10 @@ interface SpecViewState {
   anchor: string | null;
   /** Scroll position to restore once the file is rendered (back and forward, REF-07). */
   scrollTo: number | null;
+  /** The file the position is of: an editor still open on another one leaves it alone (LED-04). */
+  positionOf: { instanceId: number | null; file: string } | null;
   /** Asks for the position of a navigation; `null` fields clear it. */
-  requestPosition: (p: { line?: number | null; anchor?: string | null; scrollTop?: number | null }) => void;
+  requestPosition: (p: { line?: number | null; anchor?: string | null; scrollTop?: number | null; of?: { instanceId: number | null; file: string } | null }) => void;
   /** Shows a file of the open spec: its tab, or the "outros" tab on that file. */
   showFile: (file: string) => Promise<void>;
   /** Message about a change made outside the app (WAT-04). */
@@ -217,7 +219,8 @@ export const useSpecView = create<SpecViewState>((set, get) => ({
   flashLine: null,
   anchor: null,
   scrollTo: null,
-  requestPosition: ({ line = null, anchor = null, scrollTop = null }) => set({ flashLine: line, anchor, scrollTo: scrollTop }),
+  positionOf: null,
+  requestPosition: ({ line = null, anchor = null, scrollTop = null, of = null }) => set({ flashLine: line, anchor, scrollTo: scrollTop, positionOf: of }),
   notice: null,
   setNotice: (notice) => set({ notice }),
   origin: "direct",
