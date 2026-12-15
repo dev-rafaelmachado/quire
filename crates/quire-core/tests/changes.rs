@@ -88,7 +88,7 @@ fn bench() -> Bench {
     fs::create_dir_all(db.parent().unwrap()).unwrap();
     reconcile(&db, &ws);
     let dir = root.join("cache/user-state");
-    ensure_dir(&dir).unwrap();
+    let dir = ensure_dir(&dir).unwrap();
     let (mut store, _) = SeenStore::open(&dir, Limits::default()).unwrap();
     let infos = instances(&db);
     assert_eq!(infos.len(), 300);
