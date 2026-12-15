@@ -73,7 +73,8 @@ fn a_crash_before_the_rename_keeps_the_original() {
         quire_core::scan::list_files(dir.path(), dir.path()),
         vec!["spec.md".to_owned()]
     );
-    write::remove_orphan_temp(dir.path(), dir.path(), &orphans[0].name, &orphans[0].token).unwrap();
+    let token = orphans[0].token.as_deref().unwrap();
+    write::remove_orphan_temp(dir.path(), dir.path(), &orphans[0].name, token).unwrap();
     assert!(
         write::orphan_temps(dir.path(), dir.path())
             .unwrap()

@@ -90,7 +90,7 @@ export const commands = {
 	 *  Temporary files of the write pipeline left in the spec folder by a crash (SAV-10). A folder
 	 *  that leads out of the worktree is an error with its reason, not an empty list (ESC-03).
 	 */
-	orphanTemps: (instanceId: number, options?: InvokeOptions) => __TAURI_INVOKE<OrphanTemp[]>("orphan_temps", { instanceId }, options),
+	orphanTemps: (instanceId: number, options?: InvokeOptions) => __TAURI_INVOKE<OrphanTemp_Serialize[]>("orphan_temps", { instanceId }, options),
 	/**
 	 *  The link `name` of the spec folder that C4a left out: origin, written target, destination
 	 *  and what the session allows, without reading the destination (SCU-01, SCU-04).
@@ -1492,11 +1492,38 @@ export type Origin_Serialize =
 /**  A file changed since last seen (A3c), opened with its diff. */
 { kind: "changed"; file: string };
 
-/**  A temporary file left in a spec folder, as it was listed. */
-export type OrphanTemp = {
+/**
+ *  A temporary file left in a spec folder, or what an interrupted removal left there with a name
+ *  of one, as it was listed.
+ */
+export type OrphanTemp = OrphanTemp_Serialize | OrphanTemp_Deserialize;
+
+/**
+ *  A temporary file left in a spec folder, or what an interrupted removal left there with a name
+ *  of one, as it was listed.
+ */
+export type OrphanTemp_Deserialize = {
 	name: string,
-	/**  Says which file this is, and in which folder; sent back to remove it ([`Dir::token`]). */
-	token: string,
+	/**
+	 *  Says which file this is, and in which folder; sent back to remove it ([`Dir::token`]).
+	 *  `None`: it may be a file of the person ([`is_set_apart`]). It is only shown, and
+	 *  [`remove_orphan_temp`] refuses it.
+	 */
+	token?: string | null,
+};
+
+/**
+ *  A temporary file left in a spec folder, or what an interrupted removal left there with a name
+ *  of one, as it was listed.
+ */
+export type OrphanTemp_Serialize = {
+	name: string,
+	/**
+	 *  Says which file this is, and in which folder; sent back to remove it ([`Dir::token`]).
+	 *  `None`: it may be a file of the person ([`is_set_apart`]). It is only shown, and
+	 *  [`remove_orphan_temp`] refuses it.
+	 */
+	token: string | null,
 };
 
 /**  What the interface needs of a pair, without its texts. */

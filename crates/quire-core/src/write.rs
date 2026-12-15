@@ -177,7 +177,7 @@ pub enum WriteError {
     #[error("the file or its folder is not the one that was listed")]
     Replaced,
     /// The same, or the system refused the removal, and an entry of the folder was left with a new
-    /// name, which the text gives (ESC-02, Unix).
+    /// name, which the text gives; it is never offered for removal (ESC-02, Unix).
     #[error("{0}")]
     Left(String),
     #[error("the file is read-only")]
@@ -210,7 +210,8 @@ impl WriteError {
             Self::BrokenLink => "write_broken_link",
             Self::Outside => "write_outside_worktree",
             Self::Repointed => "write_external_changed",
-            Self::Replaced | Self::Left(_) => "write_replaced",
+            Self::Replaced => "write_replaced",
+            Self::Left(_) => "write_left",
             Self::ReadOnly => "write_read_only",
             Self::ForeignOwner => "write_foreign_owner",
             Self::UnreliableFs(_) => "write_unreliable_fs",
@@ -405,47 +406,80 @@ pub fn temp_name(name: &str, pid: u32, counter: u64) -> String {
     format!(".{name}.quire-{pid}-{counter}.tmp")
 }
 
-/// A temporary file left by a crash between the write and the rename (SAV-10).
+/// The `<name>` of [`temp_name`] for an entry that [`Dir::remove`] renames before it removes it.
+pub(crate) const SET_APART: &str = "removing";
+
+/// A name of [`temp_name`]: a temporary file left by a crash between the write and the rename
+/// (SAV-10), or an entry that a removal set apart ([`is_set_apart`]).
 pub fn is_quire_temp(name: &str) -> bool {
-    let Some(rest) = name.strip_prefix('.').and_then(|r| r.strip_suffix(".tmp")) else {
-        return false;
-    };
-    let Some(pos) = rest.rfind(".quire-") else {
-        return false;
-    };
+    temp_base(name).is_some()
+}
+
+/// The name [`Dir::remove`] gives an entry before it removes it. Found in a folder, it was left by
+/// a removal that stopped halfway, and may be a file of the person that had taken the place of the
+/// temporary one: it is never removed by Quire (ESC-02).
+///
+/// Letters are compared without case, as some file systems do. The temporary file of a save into a
+/// file called exactly `removing` has the same name, and is treated the same way: nothing tells
+/// the two apart.
+pub fn is_set_apart(name: &str) -> bool {
+    temp_base(&name.to_ascii_lowercase()) == Some(SET_APART)
+}
+
+/// The `<name>` of a name of [`temp_name`].
+fn temp_base(name: &str) -> Option<&str> {
+    let rest = name.strip_prefix('.')?.strip_suffix(".tmp")?;
+    let pos = rest.rfind(".quire-")?;
     let (base, tail) = (&rest[..pos], &rest[pos + ".quire-".len()..]);
     let mut parts = tail.split('-');
     let numeric =
         |p: Option<&str>| p.is_some_and(|s| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit()));
-    !base.is_empty() && numeric(parts.next()) && numeric(parts.next()) && parts.next().is_none()
+    (!base.is_empty() && numeric(parts.next()) && numeric(parts.next()) && parts.next().is_none())
+        .then_some(base)
 }
 
-/// A temporary file left in a spec folder, as it was listed.
+/// A temporary file left in a spec folder, or what an interrupted removal left there with a name
+/// of one, as it was listed.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
 #[cfg_attr(feature = "specta", derive(specta::Type))]
 pub struct OrphanTemp {
     pub name: String,
     /// Says which file this is, and in which folder; sent back to remove it ([`Dir::token`]).
-    pub token: String,
+    /// `None`: it may be a file of the person ([`is_set_apart`]). It is only shown, and
+    /// [`remove_orphan_temp`] refuses it.
+    pub token: Option<String>,
 }
 
 /// Temporary files of the pipeline left in `dir`, a spec folder of `worktree` (SAV-10). Never
 /// removed by the app on its own. A folder that leads out of the worktree is refused before it is
 /// listed (ESC-02). A file the file system cannot identify is not offered: it could not be told
 /// from another one on the click.
+///
+/// What an interrupted removal set apart ([`is_set_apart`]) is listed too, whatever it is, always
+/// without a token: only the person can say if it is theirs.
 pub fn orphan_temps(worktree: &Path, dir: &Path) -> Result<Vec<OrphanTemp>, ScopeError> {
     let dir = Dir::open(worktree, dir)?;
     let mut out = Vec::new();
     for (name, kind) in dir.entries()? {
-        if kind != Kind::File || !name.to_str().is_some_and(is_quire_temp) {
+        let Some(text) = name.to_str().filter(|n| is_quire_temp(n)) else {
+            continue;
+        };
+        let mut push = |token| {
+            out.push(OrphanTemp {
+                name: text.to_owned(),
+                token,
+            });
+        };
+        if is_set_apart(text) {
+            push(None);
+            continue;
+        }
+        if kind != Kind::File {
             continue;
         }
         match dir.token(&name) {
-            Ok(Some(token)) => out.push(OrphanTemp {
-                name: name.to_string_lossy().into_owned(),
-                token,
-            }),
+            Ok(Some(token)) => push(Some(token)),
             Ok(None) => {}
             // Gone since the listing: the save finished.
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
@@ -458,7 +492,8 @@ pub fn orphan_temps(worktree: &Path, dir: &Path) -> Result<Vec<OrphanTemp>, Scop
 /// Removes one orphan temporary file, on an explicit click (SAV-10). Only a name of the
 /// pipeline's temporary files is accepted, and only while the folder and the file are still the
 /// ones [`orphan_temps`] listed with `token` (ESC-02): the folder is opened and proven again, and
-/// the removal goes through the open folder, as [`Dir::remove`] says.
+/// the removal goes through the open folder, as [`Dir::remove`] says. What an earlier removal set
+/// apart is refused, with any token.
 pub fn remove_orphan_temp(
     worktree: &Path,
     dir: &Path,
@@ -483,6 +518,7 @@ pub fn remove_orphan_temp(
     dir.remove(std::ffi::OsStr::new(name), token)
         .map_err(|e| match e {
             RemoveError::Changed => WriteError::Replaced,
+            e @ RemoveError::SetApart => WriteError::Refused(e.to_string()),
             e @ RemoveError::Left { .. } => WriteError::Left(e.to_string()),
             e @ (RemoveError::Unsupported | RemoveError::Io(_)) => io(e.to_string()),
         })
@@ -1252,6 +1288,18 @@ mod tests {
             ".spec.md.quire-1-2-3.tmp",
         ] {
             assert!(!is_quire_temp(other), "{other}");
+            assert!(!is_set_apart(other), "{other}");
+        }
+        // What a removal sets apart is told from the temporary files of a save.
+        for apart in [".removing.quire-1-2.tmp", ".REMOVING.quire-1-2.tmp"] {
+            assert!(is_quire_temp(apart) && is_set_apart(apart), "{apart}");
+        }
+        for save in [
+            name.as_str(),
+            ".removing.md.quire-1-2.tmp",
+            ".x.removing.quire-1-2.tmp",
+        ] {
+            assert!(is_quire_temp(save) && !is_set_apart(save), "{save}");
         }
     }
 
@@ -2116,7 +2164,8 @@ mod tests {
                 // What is left is a temporary file the app knows and offers to remove (SAV-10);
                 // removing it does not touch the new file, and the name can still be created.
                 for tmp in orphan_temps(d.path(), d.path()).unwrap() {
-                    remove_orphan_temp(d.path(), d.path(), &tmp.name, &tmp.token).unwrap();
+                    let token = tmp.token.as_deref().unwrap();
+                    remove_orphan_temp(d.path(), d.path(), &tmp.name, token).unwrap();
                 }
                 if disk.is_some() {
                     complete += 1;
@@ -2178,7 +2227,8 @@ mod tests {
         let listed = orphan_temps(d.path(), d.path()).unwrap();
         assert_eq!(listed.len(), 1);
         assert_eq!(listed[0].name, orphan);
-        let remove = |name: &str| remove_orphan_temp(d.path(), d.path(), name, &listed[0].token);
+        let token = listed[0].token.as_deref().unwrap();
+        let remove = |name: &str| remove_orphan_temp(d.path(), d.path(), name, token);
         for name in ["spec.md", "../.spec.md.quire-1-1.tmp"] {
             assert!(matches!(remove(name), Err(WriteError::Refused(_))));
         }
@@ -2188,7 +2238,7 @@ mod tests {
     }
 
     /// ESC-02: what took the place of the temporary file after its check is put back, or is named
-    /// by the error; a crash in between leaves a name that is listed again.
+    /// by the error; a crash in between leaves a name that is listed, and only listed.
     #[cfg(unix)]
     #[test]
     fn esc_02_a_file_that_takes_the_place_of_a_temporary_is_never_removed() {
@@ -2207,18 +2257,19 @@ mod tests {
                 2 => {
                     // What a crash here would leave: the notice lists every file named so.
                     let name = path.file_name().unwrap().to_str().unwrap();
-                    assert!(path.is_file() && is_quire_temp(name), "{name}");
+                    assert!(path.is_file() && is_set_apart(name), "{name}");
                     if taken_again {
                         fs::write(&at, b"another").unwrap();
                     }
                 }
                 _ => {}
             });
-            let r = remove_orphan_temp(d.path(), d.path(), &listed.name, &listed.token);
+            let token = listed.token.as_deref().unwrap();
+            let r = remove_orphan_temp(d.path(), d.path(), &listed.name, token);
             drop(hook);
             let e = r.unwrap_err();
-            assert_eq!(e.code(), "write_replaced");
             let user = if taken_again {
+                assert_eq!(e.code(), "write_left");
                 assert_eq!(fs::read(&orphan).unwrap(), b"another");
                 let mut left = orphan_temps(d.path(), d.path()).unwrap();
                 left.retain(|t| t.name != listed.name);
@@ -2226,11 +2277,93 @@ mod tests {
                 d.path().join(&left[0].name)
             } else {
                 assert_eq!(e, WriteError::Replaced);
+                assert_eq!(e.code(), "write_replaced");
                 orphan
             };
             assert_eq!(fs::read(user).unwrap(), b"of the user");
             assert_eq!(fs::read(d.path().join("kept")).unwrap(), b"partial");
         }
+    }
+
+    /// The token an entry of `dir` has, whatever its name: what a listing that offered it gave.
+    fn token_of(dir: &Path, name: &str) -> String {
+        let dir = Dir::open(dir, dir).unwrap();
+        dir.token(name.as_ref()).unwrap().unwrap()
+    }
+
+    /// `name` is listed without a token, and is refused, whole, with the token it would have.
+    fn only_recoverable(dir: &Path, name: &str, bytes: &[u8]) {
+        for _ in 0..2 {
+            let listed = orphan_temps(dir, dir).unwrap();
+            let item = listed.iter().find(|t| t.name == name).expect("listed");
+            assert_eq!(item.token, None, "{name}");
+            let r = remove_orphan_temp(dir, dir, name, &token_of(dir, name));
+            assert!(matches!(r, Err(WriteError::Refused(_))), "{name}: {r:?}");
+            assert_eq!(fs::read(dir.join(name)).unwrap(), bytes, "{name}");
+        }
+    }
+
+    /// ESC-02: a file of the person that was set apart and could not be put back is listed again,
+    /// never offered for removal, and the core refuses to remove it.
+    #[cfg(unix)]
+    #[test]
+    fn esc_02_a_file_that_could_not_be_put_back_is_only_recoverable() {
+        let d = tmpdir();
+        let user = b"of the user\r\n\0\xff".as_slice();
+        let orphan = d.path().join(temp_name("spec.md", 99, 1));
+        fs::write(&orphan, b"partial").unwrap();
+        let listed = orphan_temps(d.path(), d.path()).unwrap().remove(0);
+        let at = orphan.clone();
+        let hook = crate::scope::swap_hook::install(move |_, n| match n {
+            1 => fs::write(&at, user).unwrap(),
+            2 => fs::write(&at, b"another").unwrap(),
+            _ => {}
+        });
+        let token = listed.token.unwrap();
+        let r = remove_orphan_temp(d.path(), d.path(), &listed.name, &token);
+        drop(hook);
+        assert!(matches!(r, Err(WriteError::Left(_))), "{r:?}");
+
+        let all = orphan_temps(d.path(), d.path()).unwrap();
+        assert_eq!(all.len(), 2, "{all:?}");
+        let apart = all.iter().find(|t| t.name != listed.name).unwrap();
+        only_recoverable(d.path(), &apart.name, user);
+
+        // The temporary file beside it is still offered, and goes alone.
+        let token = token_of(d.path(), &listed.name);
+        remove_orphan_temp(d.path(), d.path(), &listed.name, &token).unwrap();
+        assert!(!orphan.exists());
+        only_recoverable(d.path(), &apart.name, user);
+    }
+
+    /// ESC-02: the app stopped in the middle of a removal, here or on another system: the name is
+    /// already in the folder. A folder or link of that name, which has no token, is listed too.
+    #[test]
+    fn esc_02_what_a_crash_left_set_apart_is_only_recoverable() {
+        let d = tmpdir();
+        let apart = ".removing.quire-4294967295-18446744073709551615.tmp";
+        fs::write(d.path().join(apart), b"of the user").unwrap();
+        let folder = ".removing.quire-1-2.tmp";
+        fs::create_dir(d.path().join(folder)).unwrap();
+        // Temporary files of a save, one of them of a file that is called `removing.md`.
+        let saves = [".removing.md.quire-1-2.tmp", ".spec.md.quire-1-2.tmp"];
+        for name in saves {
+            fs::write(d.path().join(name), b"partial").unwrap();
+        }
+        only_recoverable(d.path(), apart, b"of the user");
+        for listed in orphan_temps(d.path(), d.path()).unwrap() {
+            let save = saves.contains(&listed.name.as_str());
+            assert_eq!(listed.token.is_some(), save, "{listed:?}");
+            if let Some(token) = listed.token {
+                remove_orphan_temp(d.path(), d.path(), &listed.name, &token).unwrap();
+            }
+        }
+        let mut left: Vec<_> = orphan_temps(d.path(), d.path()).unwrap();
+        left.sort_by(|a, b| a.name.cmp(&b.name));
+        let names: Vec<_> = left.iter().map(|t| t.name.as_str()).collect();
+        assert_eq!(names, [folder, apart]);
+        assert!(saves.iter().all(|name| !d.path().join(name).exists()));
+        assert!(d.path().join(folder).is_dir());
     }
 
     // ---------------------------------------------------------------- conflicts (T13)

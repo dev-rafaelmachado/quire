@@ -448,7 +448,12 @@ fn esc_02_a_folder_swapped_after_the_listing_refuses_the_removal() {
     let spec = t.spec("acme-1");
     let listed = write::orphan_temps(&t.work, &spec).unwrap().remove(0);
     t.swap_spec();
-    let r = write::remove_orphan_temp(&t.work, &spec, &listed.name, &listed.token);
+    let r = write::remove_orphan_temp(
+        &t.work,
+        &spec,
+        &listed.name,
+        listed.token.as_deref().unwrap(),
+    );
     assert!(matches!(r, Err(WriteError::Outside)), "{r:?}");
     outside_kept(&t);
     assert!(t.work.join("before").join(TMP).exists());
@@ -459,7 +464,12 @@ fn esc_02_a_folder_swapped_after_the_listing_refuses_the_removal() {
     let listed = write::orphan_temps(&t.work, &spec).unwrap().remove(0);
     fs::rename(&spec, t.work.join("before")).unwrap();
     folder_link::make(&t.spec("acme-2"), &spec);
-    let r = write::remove_orphan_temp(&t.work, &spec, &listed.name, &listed.token);
+    let r = write::remove_orphan_temp(
+        &t.work,
+        &spec,
+        &listed.name,
+        listed.token.as_deref().unwrap(),
+    );
     assert!(matches!(r, Err(WriteError::Replaced)), "{r:?}");
     assert!(t.spec("acme-2").join(TMP).exists());
 }
@@ -480,7 +490,12 @@ fn esc_02_a_folder_swapped_during_the_removal_leaves_the_outside_alone() {
                 folder_link::make(&away, &from);
             }
         });
-        let r = write::remove_orphan_temp(&t.work, &spec, &listed.name, &listed.token);
+        let r = write::remove_orphan_temp(
+            &t.work,
+            &spec,
+            &listed.name,
+            listed.token.as_deref().unwrap(),
+        );
         drop(hook);
         assert!(t.work.join("before").exists(), "the hook ran");
         outside_kept(&t);
@@ -498,12 +513,23 @@ fn esc_02_a_temporary_replaced_after_the_listing_is_kept() {
     let listed = write::orphan_temps(&t.work, &spec).unwrap().remove(0);
     fs::rename(spec.join(TMP), spec.join("kept")).unwrap();
     fs::write(spec.join(TMP), "rest").unwrap();
-    let r = write::remove_orphan_temp(&t.work, &spec, &listed.name, &listed.token);
+    let r = write::remove_orphan_temp(
+        &t.work,
+        &spec,
+        &listed.name,
+        listed.token.as_deref().unwrap(),
+    );
     assert!(matches!(r, Err(WriteError::Replaced)), "{r:?}");
     assert!(spec.join(TMP).exists());
     // Listed again, it can be removed, and only it.
     let listed = write::orphan_temps(&t.work, &spec).unwrap().remove(0);
-    write::remove_orphan_temp(&t.work, &spec, &listed.name, &listed.token).unwrap();
+    write::remove_orphan_temp(
+        &t.work,
+        &spec,
+        &listed.name,
+        listed.token.as_deref().unwrap(),
+    )
+    .unwrap();
     assert!(!spec.join(TMP).exists());
     assert!(spec.join("spec.md").exists() && spec.join("kept").exists());
     outside_kept(&t);
