@@ -321,7 +321,8 @@ export const ptBR = {
   },
   instances: {
     open: { one: "Trocar instância da spec ({n} cópia)", other: "Trocar instância da spec ({n} cópias)" },
-    title: { one: "{n} versão de {folder}", other: "{n} versões de {folder}" },
+    openVersions: "Trocar instância da spec ({versions})",
+    title: "{versions} de {folder}",
     titleSame: { one: "{n} cópia de {folder}", other: "{n} cópias idênticas de {folder}" },
     hint: "Escolha a cópia que você quer ler.",
     list: "Instâncias",

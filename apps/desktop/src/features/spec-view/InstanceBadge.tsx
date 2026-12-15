@@ -4,7 +4,7 @@ import { useEffect, useRef, useState, type CSSProperties } from "react";
 import { t } from "../../lib/i18n";
 import type { InstanceSummary, SpecDetail } from "../../lib/ipc";
 import { Button, Chip, cx, tooltipProps } from "../../ui";
-import { ago, displayed, shortInstancePath, worktreeName } from "./labels";
+import { ago, displayed, shortInstancePath, versionsText, worktreeName } from "./labels";
 import { guard } from "../unsaved/store";
 import { useSpecView } from "./store";
 import { useCompare } from "../history/compare";
@@ -61,18 +61,20 @@ function Popover({ detail, onClose }: { detail: SpecDetail; onClose: () => void 
   }, [onClose]);
   if (!shown) return null;
   const n = detail.spec.instances.length;
-  const diverges = detail.spec.versionsBadge !== null;
+  const badge = detail.spec.versionsBadge;
+  const title =
+    badge !== null
+      ? t("instances.title", { versions: versionsText(badge, n), folder: detail.spec.folder })
+      : t("instances.titleSame", { n, folder: detail.spec.folder });
   return (
     <div
       ref={ref}
       role="dialog"
-      aria-label={diverges ? t("instances.title", { n, folder: detail.spec.folder }) : t("instances.titleSame", { n, folder: detail.spec.folder })}
+      aria-label={title}
       className="absolute top-[42px] right-0 z-20 flex w-[424px] flex-col gap-1 rounded-[var(--radius-xl)] border border-line bg-panel p-2 shadow-2xl"
     >
       <div className="px-3 pt-2 pb-1.5">
-        <p className="m-0 text-[13px] font-semibold">
-          {diverges ? t("instances.title", { n, folder: detail.spec.folder }) : t("instances.titleSame", { n, folder: detail.spec.folder })}
-        </p>
+        <p className="m-0 text-[13px] font-semibold">{title}</p>
         <p className="m-0 text-xs text-muted">{t("instances.hint")}</p>
       </div>
       <div role="radiogroup" aria-label={t("instances.list")} className="flex flex-col gap-0.5">
@@ -133,7 +135,9 @@ export function InstanceBadge() {
   const instance = detail ? displayed(detail) : undefined;
   if (!detail || !instance) return null;
   const branch = instance.branch ?? t("specView.detached");
-  const many = detail.spec.instances.length > 1;
+  const badge = detail.spec.versionsBadge;
+  const copies = detail.spec.instances.length;
+  const many = copies > 1;
   const content = (
     <>
       {/* One line whatever the branch length: long names are cut (the full name and the path are in
@@ -177,7 +181,7 @@ export function InstanceBadge() {
         data-instance-trigger
         aria-haspopup="dialog"
         aria-expanded={open}
-        aria-label={t("instances.open", { n: detail.spec.instances.length })}
+        aria-label={badge !== null ? t("instances.openVersions", { versions: versionsText(badge, copies) }) : t("instances.open", { n: copies })}
         aria-description={t("specView.instanceTitle", { branch, path: instance.path })}
         // The app's tooltip, like the rest of the header: the native one outlived the click
         // that opens the popover (T29).

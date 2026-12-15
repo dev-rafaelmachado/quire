@@ -323,7 +323,8 @@ export const en: Catalog = {
   },
   instances: {
     open: { one: "Switch spec instance ({n} copy)", other: "Switch spec instance ({n} copies)" },
-    title: { one: "{n} version of {folder}", other: "{n} versions of {folder}" },
+    openVersions: "Switch spec instance ({versions})",
+    title: "{versions} of {folder}",
     titleSame: { one: "{n} copy of {folder}", other: "{n} identical copies of {folder}" },
     hint: "Choose the copy you want to read.",
     list: "Instances",
