@@ -134,6 +134,10 @@ const { hover, tipOf } = await import("../ui/tooltip.testing");
 const zoomModule = await import("./zoom");
 const { useSpecStatus } = await import("../features/spec-status/store");
 const { CONTROLS_PANEL } = await import("../features/spec-view/SpecView");
+const { useProblems } = await import("../features/problems/store");
+const { useReferences } = await import("../features/references/store");
+const { useTasks } = await import("../features/tasks-view/store");
+const { TaskDetailPanel } = await import("../features/tasks-view/TaskDetailPanel");
 const getSpec = handlers["getSpec"]!;
 
 const originalHeight = window.innerHeight;
@@ -1497,5 +1501,88 @@ describe("adaptive layout (B7), review polish (T29)", () => {
       expect(trigger.tabIndex).toBe(0);
       expect(trigger.getAttribute("aria-description")).toContain(BRANCH);
     });
+  });
+});
+
+describe("the notices in the right column (LZO-02, LZO-04)", () => {
+  const OPEN = /Abrir o painel de problemas$/;
+  beforeEach(() => {
+    handlers["lintSpec"] = () => ({
+      problems: [{ rule: "duplicate-id", severity: "error", file: "spec.md", line: 11, params: { id: "ACME-01", first: "8" } }],
+      warnings: [{ scope: "projects.acme.lint", key: "duplicate-idd", code: "unknown_rule", value: "off" }],
+      errorCount: 1,
+      warningCount: 1,
+    });
+  });
+  afterEach(() => {
+    delete handlers["lintSpec"];
+    useProblems.setState({ open: false, report: null, instanceId: null });
+    useReferences.getState().closePanel();
+    useTasks.setState({ view: null, selected: null });
+  });
+  async function openApp(width: number) {
+    window.innerWidth = width;
+    useWorkspace.setState({ selectedSpecId: 5 });
+    render(<App />);
+    await within(await screen.findByRole("tabpanel")).findByText("Texto.");
+    return screen.findByRole("button", { name: OPEN });
+  }
+  /** The buttons of the right column that close something, by their name. */
+  const closers = () => [...rightBox().querySelectorAll("button")].map((b) => b.getAttribute("aria-label") ?? "").filter((n) => n.startsWith("Fechar"));
+
+  it.each([960, 738, 640])("at %i px a click on the count opens the panel at once, and Esc closes it and gives the focus back", async (width) => {
+    const count = await openApp(width);
+    act(() => count.focus());
+    fireEvent.click(count);
+    const panel = screen.getByRole("dialog", { name: "Painel de contexto" });
+    expect(within(panel).getByRole("region", { name: "Problemas de estrutura" })).toBeTruthy();
+    expect(panel.contains(document.activeElement)).toBe(true);
+    press("Escape");
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(document.activeElement).toBe(count);
+    expect(updateNavigation).not.toHaveBeenCalled();
+  });
+
+  it("with the column collapsed in a wide window, the click expands it", async () => {
+    navigation = { ...saved, layout: { sidebarCollapsed: false, rightCollapsed: true } };
+    const count = await openApp(1280);
+    await waitFor(() => expect(rightBox().hidden).toBe(true));
+    fireEvent.click(count);
+    expect(rightBox().hidden).toBe(false);
+    expect(screen.getByRole("region", { name: "Problemas de estrutura" })).toBeTruthy();
+  });
+
+  it("over the content the panel has one close button, and closing it leaves the outline for the next time", async () => {
+    const count = await openApp(960);
+    fireEvent.click(count);
+    expect(closers()).toEqual(["Fechar painel"]);
+    fireEvent.click(screen.getByRole("button", { name: "Fechar painel" }));
+    expect(screen.queryByRole("dialog")).toBeNull();
+    press("B", { ctrl: true, shift: true });
+    expect(within(screen.getByRole("dialog")).getByRole("navigation", { name: "Seções do arquivo" })).toBeTruthy();
+    expect(closers()).toEqual(["Fechar painel"]);
+  });
+
+  it("the references have one close button there too; docked, each keeps its own", async () => {
+    const count = await openApp(960);
+    act(() => useReferences.setState({ panel: { mode: "choose", key: "ACME-7", specs: [] } }));
+    press("B", { ctrl: true, shift: true });
+    expect(closers()).toEqual(["Fechar painel"]);
+    resize(1280);
+    expect(closers()).toEqual(["Fechar painel de citações"]);
+    fireEvent.click(count);
+    expect(closers()).toEqual(["Fechar painel de problemas"]);
+  });
+
+  it("the task detail goes back to the summary with an arrow, not with a second X", () => {
+    window.innerWidth = 960;
+    const view = { phases: [{ title: "Fase 1", done: 0, total: 1, tasks: [] }], details: [], done: 0, total: 1, next: null, checkbox: false, locked: null };
+    useTasks.setState({ view: view as never, selected: "T1" });
+    render(<Shell top={null} side={null} main={null} right={<TaskDetailPanel />} rightWidth={320} status={null} />);
+    press("B", { ctrl: true, shift: true });
+    expect(closers()).toEqual(["Fechar painel"]);
+    fireEvent.click(screen.getByRole("button", { name: "Voltar ao resumo das tarefas" }));
+    expect(useTasks.getState().selected).toBeNull();
+    expect(screen.getByRole("dialog")).toBeTruthy();
   });
 });

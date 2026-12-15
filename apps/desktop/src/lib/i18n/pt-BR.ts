@@ -263,6 +263,7 @@ export const ptBR = {
     gatesUnreadableHint: "As tarefas continuam aqui, sem o resultado do gate.",
     retry: "Tentar de novo",
     closeDetail: "Fechar detalhe",
+    backToSummary: "Voltar ao resumo das tarefas",
     closeDetailTip: "Fechar detalhe e ver o resumo das tarefas",
     summary: "Resumo das tarefas",
     phases: "Fases",

@@ -1,5 +1,6 @@
 import { CheckCheck, CircleDashed, CircleDot, CircleX, FileQuestion, ListChecks, ShieldCheck, TriangleAlert } from "lucide-react";
 import type { ReactNode } from "react";
+import { showRight } from "../../app/columns";
 import { errorText } from "../../lib/i18n/errors";
 import { t } from "../../lib/i18n";
 import type { CmdError, GateStatus, LastGate, TasksStatus } from "../../lib/ipc";
@@ -131,6 +132,7 @@ function openGates(): void {
 function openProblems(): void {
   useReferences.getState().closePanel();
   useProblems.getState().setOpen(true);
+  showRight();
 }
 
 function TasksItems({ tasks, canOpen }: { tasks: TasksStatus; canOpen: boolean }) {

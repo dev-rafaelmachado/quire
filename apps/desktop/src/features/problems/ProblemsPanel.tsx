@@ -1,6 +1,7 @@
 // The problems of the open copy (LNT-04): severity as icon and word, rule, translated message
 // and `file:line`, which opens the file at the line. Information is listed but never counted.
 import { CircleX, Info, TriangleAlert, X } from "lucide-react";
+import { useOverContent } from "../../app/columns";
 import { t } from "../../lib/i18n";
 import type { Problem, Severity } from "../../lib/ipc";
 import { cx, ErrorText, IconButton, tooltipProps } from "../../ui";
@@ -79,6 +80,7 @@ export function ProblemsPanel() {
   const report = useProblems((s) => s.report);
   const error = useProblems((s) => s.error);
   const setOpen = useProblems((s) => s.setOpen);
+  const overContent = useOverContent();
   const goTo = useNavigation((s) => s.goTo);
   const specId = useSpecView((s) => s.specId);
   const instanceId = useSpecView((s) => (s.detail ? (displayed(s.detail)?.id ?? null) : null));
@@ -87,7 +89,7 @@ export function ProblemsPanel() {
     <section aria-label={t("problems.title")} className="flex min-h-0 flex-col">
       <header className="flex items-center gap-2 border-b border-line px-4 py-3">
         <h2 className="m-0 flex-1 text-[13px] font-semibold">{t("problems.title")}</h2>
-        <IconButton label={t("problems.close")} icon={<X className="size-4" />} onClick={() => setOpen(false)} />
+        {overContent ? null : <IconButton label={t("problems.close")} icon={<X className="size-4" />} onClick={() => setOpen(false)} />}
       </header>
       <div className="min-h-0 flex-1 overflow-y-auto px-2 py-2">
         {error ? <ErrorText error={error} /> : null}

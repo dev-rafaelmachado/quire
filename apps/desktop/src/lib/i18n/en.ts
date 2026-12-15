@@ -265,6 +265,7 @@ export const en: Catalog = {
     gatesUnreadableHint: "The tasks are still here, without the gate result.",
     retry: "Try again",
     closeDetail: "Close detail",
+    backToSummary: "Back to the task summary",
     closeDetailTip: "Close the detail and see the task summary",
     summary: "Task summary",
     phases: "Phases",
