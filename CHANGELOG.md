@@ -4,6 +4,22 @@ All notable changes to Quire. Versions follow [Semantic Versioning](https://semv
 Release candidates are tagged `vX.Y.Z-rc.N` and built from the same `X.Y.Z` version: the
 Windows installer accepts only numeric versions.
 
+## v0.4.2
+
+- **Windows, the local state (SKI-50):** Quire now checks every folder from the root of the disk
+  down to `user-state`, by the access it really gives other accounts (allow and deny entries
+  together), and keeps them open while it runs so none can be replaced. A folder another account
+  could delete, rename, redirect or replace, a link on the way, a network, mapped, removable or
+  substituted drive, and a permission that cannot be evaluated are refused: nothing is written,
+  the app works without remembering what you saw, and the status bar says why. A `QUIRE_INDEX`
+  on a data drive or in a folder made by hand at the root of a drive may now be refused: use a
+  folder of your profile.
+- **Windows, an old `seen.sqlite`:** a database left in WAL mode by an older version is made
+  private together with its `-wal`, `-shm` and `-journal` files before any of them is opened,
+  and upgraded in one step that an interruption does not lose.
+- **Windows is tested only in CI:** OneDrive and other real synchronization, a managed corporate
+  profile and a second real account were not tested.
+
 ## v0.4.1
 
 Fixes for the history and the queue.
