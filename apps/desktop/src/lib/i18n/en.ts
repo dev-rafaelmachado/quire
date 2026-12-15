@@ -140,6 +140,7 @@ export const en: Catalog = {
       stateLabel: "Access: {state}",
       openRead: "Open for reading",
       allowEdit: "Allow editing",
+      editAllowed: "Editing allowed in {name}.",
       revoke: "Close access",
       readNote: "Open for reading only. Editing needs editing allowed for this destination.",
       editNote: "Editing allowed for this destination. Saving writes the file outside the worktree; the link stays a link.",

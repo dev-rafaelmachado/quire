@@ -37,7 +37,7 @@ import { isMissing, OTHERS, registerScroller, useSpecView } from "./store";
 import { TabBoundary } from "./TabBoundary";
 import { Tabs } from "./Tabs";
 import { OthersBar } from "./OthersBar";
-import { ExternalLinkPanel } from "./ExternalLinkPanel";
+import { AccessLive, ExternalLinkPanel } from "./ExternalLinkPanel";
 import { ProblemsPanel } from "../problems/ProblemsPanel";
 import { useProblems } from "../problems/store";
 import { HistoryView } from "../history/HistoryView";
@@ -57,8 +57,18 @@ const NO_REFS: ResolvedRef[] = [];
  *  spec column, scrolling on its own past that (T23). */
 export const CONTROLS_PANEL = "max-h-[50%] flex-none overflow-y-auto overscroll-contain";
 
-/** Center column: the rendered file of the open spec. */
+/** Center column: the open spec, and the live region that outlives each of its screens. */
 export function SpecView() {
+  return (
+    <>
+      <AccessLive />
+      <SpecColumn />
+    </>
+  );
+}
+
+/** The rendered file of the open spec. */
+function SpecColumn() {
   const detail = useSpecView((s) => s.detail);
   const tab = useSpecView((s) => s.tab);
   const historyOpen = useHistory((s) => s.open);

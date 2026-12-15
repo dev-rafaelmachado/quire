@@ -138,6 +138,7 @@ export const ptBR = {
       stateLabel: "Acesso: {state}",
       openRead: "Abrir para leitura",
       allowEdit: "Permitir edição",
+      editAllowed: "Edição permitida em {name}.",
       revoke: "Fechar acesso",
       readNote: "Aberto só para leitura. Editar exige permitir a edição deste destino.",
       editNote: "Edição permitida para este destino. Salvar grava o arquivo fora da worktree; o link continua sendo link.",
