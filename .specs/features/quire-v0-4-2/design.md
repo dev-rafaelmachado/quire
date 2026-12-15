@@ -98,7 +98,7 @@ O que continua possível:
 - Submódulo, worktree ligada cujo repositório principal está fora das pastas dadas, e subpasta de um repositório ficam sem branch e com o nome da própria pasta.
 - A procura por `.specs` e as perguntas "este arquivo existe?" vão pelo caminho. Uma troca desfeita no meio delas pode esconder uma spec ou dar um arquivo como ausente; nenhum texto da outra pasta é lido.
 - Um `--config` guardado dentro de uma das pastas dadas é lido pelo caminho, sem a conferência de identidade.
-- Num sistema de arquivos que não identifica as pastas, só o caminho é comparado.
+- **Volume que não identifica as pastas (pendência da v0.5.0).** A comparação vale quando o volume dá a cada pasta uma identidade própria. Se não dá identidade nenhuma, as duas leituras ficam "sem identidade", contam como iguais e outra pasta posta no mesmo caminho não é percebida: só um caminho que deixou de levar a uma pasta é recusado. No Windows, a identidade usada tem 64 bits, e nem todo volume garante que ela seja única (ReFS, FAT e pastas de rede não foram testados). O que foi comprovado são os volumes do CI de Linux e de Windows. Na v0.5.0, decidir entre recusar a pasta de identidade indeterminada e usar uma identidade mais longa.
 - O destino de um link dentro da spec é resolvido, e nunca lido, para dizer que sai do projeto. No Windows, um link para um endereço de rede pode gerar uma consulta a ele. É a mesma regra do app.
 
 | Critério | Testes |
