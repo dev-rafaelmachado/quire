@@ -43,7 +43,7 @@ describe("palette matching (TD-17)", () => {
     expect(prefix).toBeGreaterThan(scattered ?? 0);
     // Contiguous run at a word start beats the same letters spread inside words.
     expect(fuzzyScore("tec", "Atalhos de teclado") ?? 0).toBeGreaterThan(fuzzyScore("tec", "batata e cebola") ?? 0);
-    // Initials beat an in-word run of the same letters.
+    // In this score alone, initials beat an in-word run; `rank` puts the run first (AJU-05).
     expect(fuzzyScore("adt", "Atalhos de teclado") ?? 0).toBeGreaterThan(fuzzyScore("adt", "quadtree") ?? 0);
     // Exact prefix ranks the shortcuts command above one that only contains the letters.
     const items = ["Matar alhos", "Atalhos de teclado", "Batata colher sombras"];
@@ -60,5 +60,32 @@ describe("palette matching (TD-17)", () => {
     expect(rank("acme170", byKey) ?? 0).toBeGreaterThan(rank("acme170", byTitle) ?? 0);
     expect(rank("zzz", byKey)).toBeNull();
     expect(rank("", byKey)).toBe(0);
+  });
+
+  it("what holds the term in one stretch comes before loose letters at word starts (AJU-05)", () => {
+    const first = (query: string, ...texts: string[]) =>
+      texts
+        .map((text) => ({ text, s: rank(query, { fields: [{ text, weight: 1 }] }) ?? -Infinity }))
+        .sort((a, b) => b.s - a.s)[0]?.text;
+    expect(first("tema", "Tokens em massa atualizados", "Trocar o tema")).toBe("Trocar o tema");
+    expect(first("erro", "Exportar relatório por região, ordenado", "Mostrar o erro")).toBe("Mostrar o erro");
+    // In the middle of a word, and in a long text, too.
+    expect(first("ede", "Editar documento externo", "Redefinir")).toBe("Redefinir");
+    expect(first("taxa", "Testar a xícara azul", "Revisão geral dos valores de cada cliente e do limite de taxa")).toBe("Revisão geral dos valores de cada cliente e do limite de taxa");
+    // Case, accents and the separators between words do not matter.
+    expect(first("ACAO", "Abrir conta avulsa online", "Nova ação")).toBe("Nova ação");
+    expect(first("acme 17", "Abrir conta, medir etapa 1 de 7", "Ver ACME-170")).toBe("Ver ACME-170");
+    // Between two that hold it, a word start still wins.
+    expect(first("tec", "Arquitetec", "Atalhos de teclado")).toBe("Atalhos de teclado");
+  });
+
+  it("loose letters in the issue key do not pass a title that holds the term (AJU-05)", () => {
+    const byKey = { fields: [{ text: "T-E-M-A", weight: 2 }, { text: "Estornos", weight: 1 }] };
+    const byTitle = { fields: [{ text: "BILL-40", weight: 2 }, { text: "Limites do tema", weight: 1 }] };
+    expect(rank("tema", byTitle) ?? 0).toBeGreaterThan(rank("tema", byKey) ?? 0);
+    // With the term in both, the key counts more, as before.
+    const key = { fields: [{ text: "ACME-170", weight: 2 }] };
+    const title = { fields: [{ text: "Acme 170", weight: 1 }] };
+    expect(rank("acme-170", key) ?? 0).toBeGreaterThan(rank("acme-170", title) ?? 0);
   });
 });

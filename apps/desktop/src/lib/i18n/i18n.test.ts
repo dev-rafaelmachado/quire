@@ -107,6 +107,24 @@ describe("backend errors (DEB-02)", () => {
     expect(errorText({ code: "weird" })).toBe("Erro inesperado");
   });
 
+  it("names the git the history needs and the one that was found", () => {
+    const tail = "the history needs git 2.45.1 or newer, ";
+    for (const code of ["partial_clone_old_git", "clone_not_checked"]) {
+      const known = { code, message: `x: ${tail}found 2.39.3 (Apple Git-146)` };
+      const unknown = { code, message: `x: ${tail}the installed version could not be read` };
+      setLocale("pt-BR");
+      expect(errorText(known)).toContain("git 2.45.1 ou mais novo");
+      expect(errorText(known)).toMatch(/\. Versão encontrada: 2\.39\.3 \(Apple Git-146\)$/);
+      expect(errorText(unknown)).toContain("git 2.45.1 ou mais novo");
+      expect(errorText(unknown)).not.toContain("Versão encontrada");
+      setLocale("en");
+      expect(errorText(known)).toContain("git 2.45.1 or newer");
+      expect(errorText(known)).toMatch(/\. Version found: 2\.39\.3 \(Apple Git-146\)$/);
+      expect(errorText(unknown)).not.toContain("Version found");
+      expect(errorText(known)).not.toContain(code);
+    }
+  });
+
   it("a local state failure is one sentence in the app's language: its verb, the state by what it keeps, the file by its spec path (T14, T15)", () => {
     const denied = {
       code: "user_state_denied",

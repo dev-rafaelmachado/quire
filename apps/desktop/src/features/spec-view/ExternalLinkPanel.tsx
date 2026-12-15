@@ -3,7 +3,8 @@
 // read before "Abrir para leitura"; editing needs "Permitir edição" for the same destination.
 // The backend keeps and checks the choice (SCU-05): these buttons only ask for it.
 import { ArrowRight, CornerDownLeft, Eye, FileQuestion, Link2Off, Lock, LockOpen, Pencil, SquareArrowOutUpRight } from "lucide-react";
-import { Fragment, type ReactNode } from "react";
+import { Fragment, type ReactNode, useEffect } from "react";
+import { create } from "zustand";
 import { t } from "../../lib/i18n";
 import type { Access, ExternalLink } from "../../lib/ipc";
 import { Button, cx, ErrorText } from "../../ui";
@@ -91,6 +92,38 @@ function focusActions() {
   }, 0);
 }
 
+/** What the live region says now; `seq` makes the same sentence said twice heard twice. */
+const useAccessLive = create<{ message: { text: string; seq: number } | null }>(() => ({ message: null }));
+let liveSeq = 0;
+
+/** Says that editing `name` was allowed (AJU-07), once its editor is open: the editor takes the
+ *  focus then, and a screen reader drops what it was saying when the focus moves. */
+function announceEditing(name: string) {
+  const stop = useEditor.subscribe((s) => {
+    if (s.mode !== "read" && s.buffer?.name === name && s.getText === null) return;
+    stop();
+    if (s.mode === "read" || s.buffer?.name !== name) return;
+    setTimeout(() => {
+      const { link } = useSpecView.getState();
+      if (link?.name !== name || link.access !== "edit") return;
+      useAccessLive.setState({ message: { text: t("specView.external.editAllowed", { name }), seq: ++liveSeq } });
+    }, 0);
+  });
+}
+
+/** The polite live region of the choices. Apart from the panel: the choice swaps the full panel
+ *  for the strip, and a region that comes with its text already in it may not be read. */
+export function AccessLive() {
+  const message = useAccessLive((s) => s.message);
+  const editing = useSpecView((s) => (s.link?.access === "edit" ? s.link.name : null));
+  useEffect(() => () => useAccessLive.setState({ message: null }), [editing]);
+  return (
+    <div data-access-live aria-live="polite" aria-atomic="true" className="sr-only">
+      {message ? <span key={message.seq}>{message.text}</span> : null}
+    </div>
+  );
+}
+
 /** The link shown in the center column, with its choices. `compact` is the strip above the
  *  editor: same facts, no "open" actions. */
 export function ExternalLinkPanel({ compact = false }: { compact?: boolean }) {
@@ -116,6 +149,7 @@ export function ExternalLinkPanel({ compact = false }: { compact?: boolean }) {
     const allowed = await useSpecView.getState().chooseLink("edit");
     const editor = useEditor.getState();
     if (allowed && editor.buffer?.name === link.name && editor.buffer.locked === null) {
+      announceEditing(link.name);
       editor.setMode("edit");
       return;
     }

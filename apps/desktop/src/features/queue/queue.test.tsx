@@ -1,17 +1,19 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { CopyRef, QueueFilter, QueueView as View, ReasonResolution, WaitingView } from "../../lib/ipc";
+import type { ConfigView, CopyRef, QueueFilter, QueueView as View, ReasonResolution, WaitingView } from "../../lib/ipc";
 
 const triageQueue = vi.fn();
 const triageResolve = vi.fn();
 const triageCompare = vi.fn();
+const reloadConfig = vi.fn();
 vi.mock("../../lib/ipc", () => ({
   asCmdError: (e: unknown) => e,
   commands: {
     triageQueue: (...a: unknown[]) => triageQueue(...a),
     triageResolve: (...a: unknown[]) => triageResolve(...a),
     triageCompare: (...a: unknown[]) => triageCompare(...a),
+    reloadConfig: () => reloadConfig(),
     getSpec: async () => Promise.reject({ code: "not_found", message: "" }),
   },
   events: { triageChanged: { listen: async () => () => undefined } },
@@ -329,6 +331,80 @@ describe("Precisa de mim (A2b)", () => {
       expect(await screen.findByText("Nenhuma pasta de busca configurada")).toBeTruthy();
       fireEvent.click(screen.getByRole("button", { name: /Abrir Preferências/ }));
       expect(useWorkspace.getState().prefsOpen).toBe(true);
+    });
+
+    describe("a config that cannot be read (MSG-01)", () => {
+      const BROKEN: ConfigView = {
+        path: "/home/dev/.config/quire/config.toml",
+        error: { code: "config_preset_cycle", message: 'config.toml line 7, column 11: preset inheritance cycle: "a" -> "b" -> "a"' },
+        errorAt: { line: 7, column: 11 },
+        scanPaths: [],
+        pollIntervalMs: 3000,
+        projects: [],
+        presets: ["generic", "sdd"],
+        theme: null,
+        language: "pt-BR",
+        scanPathStatus: [],
+        editable: false,
+        rememberSeen: true,
+        onOpen: "home",
+        recents: 8,
+      };
+
+      beforeEach(() => {
+        reloadConfig.mockReset();
+        triageQueue.mockResolvedValue({ ...queue(), roots: [], groups: [] });
+        useWorkspace.setState({ config: BROKEN });
+      });
+
+      it("shows the cause, the file and the line in place of the empty state", async () => {
+        render(<QueueView before={<p>Continuar</p>} />);
+        expect(await screen.findByRole("heading", { level: 2, name: "Não deu para ler a configuração" })).toBeTruthy();
+        const alert = screen.getByRole("alert");
+        expect(alert.textContent).toContain("config.toml com presets que herdam um do outro em círculo");
+        expect(within(alert).getByText("/home/dev/.config/quire/config.toml")).toBeTruthy();
+        expect(alert.textContent).toContain("linha 7, coluna 11");
+        // The English text of the backend is only the folded detail.
+        expect(within(alert).getByText(/preset inheritance cycle/).closest("details")?.open).toBe(false);
+        await waitFor(() => expect(useQueue.getState().view).not.toBeNull());
+        expect(screen.queryByText("Nenhuma pasta de busca configurada")).toBeNull();
+        expect(screen.queryByText("Continuar")).toBeNull();
+      });
+
+      it("says nothing about a line it does not know", async () => {
+        const { errorAt: _, ...rest } = BROKEN;
+        useWorkspace.setState({ config: { ...rest, error: { code: "config_denied", message: "cannot read config.toml: Permission denied (os error 13)" } } });
+        render(<QueueView />);
+        const alert = await screen.findByRole("alert");
+        expect(alert.textContent).toContain("sem permissão para ler ou gravar o config.toml");
+        expect(alert.textContent).toContain("/home/dev/.config/quire/config.toml");
+        expect(alert.textContent).not.toMatch(/linha/);
+      });
+
+      it("offers no new read when no file was read (a relative QUIRE_CONFIG)", async () => {
+        const { errorAt: _, ...rest } = BROKEN;
+        useWorkspace.setState({ config: { ...rest, path: null, error: { code: "config_env_relative", message: "QUIRE_CONFIG must be an absolute path, got quire.toml" } } });
+        render(<QueueView />);
+        expect((await screen.findByRole("alert")).textContent).toContain("QUIRE_CONFIG precisa ser um caminho absoluto");
+        expect(screen.queryByRole("button", { name: "Tentar de novo" })).toBeNull();
+      });
+
+      it("reads the file again: says when it is still wrong, and goes away once it is fixed", async () => {
+        render(<QueueView />);
+        const retry = await screen.findByRole("button", { name: "Tentar de novo" });
+        reloadConfig.mockResolvedValueOnce({ ...BROKEN, error: { code: "config_parse", message: "config.toml line 2, column 1: x" }, errorAt: { line: 2, column: 1 } });
+        fireEvent.click(retry);
+        expect(await screen.findByText(/linha 2, coluna 1/)).toBeTruthy();
+        expect(screen.getByRole("status").textContent).toBe("O arquivo foi lido de novo e ainda não dá para usar.");
+
+        const { errorAt: _, ...rest } = BROKEN;
+        reloadConfig.mockResolvedValueOnce({ ...rest, error: null, editable: true, scanPaths: ["/home/dev/acme"] });
+        triageQueue.mockResolvedValue(demoView("queueempty", NO_FILTER, NOW));
+        fireEvent.click(retry);
+        expect(await screen.findByText("Nada precisa de você")).toBeTruthy();
+        expect(screen.queryByText("Não deu para ler a configuração")).toBeNull();
+        expect(document.activeElement).toBe(screen.getByRole("heading", { level: 1 }));
+      });
     });
 
     it("no root readable", async () => {

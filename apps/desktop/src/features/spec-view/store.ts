@@ -14,6 +14,14 @@ export interface TabCounts {
   lessons?: number;
 }
 
+export interface Jump {
+  /** Outline entry the jump led to: the heading itself, or the nearest one above it that the
+   *  outline lists. */
+  id: string;
+  /** Scroll position the jump left the column at; `null` until it has scrolled. */
+  top: number | null;
+}
+
 interface SpecViewState {
   specId: number | null;
   detail: SpecDetail | null;
@@ -28,6 +36,11 @@ interface SpecViewState {
   active: string | null;
   /** Bumped to ask the view to scroll to `active`. */
   scrollRequest: number;
+  /** The section of the last jump (a reference, a search, the outline), which stays active until
+   *  the reader scrolls (AJU-02). */
+  jump: Jump | null;
+  /** The jump scrolled the column, which now stands at `top`. */
+  landed: (top: number) => void;
   error: CmdError | null;
   /** The shown file is a link C4a left out (out of the worktree or broken): what it leads to
    *  and what the session allows for it (SCU-01). `null` for files of the spec. */
@@ -192,6 +205,7 @@ export const useSpecView = create<SpecViewState>((set, get) => ({
   collapsed: EMPTY,
   active: null,
   scrollRequest: 0,
+  jump: null,
   error: null,
   link: null,
   linkError: null,
@@ -311,7 +325,7 @@ export const useSpecView = create<SpecViewState>((set, get) => ({
     const { detail } = get();
     const instance = detail ? displayed(detail) : undefined;
     if (!detail || !instance) return;
-    set({ file, content: null, doc: null, outline: [], collapsed: EMPTY, active: null, error: null, link: null, linkError: null, linkBusy: false });
+    set({ file, content: null, doc: null, outline: [], collapsed: EMPTY, active: null, jump: null, error: null, link: null, linkError: null, linkBusy: false });
     if (isExcluded(detail, file)) {
       await loadLink(instance.id, file, false);
       return;
@@ -387,6 +401,7 @@ export const useSpecView = create<SpecViewState>((set, get) => ({
       outline: outline(doc),
       collapsed: EMPTY,
       active: null,
+      jump: null,
       error: null,
     });
   },
@@ -404,12 +419,14 @@ export const useSpecView = create<SpecViewState>((set, get) => ({
     }),
   setActive: (active) => set({ active }),
   navigate: (id) => {
-    const { doc, collapsed, scrollRequest } = get();
+    const { doc, outline: entries, collapsed, scrollRequest } = get();
     const path = doc ? ancestry(doc, id) : [];
     const next = new Set(collapsed);
     for (const p of path) next.delete(p);
-    set({ collapsed: next, active: id, scrollRequest: scrollRequest + 1 });
+    const section = [...path].reverse().find((p) => entries.some((e) => e.id === p));
+    set({ collapsed: next, active: id, jump: section ? { id: section, top: null } : null, scrollRequest: scrollRequest + 1 });
   },
+  landed: (top) => set(({ jump }) => (jump ? { jump: { ...jump, top } } : {})),
 }));
 
 /** The scroll area of the center column, registered by the view: navigation reads its position

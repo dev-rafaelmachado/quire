@@ -70,16 +70,10 @@ fn identical_copies_are_one_entry_without_badge() {
     let s = spec(&projects, "acme_gateway", "acme-142-service-tokens");
     assert_eq!(s.instance_count(), 3);
     assert_eq!(s.versions_badge(), None);
-    // Same mtime everywhere: the alphabetically first path wins.
+    // The main copy opens, although a worktree is as new and comes first by path (DEF-01).
     let default = s.default_instance().unwrap();
-    assert_eq!(
-        default.spec_dir,
-        s.instances
-            .iter()
-            .map(|i| i.spec_dir.clone())
-            .min()
-            .unwrap()
-    );
+    assert_eq!(default.kind, InstanceKind::Checkout);
+    assert_ne!(s.default_index, 0);
 }
 
 #[test]

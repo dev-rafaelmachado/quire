@@ -1,4 +1,5 @@
 import { type RefObject, useEffect } from "react";
+import { type Jump, useSpecView } from "./store";
 
 /** A heading of the rendered file as measured in the scroll area. */
 export interface HeadingBox {
@@ -25,12 +26,20 @@ export function pickActive(boxes: readonly HeadingBox[], outline: readonly strin
   return current ?? shown[0]?.id ?? outline[0] ?? null;
 }
 
+/** Whether the section of a jump is still the active one (AJU-02): while the column stands where
+ *  the jump left it. A jump puts its line in the middle of the column, and the last sections can
+ *  not reach the top, so there the position alone would name a section above the destination. */
+export function holdsJump(jump: Jump, boxes: readonly HeadingBox[], scrollTop: number): boolean {
+  return (jump.top === null || Math.abs(scrollTop - jump.top) < 1) && boxes.some((b) => b.id === jump.id && b.visible);
+}
+
 /** How far below the top of the scroll area a heading counts as passed. */
 const OFFSET = 24;
 
 /**
  * Keeps the active section in sync with the scroll position of `scroller`, measured right away
- * (first render, restored scroll positions) and on every scroll.
+ * (first render, restored scroll positions) and on every scroll. The section of a jump stays
+ * until the reader scrolls.
  */
 export function useActiveSection(
   scroller: RefObject<HTMLElement | null>,
@@ -50,6 +59,12 @@ export function useActiveSection(
         top: h.getBoundingClientRect().top,
         visible: h.getClientRects().length > 0,
       }));
+      const { jump } = useSpecView.getState();
+      if (jump && holdsJump(jump, boxes, el.scrollTop)) {
+        onChange(jump.id);
+        return;
+      }
+      if (jump) useSpecView.setState({ jump: null });
       onChange(pickActive(boxes, outline.map((e) => e.id), line));
     };
     const onScroll = () => {

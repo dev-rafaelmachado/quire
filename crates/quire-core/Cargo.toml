@@ -29,13 +29,16 @@ toml_edit = "0.25"
 [target.'cfg(unix)'.dependencies]
 libc = "0.2.191"
 # SKI-51: folders listed and files removed through an open folder (`openat`, `unlinkat`), which
-# `std` does not offer, without `unsafe` here.
+# `std` does not offer, without `unsafe` here. ATM-02: the rename that never replaces on Linux
+# and macOS (`RENAME_NOREPLACE`, `RENAME_EXCL`).
 rustix = { version = "1.1.6", features = ["fs"] }
 
 # USR-04: the owner-only access list of the local state on Windows, and the refusal of a
 # location other accounts control. The Win32 calls (`unsafe`) live in that crate alone (TD-07).
 [target.'cfg(windows)'.dependencies]
 quire-win-acl = { path = "../quire-win-acl" }
+# ATM-02: `TempPath::persist_noclobber`, a safe call for the rename that never replaces.
+tempfile = { version = "3.27.0", default-features = false }
 
 [lints]
 workspace = true

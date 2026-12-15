@@ -25,6 +25,9 @@ interface WorkspaceState {
   prefsOpen: boolean;
   setPrefsOpen: (open: boolean) => void;
   setConfig: (config: ConfigView) => void;
+  /** Reads config.toml again (MSG-01). Resolves `true` when it could be read; the backend then
+   *  scans its folders. */
+  reloadConfig: () => Promise<boolean>;
   /** Specs of the worktree `quire .` ran in (CLI-01). */
   highlight: { query: string; specIds: number[] } | null;
   /** Specs a command-line key matched in several places (CLI-02). */
@@ -76,6 +79,10 @@ export function settingsWithPreset(config: ConfigView, projectName: string, pres
   };
 }
 
+/** config.toml was not read and no spec is listed: whether there are any is unknown, so no
+ *  screen may say there are none (MSG-01). */
+export const specsUnknown = (s: Pick<WorkspaceState, "config" | "projects">): boolean => Boolean(s.config?.error) && s.projects.length === 0;
+
 export const useWorkspace = create<WorkspaceState>((set, get) => ({
   projects: [],
   loaded: false,
@@ -94,6 +101,19 @@ export const useWorkspace = create<WorkspaceState>((set, get) => ({
   setConfig: (config) => {
     applyConfiguredLanguage(config.language);
     set({ config });
+  },
+  reloadConfig: async () => {
+    try {
+      const config = await commands.reloadConfig();
+      const read = config.error === null;
+      if (read) applyConfiguredTheme(config.theme);
+      get().setConfig(config);
+      if (read) void get().reload();
+      return read;
+    } catch (e) {
+      set({ error: asCmdError(e) });
+      return false;
+    }
   },
   highlight: null,
   pick: null,

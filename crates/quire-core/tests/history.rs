@@ -13,6 +13,8 @@ use std::process::{Command, Stdio};
 use std::time::Duration;
 
 use common::Fixtures;
+#[cfg(unix)]
+use quire_core::GitError;
 use quire_core::git::GitResolver;
 use quire_core::history::{Cancel, ChangeStatus, History, HistoryError, PAGE};
 
@@ -150,7 +152,10 @@ fn every_operation(h: &History, lab: &Path) {
 
 /// Runs every `git` call of the discovery (project, branch, worktrees).
 fn every_discovery(repo: &Path) {
-    let mut git = GitResolver::new();
+    every_discovery_with(GitResolver::new(), repo);
+}
+
+fn every_discovery_with(mut git: GitResolver, repo: &Path) {
     assert_eq!(git.project(repo).git_error, None);
     assert_eq!(git.worktree_facts(repo).branch.as_deref(), Some("main"));
     assert_eq!(git.worktrees(repo).unwrap().len(), 1);
@@ -304,8 +309,17 @@ fn retry_busy<T>(f: impl Fn() -> Result<T, HistoryError>) -> Result<T, HistoryEr
 #[cfg(unix)]
 fn script(path: &Path, body: &str) {
     use std::os::unix::fs::PermissionsExt;
-    fs::write(path, format!("#!/bin/sh\n{body}\n")).unwrap();
+    let ready = "[ \"$1\" = --ready ] && exit 0";
+    fs::write(path, format!("#!/bin/sh\n{ready}\n{body}\n")).unwrap();
     fs::set_permissions(path, fs::Permissions::from_mode(0o755)).unwrap();
+    // See `retry_busy`: once it starts, no other thread holds it open any more.
+    for _ in 0..50 {
+        if Command::new(path).arg("--ready").status().is_ok() {
+            return;
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    panic!("{} does not start", path.display());
 }
 
 #[test]
@@ -359,6 +373,114 @@ fn a_hostile_repository_config_runs_nothing() {
     every_discovery(&lab);
     assert!(!sentinel.exists(), "a hostile command ran");
     assert_eq!(snapshot(&lab.join(".git")), before, ".git changed");
+}
+
+/// A value that turns a setting off must not be taken as the name of a program, which is all that
+/// `core.fsmonitor` is in old versions. A new `git` passes with `false` there too, so the case
+/// that does not depend on the version is in `gitcmd`.
+#[cfg(unix)]
+#[test]
+fn no_setting_is_taken_as_the_name_of_a_program() {
+    let f = Fixtures::new();
+    let lab = f.lab();
+    let tmp = tempfile::tempdir().unwrap();
+    let ran = tmp.path().join("ran");
+    let programs = tmp.path().join("programs");
+    fs::create_dir(&programs).unwrap();
+    for name in ["false", "true", "cat"] {
+        script(
+            &programs.join(name),
+            &format!("echo {name} >> '{}'\nexit 1", ran.display()),
+        );
+    }
+    let wrapper = tmp.path().join("git");
+    script(
+        &wrapper,
+        &format!("PATH='{}':\"$PATH\" exec git \"$@\"", programs.display()),
+    );
+    // Control: a program named by the setting would be found and leave its mark.
+    for _ in 0..50 {
+        let _ = Command::new(&wrapper)
+            .arg("-C")
+            .arg(&lab)
+            .args(["-c", "core.fsmonitor=cat", "status"])
+            .output();
+        if ran.exists() {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert!(ran.exists(), "the control must run the program");
+    fs::remove_file(&ran).unwrap();
+
+    every_operation(&History::new().with_binary(&wrapper), &lab);
+    every_discovery_with(GitResolver::with_binary(&wrapper), &lab);
+    assert!(
+        !ran.exists(),
+        "ran: {}",
+        fs::read_to_string(&ran).unwrap_or_default()
+    );
+}
+
+/// The history and the discovery of a repository that includes other configuration files are
+/// refused, and nothing opens what an include names. The first include names a fifo: whoever
+/// opened it would block until the timeout of the call, and no refusal would come out of it. The
+/// second is readable and says the clone is partial; what it says is not read either, because the
+/// directive alone is what the repository is refused for.
+#[cfg(unix)]
+#[test]
+fn config_includes_are_refused_without_opening_what_they_name() {
+    let f = Fixtures::new();
+    let lab = f.lab();
+    // The helper `git` of the test follows includes, so the hash comes first.
+    let hash = git(&lab, &["rev-parse", "HEAD"]);
+    let tmp = tempfile::tempdir().unwrap();
+    let fifo = tmp.path().join("included.cfg");
+    let status = Command::new("mkfifo").arg(&fifo).status().unwrap();
+    assert!(status.success(), "mkfifo {}", fifo.display());
+    let said = tmp.path().join("said.cfg");
+    fs::write(&said, "remote.origin.promisor = true\n").unwrap();
+
+    let config = lab.join(".git").join("config");
+    let original = fs::read_to_string(&config).unwrap();
+    let includes = |target: &Path| {
+        let mut text = original.clone();
+        if !text.ends_with('\n') {
+            text.push('\n');
+        }
+        text.push_str(&format!("[include]\n\tpath = \"{}\"\n", target.display()));
+        fs::write(&config, text).unwrap();
+    };
+
+    for (what, target) in [
+        ("a fifo", &fifo),
+        ("a file that would say the clone is partial", &said),
+    ] {
+        includes(target);
+        let before = snapshot(&lab.join(".git"));
+        for (name, answer) in each_operation_at(&History::new(), &lab, &hash) {
+            let e = answer.expect_err(name);
+            assert_eq!(e.code(), "git_config_includes", "{what}, {name}: {e}");
+        }
+        assert_eq!(snapshot(&lab.join(".git")), before, "{what}: .git changed");
+        // The discovery refuses too: no command of the app runs against this configuration.
+        let mut resolver = GitResolver::new();
+        assert_eq!(
+            resolver.worktrees(&lab).unwrap_err(),
+            GitError::ConfigIncludes,
+            "{what}: discovery"
+        );
+        assert_eq!(
+            resolver.project(&lab).git_error,
+            Some(GitError::ConfigIncludes),
+            "{what}: project"
+        );
+        fs::write(&config, &original).unwrap();
+    }
+
+    // Without an include, the same repository is read: the refusal is about the directive.
+    every_operation(&History::new(), &lab);
+    every_discovery(&lab);
 }
 
 /// A program of the repository's own configuration that leaves a file when it runs.
@@ -483,14 +605,24 @@ fn discovery_has_the_hardening_of_the_history() {
         std::thread::sleep(Duration::from_millis(20));
     }
     let calls = fs::read_to_string(&calls).unwrap();
-    for sub in ["rev-parse", "symbolic-ref", "config --get", "worktree list"] {
+    let mut transports = std::collections::BTreeSet::new();
+    for sub in [
+        "rev-parse",
+        "symbolic-ref",
+        "config --no-includes --get",
+        "worktree list",
+    ] {
         assert!(calls.contains(sub), "{sub} did not run: {calls}");
     }
     for call in calls.lines() {
-        assert!(call.starts_with("1 no-protocol "), "{call}");
+        assert!(call.starts_with("1 none-"), "{call}");
+        assert!(
+            transports.insert(call.split(' ').nth(1)),
+            "the name of the transport was used before: {call}"
+        );
         for flag in [
             "--no-pager",
-            "core.fsmonitor=false",
+            "-c core.fsmonitor= -c",
             "log.showSignature=false",
         ] {
             assert!(call.contains(flag), "{flag} missing: {call}");
@@ -622,7 +754,84 @@ fn reads_without_downloading(h: &History, clone: &Path) {
     );
 }
 
-/// No history read downloads what a partial clone left out.
+/// Whether the `git` of this machine really stops every download with `GIT_NO_LAZY_FETCH`. Asked
+/// by looking for a rename in a clone without the files, not by the version.
+fn system_git_has_the_switch(lab: &Path) -> bool {
+    let tmp = tempfile::tempdir().unwrap();
+    let clone = tmp.path().join("probe");
+    partial_clone(lab, &clone, "blob:none");
+    let before = snapshot(&clone.join(".git"));
+    git_command()
+        .arg("-C")
+        .arg(&clone)
+        .args(["diff-tree", "-r", "-M", "--name-status", "HEAD~2", "HEAD~1"])
+        .env("GIT_NO_LAZY_FETCH", "1")
+        .output()
+        .unwrap();
+    snapshot(&clone.join(".git")) == before
+}
+
+/// The six operations of the history, each one called on its own.
+fn each_operation(h: &History, repo: &Path) -> Vec<(&'static str, Result<(), HistoryError>)> {
+    // A raw `git` follows configuration includes, so a repository that has them cannot come here
+    // for its hash: `each_operation_at` takes one read before they existed.
+    each_operation_at(h, repo, &git(repo, &["rev-parse", "HEAD"]))
+}
+
+/// The same operations with a hash that is already known.
+fn each_operation_at(
+    h: &History,
+    repo: &Path,
+    hash: &str,
+) -> Vec<(&'static str, Result<(), HistoryError>)> {
+    let c = Cancel::default();
+    let path = format!("{FOLDER}/design.md");
+    vec![
+        ("log", h.log(repo, FOLDER, 0, &c).map(drop)),
+        ("resolve", h.resolve(repo, hash, &c).map(drop)),
+        ("files_at", h.files_at(repo, hash, &[path], &c).map(drop)),
+        (
+            "changes",
+            h.changes(repo, hash, Some(hash), FOLDER, &c).map(drop),
+        ),
+        (
+            "changes to the disk",
+            h.changes(repo, hash, None, FOLDER, &c).map(drop),
+        ),
+        ("commit", h.commit(repo, hash, FOLDER, &c).map(drop)),
+        ("is_shallow", h.is_shallow(repo, &c).map(drop)),
+    ]
+}
+
+/// Every operation is refused with `code`, and nothing in the repository changes or runs.
+fn every_operation_is_refused(h: &History, repo: &Path, code: &str) {
+    let m = marker();
+    let url = git(
+        repo,
+        &["config", "--default", "", "--get", "remote.origin.url"],
+    );
+    if !url.is_empty() {
+        git(repo, &["config", "remote.origin.uploadpack", &m.program]);
+    }
+    let before = snapshot(&repo.join(".git"));
+    for (name, answer) in each_operation(h, repo) {
+        let e = answer.expect_err(name);
+        assert_eq!(e.code(), code, "{name}: {e}");
+        assert!(e.to_string().contains("git 2.45.1 or newer"), "{name}: {e}");
+    }
+    assert_eq!(snapshot(&repo.join(".git")), before, ".git changed");
+    assert!(!m.ran.exists(), "git tried to reach the remote");
+}
+
+#[cfg(unix)]
+fn every_operation_is_read(h: &History, repo: &Path) {
+    for (name, answer) in each_operation(h, repo) {
+        answer.unwrap_or_else(|e| panic!("{name}: {e}"));
+    }
+}
+
+/// No history read downloads what a partial clone left out, whatever `git` this machine has:
+/// with the switch the history reads what is here, without it nothing is read.
 #[test]
 fn a_partial_clone_is_read_without_downloading() {
     let f = Fixtures::new();
@@ -630,7 +839,12 @@ fn a_partial_clone_is_read_without_downloading() {
     let tmp = tempfile::tempdir().unwrap();
     let clone = tmp.path().join("partial");
     partial_clone(&lab, &clone, "blob:none");
-    reads_without_downloading(&History::new(), &clone);
+    if system_git_has_the_switch(&lab) {
+        reads_without_downloading(&History::new(), &clone);
+    } else {
+        every_operation_is_refused(&History::new(), &clone, "partial_clone_old_git");
+        every_discovery(&clone);
+    }
     // Control: plain git does download the old file from the same clone.
     git(&clone, &["config", "--unset", "remote.origin.uploadpack"]);
     let before = snapshot(&clone.join(".git"));
@@ -645,21 +859,305 @@ fn a_partial_clone_is_read_without_downloading() {
     );
 }
 
-/// The same with a `git` that does not know `GIT_NO_LAZY_FETCH` (before 2.45.0 and its
-/// backports): here, the current one without the variable.
+/// A `git` that ignores `GIT_NO_LAZY_FETCH` and answers `--version` with the text of `version`,
+/// which a test can change. Every call is kept in `calls`.
+#[cfg(unix)]
+struct OldGit {
+    _tmp: tempfile::TempDir,
+    binary: PathBuf,
+    version: PathBuf,
+    calls: PathBuf,
+}
+
+/// The call that asks whether the clone is complete.
+#[cfg(unix)]
+const CHECK: &str = "quire.probe";
+
+#[cfg(unix)]
+impl OldGit {
+    fn new(version: &str) -> Self {
+        Self::with(version, "")
+    }
+
+    /// `extra` runs before the real `git`.
+    fn with(version: &str, extra: &str) -> Self {
+        let tmp = tempfile::tempdir().unwrap();
+        let old = Self {
+            binary: tmp.path().join("git"),
+            version: tmp.path().join("version"),
+            calls: tmp.path().join("calls"),
+            _tmp: tmp,
+        };
+        old.says(version);
+        script(
+            &old.binary,
+            &format!(
+                "echo \"$*\" >> '{}'\nunset GIT_NO_LAZY_FETCH\n\
+                 for last; do :; done\n\
+                 if [ \"$last\" = --version ]; then cat '{}'; exit; fi\n{extra}\nexec git \"$@\"",
+                old.calls.display(),
+                old.version.display()
+            ),
+        );
+        old
+    }
+
+    fn says(&self, version: &str) {
+        fs::write(&self.version, format!("{version}\n")).unwrap();
+    }
+
+    fn history(&self) -> History {
+        History::new().with_binary(&self.binary)
+    }
+
+    /// The calls since the last time.
+    fn calls(&self) -> Vec<String> {
+        let text = fs::read_to_string(&self.calls).unwrap_or_default();
+        let _ = fs::remove_file(&self.calls);
+        text.lines().map(str::to_owned).collect()
+    }
+
+    /// Only the check and the version ran: nothing that reads the repository's content.
+    fn only_checked(&self) {
+        let calls = self.calls();
+        assert!(!calls.is_empty());
+        for call in calls {
+            assert!(
+                call.contains(CHECK) || call.ends_with(" --version"),
+                "ran before the refusal: {call}"
+            );
+        }
+    }
+}
+
+/// A `git` without the switch never reads a partial clone: every operation is refused before any
+/// content is asked for, and the rest of the app keeps its project, branch and worktrees.
 #[cfg(unix)]
 #[test]
-fn a_git_without_the_lazy_fetch_switch_downloads_nothing_either() {
+fn a_partial_clone_is_refused_with_an_old_git_before_anything_is_read() {
     let f = Fixtures::new();
     let lab = lab_with_rename(&f);
     let tmp = tempfile::tempdir().unwrap();
+    for (filter, version) in [
+        ("blob:none", "git version 2.43.0"),
+        ("tree:0", "git version 2.30.2"),
+        ("blob:none", "git version 2.45.0"),
+    ] {
+        let clone = tmp.path().join(version.replace(' ', "-"));
+        partial_clone(&lab, &clone, filter);
+        let old = OldGit::new(version);
+        every_operation_is_refused(&old.history(), &clone, "partial_clone_old_git");
+        old.only_checked();
+        let e = old
+            .history()
+            .log(&clone, FOLDER, 0, &Cancel::default())
+            .unwrap_err();
+        let found = version.strip_prefix("git version ").unwrap();
+        assert!(e.to_string().ends_with(&format!("found {found}")), "{e}");
+        every_discovery_with(GitResolver::with_binary(&old.binary), &clone);
+    }
+}
+
+/// A complete clone is read by any `git`, also one whose version says nothing, and its version is
+/// not even asked.
+#[cfg(unix)]
+#[test]
+fn a_complete_clone_is_read_by_any_git() {
+    let f = Fixtures::new();
+    let lab = f.lab();
+    for version in [
+        "git version 2.30.2",
+        "git version next",
+        "",
+        "something else",
+    ] {
+        let old = OldGit::new(version);
+        every_operation(&old.history(), &lab);
+        every_operation_is_read(&old.history(), &lab);
+        assert!(!old.calls().iter().any(|c| c.ends_with(" --version")));
+    }
+}
+
+/// With a partial clone, a version that cannot be read is not trusted.
+#[cfg(unix)]
+#[test]
+fn an_unknown_version_does_not_read_a_partial_clone() {
+    let f = Fixtures::new();
+    let lab = f.lab();
+    git(&lab, &["config", "remote.origin.promisor", "true"]);
+    for version in ["git version next", "", "something else", "git version 2.46"] {
+        let old = OldGit::new(version);
+        every_operation_is_refused(&old.history(), &lab, "partial_clone_old_git");
+        old.only_checked();
+    }
+    let old = OldGit::new("something else");
+    let e = old
+        .history()
+        .log(&lab, FOLDER, 0, &Cancel::default())
+        .unwrap_err();
+    assert!(
+        e.to_string()
+            .ends_with("the installed version could not be read"),
+        "{e}"
+    );
+    // Nor is one that fails to say it.
+    let failing = OldGit::new("git version 2.50.0");
+    fs::remove_file(&failing.version).unwrap();
+    every_operation_is_refused(&failing.history(), &lab, "partial_clone_old_git");
+}
+
+/// The settings that make a clone partial count in the configuration of the repository and in the
+/// one of a worktree. An include is refused before what it names is read, and the file of the user
+/// is not read at all: the commands of the app skip it, so a setting there changes nothing.
+#[cfg(unix)]
+#[test]
+fn a_partial_clone_is_seen_where_the_repository_says_it() {
+    for (key, value) in [
+        ("extensions.partialClone", "origin"),
+        ("remote.origin.promisor", "true"),
+        ("remote.origin.partialclonefilter", "blob:none"),
+    ] {
+        for place in ["repository", "worktree", "include", "user"] {
+            let f = Fixtures::new();
+            let lab = f.lab();
+            let home = tempfile::tempdir().unwrap();
+            // `GIT_CONFIG_GLOBAL` of the app already names a file that cannot be read, so HOME is
+            // all that is left for the file of the user to be found at all.
+            let old = OldGit::with(
+                "git version 2.43.0",
+                &format!("export HOME='{}'", home.path().display()),
+            );
+            every_operation_is_read(&old.history(), &lab);
+            let included = home.path().join("included");
+            match place {
+                "include" => {
+                    git(
+                        &lab,
+                        &["config", "-f", &included.to_string_lossy(), key, value],
+                    );
+                    git(
+                        &lab,
+                        &["config", "include.path", &included.to_string_lossy()],
+                    );
+                }
+                "worktree" => {
+                    git(&lab, &["config", "extensions.worktreeConfig", "true"]);
+                    git(&lab, &["config", "--worktree", key, value]);
+                }
+                "user" => {
+                    let file = home.path().join(".gitconfig");
+                    git(&lab, &["config", "-f", &file.to_string_lossy(), key, value]);
+                }
+                _ => {
+                    git(&lab, &["config", key, value]);
+                }
+            }
+            old.calls();
+            let code = match place {
+                // The file exists and says it, and the history is read anyway.
+                "user" => {
+                    every_operation(&old.history(), &lab);
+                    continue;
+                }
+                "include" => "git_config_includes",
+                _ => "partial_clone_old_git",
+            };
+            for (name, answer) in each_operation(&old.history(), &lab) {
+                let e = answer.expect_err(&format!("{key} in {place}: {name}"));
+                assert_eq!(e.code(), code, "{key} in {place}: {e}");
+            }
+            old.only_checked();
+        }
+    }
+}
+
+/// A check that fails, says something else, stops half way or takes too long is no answer. An old
+/// `git` is refused with the version it would need; a new one is refused with the configuration
+/// that was not checked, because nothing may run where the includes are unknown. An answer that
+/// there are none is enough for both, and the clone is read.
+#[cfg(unix)]
+#[test]
+fn a_check_without_an_answer_reads_nothing_with_an_old_git() {
+    let f = Fixtures::new();
+    let lab = f.lab();
+    for (check, answers) in [
+        ("exit 1", false),
+        ("echo broken >&2; exit 128", false),
+        ("exit 0", false),
+        ("echo something else; exit 0", false),
+        (
+            "printf 'remote.origin.url\\nx\\0quire.probe\\ntrue\\0'; exit 0",
+            false,
+        ),
+        ("printf 'quire.probe\\ntrue'; exit 0", false),
+        ("printf 'quire.probe\\ntrue\\0'; exit 1", false),
+        ("exec sleep 9.8765", false),
+        // The whole answer, ending with the marker that says it is complete: no include, no
+        // remote that promises objects.
+        ("printf 'quire.probe\\ntrue\\0'; exit 0", true),
+    ] {
+        let extra = format!("case \"$*\" in *{CHECK}*) {check};; esac");
+        let old = OldGit::with("git version 2.43.0", &extra);
+        let h = old.history().with_timeout(Duration::from_millis(700));
+        if answers {
+            every_operation(&h, &lab);
+        } else {
+            every_operation_is_refused(&h, &lab, "clone_not_checked");
+            old.only_checked();
+        }
+        // Not an error of an old git only: the switch ends the question of the version, but not
+        // the one of the includes, which the answer has to have settled.
+        old.says("git version 2.45.1");
+        let h = old.history().with_timeout(Duration::from_millis(700));
+        for (name, answer) in each_operation(&h, &lab) {
+            if answers {
+                answer.unwrap_or_else(|e| panic!("{check}, {name}: {e}"));
+            } else {
+                let e = answer.expect_err(name);
+                assert_eq!(e.code(), "git_config_not_checked", "{check}, {name}: {e}");
+            }
+        }
+    }
+}
+
+/// The answer is not kept: a repository that becomes partial and a `git` that is replaced are
+/// seen by the next call of the same `History`.
+#[cfg(unix)]
+#[test]
+fn a_repository_or_a_git_that_changes_is_checked_again() {
+    let f = Fixtures::new();
+    let lab = f.lab();
+    let old = OldGit::new("git version 2.43.0");
+    let h = old.history();
+    every_operation_is_read(&h, &lab);
+    git(&lab, &["config", "remote.origin.promisor", "true"]);
+    every_operation_is_refused(&h, &lab, "partial_clone_old_git");
+    old.says("git version 2.45.1");
+    every_operation_is_read(&h, &lab);
+    old.says("git version 2.45.0");
+    every_operation_is_refused(&h, &lab, "partial_clone_old_git");
+    git(&lab, &["config", "--unset", "remote.origin.promisor"]);
+    every_operation_is_read(&h, &lab);
+}
+
+/// Discovery is not refused in a partial clone because it reads no object: it gives the same
+/// answers when the repository has none left.
+#[test]
+fn discovery_reads_no_object() {
+    let f = Fixtures::new();
+    let lab = f.lab();
+    let tmp = tempfile::tempdir().unwrap();
     let clone = tmp.path().join("partial");
     partial_clone(&lab, &clone, "blob:none");
-    let old = tmp.path().join("git");
-    script(&old, "unset GIT_NO_LAZY_FETCH\nexec git \"$@\"");
-    let h = History::new().with_binary(&old);
-    retry_busy(|| h.is_shallow(&clone, &Cancel::default())).unwrap();
-    reads_without_downloading(&h, &clone);
+    let m = marker();
+    git(&clone, &["config", "remote.origin.uploadpack", &m.program]);
+    let objects = clone.join(".git").join("objects");
+    fs::remove_dir_all(&objects).unwrap();
+    fs::create_dir(&objects).unwrap();
+    let before = snapshot(&clone.join(".git"));
+    every_discovery(&clone);
+    assert!(!m.ran.exists(), "git tried to reach the remote");
+    assert_eq!(snapshot(&clone.join(".git")), before, ".git changed");
 }
 
 /// A clone without the trees cannot even list the commits of a folder: the answer says why.
@@ -670,8 +1168,12 @@ fn a_clone_without_trees_says_the_content_is_not_here() {
     let tmp = tempfile::tempdir().unwrap();
     let clone = tmp.path().join("treeless");
     partial_clone(&lab, &clone, "tree:0");
-    let before = snapshot(&clone.join(".git"));
     let h = History::new();
+    if !system_git_has_the_switch(&lab) {
+        every_operation_is_refused(&h, &clone, "partial_clone_old_git");
+        return;
+    }
+    let before = snapshot(&clone.join(".git"));
     let c = Cancel::default();
     let old = git(&clone, &["rev-parse", "HEAD~2"]);
     for e in [
@@ -711,11 +1213,32 @@ fn hashes_and_paths_are_refused_before_git_runs() {
             ),
             "{bad}"
         );
+        assert!(
+            matches!(
+                h.commit(dir.path(), bad, "a", &c),
+                Err(HistoryError::InvalidHash(_))
+            ),
+            "{bad}"
+        );
+        assert!(
+            matches!(
+                h.changes(dir.path(), "abc1234", Some(bad), "a", &c),
+                Err(HistoryError::InvalidHash(_))
+            ),
+            "{bad}"
+        );
     }
     for bad in ["../x", "a/../../x", "--output=x", "/etc"] {
         assert!(
             matches!(
                 h.log(dir.path(), bad, 0, &c),
+                Err(HistoryError::InvalidPath(_))
+            ),
+            "{bad}"
+        );
+        assert!(
+            matches!(
+                h.files_at(dir.path(), "abc1234", &[bad.to_owned()], &c),
                 Err(HistoryError::InvalidPath(_))
             ),
             "{bad}"
@@ -741,7 +1264,13 @@ fn outside_a_repository_says_so() {
 fn a_slow_git_is_stopped_and_leaves_no_process() {
     let tmp = tempfile::tempdir().unwrap();
     let fake = tmp.path().join("git");
-    script(&fake, "exec sleep 9.4321");
+    // It answers that the clone is complete, and everything else takes too long.
+    script(
+        &fake,
+        &format!(
+            "case \"$*\" in *{CHECK}*) printf 'quire.probe\\ntrue\\0'; exit;; esac\nexec sleep 9.4321"
+        ),
+    );
     let h = History::new()
         .with_binary(&fake)
         .with_timeout(Duration::from_millis(300));
@@ -758,6 +1287,12 @@ fn a_slow_git_is_stopped_and_leaves_no_process() {
     assert!(matches!(
         h.files_at(tmp.path(), "abc1234", &["a".into()], &cancelled),
         Err(HistoryError::Cancelled)
+    ));
+    // Without even that answer, the call says it took too long.
+    script(&fake, "exec sleep 9.4321");
+    assert!(matches!(
+        h.log(tmp.path(), "a", 0, &c),
+        Err(HistoryError::Timeout { .. })
     ));
     #[cfg(target_os = "linux")]
     {

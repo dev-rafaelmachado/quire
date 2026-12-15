@@ -64,6 +64,7 @@ import type {
   TasksStatus_Serialize,
   GateStatus_Serialize,
   LastGate_Serialize,
+  StartErrorView_Serialize,
 } from "./bindings";
 
 export { commands, events } from "./bindings";
@@ -137,6 +138,7 @@ export type SpecStatus = SpecStatus_Serialize;
 export type TasksStatus = TasksStatus_Serialize;
 export type GateStatus = GateStatus_Serialize;
 export type LastGate = LastGate_Serialize;
+export type StartErrorView = StartErrorView_Serialize;
 export type { NextTask } from "./bindings";
 
 /** Narrows a rejected command promise to the typed error the Rust side returns. */
