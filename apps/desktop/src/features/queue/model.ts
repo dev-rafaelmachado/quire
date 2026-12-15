@@ -2,6 +2,7 @@
 // (A2a). The order, the weights and what counts as a reason are the core's; here a group only
 // becomes rows (one per copy and kind of reason) and an origin becomes a file and a line.
 import { t } from "../../lib/i18n";
+import { failureReason } from "../../lib/i18n/errors";
 import type { CopyRef, DivergenceView, Origin, QueueCopy, QueueFilter, QueueGroupView, QueueReason, SignalKind, WaitingView } from "../../lib/ipc";
 import { worktreeName } from "../spec-view/labels";
 
@@ -143,7 +144,7 @@ export function reasonText(row: GroupRow): string {
     case "gate":
       return o.level ? t("queue.detail.gateLevel", { level: o.level, line: o.line }) : t("queue.detail.gate", { line: o.line });
     case "file":
-      return t("queue.detail.file", { file: o.file, reason: o.reason });
+      return t("queue.detail.file", { file: o.file, reason: failureReason(o.reason) });
     case "lint":
       return n > 1 ? t("queue.detail.lintMany", { n }) : t("queue.detail.lint", { rule: o.rule, file: o.file, line: o.line });
     case "blockers":

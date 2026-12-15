@@ -101,7 +101,7 @@
           ]
         },
         "status": {
-          "description": "Mostra o estado das specs sob os caminhos (cópias, status, progresso, último gate, lint, motivos da fila e o que ficou desconhecido), sem abrir janela e sem escrever nada. Formato experimental: pode mudar entre versões. Sai com 0 quando leu, 2 para erro de uso e 3 quando não consegue ler o caminho ou a config.",
+          "description": "Mostra o estado das specs sob os caminhos (cópias, status, progresso, último gate, lint, motivos da fila e o que ficou desconhecido), sem abrir janela e sem escrever nada. Formato experimental: pode mudar entre versões. Sai com 0 quando leu, 2 para erro de uso e 3 quando não consegue ler o caminho ou a config, ou quando recusa uma pasta de spec que sai do projeto.",
           "args": [
             {
               "name": "path",

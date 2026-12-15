@@ -26,7 +26,7 @@ const config: ConfigView = {
 let resume: Promise<ResumeView> = new Promise(() => undefined);
 const handlers: Record<string, (...a: unknown[]) => unknown> = {
   getConfig: () => config,
-  getWatchStatus: () => ({ repos: 1, native: 1, polled: 0, pollIntervalMs: 3000, fallbacks: [], error: null }),
+  getWatchStatus: () => ({ repos: 1, native: 1, polled: 0, pollIntervalMs: 3000, fallbacks: [], refused: [], error: null }),
   getUserStateStatus: () => ({ warning: null }),
   getNavigation: () => ({ recents: [], filters: {}, collapsed: [], palette: [], layout: { sidebarCollapsed: false, rightCollapsed: false } }),
   listProjects: () => [],

@@ -448,6 +448,9 @@ pub enum Broken {
     MissingDefinition,
     /// The file of a `path:line` or a link does not exist.
     MissingFile,
+    /// The target exists inside the repository and is a folder or a special file, where a file is
+    /// needed (MSG-03).
+    NotAFile,
     /// The line is past the end of the file (which has `lines` lines).
     LineOutOfRange { lines: usize },
     /// Absolute, or `..` leaving the repository root (A5).
@@ -463,6 +466,7 @@ impl Broken {
         match self {
             Self::MissingDefinition => "missing_definition",
             Self::MissingFile => "missing_file",
+            Self::NotAFile => "not_a_file",
             Self::LineOutOfRange { .. } => "line_out_of_range",
             Self::OutsideRepo => "outside_repo",
             Self::NoStateFile => "no_state_file",
@@ -569,14 +573,25 @@ fn inside(root: &Path, path: &Path) -> Result<(), Broken> {
     }
 }
 
+/// Refuses a target that is not a regular file. What exists is checked against the repository
+/// first, so nothing outside it is described, not even as "it is a folder".
+fn regular(root: &Path, file: &Path) -> Result<(), Broken> {
+    if !file.exists() {
+        return Err(Broken::MissingFile);
+    }
+    inside(root, file)?;
+    if file.is_file() {
+        Ok(())
+    } else {
+        Err(Broken::NotAFile)
+    }
+}
+
 /// An existing file under the repository root, never outside it (REF-09): what may be opened in
 /// the default application.
 pub fn resolve_repo_file(repo_root: &Path, rel: &str) -> Result<PathBuf, Broken> {
     let file = under_root(repo_root, rel)?;
-    if !file.is_file() {
-        return Err(Broken::MissingFile);
-    }
-    inside(repo_root, &file)?;
+    regular(repo_root, &file)?;
     Ok(file)
 }
 
@@ -587,14 +602,12 @@ pub fn resolve_file_line(repo_root: &Path, key: &str) -> Result<(PathBuf, usize)
         .parse()
         .map_err(|_| Broken::LineOutOfRange { lines: 0 })?;
     let file = under_root(repo_root, path)?;
-    if !file.is_file() {
-        return Err(Broken::MissingFile);
-    }
-    inside(repo_root, &file)?;
+    regular(repo_root, &file)?;
     let lines = crate::scope::read(repo_root, &file)
         .map(|b| String::from_utf8_lossy(&b).lines().count())
         .map_err(|e| match e {
             crate::scope::ScopeError::Outside => Broken::OutsideRepo,
+            crate::scope::ScopeError::NotAFile => Broken::NotAFile,
             _ => Broken::MissingFile,
         })?;
     if line == 0 || line > lines {
@@ -611,13 +624,13 @@ pub fn resolve_file_line_in(
     key: &str,
 ) -> Result<(PathBuf, usize), Broken> {
     match resolve_file_line(repo_root, key) {
-        Err(Broken::MissingFile) => {
+        Err(found @ (Broken::MissingFile | Broken::NotAFile)) => {
             let rel = spec_dir
                 .strip_prefix(repo_root)
-                .map_err(|_| Broken::MissingFile)?;
+                .map_err(|_| found.clone())?;
             let local = format!("{}/{key}", rel.to_string_lossy().replace('\\', "/"));
             match resolve_file_line(repo_root, &local) {
-                Err(Broken::MissingFile | Broken::OutsideRepo) => Err(Broken::MissingFile),
+                Err(Broken::MissingFile | Broken::OutsideRepo) => Err(found),
                 other => other,
             }
         }
@@ -655,6 +668,7 @@ pub fn resolve_link(
             .extension()
             .is_some_and(|e| e.eq_ignore_ascii_case("md"));
         if is_md {
+            regular(repo_root, &file)?;
             let text = crate::scope::read_to_string(repo_root, &file).ok_or(Broken::MissingFile)?;
             if !heading_anchors(&text).iter().any(|h| *h == slug(a)) {
                 return Err(Broken::MissingAnchor);
@@ -972,6 +986,48 @@ mod tests {
         assert_eq!(
             heading_anchors("# A\n## A\n```\n# B\n```\n### Ç\n"),
             ["a", "a-1", "c"]
+        );
+    }
+
+    /// MSG-03: what exists and is not a file is not called missing.
+    #[test]
+    fn msg_03_a_folder_is_not_a_missing_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let spec = root.join(".specs").join("features").join("acme");
+        std::fs::create_dir_all(spec.join("notes.md")).unwrap();
+        std::fs::create_dir_all(root.join("src")).unwrap();
+        std::fs::write(spec.join("spec.md"), "# Acme\n").unwrap();
+        let from = spec.join("spec.md");
+        assert_eq!(resolve_repo_file(root, "src"), Err(Broken::NotAFile));
+        assert_eq!(resolve_file_line(root, "src:1"), Err(Broken::NotAFile));
+        assert_eq!(
+            resolve_file_line_in(root, &spec, "src:1"),
+            Err(Broken::NotAFile)
+        );
+        assert_eq!(
+            resolve_link(root, &from, "notes.md#x"),
+            Err(Broken::NotAFile)
+        );
+        // A link to the folder itself is good, and what does not exist is still missing.
+        assert!(resolve_link(root, &from, "../../../src").is_ok());
+        assert_eq!(resolve_repo_file(root, "nada"), Err(Broken::MissingFile));
+    }
+
+    /// MSG-03: a target that leads out of the repository says only that, also when it is a
+    /// folder or a named pipe there.
+    #[cfg(unix)]
+    #[test]
+    fn msg_03_what_leads_outside_is_not_described() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("repo");
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::create_dir_all(dir.path().join("fora")).unwrap();
+        std::os::unix::fs::symlink(dir.path().join("fora"), root.join("atalho")).unwrap();
+        assert_eq!(resolve_repo_file(&root, "atalho"), Err(Broken::OutsideRepo));
+        assert_eq!(
+            resolve_file_line(&root, "atalho:1"),
+            Err(Broken::OutsideRepo)
         );
     }
 

@@ -13,6 +13,7 @@
 //! same file wait for each other instead of failing with "database is locked" (T30).
 
 use std::collections::{BTreeMap, HashMap, HashSet};
+use std::ffi::OsStr;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, UNIX_EPOCH};
@@ -27,6 +28,7 @@ use crate::model::{self, Instance, InstanceKind};
 use crate::parse;
 use crate::preset::{self, Preset, TasksGrammar};
 use crate::scan::{Discovery, ScanEvent, scan_with_worktrees};
+use crate::scope::{Dir, Item};
 
 /// 2: full-text search tables (v0.2, TD-15). 3: references. 4: `instances.unreadable`. A cache
 /// with another version is rebuilt.
@@ -533,8 +535,26 @@ impl Index {
         let mut states: HashSet<PathBuf> = HashSet::new();
         self.conn.execute_batch("BEGIN IMMEDIATE").map_err(sql)?;
         for (n, d) in discoveries.iter().enumerate() {
+            // The folder can lead out of the worktree since the scan listed it: then it is not
+            // indexed, like one the scan refused (ESC-01).
+            let folder = match Dir::open(&d.repo_root, &d.spec_dir) {
+                Ok(dir) => SpecFolder {
+                    found: d,
+                    stats: stat_files(&dir, &d.files),
+                },
+                Err(e) => {
+                    if let Some(error) = ScanError::from_scope(&d.spec_dir, &e) {
+                        report.path_errors += 1;
+                        on_event(IndexEvent::PathError {
+                            path: d.spec_dir.clone(),
+                            error,
+                        });
+                    }
+                    continue;
+                }
+            };
             if let Some((id, reprocessed, sections)) =
-                self.process(d, config, git, &mut projects, &mut states, report)?
+                self.process(&folder, config, git, &mut projects, &mut states, report)?
             {
                 seen.insert(id);
                 report.fts_sections += sections;
@@ -570,7 +590,7 @@ impl Index {
     /// sections were added, or `None` when the folder has no primary file for its preset.
     fn process(
         &self,
-        d: &Discovery,
+        SpecFolder { found: d, stats }: &SpecFolder<'_>,
         config: &Config,
         git: &mut GitResolver,
         projects: &mut BTreeMap<PathBuf, ProjectState>,
@@ -644,7 +664,6 @@ impl Index {
         let facts = git.worktree_facts(&d.repo_root);
         let kind = if facts.linked { "worktree" } else { "checkout" };
         let path = d.spec_dir.to_string_lossy().into_owned();
-        let stats = stat_files(&d.spec_dir, &d.files);
 
         let existing: Option<(i64, i64, bool)> = self
             .conn
@@ -657,7 +676,7 @@ impl Index {
             .map_err(sql)?;
         let unchanged = match existing {
             Some((id, old_spec, false)) if old_spec == spec_id && !state.force => {
-                self.files_match(id, &stats)?.then_some(id)
+                self.files_match(id, stats)?.then_some(id)
             }
             _ => None,
         };
@@ -700,7 +719,7 @@ impl Index {
                     "INSERT INTO files (instance_id, name, size, mtime) VALUES (?1, ?2, ?3, ?4)",
                 )
                 .map_err(sql)?;
-            for (name, size, mtime) in &stats {
+            for (name, size, mtime) in stats {
                 ins.execute(params![id, name, *size as i64, mtime])
                     .map_err(sql)?;
             }
@@ -728,7 +747,7 @@ impl Index {
         let grammar = preset.references();
         let signature = crate::reference_index::grammar_signature(&grammar);
         let mut sections = 0;
-        for (name, size, _) in &stats {
+        for (name, size, _) in stats {
             let Some(source) = crate::reference_index::source_of(name) else {
                 continue;
             };
@@ -960,17 +979,33 @@ struct ProjectState {
     folders: Vec<Vec<String>>,
 }
 
-fn stat_files(dir: &Path, files: &[String]) -> Vec<(String, u64, Option<i64>)> {
+/// A spec folder the scan found, with the size and time of its files.
+struct SpecFolder<'a> {
+    found: &'a Discovery,
+    stats: Vec<(String, u64, Option<i64>)>,
+}
+
+/// Size and time of `files`, read from the open folder `dir`. A special file has no size of its
+/// own: it is kept with the time of its entry, so the spec still shows it (MSG-04).
+fn stat_files(dir: &Dir, files: &[String]) -> Vec<(String, u64, Option<i64>)> {
     files
         .iter()
         .filter_map(|name| {
-            let meta = fs::metadata(dir.join(name)).ok()?;
-            let mtime = meta
-                .modified()
-                .ok()
+            let name_os = OsStr::new(name);
+            let (len, modified) = match dir.stat_file(name_os) {
+                Some(stat) => (stat.len, stat.modified),
+                None => {
+                    let entry = dir.stat(name_os).ok()?;
+                    if dir.item(name_os, entry.kind) != Item::Special {
+                        return None;
+                    }
+                    (0, entry.modified)
+                }
+            };
+            let mtime = modified
                 .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
                 .and_then(|d| i64::try_from(d.as_millis()).ok());
-            Some((name.clone(), meta.len(), mtime))
+            Some((name.clone(), len, mtime))
         })
         .collect()
 }

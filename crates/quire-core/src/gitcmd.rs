@@ -30,6 +30,10 @@ use std::process::Command;
 
 /// Prepended to every call.
 const HARDENING: [&str; 13] = [
+    // Required, and not only to keep a pager from starting: without it `git config` first reads
+    // the configuration of the repository to choose its pager (`setup_auto_pager`), with includes
+    // on, before `--no-includes` counts. The check of the includes would then open the file they
+    // name.
     "--no-pager",
     // Empty, not `false`: old versions (2.30.2, for one) only know the path of a program here, and
     // `diff-tree` would run the `false` of the `PATH`. Empty is off in old and new versions.

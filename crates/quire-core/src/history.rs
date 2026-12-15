@@ -866,8 +866,13 @@ impl History {
             }
         }
         // New files are listed the way the scan lists a spec folder (C4a): a link out of the
-        // worktree, or a folder that leads out of it, contributes no name.
-        for name in crate::scan::list_files(root, &root.join(&folder)) {
+        // worktree, or a folder that leads out of it, contributes no name. Git does not track a
+        // special file, so it is not a new one either.
+        let listing = crate::scan::list(root, &root.join(&folder));
+        for name in listing.files {
+            if listing.special.contains(&name) {
+                continue;
+            }
             let path = format!("{folder}/{name}");
             if !in_commit.contains(&path) {
                 out.push(Change {

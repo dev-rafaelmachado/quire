@@ -96,7 +96,7 @@ impl AppState {
         }
         .and_then(|index_path| Self::new(config, config_path, config_error, index_path))
         .map_err(|error| StartFailure {
-            error,
+            error: Box::new(error),
             language,
             theme,
         })
@@ -335,7 +335,7 @@ mod tests {
             .err()
             .map(|error| {
                 StartFailure {
-                    error,
+                    error: Box::new(error),
                     language: None,
                     theme: None,
                 }

@@ -2,6 +2,8 @@
 
 use std::path::{Path, PathBuf};
 
+use crate::scope::{Refusal, ScopeError};
+
 /// Why a scan path could not be scanned (DSC-05). Reported per path; other paths go on.
 #[derive(Debug, thiserror::Error, Clone, PartialEq, Eq)]
 pub enum ScanError {
@@ -13,6 +15,18 @@ pub enum ScanError {
     PermissionDenied(PathBuf),
     #[error("cannot read {path}: {message}")]
     Io { path: PathBuf, message: String },
+    /// A folder of a project that is not listed: `path` is the one asked for, never where it
+    /// leads (ESC-03).
+    #[error("{reason}: {path}", reason = refusal_en(*why))]
+    Refused { path: PathBuf, why: Refusal },
+}
+
+fn refusal_en(why: Refusal) -> &'static str {
+    match why {
+        Refusal::Outside => "the folder leads out of the worktree and was not read",
+        Refusal::Broken => "the folder is a link to a missing folder",
+        Refusal::Changed => "the folder kept changing and was not read",
+    }
 }
 
 impl ScanError {
@@ -23,6 +37,20 @@ impl ScanError {
             Self::NotADirectory(_) => "path_not_directory",
             Self::PermissionDenied(_) => "path_permission_denied",
             Self::Io { .. } => "path_io",
+            Self::Refused { why, .. } => why.code(),
+        }
+    }
+
+    /// Why the folder `path` of a project could not be listed. `None` when there is nothing to
+    /// say: no folder there.
+    pub(crate) fn from_scope(path: &Path, e: &ScopeError) -> Option<Self> {
+        match e {
+            ScopeError::Io(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+            ScopeError::Io(e) => Some(Self::from_io(path.to_path_buf(), e)),
+            e => e.refusal().map(|why| Self::Refused {
+                path: path.to_path_buf(),
+                why,
+            }),
         }
     }
 

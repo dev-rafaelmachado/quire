@@ -3,9 +3,10 @@
 //! Reads only: the spec folders found under the paths, the `.specs/STATE.md` of their
 //! repositories and the `config.toml`. No index, no network, no git process, and nothing is
 //! written anywhere. Exit codes: 0 when no problem reaches `--fail-on`, 1 when one does, 2 for a
-//! usage error, 3 when a path, a file of a spec or the configuration cannot be read. A file
-//! left out on purpose (over the size limit, or not UTF-8 text) is named on stderr and does not
-//! change the exit code.
+//! usage error, 3 when a path, a file of a spec or the configuration cannot be read, or when a
+//! folder of the project was refused because it leads out of it (ESC-03). A file left out on
+//! purpose (over the size limit, or not UTF-8 text) is named on stderr and does not change the
+//! exit code.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsString;
@@ -13,10 +14,11 @@ use std::io::Write;
 use std::path::{Component, Path, PathBuf};
 
 use clap::ArgMatches;
-use quire_core::Config;
 use quire_core::lint::{self, Levels, Severity, SkipReason, SpecInput};
 use quire_core::preset::{self, Preset};
 use quire_core::scan::{self, Discovery, ScanEvent};
+use quire_core::scope::{self, Refusal, Scope};
+use quire_core::{Config, ScanError};
 use serde::Serialize;
 
 /// The arguments of `quire lint`, as clap read them.
@@ -77,11 +79,12 @@ struct JsonProblem<'a> {
     params: &'a BTreeMap<String, String>,
 }
 
-/// A file left out of the lint, in the JSON report.
+/// A file or folder left out of the lint, in the JSON report.
 #[derive(Debug, Serialize)]
 struct JsonSkipped {
     path: String,
-    /// `unreadable`, `too-large` or `not-text`.
+    /// `unreadable`, `special-file`, `too-large` or `not-text`; for a folder that is not listed,
+    /// `outside-worktree`, `broken-link` or `changed`.
     reason: &'static str,
     #[serde(skip_serializing_if = "Option::is_none")]
     error: Option<String>,
@@ -97,6 +100,59 @@ struct JsonReport<'a> {
     problems: Vec<JsonProblem<'a>>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     skipped: Vec<JsonSkipped>,
+}
+
+impl JsonSkipped {
+    /// Whether what was left out was meant to be read: the result is incomplete (LNT-07).
+    fn is_failure(&self) -> bool {
+        !matches!(self.reason, "too-large" | "not-text")
+    }
+}
+
+fn refusal_reason(why: Refusal) -> &'static str {
+    match why {
+        Refusal::Outside => "outside-worktree",
+        Refusal::Broken => "broken-link",
+        Refusal::Changed => "changed",
+    }
+}
+
+/// The reason of a folder that was not listed, and the error of the system when there is one.
+pub(crate) fn refused_reason(e: &ScanError) -> (&'static str, Option<String>) {
+    match e {
+        ScanError::Refused { why, .. } => (refusal_reason(*why), None),
+        ScanError::Io { message, .. } => ("unreadable", Some(message.clone())),
+        e => ("unreadable", Some(e.to_string())),
+    }
+}
+
+/// The reason of a file that was not read, and the error of the system when there is one.
+pub(crate) fn skip_reason(why: &SkipReason) -> (&'static str, Option<String>) {
+    match why {
+        SkipReason::Unreadable(e) => ("unreadable", Some(e.clone())),
+        SkipReason::Special => ("special-file", None),
+        SkipReason::TooLarge => ("too-large", None),
+        SkipReason::NotText => ("not-text", None),
+        SkipReason::Refused(why) => (refusal_reason(*why), None),
+    }
+}
+
+/// What stderr says of something left out, named `path`.
+pub(crate) fn left_out(path: &str, reason: &str, error: Option<&str>) -> String {
+    match (reason, error) {
+        ("unreadable", Some(e)) => format!("cannot read {path}: {e}"),
+        ("special-file", _) => format!("{path}: special file, not read"),
+        ("too-large", _) => format!(
+            "{path}: skipped, larger than {} MiB",
+            lint::MAX_BYTES / (1024 * 1024)
+        ),
+        ("outside-worktree", _) => {
+            format!("{path}: the folder leads out of the worktree and was not read")
+        }
+        ("broken-link", _) => format!("{path}: the folder is a link to a missing folder"),
+        ("changed", _) => format!("{path}: the folder kept changing and was not read"),
+        _ => format!("{path}: skipped, not UTF-8 text"),
+    }
 }
 
 /// Fails with the exit code and the message for stderr.
@@ -254,51 +310,139 @@ pub(crate) struct Found {
     pub(crate) specs: BTreeMap<PathBuf, Discovery>,
     /// Every spec folder of each `.specs` parent, for the preset suggestion (PST-01).
     pub(crate) all: BTreeMap<PathBuf, Vec<Vec<String>>>,
+    /// Folders under the paths asked that were not listed, by their own path, and why (ESC-03).
+    pub(crate) refused: BTreeMap<PathBuf, ScanError>,
 }
+
+/// `p` without `.` and `..`. A `..` is taken from where the folder before it really is, as the
+/// system does.
+fn without_dots(p: &Path) -> PathBuf {
+    let mut out = PathBuf::new();
+    for c in p.components() {
+        match c {
+            Component::CurDir => {}
+            Component::ParentDir => {
+                out = out.canonicalize().unwrap_or(out);
+                out.pop();
+            }
+            c => out.push(c),
+        }
+    }
+    out
+}
+
+/// One path asked, with its links told apart from where they lead.
+pub(crate) struct Asked {
+    /// The folder to scan: the project of the path, or the path itself.
+    pub(crate) root: PathBuf,
+    /// The path as asked, inside `root`.
+    pub(crate) at: PathBuf,
+    /// Where it leads. For a path of a spec that leads out of the project, the last folder on
+    /// the way that does not.
+    real: PathBuf,
+    /// Why the path itself is refused, when it is.
+    pub(crate) refused: Option<Refusal>,
+}
+
+/// `None` for a file outside `.specs`, which holds no spec. A path inside `.specs` belongs to
+/// that project even when a link in it leads to another one (ESC-01).
+pub(crate) fn locate(asked: &Path) -> std::io::Result<Option<Asked>> {
+    let path = without_dots(asked);
+    if let Some(parent) = specs_parent(&path) {
+        let root = parent.canonicalize()?;
+        let at = root.join(path.strip_prefix(parent).unwrap_or(&path));
+        let (real, refused) = match scope::check(&root, &at) {
+            Scope::Inside(real) => (real, None),
+            Scope::Missing => (at.canonicalize()?, None),
+            here => {
+                let inside = |p: &Path| match scope::check(&root, p) {
+                    Scope::Inside(real) => Some(real),
+                    _ => None,
+                };
+                let real = at.ancestors().find_map(inside);
+                let why = if here == Scope::Broken {
+                    Refusal::Broken
+                } else {
+                    Refusal::Outside
+                };
+                (real.unwrap_or_else(|| root.clone()), Some(why))
+            }
+        };
+        return Ok(Some(Asked {
+            root,
+            at,
+            real,
+            refused,
+        }));
+    }
+    let real = asked.canonicalize()?;
+    let root = match specs_parent(&real) {
+        Some(parent) => parent.to_path_buf(),
+        None if real.is_dir() => real.clone(),
+        None => return Ok(None),
+    };
+    Ok(Some(Asked {
+        root,
+        at: real.clone(),
+        real,
+        refused: None,
+    }))
+}
+
+/// What one scan root gave: the spec folders, and the folders that could not be listed.
+type Scanned = (Vec<Discovery>, Vec<(PathBuf, ScanError)>);
 
 pub(crate) fn find(paths: &[PathBuf], config: &Config) -> Result<Found, Fail> {
     let filter = config.scan_filter();
     // Each scan root once, even when several paths fall under it.
-    let mut roots: BTreeMap<PathBuf, Vec<Discovery>> = BTreeMap::new();
+    let mut roots: BTreeMap<PathBuf, Scanned> = BTreeMap::new();
     let mut specs = BTreeMap::new();
-    for asked in paths {
-        let asked = asked
-            .canonicalize()
-            .map_err(|e| (3, format!("cannot read {}: {e}", asked.display())))?;
-        let root = match specs_parent(&asked) {
-            Some(parent) => parent.to_path_buf(),
-            None if asked.is_dir() => asked.clone(),
-            // A file outside `.specs` holds no spec.
-            None => continue,
+    let mut refused = BTreeMap::new();
+    for path in paths {
+        let cannot =
+            |e: &dyn std::fmt::Display| (3, format!("cannot read {}: {e}", path.display()));
+        let Some(asked) = locate(path).map_err(|e| cannot(&e))? else {
+            continue;
         };
-        if !roots.contains_key(&root) {
-            let mut failed: Option<Fail> = None;
-            let mut discoveries = Vec::new();
-            scan::scan(std::slice::from_ref(&root), &filter, |e| match e {
-                ScanEvent::Found(d) => discoveries.push(d),
-                ScanEvent::PathError { path, error } => {
-                    failed = Some((3, format!("cannot read {}: {error}", path.display())));
-                }
+        let (found, failed) = roots.entry(asked.root.clone()).or_insert_with(|| {
+            let (mut found, mut failed) = (Vec::new(), Vec::new());
+            scan::scan(std::slice::from_ref(&asked.root), &filter, |e| match e {
+                ScanEvent::Found(d) => found.push(d),
+                ScanEvent::PathError { path, error } => failed.push((path, error)),
             });
-            if let Some(f) = failed {
-                return Err(f);
-            }
-            roots.insert(root.clone(), discoveries);
+            (found, failed)
+        });
+        let under = |a: &Path, b: &Path| a.starts_with(b) || b.starts_with(a);
+        let mut any = asked.refused.is_none();
+        for (path, error) in failed.iter().filter(|(p, _)| under(p, &asked.at)) {
+            any = true;
+            refused.insert(path.clone(), error.clone());
         }
-        for d in roots.get(&root).into_iter().flatten() {
-            if d.spec_dir.starts_with(&asked) || asked.starts_with(&d.spec_dir) {
-                specs.insert(d.spec_dir.clone(), d.clone());
-            }
+        for d in found.iter().filter(|d| {
+            // Of a refused path, only the spec it is a file of: never the specs beside it.
+            asked.real.starts_with(&d.spec_dir)
+                || asked.refused.is_none() && d.spec_dir.starts_with(&asked.real)
+        }) {
+            any = true;
+            specs.insert(d.spec_dir.clone(), d.clone());
+        }
+        if let (false, Some(why)) = (any, asked.refused) {
+            let path = asked.at.clone();
+            refused.insert(path.clone(), ScanError::Refused { path, why });
         }
     }
     let mut all: BTreeMap<PathBuf, Vec<Vec<String>>> = BTreeMap::new();
     let mut seen = BTreeSet::new();
-    for d in roots.into_values().flatten() {
+    for d in roots.into_values().flat_map(|(found, _)| found) {
         if seen.insert(d.spec_dir.clone()) {
             all.entry(d.repo_root).or_default().push(d.files);
         }
     }
-    Ok(Found { specs, all })
+    Ok(Found {
+        specs,
+        all,
+        refused,
+    })
 }
 
 /// Which preset holds for one repository, and why (said on stderr).
@@ -420,7 +564,18 @@ fn lint_all(
     let mut presets: BTreeMap<PathBuf, (&Preset, String)> = BTreeMap::new();
     let mut warned: BTreeSet<(String, String)> = BTreeSet::new();
     let mut problems = Vec::new();
-    let mut skipped: Vec<JsonSkipped> = Vec::new();
+    let mut skipped: Vec<JsonSkipped> = found
+        .refused
+        .iter()
+        .map(|(path, error)| {
+            let (reason, error) = refused_reason(error);
+            JsonSkipped {
+                path: show(path),
+                reason,
+                error,
+            }
+        })
+        .collect();
     for d in found.specs.values() {
         let entry = presets.entry(d.repo_root.clone()).or_insert_with(|| {
             let project = project_name(&repo_root(&d.repo_root));
@@ -438,11 +593,7 @@ fn lint_all(
         let levels = warn_levels(&config, &project, preset, &d.folder, &mut warned, err);
         let input = SpecInput::read(&d.spec_dir, &repo_root(&d.repo_root));
         for s in &input.skipped {
-            let (reason, error) = match &s.reason {
-                SkipReason::Unreadable(e) => ("unreadable", Some(e.clone())),
-                SkipReason::TooLarge => ("too-large", None),
-                SkipReason::NotText => ("not-text", None),
-            };
+            let (reason, error) = skip_reason(&s.reason);
             let entry = JsonSkipped {
                 path: show(&s.path),
                 reason,
@@ -461,21 +612,19 @@ fn lint_all(
     });
     skipped.sort_by(|a, b| a.path.cmp(&b.path));
 
-    // Files left out are always said; one the system refused makes the run fail with 3, since
-    // a clean result would not be true (LNT-07).
+    // What was left out is always said; a file the system refused, or a folder that leads out
+    // of the worktree, makes the run fail with 3: a clean result would not be true (LNT-07).
     for s in &skipped {
-        let _ = match (s.reason, &s.error) {
-            ("unreadable", Some(e)) => writeln!(err, "quire: cannot read {}: {e}", s.path),
-            ("too-large", _) => writeln!(
-                err,
-                "quire: {}: skipped, larger than {} MiB",
-                s.path,
-                lint::MAX_BYTES / (1024 * 1024)
-            ),
-            _ => writeln!(err, "quire: {}: skipped, not UTF-8 text", s.path),
-        };
+        let _ = writeln!(
+            err,
+            "quire: {}",
+            left_out(&s.path, s.reason, s.error.as_deref())
+        );
     }
-    let unreadable = skipped.iter().filter(|s| s.reason == "unreadable").count();
+    let failed = skipped.iter().filter(|s| s.is_failure()).count();
+    let only_files = skipped
+        .iter()
+        .all(|s| !s.is_failure() || matches!(s.reason, "unreadable" | "special-file"));
 
     let count = |s: Severity| problems.iter().filter(|(_, p)| p.severity == s).count();
     let (errors, warnings, info) = (
@@ -523,10 +672,14 @@ fn lint_all(
             found.specs.len()
         );
     }
-    if unreadable > 0 {
+    if failed > 0 {
         return Err((
             3,
-            format!("{unreadable} file(s) could not be read; the result is incomplete"),
+            if only_files {
+                format!("{failed} file(s) could not be read; the result is incomplete")
+            } else {
+                format!("{failed} item(s) were not read; the result is incomplete")
+            },
         ));
     }
     let failing = errors + if a.fail_on_warning { warnings } else { 0 };

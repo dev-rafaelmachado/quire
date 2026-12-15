@@ -17,6 +17,31 @@ Windows installer accepts only numeric versions.
   receives to its model provider: read the README before you turn it on.
 - **Both work in the standalone Linux binary** and in the Windows console helper. To open a
   folder that is called `status` or `mcp`, write `quire ./status`.
+- **Folders that lead out of the project (SKI-51):** the scan, the structure check, the watcher
+  and the notice of leftover temporary files now open a spec folder and prove it is inside the
+  project before listing it. One that leads outside, through a symbolic link or a junction, is
+  not listed, and the app and `quire lint` name that folder and why, never what is behind it.
+  Removing a leftover temporary file checks again, on the click, that the folder and the file
+  are the ones that were listed. Links to a folder of the same project keep working.
+- **Structure problems in plain words (SKI-49):** the panel and `quire lint` say why a link or a
+  reference does not work instead of showing a code. With `--format json` the code is still in
+  `params.reason`; a target that is a folder or a special file now has the code `not_a_file`
+  instead of `missing_file`.
+- **Special files (SKI-49):** a named pipe, socket or device in a spec folder is never opened,
+  and the app says it was not read. `quire lint` names it and exits with 3.
+- **Windows, the local state (SKI-50):** Quire now checks every folder from the root of the disk
+  down to `user-state`, by the access it really gives other accounts (allow and deny entries
+  together), and keeps them open while it runs so none can be replaced. A folder another account
+  could delete, rename, redirect or replace, a link on the way, a network, mapped, removable or
+  substituted drive, and a permission that cannot be evaluated are refused: nothing is written,
+  the app works without remembering what you saw, and the status bar says why. A `QUIRE_INDEX`
+  on a data drive or in a folder made by hand at the root of a drive may now be refused: use a
+  folder of your profile.
+- **Windows, an old `seen.sqlite`:** a database left in WAL mode by an older version is made
+  private together with its `-wal`, `-shm` and `-journal` files before any of them is opened,
+  and upgraded in one step that an interruption does not lose.
+- **Windows is tested only in CI:** OneDrive and other real synchronization, a managed corporate
+  profile and a second real account were not tested.
 
 ## v0.4.1
 

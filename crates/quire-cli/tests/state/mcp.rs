@@ -333,6 +333,28 @@ fn a_root_replaced_after_the_start_is_refused() {
 }
 
 #[test]
+fn a_folder_that_leads_out_of_the_project_is_named_and_not_read() {
+    // ESC-03, CLJ-06: the same JSON as on the command line; the server goes on.
+    let lab = Lab::empty();
+    leaking(&lab);
+    let refused = json!([{ "path": ".specs/features/leak-9-out", "reason": "outside-worktree" }]);
+    let mut s = Session::start(&lab, &["acme_links"]);
+    let status = s.ok("quire_status", &json!({}));
+    assert_eq!(status, lab.json_with(3, &lab.root, &["acme_links"]));
+    assert_eq!(status["unread"], refused);
+    assert_eq!(s.ok("quire_lint", &json!({}))["skipped"], refused);
+    s.refused("quire_status", &json!({ "spec": "leak-9-out" }));
+    s.ok("quire_status", &json!({ "spec": "lnk-1-links" }));
+    s.close();
+    // Given as the root, it is refused at each call.
+    let mut s = Session::start(&lab, &["acme_links/.specs/features/leak-9-out"]);
+    let status = s.ok("quire_status", &json!({}));
+    assert_eq!(status["specs"], json!([]));
+    assert_eq!(status["unread"], refused);
+    s.close();
+}
+
+#[test]
 fn hostile_text_stays_data_in_the_answer() {
     let lab = Lab::empty();
     hostile(&lab);

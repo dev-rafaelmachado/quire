@@ -128,7 +128,9 @@ impl std::fmt::Display for StartError {
 /// index is checked (both `None` when it has none or could not be read).
 #[derive(Debug, Clone)]
 pub struct StartFailure {
-    pub error: StartError,
+    /// Boxed: with three paths in one variant it is the large part of a `Result` that nearly
+    /// always succeeds, and a path is larger on Windows.
+    pub error: Box<StartError>,
     pub language: Option<String>,
     pub theme: Option<String>,
 }
@@ -215,7 +217,7 @@ mod tests {
 
     fn failure(error: StartError) -> StartFailure {
         StartFailure {
-            error,
+            error: Box::new(error),
             language: Some("en".into()),
             theme: Some("light".into()),
         }

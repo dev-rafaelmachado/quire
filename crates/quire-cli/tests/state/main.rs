@@ -101,10 +101,15 @@ impl Lab {
 
     /// The JSON of `quire status --format json <args>` in `cwd`, which must exit with 0.
     pub fn json(&self, cwd: &Path, args: &[&str]) -> Value {
+        self.json_with(0, cwd, args)
+    }
+
+    /// The same, for the exit code `code`.
+    pub fn json_with(&self, code: i32, cwd: &Path, args: &[&str]) -> Value {
         let mut all = vec!["status", "--format", "json"];
         all.extend(args);
         let o = self.run(cwd, &all);
-        assert_eq!(o.status.code(), Some(0), "{args:?}: {}", stderr(&o));
+        assert_eq!(o.status.code(), Some(code), "{args:?}: {}", stderr(&o));
         assert_private(&o);
         serde_json::from_slice(&o.stdout).unwrap()
     }
@@ -221,6 +226,20 @@ pub fn folder_link(target: &Path, at: &Path) {
             .unwrap();
         assert!(o.status.success(), "mklink /J failed: {o:?}");
     }
+}
+
+/// A repository with one spec, and with the folder `leak-9-out` among its specs, which leads
+/// out of the project to a folder whose name is [`OUTSIDE`].
+pub fn leaking(lab: &Lab) -> PathBuf {
+    let repo = lab.repo("acme_links");
+    write(
+        &repo.join(".specs/features/lnk-1-links/spec.md"),
+        "# LNK-1 — Links\n\n**Status:** Rascunho\n",
+    );
+    let out = lab.outside().join(OUTSIDE);
+    write(&out.join("spec.md"), &format!("# LEAK-9 — {OUTSIDE}\n"));
+    folder_link(&out, &repo.join(".specs/features/leak-9-out"));
+    repo
 }
 
 /// Two specs with everything a document can do to the reader of the output: instructions,

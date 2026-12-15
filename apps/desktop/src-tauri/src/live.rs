@@ -9,15 +9,15 @@
 //! read again by the automatic retry (T30) instead of leaving the watcher off unexplained.
 
 use std::collections::VecDeque;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
-use quire_core::IndexError;
+use quire_core::config::Config;
 use quire_core::index::Index;
-use quire_core::watch::{
-    self, Requested, ScanBatch, ScanQueue, SpecWatcher, WatchEvent, WatchTarget,
-};
+use quire_core::scope::Refusal;
+use quire_core::watch::{self, Plan, Requested, ScanBatch, ScanQueue, SpecWatcher, WatchEvent};
+use quire_core::{IndexError, ScanError};
 use tauri::{AppHandle, Manager, Runtime};
 use tauri_specta::Event;
 
@@ -51,7 +51,7 @@ pub struct Live {
     #[cfg(test)]
     pub runs: std::sync::atomic::AtomicUsize,
     queue: ScanQueue,
-    watcher: Mutex<Option<(Vec<WatchTarget>, u64, SpecWatcher)>>,
+    watcher: Mutex<Option<(Plan, u64, SpecWatcher)>>,
     pub status: Mutex<WatchStatus>,
     /// WAT-04: time from the watcher's report to `spec://changed`, newest last.
     timings: Mutex<VecDeque<String>>,
@@ -335,9 +335,45 @@ fn watched_projects(
     Index::open(&state.index_path).and_then(|i| i.list())
 }
 
-/// Watches the repositories currently in the index; restarts only when the targets change.
-/// Returns the new status when it restarted, and the error when it could not read the index
-/// (the running watcher, if any, stays).
+/// The root of the project of a folder the scan refused: what holds its `.specs`. A project with
+/// nothing but refused folders is not in the index, and is followed all the same, so the folder
+/// put back is seen (ESC-01).
+fn refused_root(error: &ScanPathError) -> Option<PathBuf> {
+    if !error.code.starts_with("folder_") {
+        return None;
+    }
+    Path::new(&error.path)
+        .ancestors()
+        .find(|a| a.file_name().is_some_and(|n| n == ".specs"))?
+        .parent()
+        .map(Path::to_path_buf)
+}
+
+/// Roots of `before` that the scan no longer finds because they became links: the scan does not
+/// follow them, and they stay in the status while they are below a scan path.
+fn swapped_roots(before: &Plan, found: &[PathBuf], config: &Config) -> Vec<PathBuf> {
+    let scanned: Vec<PathBuf> = config
+        .scan_paths
+        .iter()
+        .filter_map(|p| p.canonicalize().ok())
+        .collect();
+    let known = before.targets.iter().filter(|t| !t.recursive);
+    let gone: Vec<PathBuf> = known
+        .map(|t| &t.path)
+        .chain(before.refused.iter().map(|(path, _)| path))
+        .filter(|r| !found.contains(r) && scanned.iter().any(|s| r.starts_with(s)))
+        .cloned()
+        .collect();
+    let refused = watch::plan(&gone, config).refused;
+    gone.into_iter()
+        .filter(|root| refused.iter().any(|(path, _)| path == root))
+        .collect()
+}
+
+/// Watches the repositories currently in the index; restarts only when the plan changes, or when
+/// the running watcher refused a folder as it started. Every round looks at where each folder
+/// leads again (ESC-01). Returns the new status when it restarted, and the error when it could
+/// not read the index (the running watcher, if any, stays).
 fn refresh_watcher<R: Runtime>(app: &AppHandle<R>) -> Result<Option<WatchStatus>, IndexError> {
     let state = app.state::<AppState>();
     let config = state
@@ -345,26 +381,29 @@ fn refresh_watcher<R: Runtime>(app: &AppHandle<R>) -> Result<Option<WatchStatus>
         .read()
         .unwrap_or_else(std::sync::PoisonError::into_inner)
         .clone();
-    let roots: Vec<PathBuf> = watched_projects(&state)?
+    let mut roots: Vec<PathBuf> = watched_projects(&state)?
         .iter()
         .flat_map(|p| {
             p.specs
                 .iter()
                 .flat_map(|s| s.instances.iter().map(|i| i.repo_root.clone()))
         })
+        .chain(state.triage.path_errors().iter().filter_map(refused_root))
         .collect();
-    let targets = watch::plan(&roots, &config);
     let mut slot = lock(&state.live.watcher);
-    if slot
-        .as_ref()
-        .is_some_and(|(t, ms, _)| *t == targets && *ms == config.poll_interval_ms)
-    {
+    if let Some((before, ..)) = slot.as_ref() {
+        roots.extend(swapped_roots(before, &roots, &config));
+    }
+    let plan = watch::plan(&roots, &config);
+    if slot.as_ref().is_some_and(|(p, ms, w)| {
+        *p == plan && *ms == config.poll_interval_ms && w.status.refused.is_empty()
+    }) {
         return Ok(None);
     }
     *slot = None; // stop the old watcher before starting the new one
     let handle = app.clone();
     let interval = Duration::from_millis(config.poll_interval_ms);
-    let started = SpecWatcher::start(&targets, interval, DEBOUNCE, move |events| {
+    let started = SpecWatcher::start(&plan.targets, interval, DEBOUNCE, move |events| {
         let at = Instant::now();
         let dirs = events
             .into_iter()
@@ -375,6 +414,23 @@ fn refresh_watcher<R: Runtime>(app: &AppHandle<R>) -> Result<Option<WatchStatus>
             .collect();
         let _ = request(&handle, dirs, Some(at));
     });
+    let refused = |at_start: &[(PathBuf, Refusal)]| {
+        plan.refused
+            .iter()
+            .chain(at_start)
+            .map(|(path, why)| {
+                let error = ScanError::Refused {
+                    path: path.clone(),
+                    why: *why,
+                };
+                ScanPathError {
+                    path: path.display().to_string(),
+                    code: error.code().to_owned(),
+                    message: error.to_string(),
+                }
+            })
+            .collect()
+    };
     let status = match &started {
         Ok(w) => WatchStatus {
             repos: u32::try_from(w.status.repos).unwrap_or(u32::MAX),
@@ -391,6 +447,7 @@ fn refresh_watcher<R: Runtime>(app: &AppHandle<R>) -> Result<Option<WatchStatus>
                     message: m.clone(),
                 })
                 .collect(),
+            refused: refused(&w.status.refused),
             error: None,
         },
         Err(e) => WatchStatus {
@@ -399,11 +456,12 @@ fn refresh_watcher<R: Runtime>(app: &AppHandle<R>) -> Result<Option<WatchStatus>
                 code: "watch_start".to_owned(),
                 message: e.to_string(),
             }],
+            refused: refused(&[]),
             ..WatchStatus::default()
         },
     };
     if let Ok(w) = started {
-        *slot = Some((targets, config.poll_interval_ms, w));
+        *slot = Some((plan, config.poll_interval_ms, w));
     }
     Ok(Some(status))
 }

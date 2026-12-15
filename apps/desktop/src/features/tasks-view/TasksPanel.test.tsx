@@ -224,6 +224,8 @@ describe("right column with no task selected (TSK-01)", () => {
     expect(screen.getByText("Nenhum gate registrado.")).toBeTruthy();
     act(() => useSpecStatus.setState({ instanceId: 7, status: status({ kind: "unreadable", reason: "permissão negada" }), error: null }));
     expect(screen.getByText("Gates ilegíveis: permissão negada").className).toContain("text-warn");
+    act(() => useSpecStatus.setState({ instanceId: 7, status: status({ kind: "unreadable", reason: "special_file" }), error: null }));
+    expect(screen.getByText("Gates ilegíveis: arquivo especial, não lido")).toBeTruthy();
     // The status of another copy is not this one's.
     act(() => useSpecStatus.setState({ instanceId: 8, status: status({ kind: "missing" }), error: null }));
     expect(screen.getByText("Lendo o último gate…")).toBeTruthy();

@@ -12,7 +12,7 @@
 //! not followed, only counted as something not compared. Every string goes through [`Scrub`].
 //! Exit codes: 0 when the paths were read (files left out are listed in `unread`), 2 for a
 //! usage error or a `--spec` that does not name one spec, 3 when a path or the configuration
-//! cannot be read.
+//! cannot be read, or when a folder of a project was refused, as in `quire lint` (ESC-03).
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::Write;
@@ -82,6 +82,15 @@ pub(crate) struct Report {
     specs: Vec<SpecReport>,
     /// Files and folders that exist under the paths and were left out, with the reason.
     unread: Vec<Unread>,
+    /// Whether a folder was not listed, so specs may be missing: the exit code is then 3.
+    #[serde(skip)]
+    incomplete: bool,
+}
+
+impl Report {
+    fn code(&self) -> i32 {
+        if self.incomplete { 3 } else { 0 }
+    }
 }
 
 #[derive(Debug, Serialize)]
@@ -203,7 +212,8 @@ struct Requirement {
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize)]
 struct Unread {
     path: String,
-    /// `outside-worktree`, `broken-link`, `unreadable`, `too-large` or `not-text`.
+    /// `outside-worktree`, `broken-link`, `changed`, `unreadable`, `special-file`, `too-large`
+    /// or `not-text`.
     reason: &'static str,
     #[serde(skip_serializing_if = "Option::is_none")]
     error: Option<String>,
@@ -270,7 +280,7 @@ pub fn run(a: &StatusArgs, env: &Env, out: &mut dyn Write, err: &mut dyn Write) 
         {
             Ok(text) => {
                 let _ = writeln!(out, "{text}");
-                0
+                report.code()
             }
             Err(e) => {
                 let _ = writeln!(err, "quire: cannot write the report: {}", scrub.text(&e));
@@ -281,7 +291,7 @@ pub fn run(a: &StatusArgs, env: &Env, out: &mut dyn Write, err: &mut dyn Write) 
             for line in text_lines(&report) {
                 let _ = writeln!(out, "{}", scrub.text(&line));
             }
-            0
+            report.code()
         }
         Err(Stop::Fail((code, message))) => {
             let _ = writeln!(err, "quire: {}", scrub.text(&message));
@@ -348,6 +358,24 @@ pub(crate) fn report(
     let found = lint::find(&roots.asked, &config)?;
     let mut git = GitResolver::new();
 
+    // Folders that were not listed: the same reasons and words as `quire lint` (ESC-03).
+    let mut unread = BTreeSet::new();
+    for (path, e) in &found.refused {
+        let (reason, error) = lint::refused_reason(e);
+        let path = roots.show(path);
+        let _ = writeln!(
+            err,
+            "quire: {}",
+            lint::left_out(&path, reason, error.as_deref())
+        );
+        unread.insert(Unread {
+            path,
+            reason,
+            error,
+        });
+    }
+    let mut incomplete = !unread.is_empty();
+
     // Repositories and their worktrees, by the identity the app gives them.
     let mut groups: BTreeMap<PathBuf, (ProjectIdentity, Vec<Discovery>)> = BTreeMap::new();
     for d in found.specs.values() {
@@ -393,10 +421,12 @@ pub(crate) fn report(
     }
     projects.sort_by(|a, b| (a.title(), &a.project.key).cmp(&(b.title(), &b.project.key)));
 
-    let wanted = q.spec.map(|s| select(s, &projects, roots)).transpose()?;
+    let wanted = q
+        .spec
+        .map(|s| select(s, &projects, roots, &unread))
+        .transpose()?;
     let mut warned = BTreeSet::new();
     let mut specs = Vec::new();
-    let mut unread = BTreeSet::new();
     for (p, f) in projects.iter().enumerate() {
         for (s, spec) in f.project.specs.iter().enumerate() {
             if wanted.is_none_or(|w| w == (p, s)) {
@@ -407,6 +437,7 @@ pub(crate) fn report(
                     warned: &mut warned,
                     err,
                     unread: &mut unread,
+                    incomplete: &mut incomplete,
                 };
                 specs.push(reader.spec(f, spec));
             }
@@ -417,13 +448,20 @@ pub(crate) fn report(
         experimental: true,
         specs,
         unread: unread.into_iter().collect(),
+        incomplete,
     })
 }
 
 /// The one spec `selector` names: its issue key (in any case), its folder name or the printed
 /// path of one of its copies. The selector is only compared with what was found; it never
-/// reaches the file system.
-fn select(selector: &str, projects: &[Found], roots: &Roots) -> Result<(usize, usize), Stop> {
+/// reaches the file system. A folder that was refused is no spec to choose, so it fails as a
+/// path that cannot be read.
+fn select(
+    selector: &str,
+    projects: &[Found],
+    roots: &Roots,
+    refused: &BTreeSet<Unread>,
+) -> Result<(usize, usize), Stop> {
     let wanted = selector.trim().replace('\\', "/");
     let wanted = wanted.strip_prefix("./").unwrap_or(&wanted);
     let wanted = wanted.trim_end_matches('/');
@@ -462,8 +500,13 @@ fn select(selector: &str, projects: &[Found], roots: &Roots) -> Result<(usize, u
             }
         }
     }
+    let named = |u: &&Unread| u.path == wanted || u.path.rsplit('/').next() == Some(wanted);
     match hits[..] {
         [one] => Ok(one),
+        [] if refused.iter().any(|u| named(&u)) => Err(Stop::Fail((
+            3,
+            "the spec was not read: its folder was refused".to_owned(),
+        ))),
         [] => refuse(
             "unknown-spec",
             "no spec under the paths has this key or folder",
@@ -501,6 +544,7 @@ struct Reader<'a> {
     warned: &'a mut BTreeSet<(String, String)>,
     err: &'a mut dyn Write,
     unread: &'a mut BTreeSet<Unread>,
+    incomplete: &'a mut bool,
 }
 
 impl Reader<'_> {
@@ -615,11 +659,11 @@ impl Reader<'_> {
             left_out.insert(name);
         }
         for s in &text.skipped {
-            let (reason, error) = match &s.reason {
-                SkipReason::Unreadable(e) => ("unreadable", Some(e.clone())),
-                SkipReason::TooLarge => ("too-large", None),
-                SkipReason::NotText => ("not-text", None),
-            };
+            let (reason, error) = lint::skip_reason(&s.reason);
+            if matches!(s.reason, SkipReason::Refused(_)) {
+                // It stopped being a folder of the project after it was found.
+                *self.incomplete = true;
+            }
             self.unread.insert(Unread {
                 path: self.roots.show(&s.path),
                 reason,

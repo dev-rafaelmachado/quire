@@ -86,8 +86,11 @@ export const commands = {
 	 *  Returns the tasks view of what was written, so progress updates at once (CHK-05, PRG-01).
 	 */
 	toggleTask: (instanceId: number, taskId: string, line: number, done: boolean, base: string, options?: InvokeOptions) => __TAURI_INVOKE<TasksView_Serialize>("toggle_task", { instanceId, taskId, line, done, base }, options),
-	/**  Temporary files of the write pipeline left in the spec folder by a crash (SAV-10). */
-	orphanTemps: (instanceId: number, options?: InvokeOptions) => __TAURI_INVOKE<string[]>("orphan_temps", { instanceId }, options),
+	/**
+	 *  Temporary files of the write pipeline left in the spec folder by a crash (SAV-10). A folder
+	 *  that leads out of the worktree is an error with its reason, not an empty list (ESC-03).
+	 */
+	orphanTemps: (instanceId: number, options?: InvokeOptions) => __TAURI_INVOKE<OrphanTemp[]>("orphan_temps", { instanceId }, options),
 	/**
 	 *  The link `name` of the spec folder that C4a left out: origin, written target, destination
 	 *  and what the session allows, without reading the destination (SCU-01, SCU-04).
@@ -101,8 +104,11 @@ export const commands = {
 	allowExternal: (instanceId: number, name: string, access: Access, token: string, options?: InvokeOptions) => __TAURI_INVOKE<ExternalLink_Serialize>("allow_external", { instanceId, name, access, token }, options),
 	/**  Closes what was allowed for the link `name`; reading and editing need a new choice. */
 	revokeExternal: (instanceId: number, name: string, options?: InvokeOptions) => __TAURI_INVOKE<ExternalLink_Serialize>("revoke_external", { instanceId, name }, options),
-	/**  Removes one of them, on an explicit click (SAV-10). */
-	removeOrphanTemp: (instanceId: number, name: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("remove_orphan_temp", { instanceId, name }, options),
+	/**
+	 *  Removes one of them, on an explicit click (SAV-10). `token` is the one it was listed with: a
+	 *  folder or a file that is another one by now is left alone (ESC-02).
+	 */
+	removeOrphanTemp: (instanceId: number, name: string, token: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("remove_orphan_temp", { instanceId, name, token }, options),
 	/**
 	 *  Creates a Markdown primary file the copy lacks, from the preset's template (NEW-02, NEW-03).
 	 *  Never over an existing file: one that appeared meanwhile is a conflict, and the UI opens it.
@@ -1371,6 +1377,13 @@ export type Origin_Serialize =
 { kind: "compare"; with: CopyIdentity[] } | 
 /**  A file changed since last seen (A3c), opened with its diff. */
 { kind: "changed"; file: string };
+
+/**  A temporary file left in a spec folder, as it was listed. */
+export type OrphanTemp = {
+	name: string,
+	/**  Says which file this is, and in which folder; sent back to remove it ([`Dir::token`]). */
+	token: string,
+};
 
 /**  What the interface needs of a pair, without its texts. */
 export type PairInfo = {
@@ -2843,6 +2856,12 @@ export type WatchStatus_Deserialize = {
 	/**  Paths whose native watch failed and fell back to polling. */
 	fallbacks: ScanPathError[],
 	/**
+	 *  Folders of the projects that are not watched because they lead out of their project or
+	 *  nowhere, with the reason as a code of the scan's path errors. `path` is the folder's own;
+	 *  nothing is said of where it leads (ESC-01, ESC-03).
+	 */
+	refused: ScanPathError[],
+	/**
 	 *  Why the last scan round or watcher start failed; the next round that succeeds clears
 	 *  it (WAT-03).
 	 */
@@ -2858,6 +2877,12 @@ export type WatchStatus_Serialize = {
 	pollIntervalMs: number,
 	/**  Paths whose native watch failed and fell back to polling. */
 	fallbacks: ScanPathError[],
+	/**
+	 *  Folders of the projects that are not watched because they lead out of their project or
+	 *  nowhere, with the reason as a code of the scan's path errors. `path` is the folder's own;
+	 *  nothing is said of where it leads (ESC-01, ESC-03).
+	 */
+	refused: ScanPathError[],
 	/**
 	 *  Why the last scan round or watcher start failed; the next round that succeeds clears
 	 *  it (WAT-03).

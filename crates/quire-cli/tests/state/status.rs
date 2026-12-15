@@ -247,8 +247,76 @@ fn what_is_not_known_is_said_and_never_looks_good() {
 }
 
 #[test]
+fn a_folder_that_leads_out_of_the_project_is_refused_like_in_lint() {
+    // CLJ-06, ESC-03, with a folder link (a junction on Windows): its specs never show up, the
+    // folder is named with the reason, and nothing says where it leads.
+    let lab = Lab::empty();
+    leaking(&lab);
+    let refused = json!([{ "path": ".specs/features/leak-9-out", "reason": "outside-worktree" }]);
+    let said = "leak-9-out: the folder leads out of the worktree and was not read";
+
+    let report = lab.json_with(3, &lab.root, &["acme_links"]);
+    assert_eq!(report["specs"].as_array().unwrap().len(), 1, "{report:#}");
+    assert_eq!(report["unread"], refused);
+
+    // The reason, the words and the code of `quire lint`, whose paths follow the directory.
+    let here = lab.root.join("acme_links");
+    let lint = lab.run(&here, &["lint", "--format", "json"]);
+    let status = lab.run(&here, &["status", "--format", "json"]);
+    assert_eq!(
+        (lint.status.code(), status.status.code()),
+        (Some(3), Some(3))
+    );
+    let value: Value = serde_json::from_slice(&lint.stdout).unwrap();
+    assert_eq!(value["skipped"], refused);
+    let line = |o: &Output| {
+        let all = stderr(o);
+        all.lines().find(|l| l.contains(said)).map(str::to_owned)
+    };
+    assert!(line(&status).is_some(), "{}", stderr(&status));
+    assert_eq!(line(&status), line(&lint));
+
+    // Text too, and asked by its own path, by its key or next to a spec that can be read.
+    let text = lab.run(&lab.root, &["status", "acme_links"]);
+    assert_eq!(text.status.code(), Some(3));
+    assert!(stdout(&text).contains("LNK-1"), "{}", stdout(&text));
+    assert_private(&text);
+    let by_path = "acme_links/.specs/features/leak-9-out";
+    let report = lab.json_with(3, &lab.root, &[by_path]);
+    assert_eq!(report["specs"], json!([]));
+    assert_eq!(report["unread"], refused);
+    let o = lab.run(&lab.root, &["status", "acme_links", "--spec", "leak-9-out"]);
+    assert_eq!((o.status.code(), stdout(&o).as_str()), (Some(3), ""));
+    assert!(stderr(&o).contains(said), "{}", stderr(&o));
+    assert_private(&o);
+    let one = lab.json_with(3, &lab.root, &["acme_links", "--spec", "lnk-1-links"]);
+    assert_eq!(one["unread"], refused);
+}
+
+#[cfg(unix)]
+#[test]
+fn a_special_file_is_listed_and_never_opened() {
+    // CLJ-02, SKI-49: opening the pipe would wait for a writer that never comes.
+    let lab = Lab::empty();
+    let dir = lab.repo("acme_pipe").join(".specs/features/pip-1-pipe");
+    write(&dir.join("spec.md"), "# PIP-1 — Pipe\n");
+    let made = std::process::Command::new("mkfifo")
+        .arg(dir.join("tasks.md"))
+        .status()
+        .unwrap();
+    assert!(made.success());
+    let report = lab.json(&lab.root, &["acme_pipe"]);
+    let pipe = ".specs/features/pip-1-pipe/tasks.md";
+    assert_eq!(
+        report["unread"],
+        json!([{ "path": pipe, "reason": "special-file" }])
+    );
+    assert!(unknown(default_copy(&report["specs"][0])).contains("progress: tasks-unreadable"));
+}
+
+#[test]
 fn a_link_out_of_the_worktree_is_not_read() {
-    // CLJ-06, with a folder link (a junction on Windows): its specs never show up.
+    // CLJ-06, inside a spec folder.
     let lab = Lab::empty();
     let repo = lab.repo("acme_links");
     let spec_dir = repo.join(".specs/features/lnk-1-links");
@@ -257,21 +325,10 @@ fn a_link_out_of_the_worktree_is_not_read() {
         "# LNK-1 — Links\n\n**Status:** Rascunho\n",
     );
     let out = lab.outside();
-    write(
-        &out.join("leak-9-out/spec.md"),
-        &format!("# LEAK-9 — {OUTSIDE}\n"),
-    );
     write(&out.join("tasks.md"), &format!("- [ ] T1: {OUTSIDE}\n"));
-    folder_link(
-        &out.join("leak-9-out"),
-        &repo.join(".specs/features/leak-9-out"),
-    );
     folder_link(&out, &spec_dir.join("folder"));
     let report = lab.json(&lab.root, &["acme_links"]);
     assert_eq!(report["specs"].as_array().unwrap().len(), 1, "{report:#}");
-    let o = lab.run(&lab.root, &["status", "acme_links", "--spec", "leak-9-out"]);
-    assert_eq!(o.status.code(), Some(2));
-    assert_private(&o);
 
     // A linked file is left out, listed with the reason, and what it would say is unknown.
     #[cfg(unix)]

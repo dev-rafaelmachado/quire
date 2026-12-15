@@ -3,14 +3,18 @@
 
 use std::path::{Path, PathBuf};
 
-use crate::lint::{self, Env, Fail, display, specs_parent};
+use crate::lint::{self, Env, Fail, display};
 use crate::scrub::Scrub;
 
 /// The paths of the command line, resolved.
 #[derive(Debug, Clone)]
 pub(crate) struct Roots {
-    /// Each path as resolved at the start, in the order given.
+    /// Each path inside its project, resolved at the start, in the order given. A link inside
+    /// `.specs` stays as typed, so one that leads out of the project is refused, not followed
+    /// to the other one (ESC-01).
     pub(crate) asked: Vec<PathBuf>,
+    /// Where each of them led at the start.
+    real: Vec<Option<PathBuf>>,
     /// What the printed paths are relative to: the path itself or, for one inside `.specs`,
     /// the folder that holds `.specs`.
     bases: Vec<PathBuf>,
@@ -25,16 +29,13 @@ impl Roots {
         } else {
             paths.to_vec()
         };
-        let mut asked = Vec::new();
+        let (mut asked, mut bases) = (Vec::new(), Vec::new());
         for (i, p) in typed.iter().enumerate() {
-            let real = env.cwd.join(p).canonicalize().and_then(|real| {
-                if real.is_dir() {
-                    std::fs::read_dir(&real)?;
+            match open_one(&env.cwd.join(p)) {
+                Ok((at, base)) => {
+                    asked.push(at);
+                    bases.push(base);
                 }
-                Ok(real)
-            });
-            match real {
-                Ok(real) => asked.push(real),
                 Err(e) => {
                     return Err((
                         3,
@@ -43,15 +44,12 @@ impl Roots {
                 }
             }
         }
-        let mut bases: Vec<PathBuf> = asked
-            .iter()
-            .map(|a| specs_parent(a).unwrap_or(a).to_path_buf())
-            .collect();
         // Several paths of one repository are one root.
         if bases.iter().all(|b| b == &bases[0]) {
             bases.truncate(1);
         }
-        Ok(Self { asked, bases })
+        let real = asked.iter().map(|a| a.canonicalize().ok()).collect();
+        Ok(Self { asked, real, bases })
     }
 
     /// The name of the base `i`: nothing when there is only one.
@@ -89,7 +87,8 @@ impl Roots {
     pub(crate) fn unchanged(&self) -> bool {
         self.asked
             .iter()
-            .all(|a| a.canonicalize().is_ok_and(|now| &now == a))
+            .zip(&self.real)
+            .all(|(a, real)| &a.canonicalize().ok() == real)
     }
 
     /// The filter of the answers and diagnostics about these roots.
@@ -103,6 +102,19 @@ impl Roots {
         places.extend(config_place(config, env));
         Scrub::new(&places)
     }
+}
+
+/// One path asked, inside its project, and what its printed paths are relative to.
+fn open_one(path: &Path) -> std::io::Result<(PathBuf, PathBuf)> {
+    let Some(asked) = lint::locate(path)? else {
+        // A file outside `.specs` holds no spec.
+        let real = path.canonicalize()?;
+        return Ok((real.clone(), real));
+    };
+    if asked.refused.is_none() && asked.at.is_dir() {
+        std::fs::read_dir(&asked.at)?;
+    }
+    Ok((asked.at, asked.root))
 }
 
 /// The filter for what goes wrong before there are roots.

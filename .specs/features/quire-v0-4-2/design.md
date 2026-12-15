@@ -1,8 +1,79 @@
-# Design: QUIRE v0.4.2 — decisões técnicas
+# Design: QUIRE v0.4.2
 
 **Spec:** `spec.md` (mesma pasta)
+**Status:** em execução por lotes. Cada item acrescenta a sua seção; hoje há a da SKI-51, a parte da SKI-49 que mexe no mesmo código e a decisão da SKI-56 (TD-40).
 
-A numeração continua a do projeto; nada aqui muda um critério de aceite.
+## SKI-51: listagens e temporários dentro do escopo (ESC-01 a ESC-05)
+
+### O problema
+
+Conferir uma pasta pelo caminho e depois listá-la pelo caminho deixa um instante entre as duas coisas. Se a pasta vira um link nesse instante, a listagem mostra o destino. Na v0.4.1 havia ainda listagens sem conferência nenhuma: a varredura e o lint faziam o `read_dir` antes de saber onde a pasta ficava, o watcher seguia `.specs` para fora, e a remoção de um temporário usava o caminho guardado na tela.
+
+### A regra
+
+`scope::Dir` (`crates/quire-core/src/scope/dir.rs`) inverte a ordem: abre a pasta, prova que **a pasta aberta** está dentro da worktree, e só então lista, mede ou remove, sempre pela mesma pasta aberta.
+
+| Sistema | Como a prova é feita |
+| --- | --- |
+| Linux | O caminho resolvido é percorrido desde a raiz, um nome por vez, com `openat` e `O_NOFOLLOW`. Um link posto no meio faz a abertura falhar. |
+| Windows | O sistema diz onde o handle aberto está de verdade (`GetFinalPathNameByHandleW`), e isso tem de ser o caminho resolvido, dentro da raiz. A listagem e a remoção usam o handle (`crates/quire-win-acl/src/folder.rs`). |
+
+Depois de abrir, o caminho pedido ainda precisa levar à pasta aberta. Se não leva, tenta de novo poucas vezes e desiste com `folder_changed`.
+
+- **Link que fica no projeto (ESC-04):** `features` como link para outra pasta do mesmo projeto é seguido. Uma pasta de spec que é link para outra do mesmo projeto não vira uma segunda spec, como antes.
+- **Recusa visível (ESC-03):** `folder_outside`, `folder_broken_link` ou `folder_changed`, com o caminho da pasta **no projeto**. O destino não é citado.
+- **Temporários (ESC-02):** a listagem devolve, com cada nome, uma ficha da pasta e do arquivo (identidade, tamanho e data). O clique abre e prova a pasta de novo e só remove um arquivo regular, com o nome exato e a mesma ficha. Se o sistema de arquivos não identifica arquivos, o temporário não é oferecido.
+
+### Todas as enumerações de diretório (ESC-05)
+
+Levantadas com `rg -n "read_dir|WalkDir|WalkBuilder|list_open|canonicalize" crates apps`, sem testes e sem `examples/` (que não são distribuídos). "Sim" quer dizer que a pasta é aberta e provada por `scope::Dir` antes de qualquer nome ser lido.
+
+| Enumeração | Onde | Quem usa | Passa pela verificação? |
+| --- | --- | --- | --- |
+| `.specs/features` de um projeto | `scan.rs`, `specs_in` | varredura do app, `quire lint` | Sim. `.specs` que é link não é seguido. |
+| Pasta de spec, durante a varredura | `scan.rs`, `specs_in` (`Dir::child`) | varredura do app, `quire lint` | Sim. É aberta a partir da pasta `features` já provada. |
+| Pasta de spec, ao abrir, editar, exportar e ver o histórico | `scan.rs`, `list` e `list_files` | `commands.rs`, `external.rs`, `export_view.rs`, `history.rs`, `triage/engine.rs` | Sim |
+| Arquivos da pasta ao indexar | `index.rs`, `write` e `stat_files` | indexação | Sim. A pasta é provada de novo, porque pode ter mudado desde a varredura. Não lista: mede os nomes já achados. |
+| Arquivos da spec no lint | `lint/mod.rs`, `SpecInput::read` | painel de problemas, fila, `quire lint` | Sim |
+| Estado de `features` e das specs no watcher | `watch.rs`, `snapshot` | watcher, no início e a cada evento | Sim |
+| Temporários deixados na spec | `write.rs`, `orphan_temps` e `remove_orphan_temp` | aviso de temporários | Sim, na listagem e de novo no clique |
+| Observação do sistema (`notify`, nativa e por polling) | `watch.rs`, `SpecWatcher::start` | watcher | Em parte. O `notify` recebe caminhos e enumera por conta própria, sem seguir links. Cada alvo é conferido antes e depois de ligado, e o que leva para fora é desligado e aparece na barra de status. O conteúdo das specs vem só de `snapshot`. |
+| Pastas de busca e o que há nelas até achar projetos | `scan.rs`, `walk` (`WalkBuilder`, `follow_links(false)`) | varredura do app, `quire lint` | Não se aplica: ainda não há projeto. O escopo aqui é a pasta que a pessoa configurou ou passou ao comando. Links não são seguidos, `.specs` é pulado e nenhum nome vai para a saída, só o dos projetos. |
+| A pasta de busca em si | `scan.rs`, `check_scan_path` | varredura, Preferências, fila | Não se aplica: só testa se dá para ler e descarta a lista |
+| Pasta do estado local | `quire-win-acl/src/route.rs` (`narrow`), `userstate/navigation.rs` (`remove_temps`), `state.rs` (`check_index_path`) | app | Não se aplica: é a pasta do Quire, nunca a de um projeto. A proteção dela é a da SKI-50. |
+
+Os demais usos de `canonicalize` comparam ou resolvem um caminho e não listam nada: `git.rs`, `history.rs`, `reference_index.rs`, `fs_kind.rs`, `write.rs`, `lint_view.rs`, `resume_view.rs`, `live.rs`, `cli.rs`, `state.rs` e, no `quire-cli`, `lib.rs` e `lint.rs`. A leitura de um arquivo passa por `scope::read`, da v0.4 (SCP).
+
+### A âncora
+
+Tudo é medido contra a raiz da worktree, resolvida uma vez por operação. Essa raiz é de confiança: vem da pasta de busca, do índice ou do `git worktree list`. O watcher confere também se a raiz guardada ainda resolve para ela mesma, porque vive muito mais do que uma operação.
+
+### O que continua possível
+
+A proteção não é absoluta. O que resta, e por quê:
+
+1. **Pasta movida depois de aberta.** Se a pasta provada é movida para fora enquanto está aberta, a listagem mostra o que ela tinha. É a mesma pasta, não um destino escolhido por um link.
+2. **Remoção no Linux.** Não há remoção por arquivo aberto, só por nome dentro da pasta aberta. Entre a conferência da ficha e a remoção, outro arquivo pode tomar o mesmo nome, e seria ele o removido. Só pode ser uma entrada da mesma pasta do projeto. No Windows a remoção é pelo handle do próprio arquivo.
+3. **Início da observação.** O `notify` só aceita caminhos. Uma pasta trocada e destrocada entre as duas conferências deixaria uma observação do lugar errado. Os eventos só dizem qual projeto olhar, e o que é lido vem de `snapshot`. Os caminhos desses eventos ficam só no registro de diagnóstico em memória, que nenhuma tela mostra.
+4. **A raiz trocada por um link.** Fora do watcher, uma raiz de projeto ou de worktree que vira link entre duas operações é resolvida de novo e passa a ser a pasta nova. O mesmo vale para uma pasta comum trocada durante a busca de projetos.
+5. **Existência de uma pasta fora do projeto.** Para uma entrada de `features` que leva para fora, a varredura pergunta ao sistema se o destino é uma pasta, para não acusar um link para arquivo. Nada do destino é listado nem mostrado.
+
+Quem consegue fazer essas trocas já escreve na pasta do projeto com a conta da pessoa. A verificação existe para que um repositório recebido de terceiros não leve o Quire para fora dele, não para conter um programa hostil na mesma conta.
+
+### Testes
+
+| Critério | Testes |
+| --- | --- |
+| ESC-01 e ESC-03 | `esc_01_*` e `esc_01_esc_03_*` em `scope/dir.rs` e `scope/routes.rs` (varredura, índice, listagem, lint e watcher, com troca no meio); `tests/lint.rs` do `quire-cli`; `WorkspaceStatus.test.tsx` |
+| ESC-02 | `esc_02_*` em `scope/dir.rs` e `scope/routes.rs`, com um temporário de mesmo nome no destino externo que precisa continuar lá |
+| ESC-04 | `esc_04_*` em `scope/dir.rs` e `scope/routes.rs` |
+
+Os de `scope/` rodam nos dois sistemas: link simbólico no Linux, junção no Windows.
+
+## SKI-49: lint em linguagem comum e arquivo especial (MSG-03, MSG-04)
+
+- **Motivo em palavras (MSG-03):** o texto do `quire lint` e o painel dizem por que o link ou a referência não funciona. O código (`outside_repo` e os outros) continua em `params.reason` no `--format json`, porque scripts dependem dele. Um alvo que existe, mas é pasta ou arquivo especial, ganhou o código `not_a_file`; antes era dado como ausente.
+- **Arquivo especial (MSG-04):** pipe, socket e dispositivo nunca são abertos para leitura. A spec continua na lista e diz que o arquivo não foi lido; o `quire lint` sai com 3 e usa o motivo `special-file` em `skipped`. O Windows não tem arquivo desse tipo, então o teste é só do Linux.
 
 ## Tech Decisions
 

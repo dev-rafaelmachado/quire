@@ -229,6 +229,51 @@ fn messages_have_an_english_text() {
     }
 }
 
+/// MSG-03: no reason reaches the message as an internal code; the code stays in the parameters.
+#[test]
+fn msg_03_messages_explain_the_reason_without_its_code() {
+    use quire_core::refs::Broken;
+    for b in [
+        Broken::MissingDefinition,
+        Broken::MissingFile,
+        Broken::NotAFile,
+        Broken::LineOutOfRange { lines: 8 },
+        Broken::OutsideRepo,
+        Broken::NoStateFile,
+        Broken::MissingAnchor,
+    ] {
+        // Adding a variant without a text of its own stops here.
+        match b {
+            Broken::MissingDefinition
+            | Broken::MissingFile
+            | Broken::NotAFile
+            | Broken::LineOutOfRange { .. }
+            | Broken::OutsideRepo
+            | Broken::NoStateFile
+            | Broken::MissingAnchor => {}
+        }
+        for rule in [Rule::BrokenReference, Rule::DeadLink] {
+            let p = quire_core::lint::Problem {
+                rule,
+                severity: Severity::Warning,
+                file: "spec.md".into(),
+                line: 1,
+                params: [
+                    ("key", "alvo"),
+                    ("target", "alvo"),
+                    ("reason", b.code()),
+                    ("lines", "8"),
+                ]
+                .map(|(k, v)| (k.to_owned(), v.to_owned()))
+                .into(),
+            };
+            let m = lint::message_en(&p);
+            assert!(!m.contains(b.code()) && !m.contains('_'), "{m}");
+            assert!(!m.contains("could not follow"), "{} has no text", b.code());
+        }
+    }
+}
+
 /// The Quire's own specs, for the record (OSS-08 runs the CLI on them later). Ignored by
 /// default: `cargo test -p quire-core --test lint -- --ignored --nocapture`.
 #[test]
