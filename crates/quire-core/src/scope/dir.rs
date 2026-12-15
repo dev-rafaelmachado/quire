@@ -18,7 +18,8 @@
 //!
 //! What remains: a folder moved out of the worktree *after* it was opened is still listed, with
 //! what it held while inside. And on Unix a file is removed by name inside the open folder,
-//! because there is no removal by file handle: see [`Dir::remove`].
+//! because there is no removal by file handle: [`Dir::remove`] gives it a name nobody knows
+//! first, and says what is left.
 
 use std::ffi::{OsStr, OsString};
 use std::fs::{self, File};
@@ -72,6 +73,14 @@ pub enum RemoveError {
     /// cannot tell.
     #[error("it is not the file that was listed")]
     Changed,
+    /// Unix: the file system cannot rename without the risk of replacing another file, so a file
+    /// cannot be told from one that takes its place (ESC-02).
+    #[error("this file system cannot set a file apart without risking another one")]
+    Unsupported,
+    /// Unix: nothing was removed, but an entry of the folder was left with a new name: the name it
+    /// had was taken before it could be put back, or the system refused to remove it.
+    #[error("nothing was removed, and an entry of the folder is now called {name} ({why})")]
+    Left { name: String, why: String },
     #[error(transparent)]
     Io(#[from] io::Error),
 }
@@ -215,10 +224,20 @@ impl Dir {
     /// Removes the regular file `name` of this folder, only when it is still the one `token` was
     /// made for ([`Dir::token`]). A link is never followed nor removed.
     ///
-    /// On Windows the file is opened, proven to be this one, and deleted by that handle. Unix
-    /// has no such call: the file is checked and then unlinked by name in the open folder. Were
-    /// another file to take the same name in that instant, it would be the one removed; it can
-    /// only be an entry of this same folder, never something a link leads to.
+    /// On Windows the file is opened, proven to be this one, and deleted by that handle. Unix has
+    /// no such call, only a removal by name, so the entry is first renamed, never over another
+    /// one, to a new random name of the pipeline's temporary files; it is checked again by that
+    /// name, and only then removed:
+    ///
+    /// - something else that had taken the place gets its name back ([`RemoveError::Changed`]), or
+    ///   keeps the new one when the old is taken by now ([`RemoveError::Left`]);
+    /// - a crash in between leaves the new name, which `is_quire_temp` recognizes;
+    /// - a system or a file system without that rename refuses ([`RemoveError::Unsupported`]).
+    ///
+    /// What is left: whoever lists the folder in that instant, sees the random name and puts
+    /// another file or link under it between the second check and the removal has that one
+    /// removed. It can only be an entry of this same folder: a link is removed itself, never what
+    /// it leads to, and a folder never is.
     pub fn remove(&self, name: &OsStr, token: &str) -> Result<(), RemoveError> {
         let name = single(name)?;
         between_hook(&self.real.join(name), 0);
@@ -252,9 +271,11 @@ fn single(name: &OsStr) -> io::Result<&OsStr> {
 
 #[cfg(unix)]
 mod sys {
-    use super::{FileId, Kind, RemoveError, Stat};
+    use super::{ATTEMPTS, FileId, Kind, RemoveError, Stat, between_hook};
+    use crate::write::{rename_new_in, temp_name};
     use std::ffi::{OsStr, OsString};
     use std::fs::File;
+    use std::hash::{BuildHasher, Hasher, RandomState};
     use std::io;
     use std::os::unix::ffi::OsStringExt;
     use std::os::unix::fs::MetadataExt;
@@ -364,17 +385,71 @@ mod sys {
         })
     }
 
+    /// See [`super::Dir::remove`].
     pub(super) fn remove(
         dir: &File,
         real: &Path,
         name: &OsStr,
         is_it: impl Fn(&Stat) -> io::Result<bool>,
     ) -> Result<(), RemoveError> {
+        remove_with(dir, real, name, is_it, |from, to| {
+            rename_new_in(dir, from.as_ref(), to.as_ref())
+        })
+    }
+
+    /// [`remove`] with the rename that never replaces; a test gives one that a file system lacks.
+    pub(super) fn remove_with(
+        dir: &File,
+        real: &Path,
+        name: &OsStr,
+        is_it: impl Fn(&Stat) -> io::Result<bool>,
+        rename: impl Fn(&OsStr, &OsStr) -> io::Result<()>,
+    ) -> Result<(), RemoveError> {
         if !is_it(&stat(dir, real, name)?)? {
             return Err(RemoveError::Changed);
         }
-        rustix::fs::unlinkat(dir, name, AtFlags::empty()).map_err(io::Error::from)?;
-        Ok(())
+        between_hook(&real.join(name), 1);
+        let apart = set_apart(name, &rename)?;
+        between_hook(&real.join(&apart), 2);
+        let left = |e: io::Error| match e.kind() {
+            // Somebody moved it away: there is nothing of ours in the folder.
+            io::ErrorKind::NotFound => RemoveError::Changed,
+            _ => RemoveError::Left {
+                name: apart.to_string_lossy().into_owned(),
+                why: e.to_string(),
+            },
+        };
+        if !matches!(stat(dir, real, &apart).and_then(|s| is_it(&s)), Ok(true)) {
+            return Err(match rename(&apart, name) {
+                Ok(()) => RemoveError::Changed,
+                Err(e) => left(e),
+            });
+        }
+        between_hook(&real.join(&apart), 3);
+        rustix::fs::unlinkat(dir, &apart, AtFlags::empty()).map_err(|e| left(e.into()))
+    }
+
+    /// Renames `name` to a name that is new and cannot be guessed, and returns it.
+    fn set_apart(
+        name: &OsStr,
+        rename: impl Fn(&OsStr, &OsStr) -> io::Result<()>,
+    ) -> Result<OsString, RemoveError> {
+        // `RandomState` takes its keys from the system's random source.
+        let word = || RandomState::new().build_hasher().finish();
+        let mut tries = 0;
+        loop {
+            let apart = OsString::from(temp_name("removing", word() as u32, word()));
+            match rename(name, &apart) {
+                Ok(()) => return Ok(apart),
+                Err(e) if e.kind() == io::ErrorKind::AlreadyExists && tries < ATTEMPTS => {
+                    tries += 1;
+                }
+                Err(e) if e.kind() == io::ErrorKind::Unsupported => {
+                    return Err(RemoveError::Unsupported);
+                }
+                Err(e) => return Err(e.into()),
+            }
+        }
     }
 }
 
@@ -731,7 +806,11 @@ mod tests {
         let dir = Dir::open(&t.work, &t.spec).unwrap();
         let token = token(&dir);
         let (spec, away) = (t.spec.clone(), t.away.clone());
-        let _hook = swap_hook::install(move |_, _| folder_link::swap(&away, &spec));
+        let _hook = swap_hook::install(move |_, n| {
+            if n == 0 {
+                folder_link::swap(&away, &spec);
+            }
+        });
         let _ = dir.remove(TMP.as_ref(), &token);
         assert_eq!(fs::read_to_string(t.away.join(TMP)).unwrap(), "rest");
         assert!(t.away.join("secret.md").exists());
@@ -758,5 +837,221 @@ mod tests {
             Err(RemoveError::Changed)
         ));
         assert!(fs::symlink_metadata(&at).is_ok() && t.away.join("secret.md").exists());
+    }
+
+    /// Moves the file at `at` aside, as `taken`, and puts something of the user in its place.
+    #[cfg(unix)]
+    fn take_the_place(t: &Tree, what: &str, at: &Path) {
+        let _ = fs::rename(at, t.spec.join("taken"));
+        match what {
+            "file" => fs::write(at, "of the user").unwrap(),
+            "folder" => {
+                fs::create_dir(at).unwrap();
+                fs::write(at.join("notes.md"), "of the user").unwrap();
+            }
+            "link to a file" => folder_link::make(&t.away.join("secret.md"), at),
+            "link to a folder" => folder_link::make(&t.away, at),
+            _ => unreachable!("{what}"),
+        }
+    }
+
+    /// What [`take_the_place`] put at `at` is there, whole.
+    #[cfg(unix)]
+    fn in_place(t: &Tree, what: &str, at: &Path) -> bool {
+        match what {
+            "file" => fs::read_to_string(at).is_ok_and(|s| s == "of the user"),
+            "folder" => fs::read_to_string(at.join("notes.md")).is_ok_and(|s| s == "of the user"),
+            "link to a file" => fs::read_link(at).is_ok_and(|to| to == t.away.join("secret.md")),
+            _ => fs::read_link(at).is_ok_and(|to| to == t.away),
+        }
+    }
+
+    #[cfg(unix)]
+    const PLACES: [&str; 4] = ["file", "folder", "link to a file", "link to a folder"];
+
+    #[cfg(unix)]
+    fn outside_is_whole(t: &Tree) -> bool {
+        let read = |name: &str| fs::read_to_string(t.away.join(name)).unwrap_or_default();
+        read("spec.md") == "# a" && read(TMP) == "rest" && read("secret.md") == "secret"
+    }
+
+    /// Removes [`TMP`], with `act` run once at each step from `1` on: the file was checked (1),
+    /// was moved to a new name (2), was checked by that name (3). `act` gets the step and the
+    /// path the file has in it.
+    #[cfg(unix)]
+    fn remove_while(t: &Tree, act: impl Fn(usize, &Path) + 'static) -> Result<(), RemoveError> {
+        let dir = Dir::open(&t.work, &t.spec).unwrap();
+        let token = token(&dir);
+        let _hook = swap_hook::install(move |path, n| {
+            if n > 0 {
+                act(n, path);
+            }
+        });
+        dir.remove(TMP.as_ref(), &token)
+    }
+
+    /// The names of the spec folder now.
+    #[cfg(unix)]
+    fn left(t: &Tree) -> Vec<String> {
+        names(&Dir::open(&t.work, &t.spec).unwrap())
+    }
+
+    /// ESC-02: something else takes the name after the file was checked. It is not removed, and
+    /// keeps its name.
+    #[cfg(unix)]
+    #[test]
+    fn esc_02_what_takes_the_place_after_the_check_is_not_removed() {
+        for what in PLACES {
+            let t = std::rc::Rc::new(tree());
+            let in_hook = t.clone();
+            let r = remove_while(&t, move |n, at| {
+                if n == 1 {
+                    take_the_place(&in_hook, what, at);
+                }
+            });
+            assert!(matches!(r, Err(RemoveError::Changed)), "{what}: {r:?}");
+            assert!(in_place(&t, what, &t.spec.join(TMP)), "{what}");
+            assert_eq!(left(&t), [TMP, "spec.md", "taken"], "{what}");
+            assert!(outside_is_whole(&t), "{what}");
+        }
+    }
+
+    /// ESC-02: as above, and the name is taken again before what was there can be put back. Both
+    /// are kept, and the error says the new name.
+    #[cfg(unix)]
+    #[test]
+    fn esc_02_what_cannot_be_put_back_is_kept_under_the_new_name() {
+        for what in PLACES {
+            let t = std::rc::Rc::new(tree());
+            let in_hook = t.clone();
+            let r = remove_while(&t, move |n, at| match n {
+                1 => take_the_place(&in_hook, what, at),
+                _ => fs::write(in_hook.spec.join(TMP), "another").unwrap(),
+            });
+            let Err(RemoveError::Left { name, .. }) = &r else {
+                panic!("{what}: {r:?}");
+            };
+            assert!(crate::write::is_quire_temp(name), "{name}");
+            assert!(r.as_ref().unwrap_err().to_string().contains(name.as_str()));
+            assert!(in_place(&t, what, &t.spec.join(name)), "{what}");
+            let at = fs::read_to_string(t.spec.join(TMP)).unwrap();
+            assert_eq!(at, "another", "{what}");
+            assert_eq!(left(&t).len(), 4, "{what}: {:?}", left(&t));
+            assert!(outside_is_whole(&t), "{what}");
+        }
+    }
+
+    /// ESC-02: the name is taken while the right file is already set apart. The file goes, and
+    /// what took the name stays.
+    #[cfg(unix)]
+    #[test]
+    fn esc_02_what_takes_the_name_during_the_removal_is_kept() {
+        for step in [2, 3] {
+            for what in PLACES {
+                let t = std::rc::Rc::new(tree());
+                let in_hook = t.clone();
+                let r = remove_while(&t, move |n, _| {
+                    if n == step {
+                        take_the_place(&in_hook, what, &in_hook.spec.join(TMP));
+                    }
+                });
+                assert!(r.is_ok(), "{what}: {r:?}");
+                assert!(in_place(&t, what, &t.spec.join(TMP)), "{what}");
+                assert_eq!(left(&t), [TMP, "spec.md"], "{what}");
+                assert!(outside_is_whole(&t), "{what}");
+            }
+        }
+    }
+
+    /// ESC-02: something else is put under the new name before it is checked: it is not removed.
+    #[cfg(unix)]
+    #[test]
+    fn esc_02_what_takes_the_new_name_before_the_check_is_not_removed() {
+        for what in PLACES {
+            let t = std::rc::Rc::new(tree());
+            let in_hook = t.clone();
+            let r = remove_while(&t, move |n, at| {
+                if n == 2 {
+                    take_the_place(&in_hook, what, at);
+                }
+            });
+            assert!(matches!(r, Err(RemoveError::Changed)), "{what}: {r:?}");
+            assert!(in_place(&t, what, &t.spec.join(TMP)), "{what}");
+            assert_eq!(left(&t), [TMP, "spec.md", "taken"], "{what}");
+            assert!(outside_is_whole(&t), "{what}");
+        }
+        // Moved away, with nothing in its place.
+        let t = tree();
+        let aside = t.spec.join("taken");
+        let r = remove_while(&t, move |n, at| {
+            if n == 2 {
+                fs::rename(at, &aside).unwrap();
+            }
+        });
+        assert!(matches!(r, Err(RemoveError::Changed)), "{r:?}");
+        assert_eq!(left(&t), ["spec.md", "taken"]);
+    }
+
+    /// The limit that remains on Unix: what is put under the random name after the last check. A
+    /// file or a link there is removed, the link and not what it leads to; a folder is not.
+    #[cfg(unix)]
+    #[test]
+    fn esc_02_the_last_instant_reaches_one_name_of_the_folder_and_nothing_outside() {
+        for what in PLACES {
+            let t = std::rc::Rc::new(tree());
+            let in_hook = t.clone();
+            let r = remove_while(&t, move |n, at| {
+                if n == 3 {
+                    take_the_place(&in_hook, what, at);
+                }
+            });
+            if what == "folder" {
+                let Err(RemoveError::Left { name, .. }) = &r else {
+                    panic!("{r:?}");
+                };
+                assert!(in_place(&t, what, &t.spec.join(name)));
+            } else {
+                assert!(r.is_ok(), "{what}: {r:?}");
+                assert_eq!(left(&t), ["spec.md", "taken"], "{what}");
+            }
+            assert_eq!(fs::read_to_string(t.spec.join("taken")).unwrap(), "rest");
+            assert_eq!(fs::read_to_string(t.spec.join("spec.md")).unwrap(), "# a");
+            assert!(outside_is_whole(&t), "{what}");
+        }
+    }
+
+    /// ESC-02: without the rename that never replaces nothing is removed; a random name that is
+    /// taken is tried again, a few times.
+    #[cfg(unix)]
+    #[test]
+    fn esc_02_a_file_that_cannot_be_set_apart_is_not_removed() {
+        let t = tree();
+        let dir = Dir::open(&t.work, &t.spec).unwrap();
+        let remove = |fails: usize, kind: io::ErrorKind| {
+            let seen = std::cell::RefCell::new(std::collections::BTreeSet::new());
+            let r = sys::remove_with(
+                &dir.handle,
+                &dir.real,
+                TMP.as_ref(),
+                |_| Ok(true),
+                |from, to| {
+                    assert!(seen.borrow_mut().insert(to.to_owned()), "a new name");
+                    if seen.borrow().len() <= fails {
+                        return Err(kind.into());
+                    }
+                    crate::write::rename_new_in(&dir.handle, from.as_ref(), to.as_ref())
+                },
+            );
+            (r, names(&dir))
+        };
+        let (r, names) = remove(usize::MAX, io::ErrorKind::Unsupported);
+        assert!(matches!(r, Err(RemoveError::Unsupported)), "{r:?}");
+        assert_eq!(names, [TMP, "spec.md"]);
+        let (r, names) = remove(usize::MAX, io::ErrorKind::AlreadyExists);
+        assert!(matches!(r, Err(RemoveError::Io(_))), "{r:?}");
+        assert_eq!(names, [TMP, "spec.md"]);
+        let (r, names) = remove(1, io::ErrorKind::AlreadyExists);
+        assert!(r.is_ok(), "{r:?}");
+        assert_eq!(names, ["spec.md"]);
     }
 }

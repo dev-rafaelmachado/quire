@@ -54,8 +54,13 @@ Tudo é medido contra a raiz da worktree, resolvida uma vez por operação. Essa
 A proteção não é absoluta. O que resta, e por quê:
 
 1. **Pasta movida depois de aberta.** Se a pasta provada é movida para fora enquanto está aberta, a listagem mostra o que ela tinha. É a mesma pasta, não um destino escolhido por um link.
-2. **Remoção no Linux.** Não há remoção por arquivo aberto, só por nome dentro da pasta aberta. Entre a conferência da ficha e a remoção, outro arquivo pode tomar o mesmo nome, e seria ele o removido. Só pode ser uma entrada da mesma pasta do projeto. No Windows a remoção é pelo handle do próprio arquivo.
-3. **Início da observação.** O `notify` só aceita caminhos. Uma pasta trocada e destrocada entre as duas conferências deixaria uma observação do lugar errado. Os eventos só dizem qual projeto olhar, e o que é lido vem de `snapshot`. Os caminhos desses eventos ficam só no registro de diagnóstico em memória, que nenhuma tela mostra.
+2. **Remoção no Linux e no macOS.** Não há remoção por arquivo aberto, só por nome dentro da pasta aberta. Por isso o temporário primeiro ganha um nome novo e aleatório, com um `rename` que nunca substitui (`RENAME_NOREPLACE`, `RENAME_EXCL`), é conferido de novo por esse nome e só então é removido. O que tiver tomado o lugar dele depois da primeira conferência volta ao nome original, e a remoção é recusada. Se o nome original já foi ocupado, nada é apagado: a entrada fica com o nome novo, e o erro diz qual é. Restam três pontos:
+   - Entre a segunda conferência e a remoção, quem listar a pasta nesse instante e puser outro arquivo ou link sob o nome aleatório tem essa entrada removida. É sempre uma entrada da mesma pasta: o link é removido, não o destino, e uma pasta não é removida.
+   - Uma queda no meio deixa o nome novo (`.removing.quire-<n>-<n>.tmp`), que o aviso de temporários lista. Se o que tinha sido movido era um arquivo da pessoa, é ele que fica com esse nome, e o aviso o oferece como temporário.
+   - Um sistema de arquivos sem esse `rename` (o NFS, por exemplo) e os outros Unix recusam a remoção; o temporário continua lá para ser apagado por fora do Quire.
+
+   No Windows a remoção é pelo handle do próprio arquivo.
+3. **Início da observação.** O `notify` só aceita caminhos. Uma pasta trocada e destrocada entre as duas conferências deixa uma observação do lugar errado até o watcher reiniciar: mudanças na pasta de fora fazem o projeto ser relido, e no modo nativo as mudanças de dentro dele podem não ser vistas enquanto isso. Nenhum nome de fora chega a uma saída: os eventos só dizem qual projeto olhar, o que é lido vem de `snapshot`, e o motivo de uma observação que falhou é guardado sem os caminhos que o `notify` põe no erro. Os caminhos passam pela memória do processo (na fila de eventos e nas tabelas do `notify`); o registro deles, usado nas mensagens dos testes, só existe em compilação de desenvolvimento.
 4. **A raiz trocada por um link.** Fora do watcher, uma raiz de projeto ou de worktree que vira link entre duas operações é resolvida de novo e passa a ser a pasta nova. O mesmo vale para uma pasta comum trocada durante a busca de projetos.
 5. **Existência de uma pasta fora do projeto.** Para uma entrada de `features` que leva para fora, a varredura pergunta ao sistema se o destino é uma pasta, para não acusar um link para arquivo. Nada do destino é listado nem mostrado.
 
@@ -65,8 +70,8 @@ Quem consegue fazer essas trocas já escreve na pasta do projeto com a conta da 
 
 | Critério | Testes |
 | --- | --- |
-| ESC-01 e ESC-03 | `esc_01_*` e `esc_01_esc_03_*` em `scope/dir.rs` e `scope/routes.rs` (varredura, índice, listagem, lint e watcher, com troca no meio); `tests/lint.rs` do `quire-cli`; `WorkspaceStatus.test.tsx` |
-| ESC-02 | `esc_02_*` em `scope/dir.rs` e `scope/routes.rs`, com um temporário de mesmo nome no destino externo que precisa continuar lá |
+| ESC-01 e ESC-03 | `esc_01_*` e `esc_01_esc_03_*` em `scope/dir.rs` e `scope/routes.rs` (varredura, índice, listagem, lint e watcher, com troca no meio); `esc_01_*` e `esc_03_*` em `watch.rs` (pasta de fora observada na janela: nenhum nome sai); `tests/lint.rs` do `quire-cli`; `WorkspaceStatus.test.tsx` |
+| ESC-02 | `esc_02_*` em `scope/dir.rs` e `scope/routes.rs`, com um temporário de mesmo nome no destino externo que precisa continuar lá; as trocas em cada passo da remoção (arquivo, pasta e links), só no Linux e no macOS, em `scope/dir.rs` e `write.rs` |
 | ESC-01 no "Copiar contexto" | `esc_01_ctx_07_*` em `scope/routes.rs` e `ctx_07_*` em `tests/context.rs` |
 | ESC-04 | `esc_04_*` em `scope/dir.rs` e `scope/routes.rs` |
 

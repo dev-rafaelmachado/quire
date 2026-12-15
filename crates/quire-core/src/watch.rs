@@ -19,10 +19,10 @@
 //! (`/proc/self/mountinfo`), UNC and `\\wsl$` paths on Windows, a `[watch]` override in
 //! `config.toml`, or a native watch that fails to start.
 
-use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
+use std::sync::Mutex;
 use std::sync::mpsc::{self, RecvTimeoutError};
-use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime};
 
 use notify::{
@@ -60,7 +60,8 @@ pub struct WatchStatus {
     pub repos: usize,
     pub native: usize,
     pub polled: usize,
-    /// Native watches that failed and fell back to polling: (path, error).
+    /// Native watches that failed and fell back to polling: (path, reason). The path is the one
+    /// of the target, and the reason names no other (ESC-03).
     pub fallbacks: Vec<(PathBuf, String)>,
     /// Targets that led out of their project, or nowhere, when the watch started. They are not
     /// watched, and nothing is said of where they lead (ESC-01, ESC-03).
@@ -347,20 +348,54 @@ fn relevant(kind: &EventKind) -> bool {
     !matches!(kind, EventKind::Access(_))
 }
 
-/// How many raw events [`SpecWatcher::raw_events`] keeps.
-const RAW_LOG: usize = 200;
+/// Why the system refused a watch, without the paths `notify` adds to its errors: the folder it
+/// stopped at can be one of another place (see [`SpecWatcher::start`]), and the reason goes to
+/// the status bar (ESC-03).
+fn reason(e: notify::Error) -> String {
+    notify::Error::new(e.kind).to_string()
+}
 
-/// Recent raw events and the batches made of them, oldest first, for diagnostics.
-type RawLog = Arc<Mutex<VecDeque<String>>>;
+/// Recent raw events and the batches made of them, for the messages of tests that fail. An event
+/// can carry a name of a folder outside the project (see [`SpecWatcher::start`]), so only a build
+/// with debug assertions keeps them: in the app that is distributed the log is empty and nothing
+/// is ever written to it. Not `cfg(test)`, because the tests of the desktop app read it too.
+#[derive(Clone, Default)]
+struct RawLog {
+    #[cfg(debug_assertions)]
+    lines: std::sync::Arc<Mutex<std::collections::VecDeque<String>>>,
+}
 
-fn log_raw(log: &RawLog, line: String) {
-    let mut log = log
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
-    if log.len() == RAW_LOG {
-        log.pop_front();
+#[cfg(debug_assertions)]
+impl RawLog {
+    /// How many lines are kept.
+    const KEPT: usize = 200;
+
+    fn lock(&self) -> std::sync::MutexGuard<'_, std::collections::VecDeque<String>> {
+        self.lines
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
-    log.push_back(line);
+
+    fn add(&self, line: impl FnOnce() -> String) {
+        let mut lines = self.lock();
+        if lines.len() == Self::KEPT {
+            lines.pop_front();
+        }
+        lines.push_back(line());
+    }
+
+    fn lines(&self) -> Vec<String> {
+        self.lock().iter().cloned().collect()
+    }
+}
+
+#[cfg(not(debug_assertions))]
+impl RawLog {
+    fn add(&self, _: impl FnOnce() -> String) {}
+
+    fn lines(&self) -> Vec<String> {
+        Vec::new()
+    }
 }
 
 /// Running watchers; dropping it stops watching.
@@ -381,14 +416,10 @@ impl std::fmt::Debug for SpecWatcher {
 
 impl SpecWatcher {
     /// The last raw events received (kind and paths) and the batches reported from them,
-    /// oldest first. Meant for diagnostics: tests print it when they fail.
+    /// oldest first, for the messages of tests that fail. Always empty in a release build, which
+    /// keeps none of it.
     pub fn raw_events(&self) -> Vec<String> {
-        self.raw
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .iter()
-            .cloned()
-            .collect()
+        self.raw.lines()
     }
 
     /// Starts watching. `on_events` runs on a background thread with debounced, deduplicated
@@ -416,12 +447,14 @@ impl SpecWatcher {
                 state: snapshot(r),
             })
             .collect();
-        let raw: RawLog = Arc::default();
+        let raw = RawLog::default();
 
         // A watch of a folder starts by its path. Where that leads is checked before and after,
         // and a watch that leads out of the project is taken back. Were the folder swapped and
-        // put back in between, the watch would bring events of another folder; events only say
-        // which project to look at, and `snapshot` then reads that project alone (ESC-01).
+        // put back in between, the watch would bring events of another folder: `notify` takes a
+        // path, not an open folder, so this window cannot be closed here. Nothing those events
+        // say gets out: they only tell which project to look at, `snapshot` then reads that
+        // project alone (ESC-01), and the reason of a failure is kept without its paths.
         let refusal = |t: &WatchTarget| -> Option<Refusal> {
             if !t.recursive {
                 return root_refusal(&t.path);
@@ -442,8 +475,8 @@ impl SpecWatcher {
             }
         };
         let cfg = NotifyConfig::default().with_follow_symlinks(false);
-        let mut native = RecommendedWatcher::new(tx.clone(), cfg)
-            .map_err(|e| WatchError::Start(e.to_string()))?;
+        let mut native =
+            RecommendedWatcher::new(tx.clone(), cfg).map_err(|e| WatchError::Start(reason(e)))?;
         let mut to_poll: Vec<&WatchTarget> = Vec::new();
         for t in targets {
             if let Some(why) = refusal(t) {
@@ -460,16 +493,17 @@ impl SpecWatcher {
                 RecursiveMode::NonRecursive
             };
             scope::between_hook(&t.path, 0);
-            match native.watch(&t.path, mode) {
-                Ok(()) => match refusal(t) {
-                    Some(why) => {
-                        let _ = native.unwatch(&t.path);
-                        status.refused.push((t.path.clone(), why));
-                    }
-                    None => status.native += 1,
-                },
-                Err(e) => {
-                    status.fallbacks.push((t.path.clone(), e.to_string()));
+            let started = native.watch(&t.path, mode);
+            scope::between_hook(&t.path, 1);
+            match (refusal(t), started) {
+                // A start that failed can have left a part of the folder watched.
+                (Some(why), _) => {
+                    let _ = native.unwatch(&t.path);
+                    status.refused.push((t.path.clone(), why));
+                }
+                (None, Ok(())) => status.native += 1,
+                (None, Err(e)) => {
+                    status.fallbacks.push((t.path.clone(), reason(e)));
                     to_poll.push(t);
                 }
             }
@@ -479,7 +513,7 @@ impl SpecWatcher {
         } else {
             let cfg = cfg.with_poll_interval(poll_interval);
             let mut p =
-                PollWatcher::new(tx.clone(), cfg).map_err(|e| WatchError::Start(e.to_string()))?;
+                PollWatcher::new(tx.clone(), cfg).map_err(|e| WatchError::Start(reason(e)))?;
             for t in to_poll {
                 let mode = if t.recursive {
                     RecursiveMode::Recursive
@@ -487,7 +521,9 @@ impl SpecWatcher {
                     RecursiveMode::NonRecursive
                 };
                 scope::between_hook(&t.path, 0);
-                if p.watch(&t.path, mode).is_ok() {
+                let started = p.watch(&t.path, mode);
+                scope::between_hook(&t.path, 1);
+                if started.is_ok() {
                     match refusal(t) {
                         Some(why) => {
                             let _ = p.unwatch(&t.path);
@@ -582,7 +618,7 @@ fn debounce_loop(
             if e.as_ref().is_ok_and(|ev| !relevant(&ev.kind)) {
                 return;
             }
-            log_raw(raw, describe(&e));
+            raw.add(|| describe(&e));
             touched(&e, &roots, &mut hit);
         };
         add(first);
@@ -612,7 +648,7 @@ fn debounce_loop(
             }
         }
         let events: Vec<WatchEvent> = events.into_iter().collect();
-        log_raw(raw, format!("=> {events:?}"));
+        raw.add(|| format!("=> {events:?}"));
         if !events.is_empty() {
             on_events(events);
         }
@@ -750,6 +786,7 @@ impl ScanQueue {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::sync::Arc;
 
     fn p(s: &str) -> PathBuf {
         PathBuf::from(s)
@@ -1025,6 +1062,142 @@ mod tests {
                 "polled {polled:?}"
             );
         }
+    }
+
+    /// A name that exists only in the folder outside.
+    const SENTINEL: &str = "sentinel-9f3c";
+
+    /// `work` with the spec `acme-1`, and the folder `away` laid out as a `.specs`, whose spec is
+    /// [`SENTINEL`]. Both resolved.
+    fn project_and_outside(tmp: &Path) -> (PathBuf, PathBuf) {
+        let base = tmp.canonicalize().unwrap();
+        let (work, away) = (base.join("work"), base.join("away"));
+        write(&work.join(".specs/features/acme-1/spec.md"), "# a\n");
+        write(
+            &away.join("features").join(SENTINEL).join("spec.md"),
+            "# s\n",
+        );
+        (work, away)
+    }
+
+    /// The window of a watch that starts by path: the folder leads to `away` while the watch
+    /// starts, and is itself again before the second check.
+    fn swapped_while_the_watch_starts(at: &Path, away: &Path) -> scope::swap_hook::Installed {
+        let (at, away) = (at.to_owned(), away.to_owned());
+        let turns = std::cell::Cell::new(0);
+        scope::swap_hook::install(move |path, n| {
+            if path != at || turns.get() != n {
+                return;
+            }
+            turns.set(n + 1);
+            if n == 0 {
+                return scope::folder_link::swap(&away, &at);
+            }
+            #[cfg(unix)]
+            std::fs::remove_file(&at).unwrap();
+            #[cfg(windows)]
+            std::fs::remove_dir(&at).unwrap();
+            let mut aside = at.clone().into_os_string();
+            aside.push("-before");
+            std::fs::rename(aside, &at).unwrap();
+        })
+    }
+
+    /// ESC-01, ESC-03: the limit of a watch by path. The folder outside is observed, the two
+    /// checks see nothing, and still no name of it gets out: its events only make the project be
+    /// read again, and that reading lists the project alone.
+    #[test]
+    fn esc_01_a_folder_observed_in_the_window_gives_no_name_to_any_output() {
+        for poll in [false, true] {
+            let tmp = tempfile::tempdir().unwrap();
+            let (work, away) = project_and_outside(tmp.path());
+            let mut plan = plan(std::slice::from_ref(&work), &Config::default());
+            plan.targets.iter_mut().for_each(|t| t.poll = poll);
+            let hook = swapped_while_the_watch_starts(&work.join(".specs"), &away);
+            let (tx, rx) = mpsc::channel();
+            let ms = Duration::from_millis;
+            let w = SpecWatcher::start(&plan.targets, ms(200), ms(100), move |events| {
+                let _ = tx.send(events);
+            })
+            .unwrap();
+            drop(hook);
+            assert!(!work.join(".specs-before").exists(), "put back");
+            // Neither check saw it: this is the window that remains.
+            assert!(w.status.refused.is_empty(), "{:?}", w.status);
+            assert_eq!(w.status.native + w.status.polled, 2, "{:?}", w.status);
+
+            // The swap itself is over for the watcher before the files change. The time of each
+            // file is ahead, because the polling compares whole seconds.
+            std::thread::sleep(ms(600));
+            let edit = |path: PathBuf| {
+                write(&path, "# edited\n");
+                std::fs::File::options()
+                    .write(true)
+                    .open(path)
+                    .and_then(|f| f.set_modified(SystemTime::now() + Duration::from_secs(60)))
+                    .unwrap();
+            };
+            edit(work.join(".specs/features/acme-1/spec.md"));
+            let outside = away.join("features").join(SENTINEL);
+            edit(outside.join("spec.md"));
+            edit(outside.join(format!("{SENTINEL}.md")));
+            std::fs::rename(&outside, away.join(format!("{SENTINEL}-moved"))).unwrap();
+
+            let mut events = rx
+                .recv_timeout(Duration::from_secs(10))
+                .unwrap_or_else(|_| panic!("poll {poll}:\n{}", w.raw_events().join("\n")));
+            while let Ok(more) = rx.recv_timeout(ms(500)) {
+                events.extend(more);
+            }
+            events.dedup();
+            let acme = work.join(".specs/features/acme-1");
+            assert_eq!(events, [WatchEvent::SpecChanged(acme)], "poll {poll}");
+            let raw = w.raw_events().join("\n");
+            if cfg!(debug_assertions) {
+                assert!(raw.contains(SENTINEL), "poll {poll}: not observed\n{raw}");
+            } else {
+                assert!(raw.is_empty(), "a release build keeps no raw event");
+            }
+            let found = crate::scan::specs_in(&work, &crate::scan::generic_filter);
+            let out = format!(
+                "{w:?} {:?} {events:?} {:?} {found:?}",
+                w.status,
+                snapshot(&work)
+            );
+            assert!(out.contains("acme-1"), "{out}");
+            assert!(!out.contains(SENTINEL) && !out.contains("away"), "{out}");
+        }
+    }
+
+    /// ESC-03: the system refuses a folder in the middle of the one outside, and the error it
+    /// gives names that folder. The reason kept for the status bar does not.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn esc_03_the_reason_of_a_fallback_names_no_folder_outside() {
+        use std::os::unix::fs::PermissionsExt;
+        let tmp = tempfile::tempdir().unwrap();
+        let (work, away) = project_and_outside(tmp.path());
+        let locked = away.join("features").join(SENTINEL);
+        let mode = |m| std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(m));
+        mode(0).unwrap();
+        let root = std::fs::read_dir(&locked).is_ok();
+        let plan = plan(std::slice::from_ref(&work), &Config::default());
+        let specs = work.join(".specs");
+        let hook = swapped_while_the_watch_starts(&specs, &away);
+        let long = Duration::from_secs(60);
+        let w = SpecWatcher::start(&plan.targets, long, long, |_| {}).unwrap();
+        drop(hook);
+        mode(0o755).unwrap();
+        if root {
+            return; // the system refuses nothing to root
+        }
+        let [(path, why)] = &w.status.fallbacks[..] else {
+            panic!("one fallback: {:?}", w.status);
+        };
+        assert_eq!(*path, specs);
+        assert!(why.contains("denied"), "{why}");
+        let out = format!("{w:?}");
+        assert!(!out.contains(SENTINEL) && !out.contains("away"), "{out}");
     }
 
     #[test]
