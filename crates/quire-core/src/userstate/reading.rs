@@ -428,7 +428,7 @@ mod tests {
     fn store(limits: Limits) -> (tempfile::TempDir, SeenStore) {
         let tmp = tempfile::tempdir().unwrap();
         let dir = tmp.path().join("user-state");
-        ensure_dir(&dir).unwrap();
+        let dir = ensure_dir(&dir).unwrap();
         let (s, _) = SeenStore::open(&dir, limits).unwrap();
         (tmp, s)
     }

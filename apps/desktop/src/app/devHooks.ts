@@ -139,7 +139,7 @@ function statusHook(): void {
       return;
     }
     // A later healthy round would clear it: put it back on every update.
-    const watch = s.watch ?? { repos: 1, native: 1, polled: 0, pollIntervalMs: 0, fallbacks: [], error: null };
+    const watch = s.watch ?? { repos: 1, native: 1, polled: 0, pollIntervalMs: 0, fallbacks: [], refused: [], error: null };
     if (watch.error === null) useWorkspace.setState({ watch: { ...watch, error: pretend.watch } });
     // The sidebar footer names the same failure from the last scan's progress.
     if (demo === "indexbusy" && s.scan?.code !== "index_busy") {

@@ -105,11 +105,15 @@ pub fn sources_from_index(index: &Index, config: &Config) -> Result<Vec<CopySour
     Ok(out)
 }
 
+/// Why a file or the folder was left out: a stable code the UI translates when Quire is the one
+/// that refused it, else the words of the system (as [`ScopeError::reason`]).
 fn skip_reason(reason: &SkipReason) -> String {
     match reason {
         SkipReason::TooLarge => format!("larger than {} bytes", lint::MAX_BYTES),
         SkipReason::NotText => "not UTF-8 text".to_owned(),
         SkipReason::Unreadable(e) => e.clone(),
+        SkipReason::Special => ScopeError::NotAFile.reason(),
+        SkipReason::Refused(why) => why.code().to_owned(),
     }
 }
 
@@ -160,11 +164,12 @@ fn load_checked(source: &CopySource, siblings: Vec<Sibling>) -> (CopyInput, usiz
             Ok(None) | Err(ScopeError::Outside | ScopeError::Broken | ScopeError::Missing) => {
                 Input::Missing
             }
-            Err(e @ (ScopeError::Changed | ScopeError::NotAFile | ScopeError::Io(_))) => {
-                Input::Unreadable {
-                    reason: e.to_string(),
-                }
-            }
+            Err(
+                e @ (ScopeError::Changed
+                | ScopeError::NotAFile
+                | ScopeError::NotAFolder
+                | ScopeError::Io(_)),
+            ) => Input::Unreadable { reason: e.reason() },
         }
     } else {
         Input::Missing
@@ -172,7 +177,7 @@ fn load_checked(source: &CopySource, siblings: Vec<Sibling>) -> (CopyInput, usiz
     let unreadable = spec
         .skipped
         .iter()
-        .filter(|s| matches!(s.reason, SkipReason::Unreadable(_)))
+        .filter(|s| s.reason.is_failure())
         .filter_map(|s| {
             let file = if s.path == source.dir {
                 ".".to_owned()
@@ -187,11 +192,7 @@ fn load_checked(source: &CopySource, siblings: Vec<Sibling>) -> (CopyInput, usiz
             })
         })
         .collect();
-    let read_failed = matches!(gates, Input::Unreadable { .. })
-        || spec
-            .skipped
-            .iter()
-            .any(|s| matches!(s.reason, SkipReason::Unreadable(_)));
+    let read_failed = matches!(gates, Input::Unreadable { .. }) || spec.is_incomplete();
     let lint = lint::lint(&spec, &settings.preset, &settings.levels);
     let mtimes: BTreeMap<String, i64> = source
         .files
@@ -442,11 +443,8 @@ pub fn check_pair(sources: &[CopySource], a: &CopyIdentity, b: &CopyIdentity) ->
 }
 
 /// The content hash of the copy on disk now, computed as the index does; `None` when the
-/// folder is gone or no longer has a primary file of its preset.
+/// folder is gone, leads out of the worktree, or no longer has a primary file of its preset.
 fn content_now(source: &CopySource) -> Option<String> {
-    if !source.dir.is_dir() {
-        return None;
-    }
     let files = scan::list_files(&source.repo_root, &source.dir);
     let preset = &source.settings.preset;
     if !files.iter().any(|f| preset.is_primary(f)) {

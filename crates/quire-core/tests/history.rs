@@ -264,7 +264,8 @@ fn a_commit_against_the_disk_lists_no_names_from_a_folder_out_of_the_worktree() 
 }
 
 /// C4a (SCP-02): a new link to a file out of the worktree is not listed as added; a new link to
-/// a file inside is, as the scan lists it.
+/// a file inside is, as the scan lists it. A named pipe is listed by the scan (MSG-04) and is not
+/// added here: git does not track it.
 #[cfg(unix)]
 #[test]
 fn a_commit_against_the_disk_does_not_add_a_link_out_of_the_worktree() {
@@ -278,6 +279,8 @@ fn a_commit_against_the_disk_does_not_add_a_link_out_of_the_worktree() {
     let dir = lab.join(FOLDER);
     std::os::unix::fs::symlink(away.path().join("new.md"), dir.join("new.md")).unwrap();
     std::os::unix::fs::symlink(dir.join("design.md"), dir.join("internal.md")).unwrap();
+    let made = Command::new("mkfifo").arg(dir.join("pipe.md")).status();
+    assert!(made.unwrap().success());
     let got: Vec<(ChangeStatus, String)> = h
         .changes(&lab, &head, None, FOLDER, &c)
         .unwrap()

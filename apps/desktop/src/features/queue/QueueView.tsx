@@ -180,8 +180,8 @@ function Filters({ view, projectRef }: { view: View; projectRef: RefObject<HTMLB
 function Banners({ view }: { view: View }) {
   const failedRoots = view.roots.filter((r) => r.error !== null);
   const failures = [
-    ...failedRoots.map((r) => ({ path: r.path, message: r.error?.message ?? "" })),
-    ...view.pathErrors.filter((e) => !failedRoots.some((r) => r.path === e.path)).map((e) => ({ path: e.path, message: e.message })),
+    ...failedRoots.map((r) => ({ path: r.path, message: errorText({ code: r.error?.code ?? "" }) })),
+    ...view.pathErrors.filter((e) => !failedRoots.some((r) => r.path === e.path)).map((e) => ({ path: e.path, message: errorText(e) })),
   ];
   return (
     <>

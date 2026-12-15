@@ -65,6 +65,10 @@ pub struct WatchStatus {
     pub poll_interval_ms: u32,
     /// Paths whose native watch failed and fell back to polling.
     pub fallbacks: Vec<ScanPathError>,
+    /// Folders of the projects that are not watched because they lead out of their project or
+    /// nowhere, with the reason as a code of the scan's path errors. `path` is the folder's own;
+    /// nothing is said of where it leads (ESC-01, ESC-03).
+    pub refused: Vec<ScanPathError>,
     /// Why the last scan round or watcher start failed; the next round that succeeds clears
     /// it (WAT-03).
     pub error: Option<StatusError>,

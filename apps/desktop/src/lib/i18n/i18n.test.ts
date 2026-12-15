@@ -147,7 +147,16 @@ describe("backend errors (DEB-02)", () => {
     // Windows: other accounts may change the location, so Quire refuses it (USR-04).
     const shared = { code: "user_state_denied", message: "local state: cannot write seen.sqlite: shared with other users" };
     expect(errorDetail(shared)).toBe("O Quire não conseguiu gravar o histórico do que você viu (outros usuários têm controle sobre o local).");
+    // Windows: a network, mapped or removable drive, and a redirected folder, are refused as such (SKI-50).
+    const notLocal = { code: "user_state_denied", message: "local state: cannot write user-state: not on a local disk" };
+    expect(errorDetail(notLocal)).toBe(
+      "O Quire não conseguiu gravar a pasta do estado local (a pasta não está num disco deste computador com controle de acesso).",
+    );
+    const linked = { code: "user_state_denied", message: "local state: cannot write user-state: reached through a link" };
+    expect(errorDetail(linked)).toBe("O Quire não conseguiu gravar a pasta do estado local (um link no caminho leva a pasta para outro lugar).");
     setLocale("en");
+    expect(errorDetail(notLocal)).toBe("Quire could not save the local state folder (the folder is not on a disk of this computer with access control).");
+    expect(errorDetail(linked)).toBe("Quire could not save the local state folder (a link on the way leads the folder somewhere else).");
     expect(errorDetail(denied)).toBe("Quire could not save the history of what you saw of .specs/features/acme-142-service-tokens/notes.md (no permission).");
     expect(errorDetail(read)).toBe("Quire could not read the history of what you saw (read failed).");
     expect(errorDetail(notPrivate)).toBe("Quire could not save the local state folder (could not limit access to your user).");

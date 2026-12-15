@@ -7,7 +7,7 @@ import { tipOf } from "../../ui/tooltip.testing";
 import { useWorkspace } from "./store";
 import { WorkspaceStatus } from "./WorkspaceStatus";
 
-const healthy: WatchStatus = { repos: 3, native: 6, polled: 0, pollIntervalMs: 3000, fallbacks: [], error: null };
+const healthy: WatchStatus = { repos: 3, native: 6, polled: 0, pollIntervalMs: 3000, fallbacks: [], refused: [], error: null };
 /** What the backend gives when config.toml could not be read: the defaults and the reason. */
 const UNREAD: ConfigView = { path: "/home/dev/.config/quire/config.toml", error: { code: "config_parse", message: "config.toml line 2, column 1: x" }, scanPaths: [], pollIntervalMs: 3000, projects: [], presets: [], theme: null, language: null, scanPathStatus: [], editable: false, rememberSeen: true, onOpen: "home", recents: 8 };
 
@@ -65,6 +65,7 @@ describe("status bar (WAT-03)", () => {
         polled: 0,
         pollIntervalMs: 0,
         fallbacks: [{ path: "", code: "watch_start", message: "inotify limit reached" }],
+        refused: [],
         error: { code: "watch_start", message: "inotify limit reached" },
       },
     });
@@ -86,11 +87,31 @@ describe("status bar (WAT-03)", () => {
     render(<WorkspaceStatus />);
     const warning = screen.getByRole("status");
     expect(warning.textContent).toBe("Estado local não gravado: disco cheio");
-    expect(warning.getAttribute("title")).toBe("local state: cannot write seen.sqlite for acme/a/spec.md: disk full");
+    expect(warning.getAttribute("title")).toBe("O Quire não conseguiu gravar o histórico do que você viu de a/spec.md (disco cheio).");
     act(() => useWorkspace.setState({ storage: { code: "user_state_denied", message: "x" } }));
     expect(screen.getByRole("status").textContent).toBe("Estado local não gravado: sem permissão");
     act(() => useWorkspace.setState({ storage: null }));
     expect(screen.queryByRole("status")).toBeNull();
+  });
+
+  it("says why a Windows location was refused, in the app's language (WIN-05)", () => {
+    const refused = (reason: string) => ({ code: "user_state_denied", message: `local state: cannot write user-state: ${reason}` });
+    useWorkspace.setState({ watch: healthy, storage: refused("not on a local disk") });
+    render(<WorkspaceStatus />);
+    const shown = () => screen.getByRole("status");
+    expect(shown().textContent).toBe("Estado local não gravado: a pasta não está num disco deste computador com controle de acesso");
+    expect(shown().getAttribute("title")).toBe(
+      "O Quire não conseguiu gravar a pasta do estado local (a pasta não está num disco deste computador com controle de acesso).",
+    );
+    for (const [reason, text] of [
+      ["reached through a link", "um link no caminho leva a pasta para outro lugar"],
+      ["shared with other users", "outros usuários têm controle sobre o local"],
+      ["not private", "não deu para limitar o acesso ao seu usuário"],
+      ["no permission", "sem permissão"],
+    ] as const) {
+      act(() => useWorkspace.setState({ storage: refused(reason) }));
+      expect(shown().textContent).toBe(`Estado local não gravado: ${text}`);
+    }
   });
 });
 
@@ -101,6 +122,7 @@ describe("status bar: one place per count, watcher details on demand (RL-16)", (
     polled: 2,
     pollIntervalMs: 1500,
     fallbacks: [{ path: "/home/dev/acme/nfs/acme_lab", code: "watch_start", message: "inotify limit reached" }],
+    refused: [],
     error: null,
   };
 
@@ -169,5 +191,37 @@ describe("status bar: one place per count, watcher details on demand (RL-16)", (
     render(<WorkspaceStatus />);
     expect(counts()).toBeUndefined();
     expect(document.querySelector("[data-workspace-counts]")?.textContent).toBe("1 spec · 1 projeto · 1 worktree extra · índice atualizado");
+  });
+});
+
+describe("status bar: folders the watcher refuses (ESC-01, ESC-03)", () => {
+  const refused = [{ path: "/home/dev/acme/acme_lab/.specs", code: "folder_outside", message: "the folder leads out" }];
+
+  it.each([
+    ["pt-BR", "Watcher ativo, com avisos", "1 pasta não observada", "a pasta aponta para fora da worktree e não foi lida"],
+    ["en", "Watcher on, with warnings", "1 folder not watched", "the folder points outside the worktree and was not read"],
+  ] as const)("says which folder and why, in %s, without codes", (locale, label, count, why) => {
+    setLocale(locale);
+    useWorkspace.setState({ watch: { ...healthy, refused } });
+    render(<WorkspaceStatus />);
+    const button = screen.getByRole("button", { name: label });
+    expect(tipOf(button)).toContain(count);
+    fireEvent.click(button);
+    const group = screen.getByRole("group");
+    expect(within(group).getByText(count)).toBeTruthy();
+    expect(group.textContent).toContain("/home/dev/acme/acme_lab/.specs");
+    expect(group.textContent).toContain(why);
+    expect(group.textContent).not.toContain("folder_outside");
+    expect(group.textContent).not.toContain("the folder leads out");
+    // Checked again by the next round: the warning goes away with the refusal.
+    act(() => useWorkspace.setState({ watch: healthy }));
+    expect(group.textContent).not.toContain("/home/dev/acme/acme_lab/.specs");
+  });
+
+  it("says it too when nothing else is watched", () => {
+    useWorkspace.setState({ watch: { ...healthy, repos: 0, native: 0, refused } });
+    render(<WorkspaceStatus />);
+    const button = screen.getByRole("button", { name: "Watcher desligado" });
+    expect(tipOf(button)).toBe("Watcher desligado · 1 pasta não observada");
   });
 });

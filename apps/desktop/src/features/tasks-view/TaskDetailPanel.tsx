@@ -1,6 +1,7 @@
 import { CircleCheck, CircleDashed, ClipboardCopy, FileQuestion, HelpCircle, Lock, PartyPopper, X } from "lucide-react";
 import type { ReactNode } from "react";
 import { t } from "../../lib/i18n";
+import { failureReason } from "../../lib/i18n/errors";
 import type { TasksView } from "../../lib/ipc";
 import { Button, Chip, IconButton, ProgressBar, tooltipProps } from "../../ui";
 import { CommitChip, NextButton, TasksEmpty } from "./TasksPanel";
@@ -259,7 +260,7 @@ function LastGate({ instanceId }: { instanceId: number | null }) {
       return (
         <p className="m-0 flex items-center gap-1.5 text-xs text-warn">
           <FileQuestion aria-hidden="true" className="size-3.5 flex-none" />
-          {t("logs.unreadable", { reason: gate.reason })}
+          {t("logs.unreadable", { reason: failureReason(gate.reason) })}
         </p>
       );
     case "read": {

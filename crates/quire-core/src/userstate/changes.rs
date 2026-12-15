@@ -361,7 +361,7 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         let root = tmp.path().canonicalize().unwrap();
         let dir = root.join("user-state");
-        ensure_dir(&dir).unwrap();
+        let dir = ensure_dir(&dir).unwrap();
         let (store, _) = SeenStore::open(&dir, limits).unwrap();
         Ws {
             _tmp: tmp,

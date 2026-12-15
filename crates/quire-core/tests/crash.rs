@@ -62,10 +62,10 @@ fn a_crash_before_the_rename_keeps_the_original() {
         "# Original\r\nação\r\n".as_bytes()
     );
     // The temporary file stays, is recognized, is not a file of the spec, and goes only on request.
-    let orphans = write::orphan_temps(dir.path()).unwrap();
+    let orphans = write::orphan_temps(dir.path(), dir.path()).unwrap();
     assert_eq!(orphans.len(), 1, "{orphans:?}");
     assert!(
-        std::fs::read(dir.path().join(&orphans[0]))
+        std::fs::read(dir.path().join(&orphans[0].name))
             .unwrap()
             .starts_with(b"new content")
     );
@@ -73,8 +73,12 @@ fn a_crash_before_the_rename_keeps_the_original() {
         quire_core::scan::list_files(dir.path(), dir.path()),
         vec!["spec.md".to_owned()]
     );
-    write::remove_orphan_temp(dir.path(), &orphans[0]).unwrap();
-    assert!(write::orphan_temps(dir.path()).unwrap().is_empty());
+    write::remove_orphan_temp(dir.path(), dir.path(), &orphans[0].name, &orphans[0].token).unwrap();
+    assert!(
+        write::orphan_temps(dir.path(), dir.path())
+            .unwrap()
+            .is_empty()
+    );
     assert_eq!(
         std::fs::read(&spec).unwrap(),
         "# Original\r\nação\r\n".as_bytes()

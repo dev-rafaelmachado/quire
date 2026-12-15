@@ -66,7 +66,7 @@ const config: ConfigView = {
 const called: string[] = [];
 const handlers: Record<string, (...a: unknown[]) => unknown> = {
   getConfig: () => config,
-  getWatchStatus: () => ({ repos: 1, native: 1, polled: 0, pollIntervalMs: 3000, fallbacks: [], error: null }),
+  getWatchStatus: () => ({ repos: 1, native: 1, polled: 0, pollIntervalMs: 3000, fallbacks: [], refused: [], error: null }),
   listProjects: () => projects,
   getSpec: (_spec, id) => detailOf((id as number | null) ?? 10),
   readFile: (id, name) => {
