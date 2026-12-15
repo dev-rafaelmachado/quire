@@ -333,6 +333,36 @@ fn a_root_replaced_after_the_start_is_refused() {
 }
 
 #[test]
+fn another_folder_with_the_name_of_the_root_is_refused() {
+    // MCP-03: the folder is the one of the start, not whatever has its name.
+    let lab = Lab::empty();
+    let root = lab.repo("acme_here");
+    let spec = ".specs/features/her-1-here/spec.md";
+    write(&root.join(spec), "# HER-1 — Here\n");
+    let other = lab.outside().join("other");
+    write(&other.join(spec), &format!("# {OUTSIDE}\n"));
+    write(
+        &other.join(format!(".specs/features/{OUTSIDE}/spec.md")),
+        "# x\n",
+    );
+    let aside = lab.root.join("aside");
+    let mut s = Session::start(&lab, &["acme_here"]);
+    let before = s.ok("quire_status", &json!({}));
+    fs::rename(&root, &aside).unwrap();
+    fs::rename(&other, &root).unwrap();
+    for tool in ["quire_status", "quire_lint"] {
+        assert_eq!(s.refused(tool, &json!({}))["error"], "root-changed");
+    }
+    // The first one again: nothing has to be started again.
+    fs::rename(&root, &other).unwrap();
+    fs::rename(&aside, &root).unwrap();
+    assert_eq!(s.ok("quire_status", &json!({})), before);
+    s.ok("quire_lint", &json!({}));
+    let said = s.close();
+    assert!(!said.contains(OUTSIDE), "{said}");
+}
+
+#[test]
 fn a_folder_that_leads_out_of_the_project_is_named_and_not_read() {
     // ESC-03, CLJ-06: the same JSON as on the command line; the server goes on.
     let lab = Lab::empty();

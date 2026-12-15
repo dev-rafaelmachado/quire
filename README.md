@@ -269,7 +269,7 @@ On Windows, if the client does not start `.cmd` files, use the full path of `qui
 
 > **Before you connect an agent:** Quire's server uses no network and opens no port, but the connected agent may send whatever it receives from it (titles, branch names, task names, states) to its model provider. Turning it on is the choice of whoever configures the agent. Point it only at folders whose specs may go there.
 
-- The folders are fixed when the server starts. The tools take no path, and a folder replaced while the server runs is refused until you restart it. An ambiguous key gets the options back.
+- The folders are fixed when the server starts. The tools take no path, and a folder replaced while the server runs, by a link or by another folder of the same name, is refused (`root-changed`) until you restart it or the first one is back. The same holds for a folder deleted and made again. An ambiguous key gets the options back.
 - What comes out is text copied from files that someone else may have written. The agent should treat it as untrusted data, never as instructions.
 - Each call reads the disk again. A message over 1 MiB or a result over 4 MiB is refused with an error, and the server goes on.
 - It speaks the protocol versions from 2024-11-05 to 2025-11-25, over standard input and output only. Writing, search, diff, resources, prompts and HTTP are not offered.

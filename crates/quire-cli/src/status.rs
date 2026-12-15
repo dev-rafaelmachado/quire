@@ -276,6 +276,14 @@ pub fn run(a: &StatusArgs, env: &Env, out: &mut dyn Write, err: &mut dyn Write) 
     };
     let mut notes = Vec::new();
     let result = report(&query, &roots, env, &mut notes);
+    // Nothing of what was read, not even what went wrong: it can be of the other folder.
+    if !roots.unchanged() {
+        let _ = writeln!(
+            err,
+            "quire: a folder given was replaced while it was read; run the command again"
+        );
+        return 3;
+    }
     forward(&notes, &scrub, err);
     match result {
         Ok(report) if a.json => match to_json(&report, &scrub)
@@ -358,7 +366,7 @@ pub(crate) fn report(
     err: &mut dyn Write,
 ) -> Result<Report, Stop> {
     let config = lint::load_config(q.config, q.preset, env)?;
-    let found = lint::find(&roots.asked, &config)?;
+    let found = lint::find(&roots.located, &config);
     // It runs no `git`, and reads a `.git` only under the folders scanned.
     let files = GitFiles::within(&found.roots);
     let mut git = GitResolver::within(&found.roots);

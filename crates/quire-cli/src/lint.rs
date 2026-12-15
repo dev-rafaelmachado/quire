@@ -269,6 +269,7 @@ fn without_dots(p: &Path) -> PathBuf {
 }
 
 /// One path asked, with its links told apart from where they lead.
+#[derive(Debug, Clone)]
 pub(crate) struct Asked {
     /// The folder to scan: the project of the path, or the path itself.
     pub(crate) root: PathBuf,
@@ -329,18 +330,14 @@ pub(crate) fn locate(asked: &Path) -> std::io::Result<Option<Asked>> {
 /// What one scan root gave: the spec folders, and the folders that could not be listed.
 type Scanned = (Vec<Discovery>, Vec<(PathBuf, ScanError)>);
 
-pub(crate) fn find(paths: &[PathBuf], config: &Config) -> Result<Found, Fail> {
+/// The specs under `paths`, already located: nothing is looked for again.
+pub(crate) fn find(paths: &[Asked], config: &Config) -> Found {
     let filter = config.scan_filter();
     // Each scan root once, even when several paths fall under it.
     let mut roots: BTreeMap<PathBuf, Scanned> = BTreeMap::new();
     let mut specs = BTreeMap::new();
     let mut refused = BTreeMap::new();
-    for path in paths {
-        let cannot =
-            |e: &dyn std::fmt::Display| (3, format!("cannot read {}: {e}", path.display()));
-        let Some(asked) = locate(path).map_err(|e| cannot(&e))? else {
-            continue;
-        };
+    for asked in paths {
         let (found, failed) = roots.entry(asked.root.clone()).or_insert_with(|| {
             let (mut found, mut failed) = (Vec::new(), Vec::new());
             scan::scan_inside(std::slice::from_ref(&asked.root), &filter, |e| match e {
@@ -376,12 +373,12 @@ pub(crate) fn find(paths: &[PathBuf], config: &Config) -> Result<Found, Fail> {
             all.entry(d.repo_root).or_default().push(d.files);
         }
     }
-    Ok(Found {
+    Found {
         specs,
         all,
         refused,
         roots: scanned,
-    })
+    }
 }
 
 /// Which preset holds for one repository, and why (said on stderr).
@@ -464,18 +461,20 @@ pub(crate) fn warn_levels(
 /// Runs `quire lint` and returns the exit code.
 pub fn run(a: &LintArgs, env: &Env, out: &mut dyn Write, err: &mut dyn Write) -> i32 {
     let cwd = env.cwd.canonicalize().unwrap_or_else(|_| env.cwd.clone());
-    run_showing(a, env, &|p| display(p, &cwd), out, err)
+    run_showing(a, env, None, &|p| display(p, &cwd), out, err)
 }
 
-/// [`run`] with `show` writing the paths: the MCP server prints them relative to its roots.
+/// [`run`] with `show` writing the paths: the MCP server prints them relative to its roots. Those
+/// are in `fixed`, as they were found at its start, and the paths of `a` are not looked at.
 pub(crate) fn run_showing(
     a: &LintArgs,
     env: &Env,
+    fixed: Option<&[Asked]>,
     show: &dyn Fn(&Path) -> String,
     out: &mut dyn Write,
     err: &mut dyn Write,
 ) -> i32 {
-    match lint_all(a, env, show, out, err) {
+    match lint_all(a, env, fixed, show, out, err) {
         Ok(code) => code,
         Err((code, message)) => {
             let _ = writeln!(err, "quire: {message}");
@@ -484,20 +483,35 @@ pub(crate) fn run_showing(
     }
 }
 
-fn lint_all(
-    a: &LintArgs,
-    env: &Env,
-    show: &dyn Fn(&Path) -> String,
-    out: &mut dyn Write,
-    err: &mut dyn Write,
-) -> Result<i32, Fail> {
-    let config = load_config(a.config.as_deref(), a.preset.as_deref(), env)?;
+/// The paths of the command line, or the working directory.
+fn locate_all(a: &LintArgs, env: &Env) -> Result<Vec<Asked>, Fail> {
     let paths: Vec<PathBuf> = if a.paths.is_empty() {
         vec![env.cwd.clone()]
     } else {
         a.paths.iter().map(|p| env.cwd.join(p)).collect()
     };
-    let found = find(&paths, &config)?;
+    let mut out = Vec::new();
+    for path in &paths {
+        let found =
+            locate(path).map_err(|e| (3, format!("cannot read {}: {e}", path.display())))?;
+        out.extend(found);
+    }
+    Ok(out)
+}
+
+fn lint_all(
+    a: &LintArgs,
+    env: &Env,
+    fixed: Option<&[Asked]>,
+    show: &dyn Fn(&Path) -> String,
+    out: &mut dyn Write,
+    err: &mut dyn Write,
+) -> Result<i32, Fail> {
+    let config = load_config(a.config.as_deref(), a.preset.as_deref(), env)?;
+    let found = match fixed {
+        Some(fixed) => find(fixed, &config),
+        None => find(&locate_all(a, env)?, &config),
+    };
     let git = GitFiles::within(&found.roots);
 
     // One preset per repository, said once.

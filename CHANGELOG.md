@@ -41,7 +41,7 @@ Windows installer accepts only numeric versions.
   the name of its folder and the branch is unknown (`git-not-followed`).
 - **`quire mcp` (experimental):** a read-only server for a local agent, over standard input and
   output, with two tools, `quire_status` and `quire_lint`. The folders are fixed when it starts
-  and the tools take no path. Quire uses no network, but the connected agent may send what it
+  (another folder put in the place of one is refused) and the tools take no path. Quire uses no network, but the connected agent may send what it
   receives to its model provider: read the README before you turn it on.
 - **Both work in the standalone Linux binary** and in the Windows console helper. To open a
   folder that is called `status` or `mcp`, write `quire ./status`.

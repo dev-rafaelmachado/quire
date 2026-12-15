@@ -9,6 +9,9 @@ repository.workspace = true
 [features]
 # Derives specta::Type on the types the desktop shell exposes to TypeScript (TD-07).
 specta = ["dep:specta"]
+# Lets the tests of `quire-cli` act between two reads (`scope::swap_hook`). Only for
+# `dev-dependencies`.
+test-hooks = []
 
 [dependencies]
 specta = { version = "=2.0.0-rc.28", features = ["derive"], optional = true }
