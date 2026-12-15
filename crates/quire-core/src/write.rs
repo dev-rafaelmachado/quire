@@ -30,7 +30,7 @@ use std::time::Duration;
 
 use crate::fingerprint::Fingerprint;
 use crate::fs_kind::FsClass;
-use crate::scope::Scope;
+use crate::scope::{Dir, Kind, RemoveError, Scope, ScopeError};
 
 /// Files above this size are not editable (A8, confirmed by the T9 spike).
 pub const EDIT_LIMIT_BYTES: usize = 2 * 1024 * 1024;
@@ -167,6 +167,9 @@ pub enum WriteError {
     /// The link no longer leads to the external file the editing was allowed for (C4b, SCU-02).
     #[error("the link now points to another file")]
     Repointed,
+    /// The folder or the temporary file is not the one that was listed (ESC-02).
+    #[error("the file or its folder is not the one that was listed")]
+    Replaced,
     #[error("the file is read-only")]
     ReadOnly,
     #[error("the file belongs to another user")]
@@ -193,6 +196,7 @@ impl WriteError {
             Self::BrokenLink => "write_broken_link",
             Self::Outside => "write_outside_worktree",
             Self::Repointed => "write_external_changed",
+            Self::Replaced => "write_replaced",
             Self::ReadOnly => "write_read_only",
             Self::ForeignOwner => "write_foreign_owner",
             Self::UnreliableFs(_) => "write_unreliable_fs",
@@ -348,30 +352,71 @@ pub fn is_quire_temp(name: &str) -> bool {
     !base.is_empty() && numeric(parts.next()) && numeric(parts.next()) && parts.next().is_none()
 }
 
-/// Temporary files of the pipeline left in `dir` (SAV-10). Never removed by the app on its own.
-pub fn orphan_temps(dir: &Path) -> std::io::Result<Vec<String>> {
-    let mut out: Vec<String> = fs::read_dir(dir)?
-        .filter_map(Result::ok)
-        .filter(|e| e.file_type().is_ok_and(|t| t.is_file()))
-        .map(|e| e.file_name().to_string_lossy().into_owned())
-        .filter(|n| is_quire_temp(n))
-        .collect();
-    out.sort();
+/// A temporary file left in a spec folder, as it was listed.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+pub struct OrphanTemp {
+    pub name: String,
+    /// Says which file this is, and in which folder; sent back to remove it ([`Dir::token`]).
+    pub token: String,
+}
+
+/// Temporary files of the pipeline left in `dir`, a spec folder of `worktree` (SAV-10). Never
+/// removed by the app on its own. A folder that leads out of the worktree is refused before it is
+/// listed (ESC-02). A file the file system cannot identify is not offered: it could not be told
+/// from another one on the click.
+pub fn orphan_temps(worktree: &Path, dir: &Path) -> Result<Vec<OrphanTemp>, ScopeError> {
+    let dir = Dir::open(worktree, dir)?;
+    let mut out = Vec::new();
+    for (name, kind) in dir.entries()? {
+        if kind != Kind::File || !name.to_str().is_some_and(is_quire_temp) {
+            continue;
+        }
+        match dir.token(&name) {
+            Ok(Some(token)) => out.push(OrphanTemp {
+                name: name.to_string_lossy().into_owned(),
+                token,
+            }),
+            Ok(None) => {}
+            // Gone since the listing: the save finished.
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(e) => return Err(e.into()),
+        }
+    }
     Ok(out)
 }
 
-/// Removes one orphan temporary file, on an explicit click (SAV-10). Only names of the
-/// pipeline's temporary files are accepted.
-pub fn remove_orphan_temp(dir: &Path, name: &str) -> Result<(), WriteError> {
+/// Removes one orphan temporary file, on an explicit click (SAV-10). Only a name of the
+/// pipeline's temporary files is accepted, and only while the folder and the file are still the
+/// ones [`orphan_temps`] listed with `token` (ESC-02): the folder is opened and proven again, and
+/// the removal goes through the open folder.
+pub fn remove_orphan_temp(
+    worktree: &Path,
+    dir: &Path,
+    name: &str,
+    token: &str,
+) -> Result<(), WriteError> {
     if !is_quire_temp(name) || name.contains(['/', '\\']) {
         return Err(WriteError::Refused(format!(
             "{name} is not a temporary file of Quire"
         )));
     }
-    fs::remove_file(dir.join(name)).map_err(|e| WriteError::Io {
+    let io = |message: String| WriteError::Io {
         step: Step::Resolve,
-        message: e.to_string(),
-    })
+        message,
+    };
+    let dir = Dir::open(worktree, dir).map_err(|e| match e {
+        ScopeError::Outside => WriteError::Outside,
+        ScopeError::Broken => WriteError::BrokenLink,
+        ScopeError::Changed => WriteError::Replaced,
+        e => io(e.to_string()),
+    })?;
+    dir.remove(std::ffi::OsStr::new(name), token)
+        .map_err(|e| match e {
+            RemoveError::Changed => WriteError::Replaced,
+            RemoveError::Io(e) => io(e.to_string()),
+        })
 }
 
 /// The path a write command may replace, or why not (SAV-09): one plain name, a Markdown
@@ -690,12 +735,13 @@ impl Source<'_> {
                     // `Missing` is `Ok(None)`; `Changed` kept moving while it was opened; a
                     // folder, pipe, socket or device is refused before it is opened, as a
                     // folder already failed to read here.
-                    e @ (ScopeError::Missing | ScopeError::Changed | ScopeError::NotAFile) => {
-                        WriteError::Io {
-                            step: Step::Resolve,
-                            message: e.to_string(),
-                        }
-                    }
+                    e @ (ScopeError::Missing
+                    | ScopeError::Changed
+                    | ScopeError::NotAFile
+                    | ScopeError::NotAFolder) => WriteError::Io {
+                        step: Step::Resolve,
+                        message: e.to_string(),
+                    },
                 })
             }
             Source::Chosen {
@@ -1691,23 +1737,20 @@ mod tests {
     #[test]
     fn orphan_temps_are_listed_and_removed_only_by_name() {
         let d = tmpdir();
+        let orphan = temp_name("spec.md", 99, 1);
         fs::write(d.path().join("spec.md"), b"x").unwrap();
-        fs::write(d.path().join(temp_name("spec.md", 99, 1)), b"partial").unwrap();
+        fs::write(d.path().join(&orphan), b"partial").unwrap();
         fs::write(d.path().join(".other.tmp"), b"not ours").unwrap();
-        assert_eq!(
-            orphan_temps(d.path()).unwrap(),
-            vec![temp_name("spec.md", 99, 1)]
-        );
-        assert!(matches!(
-            remove_orphan_temp(d.path(), "spec.md"),
-            Err(WriteError::Refused(_))
-        ));
-        assert!(matches!(
-            remove_orphan_temp(d.path(), "../.spec.md.quire-1-1.tmp"),
-            Err(WriteError::Refused(_))
-        ));
-        remove_orphan_temp(d.path(), &temp_name("spec.md", 99, 1)).unwrap();
-        assert!(orphan_temps(d.path()).unwrap().is_empty());
+        fs::create_dir(d.path().join(temp_name("folder.md", 99, 1))).unwrap();
+        let listed = orphan_temps(d.path(), d.path()).unwrap();
+        assert_eq!(listed.len(), 1);
+        assert_eq!(listed[0].name, orphan);
+        let remove = |name: &str| remove_orphan_temp(d.path(), d.path(), name, &listed[0].token);
+        for name in ["spec.md", "../.spec.md.quire-1-1.tmp"] {
+            assert!(matches!(remove(name), Err(WriteError::Refused(_))));
+        }
+        remove(&orphan).unwrap();
+        assert!(orphan_temps(d.path(), d.path()).unwrap().is_empty());
         assert!(d.path().join("spec.md").exists() && d.path().join(".other.tmp").exists());
     }
 

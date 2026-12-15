@@ -343,8 +343,17 @@ describe("Precisa de mim (A2b)", () => {
       triageQueue.mockResolvedValue(demoView("queuepartial", NO_FILTER, NOW));
       render(<QueueView />);
       expect(await screen.findByText(/1 pasta não pôde ser lida/)).toBeTruthy();
-      expect(screen.getByText(/\/mnt\/acme_share: permissão negada/)).toBeTruthy();
+      expect(screen.getByText(/\/mnt\/acme_share: sem permissão para ler a pasta/)).toBeTruthy();
       expect(rows().length).toBeGreaterThan(0);
+    });
+
+    it("a refused spec folder is named with its reason (ESC-03)", async () => {
+      const path = "/w/acme/.specs/features/spec-x";
+      const pathErrors = [{ path, code: "folder_outside", message: "x" }];
+      triageQueue.mockResolvedValue({ ...queue(), pathErrors });
+      render(<QueueView />);
+      expect(await screen.findByText(new RegExp(`${path}.*a pasta aponta para fora da worktree`))).toBeTruthy();
+      expect(screen.queryByText(/folder_outside/)).toBeNull();
     });
 
     it("no match for the filters", async () => {

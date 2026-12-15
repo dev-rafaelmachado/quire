@@ -32,6 +32,7 @@ use notify::{
 
 use crate::config::{Config, WatchMode};
 use crate::error::WatchError;
+use crate::scope::{self, Dir, Kind, Scope, ScopeError};
 
 /// What changed, after grouping raw events.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
@@ -121,6 +122,10 @@ pub fn decide(path: &Path, config: &Config) -> (bool, Option<String>) {
 }
 
 /// Targets for a set of repository roots (those that hold `.specs`).
+///
+/// Links are not followed by the watchers. `.specs`, or its `features`, as a link to another
+/// folder of the same project is watched where it really is; one that leads out of the project
+/// is not watched (ESC-01).
 pub fn plan(repo_roots: &[PathBuf], config: &Config) -> Vec<WatchTarget> {
     let mut roots: Vec<&PathBuf> = repo_roots.iter().collect();
     roots.sort();
@@ -134,14 +139,25 @@ pub fn plan(repo_roots: &[PathBuf], config: &Config) -> Vec<WatchTarget> {
             poll,
             reason: reason.clone(),
         });
-        let specs = root.join(".specs");
-        if specs.is_dir() {
-            out.push(WatchTarget {
-                path: specs,
-                recursive: true,
-                poll,
-                reason,
-            });
+        let mut watched: Vec<PathBuf> = Vec::new();
+        for asked in [root.join(".specs"), root.join(".specs").join("features")] {
+            let Scope::Inside(real) = scope::check(root, &asked) else {
+                continue;
+            };
+            let link = std::fs::symlink_metadata(&asked).is_ok_and(|m| m.is_symlink());
+            if !real.is_dir() || (!watched.is_empty() && !link) {
+                continue;
+            }
+            let path = if link { real } else { asked };
+            if !watched.iter().any(|w| path.starts_with(w)) {
+                watched.push(path.clone());
+                out.push(WatchTarget {
+                    path,
+                    recursive: true,
+                    poll,
+                    reason: reason.clone(),
+                });
+            }
         }
     }
     out
@@ -196,47 +212,66 @@ pub type FolderState = BTreeMap<String, (u64, Option<SystemTime>)>;
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct RootState {
     pub specs: BTreeMap<String, FolderState>,
+    /// Folders that lead out of the project or could not be opened, by their own names (`""` is
+    /// `features` as a whole). Nothing about what they hold is read (ESC-01); they are kept so
+    /// that one that appears, or goes away, brings a new scan and its message.
+    pub refused: BTreeSet<String>,
 }
 
-/// Reads the state of a repository root from disk; a missing root or `.specs` is empty.
+/// Reads the state of a repository root from disk; a missing root or `.specs` is empty. Folders
+/// are listed through [`Dir`], so one that leads out of the project gives no name, size or time.
 pub fn snapshot(root: &Path) -> RootState {
-    let mut specs = BTreeMap::new();
-    let Ok(entries) = std::fs::read_dir(root.join(".specs").join("features")) else {
-        return RootState::default();
-    };
-    for entry in entries.flatten() {
-        if !entry.file_type().is_ok_and(|t| t.is_dir()) {
-            continue;
+    let mut out = RootState::default();
+    let listed =
+        Dir::open(root, &root.join(".specs").join("features")).and_then(|d| Ok((d.entries()?, d)));
+    let (entries, features) = match listed {
+        Ok(found) => found,
+        Err(e) => {
+            if !matches!(e, ScopeError::Missing) {
+                out.refused.insert(String::new());
+            }
+            return out;
         }
-        let Ok(folder) = entry.file_name().into_string() else {
+    };
+    for (name, kind) in entries {
+        let Ok(folder) = name.clone().into_string() else {
             continue;
         };
-        let mut files = FolderState::new();
-        for file in std::fs::read_dir(entry.path())
-            .into_iter()
-            .flatten()
-            .flatten()
-        {
-            let Ok(name) = file.file_name().into_string() else {
-                continue;
-            };
-            if transient(&name) {
+        match kind {
+            Kind::Folder => {}
+            Kind::Link if features.check(&name) == Scope::Outside => {
+                out.refused.insert(folder);
                 continue;
             }
-            // `fs::metadata` on the path, not the directory entry: on Windows the entry can
-            // carry a stale time for a file that was just written.
-            let Ok(meta) = std::fs::metadata(file.path()) else {
+            Kind::File | Kind::Link | Kind::Special => continue,
+        }
+        let listed = features.child(&name).and_then(|d| Ok((d.entries()?, d)));
+        let (entries, dir) = match listed {
+            Ok(found) => found,
+            Err(e) => {
+                if !matches!(e, ScopeError::Missing) {
+                    out.refused.insert(folder);
+                }
                 continue;
-            };
-            if meta.is_file() {
-                files.insert(name, (meta.len(), meta.modified().ok()));
+            }
+        };
+        let mut files = FolderState::new();
+        for (name, _) in entries {
+            if name.to_str().is_none_or(transient) {
+                continue;
+            }
+            if let Some(stat) = dir.stat_file(&name) {
+                files.insert(
+                    name.to_string_lossy().into_owned(),
+                    (stat.len, stat.modified),
+                );
             }
         }
         if !files.is_empty() {
-            specs.insert(folder, files);
+            out.specs.insert(folder, files);
         }
     }
-    RootState { specs }
+    out
 }
 
 /// What changed in `root` between two states.
@@ -245,7 +280,7 @@ pub fn diff(root: &Path, old: &RootState, new: &RootState) -> Vec<WatchEvent> {
     let mut out = Vec::new();
     let before: BTreeSet<&String> = old.specs.keys().collect();
     let after: BTreeSet<&String> = new.specs.keys().collect();
-    if before != after {
+    if before != after || old.refused != new.refused {
         out.push(WatchEvent::ListChanged(root.to_path_buf()));
         out.extend(
             before
@@ -340,10 +375,21 @@ impl SpecWatcher {
             .collect();
         let raw: RawLog = Arc::default();
 
-        let mut native = notify::recommended_watcher(tx.clone())
+        // A watch of a folder starts by its path. Where that leads is checked before and after,
+        // and a watch that leads out of the project is taken back. Were the folder swapped and
+        // put back in between, the watch would bring events of another folder; events only say
+        // which project to look at, and `snapshot` then reads that project alone (ESC-01).
+        let inside = |t: &WatchTarget| {
+            !t.recursive
+                || roots
+                    .iter()
+                    .any(|r| matches!(scope::check(r, &t.path), Scope::Inside(_)))
+        };
+        let cfg = NotifyConfig::default().with_follow_symlinks(false);
+        let mut native = RecommendedWatcher::new(tx.clone(), cfg)
             .map_err(|e| WatchError::Start(e.to_string()))?;
         let mut to_poll: Vec<&WatchTarget> = Vec::new();
-        for t in targets {
+        for t in targets.iter().filter(|t| inside(t)) {
             if t.poll {
                 to_poll.push(t);
                 continue;
@@ -354,6 +400,9 @@ impl SpecWatcher {
                 RecursiveMode::NonRecursive
             };
             match native.watch(&t.path, mode) {
+                Ok(()) if !inside(t) => {
+                    let _ = native.unwatch(&t.path);
+                }
                 Ok(()) => status.native += 1,
                 Err(e) => {
                     status.fallbacks.push((t.path.clone(), e.to_string()));
@@ -364,7 +413,7 @@ impl SpecWatcher {
         let poll = if to_poll.is_empty() {
             None
         } else {
-            let cfg = NotifyConfig::default().with_poll_interval(poll_interval);
+            let cfg = cfg.with_poll_interval(poll_interval);
             let mut p =
                 PollWatcher::new(tx.clone(), cfg).map_err(|e| WatchError::Start(e.to_string()))?;
             for t in to_poll {
@@ -374,7 +423,11 @@ impl SpecWatcher {
                     RecursiveMode::NonRecursive
                 };
                 if p.watch(&t.path, mode).is_ok() {
-                    status.polled += 1;
+                    if inside(t) {
+                        status.polled += 1;
+                    } else {
+                        let _ = p.unwatch(&t.path);
+                    }
                 }
             }
             Some(p)

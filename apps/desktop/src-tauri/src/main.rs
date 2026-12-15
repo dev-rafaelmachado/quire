@@ -512,15 +512,15 @@ mod tests {
         // Orphan temps: listed on request, never in the file list, removed only by name (SAV-10).
         let orphan = quire_core::write::temp_name("spec.md", 4242, 1);
         std::fs::write(dir.join(&orphan), b"partial").unwrap();
-        assert_eq!(
-            invoke(
-                &webview,
-                "orphan_temps",
-                json!({ "instanceId": instance_id })
-            )
-            .unwrap(),
-            json!([orphan])
-        );
+        let listed = invoke(
+            &webview,
+            "orphan_temps",
+            json!({ "instanceId": instance_id }),
+        )
+        .unwrap();
+        assert_eq!(listed.as_array().unwrap().len(), 1);
+        assert_eq!(listed[0]["name"], json!(orphan));
+        let token = &listed[0]["token"];
         scan_and_wait(&app, &webview);
         let (instance_id, _) = acme_142(&webview);
         let detail_files = invoke(&webview, "get_spec", json!({ "specId": invoke(&webview, "list_projects", json!({})).unwrap()[1]["specs"].as_array().unwrap().iter().find(|s| s["folder"] == "acme-142-service-tokens").unwrap()["id"] })).unwrap();
@@ -535,17 +535,74 @@ mod tests {
         invoke(
             &webview,
             "remove_orphan_temp",
-            json!({ "instanceId": instance_id, "name": orphan }),
+            json!({ "instanceId": instance_id, "name": orphan, "token": token }),
         )
         .unwrap();
         assert!(!dir.join(&orphan).exists());
         let r = invoke(
             &webview,
             "remove_orphan_temp",
-            json!({ "instanceId": instance_id, "name": "spec.md" }),
+            json!({ "instanceId": instance_id, "name": "spec.md", "token": token }),
         );
         assert_eq!(r.unwrap_err()["code"], "write_refused");
         assert!(spec_path.exists());
+    }
+
+    /// ESC-03, ESC-04: a spec folder replaced by a link out of the worktree after the scan. The
+    /// commands say why, name nothing of the target and delete nothing in it; the next scan
+    /// drops the copy and reports the folder.
+    #[cfg(unix)]
+    #[test]
+    fn esc_03_a_folder_that_came_to_lead_outside_says_so() {
+        let (app, webview, tmp) = app_on_fixtures("outside");
+        // No watcher, which would scan again in the middle of the test.
+        commands::run_scan(app.handle()).unwrap();
+        let (instance_id, dir) = acme_142(&webview);
+        let list = invoke(&webview, "list_projects", json!({})).unwrap();
+        let spec = list[1]["specs"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|s| s["folder"] == "acme-142-service-tokens")
+            .unwrap()["id"]
+            .clone();
+        let orphan = quire_core::write::temp_name("spec.md", 4242, 1);
+        std::fs::write(dir.join(&orphan), b"partial").unwrap();
+        let by_id = json!({ "instanceId": instance_id });
+        let listed = invoke(&webview, "orphan_temps", by_id.clone()).unwrap();
+        let token = &listed[0]["token"];
+
+        let away = tmp.path().join("secret-folder");
+        std::fs::rename(&dir, &away).unwrap();
+        std::os::unix::fs::symlink(&away, &dir).unwrap();
+
+        let get = json!({ "specId": spec, "instanceId": instance_id });
+        let remove = json!({ "instanceId": instance_id, "name": orphan, "token": token });
+        for (command, args) in [
+            ("get_spec", get),
+            ("orphan_temps", by_id),
+            ("remove_orphan_temp", remove),
+        ] {
+            let e = invoke(&webview, command, args).unwrap_err();
+            assert_eq!(e["code"], "folder_outside", "{command}: {e}");
+            assert!(!e.to_string().contains("secret"), "{command}: {e}");
+        }
+        assert!(away.join(&orphan).exists());
+
+        commands::run_scan(app.handle()).unwrap();
+        triage_view::after_scan(app.handle(), None);
+        let all = json!({ "filter": { "projects": [], "kinds": [] } });
+        let queue = invoke(&webview, "triage_queue", all).unwrap();
+        let said = queue["pathErrors"].as_array().unwrap();
+        assert!(
+            said.iter()
+                .any(|e| e["code"] == "folder_outside" && e["path"] == json!(dir)),
+            "{said:?}"
+        );
+        assert!(!queue.to_string().contains("secret"));
+        let list = invoke(&webview, "list_projects", json!({})).unwrap();
+        assert!(!list.to_string().contains("secret"));
+        assert!(!list.to_string().contains(dir.to_str().unwrap()));
     }
 
     #[test]

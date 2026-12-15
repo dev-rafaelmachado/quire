@@ -1,0 +1,762 @@
+//! Folders of a worktree, listed and changed through an open handle (SKI-51, ESC-01 to ESC-04).
+//!
+//! Checking a folder by its path and then listing it by its path leaves a moment in which the
+//! folder can become a link to somewhere else. So [`Dir::open`] opens the folder first, proves
+//! that what it opened is inside the worktree, and everything after that (names, sizes, times,
+//! removal) goes through that handle: it keeps meaning the same folder whatever its path leads
+//! to later.
+//!
+//! The proof, with the root of the worktree resolved once:
+//!
+//! - **Unix**: the resolved path holds no link, so it is walked from the root one name at a time
+//!   with `O_NOFOLLOW`. A link put on the way makes the open fail instead of being followed.
+//! - **Windows**: the system says where the open handle really is, and that must be the resolved
+//!   path, inside the root.
+//!
+//! Then the path asked for must still lead to the folder that was opened; if not, it is tried
+//! again and given up as [`ScopeError::Changed`].
+//!
+//! What remains: a folder moved out of the worktree *after* it was opened is still listed, with
+//! what it held while inside. And on Unix a file is removed by name inside the open folder,
+//! because there is no removal by file handle: see [`Dir::remove`].
+
+use std::ffi::{OsStr, OsString};
+use std::fs::{self, File};
+use std::hash::{Hash, Hasher};
+use std::io;
+use std::path::{Path, PathBuf};
+use std::time::SystemTime;
+
+use super::{ATTEMPTS, FileId, Scope, ScopeError, between_hook, check_in};
+
+/// What an entry of a folder is, without following it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Kind {
+    File,
+    Folder,
+    /// A symbolic link or, on Windows, a junction.
+    Link,
+    /// A named pipe, socket or device: never opened (SKI-49).
+    Special,
+}
+
+/// What an entry of a folder is to a spec: a link counts as what it leads to, when that is
+/// inside the worktree.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Item {
+    File,
+    Folder,
+    Special,
+    /// A link that leads out of the worktree. Nothing about its target is known.
+    Outside,
+    /// A link that leads nowhere.
+    Broken,
+    /// Gone since the listing.
+    Missing,
+}
+
+/// Size and time of an entry, and which one it is.
+#[derive(Debug, Clone, Copy)]
+pub struct Stat {
+    pub len: u64,
+    pub modified: Option<SystemTime>,
+    kind: Kind,
+    /// `None` when the file system does not tell its files apart.
+    id: Option<FileId>,
+}
+
+/// Why [`Dir::remove`] left a file alone.
+#[derive(Debug, thiserror::Error)]
+pub enum RemoveError {
+    /// The entry, or the folder, is not the one the token was made for, or the file system
+    /// cannot tell.
+    #[error("it is not the file that was listed")]
+    Changed,
+    #[error(transparent)]
+    Io(#[from] io::Error),
+}
+
+/// An open folder, proven to be inside a worktree (see the module documentation).
+#[derive(Debug)]
+pub struct Dir {
+    handle: File,
+    root: PathBuf,
+    real: PathBuf,
+}
+
+impl Dir {
+    /// Opens the folder `path` of `worktree`, or says why it is refused: out of the worktree, a
+    /// broken link, not a folder, not readable, or changing while it was opened. A link to a
+    /// folder of the same worktree is followed.
+    pub fn open(worktree: &Path, path: &Path) -> Result<Self, ScopeError> {
+        let root = worktree.canonicalize().map_err(|_| ScopeError::Missing)?;
+        for attempt in 0..ATTEMPTS {
+            let real = inside(&root, path)?;
+            let handle = match sys::open(&root, &real) {
+                Ok(handle) => handle,
+                Err(e) => match fs::metadata(&real) {
+                    Ok(m) if !m.is_dir() => return Err(ScopeError::NotAFolder),
+                    // Removed, or a link now: look again at where the path leads.
+                    _ if sys::moved(&e) => continue,
+                    _ => return Err(e.into()),
+                },
+            };
+            between_hook(path, attempt);
+            if inside(&root, path)? == real && sys::is_at(&handle, &real)? {
+                return Ok(Self { handle, root, real });
+            }
+        }
+        Err(ScopeError::Changed)
+    }
+
+    /// Opens the folder `name` of this one. A link is refused, even one that stays inside: it
+    /// is not the folder that was listed.
+    pub fn child(&self, name: &OsStr) -> Result<Self, ScopeError> {
+        let real = self.real.join(single(name)?);
+        between_hook(&real, 0);
+        match sys::open_child(&self.handle, &real, name) {
+            Ok(handle) => Ok(Self {
+                handle,
+                root: self.root.clone(),
+                real,
+            }),
+            // A link by now, or gone: say which.
+            Err(e) if sys::moved(&e) => {
+                inside(&self.root, &real)?;
+                Err(ScopeError::Changed)
+            }
+            Err(e) => Err(e.into()),
+        }
+    }
+
+    /// Where the folder is, with every link resolved.
+    pub fn path(&self) -> &Path {
+        &self.real
+    }
+
+    /// Where the link `name` of this folder leads, or the entry itself.
+    pub fn check(&self, name: &OsStr) -> Scope {
+        check_in(&self.root, &self.real.join(name))
+    }
+
+    /// The entries of the folder, sorted by name, read from the open folder.
+    pub fn entries(&self) -> io::Result<Vec<(OsString, Kind)>> {
+        let mut out = sys::entries(&self.handle)?;
+        out.sort_by(|a, b| a.0.cmp(&b.0));
+        Ok(out)
+    }
+
+    /// What the entry `name`, of kind `kind`, is to a spec.
+    pub fn item(&self, name: &OsStr, kind: Kind) -> Item {
+        match kind {
+            Kind::File => Item::File,
+            Kind::Folder => Item::Folder,
+            Kind::Special => Item::Special,
+            Kind::Link => match self.check(name) {
+                Scope::Inside(real) => match fs::symlink_metadata(&real) {
+                    Ok(m) if m.is_file() => Item::File,
+                    Ok(m) if m.is_dir() => Item::Folder,
+                    // Between the check and this look it became a link: not followed.
+                    Ok(m) if m.is_symlink() => Item::Missing,
+                    Ok(_) => Item::Special,
+                    Err(_) => Item::Missing,
+                },
+                Scope::Outside => Item::Outside,
+                Scope::Broken => Item::Broken,
+                Scope::Missing => Item::Missing,
+            },
+        }
+    }
+
+    /// Size and time of the entry `name`, which is not followed.
+    pub fn stat(&self, name: &OsStr) -> io::Result<Stat> {
+        sys::stat(&self.handle, &self.real, single(name)?)
+    }
+
+    /// [`Dir::stat`] of the file `name`, or of the one the link `name` leads to inside the
+    /// worktree, read from that file's own folder. `None` when it leads to no file.
+    pub fn stat_file(&self, name: &OsStr) -> Option<Stat> {
+        let stat = self.stat(name).ok()?;
+        match stat.kind {
+            Kind::File => Some(stat),
+            Kind::Link => {
+                let Scope::Inside(real) = self.check(name) else {
+                    return None;
+                };
+                let target = Self::open(&self.root, real.parent()?)
+                    .ok()?
+                    .stat(real.file_name()?)
+                    .ok()?;
+                (target.kind == Kind::File).then_some(target)
+            }
+            Kind::Folder | Kind::Special => None,
+        }
+    }
+
+    /// Identifies the regular file `name` of this folder for a later [`Dir::remove`]: the folder,
+    /// the file, its size and its time. `None` when it is not a regular file, or when the file
+    /// system cannot tell files apart.
+    pub fn token(&self, name: &OsStr) -> io::Result<Option<String>> {
+        let stat = self.stat(name)?;
+        self.token_of(name, &stat)
+    }
+
+    fn token_of(&self, name: &OsStr, stat: &Stat) -> io::Result<Option<String>> {
+        let (Some(folder), Some(id), Kind::File) =
+            (sys::folder_id(&self.handle)?, stat.id, stat.kind)
+        else {
+            return Ok(None);
+        };
+        let mut s = std::collections::hash_map::DefaultHasher::new();
+        (&self.real, folder, name, id, stat.len, stat.modified).hash(&mut s);
+        Ok(Some(format!("{:016x}", s.finish())))
+    }
+
+    /// Removes the regular file `name` of this folder, only when it is still the one `token` was
+    /// made for ([`Dir::token`]). A link is never followed nor removed.
+    ///
+    /// On Windows the file is opened, proven to be this one, and deleted by that handle. Unix
+    /// has no such call: the file is checked and then unlinked by name in the open folder. Were
+    /// another file to take the same name in that instant, it would be the one removed; it can
+    /// only be an entry of this same folder, never something a link leads to.
+    pub fn remove(&self, name: &OsStr, token: &str) -> Result<(), RemoveError> {
+        let name = single(name)?;
+        between_hook(&self.real.join(name), 0);
+        sys::remove(&self.handle, &self.real, name, |stat| {
+            Ok(self.token_of(name, stat)?.as_deref() == Some(token))
+        })
+    }
+}
+
+/// The resolved form of `path`, when it is inside `root` (already resolved).
+fn inside(root: &Path, path: &Path) -> Result<PathBuf, ScopeError> {
+    match check_in(root, path) {
+        Scope::Inside(real) => Ok(real),
+        Scope::Outside => Err(ScopeError::Outside),
+        Scope::Broken => Err(ScopeError::Broken),
+        Scope::Missing => Err(ScopeError::Missing),
+    }
+}
+
+/// `name` when it is one plain name: no separator, not `..`.
+fn single(name: &OsStr) -> io::Result<&OsStr> {
+    let mut parts = Path::new(name).components();
+    match (parts.next(), parts.next()) {
+        (Some(std::path::Component::Normal(only)), None) if only == name => Ok(name),
+        _ => Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "not the name of an entry",
+        )),
+    }
+}
+
+#[cfg(unix)]
+mod sys {
+    use super::{FileId, Kind, RemoveError, Stat};
+    use std::ffi::{OsStr, OsString};
+    use std::fs::File;
+    use std::io;
+    use std::os::unix::ffi::OsStringExt;
+    use std::os::unix::fs::MetadataExt;
+    use std::path::Path;
+    use std::time::{Duration, SystemTime};
+
+    use rustix::fs::{AtFlags, FileType, Mode, OFlags};
+
+    const FOLDER: OFlags = OFlags::DIRECTORY
+        .union(OFlags::NOFOLLOW)
+        .union(OFlags::CLOEXEC);
+
+    /// For the folders on the way: on Linux they need no read permission, only to be passed.
+    #[cfg(any(target_os = "linux", target_os = "android"))]
+    const PASS: OFlags = FOLDER.union(OFlags::PATH);
+    #[cfg(not(any(target_os = "linux", target_os = "android")))]
+    const PASS: OFlags = FOLDER;
+
+    /// Opens `real` (resolved, inside `root`) from `root` down, following no link.
+    pub(super) fn open(root: &Path, real: &Path) -> io::Result<File> {
+        let names: Vec<&OsStr> = real
+            .strip_prefix(root)
+            .map_err(io::Error::other)?
+            .iter()
+            .collect();
+        let flags = |last: bool| if last { FOLDER } else { PASS };
+        let mut at = rustix::fs::open(root, flags(names.is_empty()), Mode::empty())?;
+        for (i, name) in names.iter().enumerate() {
+            at = rustix::fs::openat(&at, *name, flags(i + 1 == names.len()), Mode::empty())?;
+        }
+        Ok(File::from(at))
+    }
+
+    pub(super) fn open_child(dir: &File, _: &Path, name: &OsStr) -> io::Result<File> {
+        Ok(rustix::fs::openat(dir, name, FOLDER, Mode::empty())?.into())
+    }
+
+    /// Whether an open failed because the folder is gone, or is something else now.
+    pub(super) fn moved(e: &io::Error) -> bool {
+        matches!(
+            e.raw_os_error(),
+            Some(libc::ENOENT | libc::ENOTDIR | libc::ELOOP)
+        )
+    }
+
+    /// Whether the open folder is the one at `real` now.
+    pub(super) fn is_at(dir: &File, real: &Path) -> io::Result<bool> {
+        let open = dir.metadata()?;
+        Ok(std::fs::symlink_metadata(real)
+            .is_ok_and(|now| (now.dev(), now.ino()) == (open.dev(), open.ino())))
+    }
+
+    pub(super) fn folder_id(dir: &File) -> io::Result<Option<FileId>> {
+        let m = dir.metadata()?;
+        Ok((m.ino() != 0).then(|| FileId(m.dev(), m.ino())))
+    }
+
+    fn kind(t: FileType) -> Kind {
+        match t {
+            FileType::RegularFile => Kind::File,
+            FileType::Directory => Kind::Folder,
+            FileType::Symlink => Kind::Link,
+            _ => Kind::Special,
+        }
+    }
+
+    pub(super) fn entries(dir: &File) -> io::Result<Vec<(OsString, Kind)>> {
+        let mut out = Vec::new();
+        for entry in rustix::fs::Dir::read_from(dir)? {
+            let entry = entry?;
+            let name = entry.file_name().to_bytes();
+            if name == b"." || name == b".." {
+                continue;
+            }
+            let name = OsString::from_vec(name.to_vec());
+            let kind = match entry.file_type() {
+                // Some file systems do not say it in the listing.
+                FileType::Unknown => match stat(dir, Path::new(""), &name) {
+                    Ok(s) => s.kind,
+                    Err(_) => continue,
+                },
+                t => kind(t),
+            };
+            out.push((name, kind));
+        }
+        Ok(out)
+    }
+
+    // The width and sign of these fields differ between systems.
+    #[allow(clippy::unnecessary_cast, clippy::useless_conversion)]
+    pub(super) fn stat(dir: &File, _: &Path, name: &OsStr) -> io::Result<Stat> {
+        let s = rustix::fs::statat(dir, name, AtFlags::SYMLINK_NOFOLLOW)?;
+        let nanos = Duration::from_nanos(s.st_mtime_nsec as u64);
+        let seconds = s.st_mtime as i64;
+        let whole = Duration::from_secs(seconds.unsigned_abs());
+        let modified = if seconds >= 0 {
+            SystemTime::UNIX_EPOCH.checked_add(whole)
+        } else {
+            SystemTime::UNIX_EPOCH.checked_sub(whole)
+        }
+        .and_then(|t| t.checked_add(nanos));
+        Ok(Stat {
+            len: u64::try_from(s.st_size).unwrap_or(0),
+            modified,
+            kind: kind(FileType::from_raw_mode(s.st_mode)),
+            id: (s.st_ino != 0).then_some(FileId(s.st_dev as u64, s.st_ino as u64)),
+        })
+    }
+
+    pub(super) fn remove(
+        dir: &File,
+        real: &Path,
+        name: &OsStr,
+        is_it: impl Fn(&Stat) -> io::Result<bool>,
+    ) -> Result<(), RemoveError> {
+        if !is_it(&stat(dir, real, name)?)? {
+            return Err(RemoveError::Changed);
+        }
+        rustix::fs::unlinkat(dir, name, AtFlags::empty()).map_err(io::Error::from)?;
+        Ok(())
+    }
+}
+
+#[cfg(windows)]
+mod sys {
+    use super::{FileId, Kind, RemoveError, Stat};
+    use quire_win_acl::folder::{self, ItemKind};
+    use std::ffi::{OsStr, OsString};
+    use std::fs::{File, OpenOptions};
+    use std::io;
+    use std::os::windows::fs::OpenOptionsExt;
+    use std::path::Path;
+
+    const FILE_LIST_DIRECTORY: u32 = 0x0001;
+    const FILE_READ_ATTRIBUTES: u32 = 0x0080;
+    const DELETE: u32 = 0x0001_0000;
+    /// Needed to open a folder.
+    const BACKUP_SEMANTICS: u32 = 0x0200_0000;
+    /// Opens a link itself, not what it leads to.
+    const OPEN_REPARSE_POINT: u32 = 0x0020_0000;
+
+    fn gone() -> io::Error {
+        io::Error::new(io::ErrorKind::NotFound, "the folder is somewhere else now")
+    }
+
+    /// Opens the folder at `real` and proves with the handle that it is that one: a junction put
+    /// on the way takes the open elsewhere, and the system says where.
+    pub(super) fn open(root: &Path, real: &Path) -> io::Result<File> {
+        let dir = OpenOptions::new()
+            .access_mode(FILE_LIST_DIRECTORY | FILE_READ_ATTRIBUTES)
+            .custom_flags(BACKUP_SEMANTICS)
+            .open(real)?;
+        let there = folder::final_path(&dir)? == real;
+        if !real.starts_with(root) || !there || !dir.metadata()?.is_dir() {
+            return Err(gone());
+        }
+        Ok(dir)
+    }
+
+    pub(super) fn open_child(_: &File, real: &Path, _: &OsStr) -> io::Result<File> {
+        open(real, real)
+    }
+
+    pub(super) fn moved(e: &io::Error) -> bool {
+        matches!(
+            e.kind(),
+            io::ErrorKind::NotFound | io::ErrorKind::NotADirectory
+        )
+    }
+
+    /// Whether the open folder is the one at `real` now: the system still places it there, and
+    /// what is there has the same identity.
+    pub(super) fn is_at(dir: &File, real: &Path) -> io::Result<bool> {
+        if folder::final_path(dir)? != real {
+            return Ok(false);
+        }
+        let now = OpenOptions::new()
+            .access_mode(FILE_READ_ATTRIBUTES)
+            .custom_flags(BACKUP_SEMANTICS | OPEN_REPARSE_POINT)
+            .open(real);
+        match now {
+            Ok(now) => Ok(id(&now)? == id(dir)?),
+            Err(e) if moved(&e) => Ok(false),
+            Err(e) => Err(e),
+        }
+    }
+
+    fn id(file: &File) -> io::Result<Option<FileId>> {
+        Ok(folder::identity(file)?.map(|(volume, index)| FileId(u64::from(volume), index)))
+    }
+
+    pub(super) fn folder_id(dir: &File) -> io::Result<Option<FileId>> {
+        id(dir)
+    }
+
+    pub(super) fn entries(dir: &File) -> io::Result<Vec<(OsString, Kind)>> {
+        Ok(folder::list_open(dir)?
+            .into_iter()
+            .map(|(name, kind)| {
+                let kind = match kind {
+                    ItemKind::File => Kind::File,
+                    ItemKind::Folder => Kind::Folder,
+                    ItemKind::Link => Kind::Link,
+                };
+                (name, kind)
+            })
+            .collect())
+    }
+
+    /// Opens the entry `name` itself (a link is not followed) and proves it is in the open
+    /// folder, wherever the path of the folder leads by now.
+    fn open_entry(dir: &File, name: &OsStr, access: u32) -> io::Result<File> {
+        let at = folder::final_path(dir)?.join(name);
+        let file = OpenOptions::new()
+            .access_mode(access | FILE_READ_ATTRIBUTES)
+            .custom_flags(BACKUP_SEMANTICS | OPEN_REPARSE_POINT)
+            .open(&at)?;
+        if folder::final_path(&file)? != at {
+            return Err(gone());
+        }
+        Ok(file)
+    }
+
+    /// Read from the open entry: the one in the listing can carry the size and time of before
+    /// the last write.
+    fn stat_open(file: &File) -> io::Result<Stat> {
+        let m = file.metadata()?;
+        Ok(Stat {
+            len: m.len(),
+            modified: m.modified().ok(),
+            kind: if m.is_symlink() {
+                Kind::Link
+            } else if m.is_dir() {
+                Kind::Folder
+            } else {
+                Kind::File
+            },
+            id: id(file)?,
+        })
+    }
+
+    pub(super) fn stat(dir: &File, _: &Path, name: &OsStr) -> io::Result<Stat> {
+        stat_open(&open_entry(dir, name, 0)?)
+    }
+
+    pub(super) fn remove(
+        dir: &File,
+        _: &Path,
+        name: &OsStr,
+        is_it: impl Fn(&Stat) -> io::Result<bool>,
+    ) -> Result<(), RemoveError> {
+        let file = open_entry(dir, name, DELETE)?;
+        if !is_it(&stat_open(&file)?)? {
+            return Err(RemoveError::Changed);
+        }
+        folder::delete_open(&file)?;
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::scope::{folder_link, swap_hook};
+    use std::cell::Cell;
+
+    struct Tree {
+        _tmp: tempfile::TempDir,
+        work: PathBuf,
+        spec: PathBuf,
+        away: PathBuf,
+    }
+
+    /// A worktree with the spec folder `a` (`spec.md`, `.quire.tmp`), and a folder elsewhere with
+    /// files of the same names plus `secret.md`.
+    fn tree() -> Tree {
+        let tmp = tempfile::tempdir().unwrap();
+        let work = tmp.path().join("work");
+        let spec = work.join(".specs/features/a");
+        let away = tmp.path().join("away");
+        fs::create_dir_all(&spec).unwrap();
+        fs::create_dir_all(&away).unwrap();
+        for dir in [&spec, &away] {
+            fs::write(dir.join("spec.md"), "# a").unwrap();
+            fs::write(dir.join(".quire.tmp"), "rest").unwrap();
+        }
+        fs::write(away.join("secret.md"), "secret").unwrap();
+        Tree {
+            _tmp: tmp,
+            work,
+            spec,
+            away,
+        }
+    }
+
+    fn names(dir: &Dir) -> Vec<String> {
+        dir.entries()
+            .unwrap()
+            .into_iter()
+            .map(|(n, _)| n.to_string_lossy().into_owned())
+            .collect()
+    }
+
+    const TMP: &str = ".quire.tmp";
+
+    fn token(dir: &Dir) -> String {
+        dir.token(TMP.as_ref()).unwrap().expect("a token")
+    }
+
+    #[test]
+    fn a_plain_folder_is_listed_with_what_each_entry_is() {
+        let t = tree();
+        fs::create_dir(t.spec.join("z.md")).unwrap();
+        let dir = Dir::open(&t.work, &t.spec).unwrap();
+        assert_eq!(
+            dir.entries().unwrap(),
+            [
+                (TMP.into(), Kind::File),
+                ("spec.md".into(), Kind::File),
+                ("z.md".into(), Kind::Folder),
+            ]
+        );
+        let stat = dir.stat("spec.md".as_ref()).unwrap();
+        let meta = fs::metadata(t.spec.join("spec.md")).unwrap();
+        assert_eq!((stat.len, stat.modified), (3, meta.modified().ok()));
+    }
+
+    /// ESC-01: a link to a folder of the same worktree keeps working.
+    #[test]
+    fn esc_01_a_link_inside_the_worktree_is_followed() {
+        let t = tree();
+        let l = t.work.join(".specs/features/b");
+        folder_link::make(&t.spec, &l);
+        assert_eq!(names(&Dir::open(&t.work, &l).unwrap()), [TMP, "spec.md"]);
+    }
+
+    /// ESC-01: the folder, or one on the way, leads out of the worktree.
+    #[test]
+    fn esc_01_a_folder_out_of_the_worktree_is_refused() {
+        let t = tree();
+        let l = t.work.join(".specs/features/out");
+        folder_link::make(&t.away, &l);
+        assert!(matches!(Dir::open(&t.work, &l), Err(ScopeError::Outside)));
+        fs::create_dir(t.away.join("deep")).unwrap();
+        let deep = l.join("deep");
+        assert!(matches!(
+            Dir::open(&t.work, &deep),
+            Err(ScopeError::Outside)
+        ));
+    }
+
+    #[test]
+    fn a_missing_folder_a_file_and_a_dead_link_each_say_what_they_are() {
+        let t = tree();
+        let open = |p: &Path| Dir::open(&t.work, p).map(|_| ());
+        assert!(matches!(open(&t.spec.join("no")), Err(ScopeError::Missing)));
+        let file = t.spec.join("spec.md");
+        assert!(matches!(open(&file), Err(ScopeError::NotAFolder)));
+        let gone = t.work.join("gone");
+        fs::create_dir(&gone).unwrap();
+        let l = t.spec.join("dead");
+        folder_link::make(&gone, &l);
+        fs::remove_dir(&gone).unwrap();
+        assert!(matches!(open(&l), Err(ScopeError::Broken)));
+    }
+
+    /// ESC-01: the folder becomes a link to outside between the open and the second look.
+    #[test]
+    fn esc_01_a_folder_swapped_while_it_is_opened_is_refused() {
+        let t = tree();
+        let (spec, away, done) = (t.spec.clone(), t.away.clone(), Cell::new(false));
+        let _hook = swap_hook::install(move |_, _| {
+            if !done.replace(true) {
+                folder_link::swap(&away, &spec);
+            }
+        });
+        assert!(matches!(
+            Dir::open(&t.work, &t.spec),
+            Err(ScopeError::Outside)
+        ));
+    }
+
+    /// ESC-01: the names come from the folder that was opened, whatever its path leads to later.
+    #[test]
+    fn esc_01_a_folder_swapped_after_it_was_opened_is_still_the_one_listed() {
+        let t = tree();
+        let dir = Dir::open(&t.work, &t.spec).unwrap();
+        folder_link::swap(&t.away, &t.spec);
+        assert_eq!(names(&dir), [TMP, "spec.md"]);
+    }
+
+    /// A folder that is another one on every look is given up.
+    #[test]
+    fn a_folder_that_never_settles_is_refused() {
+        let t = tree();
+        let spec = t.spec.clone();
+        let _hook = swap_hook::install(move |_, n| {
+            fs::rename(&spec, spec.with_file_name(format!("old-{n}"))).unwrap();
+            fs::create_dir(&spec).unwrap();
+        });
+        let r = Dir::open(&t.work, &t.spec).map(|d| (d.path().to_owned(), names(&d)));
+        assert!(matches!(r, Err(ScopeError::Changed)), "{r:?}");
+    }
+
+    /// ESC-01: the listing said "folder", and it is a link when it is opened.
+    #[test]
+    fn esc_01_a_child_folder_swapped_after_the_listing_is_refused() {
+        let t = tree();
+        let features = Dir::open(&t.work, t.spec.parent().unwrap()).unwrap();
+        assert_eq!(features.entries().unwrap(), [("a".into(), Kind::Folder)]);
+        folder_link::swap(&t.away, &t.spec);
+        assert!(matches!(
+            features.child("a".as_ref()),
+            Err(ScopeError::Outside)
+        ));
+        assert!(matches!(
+            features.child("../a".as_ref()),
+            Err(ScopeError::Io(_))
+        ));
+    }
+
+    /// ESC-03: what a link leads to outside is never measured.
+    #[test]
+    fn esc_03_nothing_is_known_about_an_entry_that_leads_outside() {
+        let t = tree();
+        folder_link::make(&t.away, &t.spec.join("out"));
+        let dir = Dir::open(&t.work, &t.spec).unwrap();
+        assert_eq!(dir.item("out".as_ref(), Kind::Link), Item::Outside);
+        assert!(dir.stat_file("out".as_ref()).is_none());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn files_behind_links_are_measured_only_inside() {
+        let t = tree();
+        let l = |target: &Path, name: &str| {
+            std::os::unix::fs::symlink(target, t.spec.join(name)).unwrap();
+        };
+        l(&t.spec.join("spec.md"), "in.md");
+        l(&t.away.join("secret.md"), "out.md");
+        let dir = Dir::open(&t.work, &t.spec).unwrap();
+        assert_eq!(dir.stat_file("in.md".as_ref()).map(|s| s.len), Some(3));
+        assert!(dir.stat_file("out.md".as_ref()).is_none());
+    }
+
+    /// An unreadable folder is a failure of the system, not an empty one.
+    #[cfg(unix)]
+    #[test]
+    fn a_folder_without_permission_is_an_error() {
+        use std::os::unix::fs::PermissionsExt;
+        let t = tree();
+        let mode = |m| fs::set_permissions(&t.spec, fs::Permissions::from_mode(m)).unwrap();
+        mode(0);
+        let r = Dir::open(&t.work, &t.spec).map(|_| ());
+        let root = fs::read_dir(&t.spec).is_ok();
+        mode(0o755);
+        assert!(root || matches!(r, Err(ScopeError::Io(_))), "{r:?}");
+    }
+
+    #[test]
+    fn esc_04_the_file_listed_is_removed_and_nothing_else() {
+        let t = tree();
+        let dir = Dir::open(&t.work, &t.spec).unwrap();
+        dir.remove(TMP.as_ref(), &token(&dir)).unwrap();
+        assert_eq!(names(&dir), ["spec.md"]);
+        assert!(t.away.join(TMP).exists());
+    }
+
+    /// ESC-04: the folder is swapped between the validation and the removal. The removal goes to
+    /// the folder that was opened; the file of the same name outside stays.
+    #[test]
+    fn esc_04_a_folder_swapped_before_the_removal_never_takes_it_outside() {
+        let t = tree();
+        let dir = Dir::open(&t.work, &t.spec).unwrap();
+        let token = token(&dir);
+        let (spec, away) = (t.spec.clone(), t.away.clone());
+        let _hook = swap_hook::install(move |_, _| folder_link::swap(&away, &spec));
+        let _ = dir.remove(TMP.as_ref(), &token);
+        assert_eq!(fs::read_to_string(t.away.join(TMP)).unwrap(), "rest");
+        assert!(t.away.join("secret.md").exists());
+    }
+
+    /// ESC-04: the file is another one by now, or a link.
+    #[test]
+    fn esc_04_a_file_swapped_after_the_listing_is_not_removed() {
+        let t = tree();
+        let dir = Dir::open(&t.work, &t.spec).unwrap();
+        let old = token(&dir);
+        let at = t.spec.join(TMP);
+        fs::rename(&at, t.spec.join("kept")).unwrap();
+        fs::write(&at, "rest").unwrap();
+        assert!(matches!(
+            dir.remove(TMP.as_ref(), &old),
+            Err(RemoveError::Changed)
+        ));
+        fs::remove_file(&at).unwrap();
+        folder_link::make(&t.away, &at);
+        assert!(dir.token(TMP.as_ref()).unwrap().is_none());
+        assert!(matches!(
+            dir.remove(TMP.as_ref(), &old),
+            Err(RemoveError::Changed)
+        ));
+        assert!(fs::symlink_metadata(&at).is_ok() && t.away.join("secret.md").exists());
+    }
+}

@@ -14,6 +14,8 @@ use std::path::{Path, PathBuf};
 
 use serde::Serialize;
 
+use crate::scope::{Dir, Refusal, ScopeError};
+
 pub use config::{Levels, LintWarning};
 
 /// How much a problem matters (LNT-03). `Off` silences a rule.
@@ -146,6 +148,18 @@ pub enum SkipReason {
     NotText,
     /// The system refused to read it (permission, lock, I/O error): the lint is incomplete.
     Unreadable(String),
+    /// The spec folder itself was not listed: it leads out of the project (ESC-03).
+    Refused(Refusal),
+}
+
+impl SkipReason {
+    /// Whether what was left out was meant to be read, so the lint of the spec is incomplete.
+    pub fn is_failure(&self) -> bool {
+        match self {
+            Self::TooLarge | Self::NotText => false,
+            Self::Unreadable(_) | Self::Refused(_) => true,
+        }
+    }
 }
 
 /// A file left out of the lint.
@@ -156,11 +170,10 @@ pub struct Skipped {
 }
 
 impl SpecInput {
-    /// Whether some file could not be read at all (not merely too large or binary).
+    /// Whether some file, or the folder, could not be read at all (not merely too large or
+    /// binary).
     pub fn is_incomplete(&self) -> bool {
-        self.skipped
-            .iter()
-            .any(|s| matches!(s.reason, SkipReason::Unreadable(_)))
+        self.skipped.iter().any(|s| s.reason.is_failure())
     }
 }
 
@@ -173,7 +186,6 @@ pub const MAX_BYTES: u64 = 4 * 1024 * 1024;
 /// never read (SCP-04, SCP-05). The reader refuses a folder, named pipe, socket or device
 /// without waiting on it, and the size is the open file's.
 fn read_text(root: &Path, path: &Path) -> Result<Option<String>, SkipReason> {
-    use crate::scope::ScopeError;
     use std::io::Read;
     let unreadable = |e: std::io::Error| SkipReason::Unreadable(e.to_string());
     let (mut file, _, meta) = match crate::scope::open_checked_meta(root, path) {
@@ -184,7 +196,9 @@ fn read_text(root: &Path, path: &Path) -> Result<Option<String>, SkipReason> {
         // Gone between the listing and the read: as if it was never there.
         Err(ScopeError::Io(e)) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
         Err(ScopeError::Io(e)) => return Err(unreadable(e)),
-        Err(e @ ScopeError::Changed) => return Err(SkipReason::Unreadable(e.to_string())),
+        Err(e @ (ScopeError::Changed | ScopeError::NotAFolder)) => {
+            return Err(SkipReason::Unreadable(e.to_string()));
+        }
     };
     if meta.len() > MAX_BYTES {
         return Err(SkipReason::TooLarge);
@@ -198,7 +212,8 @@ fn read_text(root: &Path, path: &Path) -> Result<Option<String>, SkipReason> {
 
 impl SpecInput {
     /// Reads the Markdown files of `dir` and the `STATE.md` of `repo_root`. Unreadable, binary
-    /// or oversized files are left out and listed in [`SpecInput::skipped`]. Reads only.
+    /// or oversized files are left out and listed in [`SpecInput::skipped`], and so is the folder
+    /// itself when it leads out of `repo_root` or cannot be listed (ESC-01). Reads only.
     pub fn read(dir: &Path, repo_root: &Path) -> Self {
         let mut files = BTreeMap::new();
         let mut skipped = Vec::new();
@@ -209,36 +224,27 @@ impl SpecInput {
                 None
             }
         };
-        match std::fs::read_dir(dir) {
+        match Dir::open(repo_root, dir).and_then(|d| Ok(d.entries()?)) {
             Ok(entries) => {
-                for e in entries {
-                    let e = match e {
-                        Ok(e) => e,
-                        Err(err) => {
-                            keep(
-                                dir.to_path_buf(),
-                                Err(SkipReason::Unreadable(err.to_string())),
-                            );
-                            continue;
-                        }
-                    };
-                    let name = e.file_name().to_string_lossy().into_owned();
+                for (name, _) in entries {
+                    let path = dir.join(&name);
+                    let name = name.to_string_lossy().into_owned();
                     if !name.to_ascii_lowercase().ends_with(".md")
                         || crate::write::is_quire_temp(&name)
                     {
                         continue;
                     }
-                    let path = e.path();
                     if let Some(text) = keep(path.clone(), read_text(repo_root, &path)) {
                         files.insert(name, text);
                     }
                 }
             }
-            Err(err) => {
-                keep(
-                    dir.to_path_buf(),
-                    Err(SkipReason::Unreadable(err.to_string())),
+            Err(e) => {
+                let reason = e.refusal().map_or_else(
+                    || SkipReason::Unreadable(e.to_string()),
+                    SkipReason::Refused,
                 );
+                keep(dir.to_path_buf(), Err(reason));
             }
         }
         let state_path = repo_root.join(".specs").join("STATE.md");

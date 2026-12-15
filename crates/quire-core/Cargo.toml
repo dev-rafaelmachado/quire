@@ -28,6 +28,9 @@ toml_edit = "0.25"
 # The scope reader opens spec files with `O_NONBLOCK`, so a named pipe never blocks it (C4a).
 [target.'cfg(unix)'.dependencies]
 libc = "0.2.191"
+# SKI-51: folders listed and files removed through an open folder (`openat`, `unlinkat`), which
+# `std` does not offer, without `unsafe` here.
+rustix = { version = "1.1.6", features = ["fs"] }
 
 # USR-04: the owner-only access list of the local state on Windows, and the refusal of a
 # location other accounts control. The Win32 calls (`unsafe`) live in that crate alone (TD-07).

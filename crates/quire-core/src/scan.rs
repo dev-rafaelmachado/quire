@@ -13,7 +13,7 @@ use std::sync::mpsc;
 use ignore::{DirEntry, WalkBuilder, WalkState};
 
 use crate::error::ScanError;
-use crate::scope::{self, Exclusion, Scope};
+use crate::scope::{self, Dir, Exclusion, Item, Kind, Scope};
 
 /// Directory names that are never walked, with or without a `.gitignore`.
 pub const IGNORED_DIRS: [&str; 4] = ["node_modules", "target", "dist", ".git"];
@@ -58,7 +58,8 @@ pub fn generic_filter(files: &[String]) -> bool {
 /// Scans every path and calls `on_event` for each discovery or path error, as they happen.
 ///
 /// Spec folders reached through more than one scan path (overlapping paths, symlinks to the
-/// same place) are reported once.
+/// same place) are reported once. A folder of a project that leads out of it, or cannot be read,
+/// is a path error of its own: it is never listed, and the rest goes on (ESC-01, ESC-03).
 pub fn scan(
     paths: &[PathBuf],
     filter: &SpecFilter<'_>,
@@ -66,6 +67,7 @@ pub fn scan(
 ) -> ScanReport {
     let mut report = ScanReport::default();
     let mut seen: HashSet<PathBuf> = HashSet::new();
+    let mut refused: HashSet<PathBuf> = HashSet::new();
     for path in paths {
         if let Err(error) = check_scan_path(path) {
             report.path_errors += 1;
@@ -75,14 +77,17 @@ pub fn scan(
             });
             continue;
         }
-        let (tx, rx) = mpsc::channel::<Discovery>();
+        let (tx, rx) = mpsc::channel::<ScanEvent>();
         std::thread::scope(|s| {
             s.spawn(move || walk(path, filter, &tx));
-            for d in rx {
-                if seen.insert(d.spec_dir.clone()) {
-                    report.found += 1;
-                    on_event(ScanEvent::Found(d));
+            for event in rx {
+                match &event {
+                    ScanEvent::Found(d) if !seen.insert(d.spec_dir.clone()) => continue,
+                    ScanEvent::PathError { path, .. } if !refused.insert(path.clone()) => continue,
+                    ScanEvent::Found(_) => report.found += 1,
+                    ScanEvent::PathError { .. } => report.path_errors += 1,
                 }
+                on_event(event);
             }
         });
     }
@@ -99,11 +104,17 @@ pub fn scan_with_worktrees(
 ) -> ScanReport {
     let mut repo_roots: Vec<PathBuf> = Vec::new();
     let mut seen: HashSet<PathBuf> = HashSet::new();
+    let mut refused: HashSet<PathBuf> = HashSet::new();
     let mut report = scan(paths, filter, |e| {
-        if let ScanEvent::Found(d) = &e {
-            seen.insert(d.spec_dir.clone());
-            if !repo_roots.contains(&d.repo_root) {
-                repo_roots.push(d.repo_root.clone());
+        match &e {
+            ScanEvent::Found(d) => {
+                seen.insert(d.spec_dir.clone());
+                if !repo_roots.contains(&d.repo_root) {
+                    repo_roots.push(d.repo_root.clone());
+                }
+            }
+            ScanEvent::PathError { path, .. } => {
+                refused.insert(path.clone());
             }
         }
         on_event(e);
@@ -130,8 +141,9 @@ pub fn scan_with_worktrees(
     if !extra.is_empty() {
         scan(&extra, filter, |e| {
             match &e {
-                // Discoveries already reported through the scan paths are dropped.
+                // What was already reported through the scan paths is dropped.
                 ScanEvent::Found(d) if !seen.insert(d.spec_dir.clone()) => return,
+                ScanEvent::PathError { path, .. } if !refused.insert(path.clone()) => return,
                 ScanEvent::Found(_) => report.found += 1,
                 ScanEvent::PathError { .. } => report.path_errors += 1,
             }
@@ -156,7 +168,7 @@ fn keep_entry(entry: &DirEntry) -> bool {
     !(is_dir && IGNORED_DIRS.iter().any(|d| entry.file_name() == *d))
 }
 
-fn walk(root: &Path, filter: &SpecFilter<'_>, tx: &mpsc::Sender<Discovery>) {
+fn walk(root: &Path, filter: &SpecFilter<'_>, tx: &mpsc::Sender<ScanEvent>) {
     WalkBuilder::new(root)
         .hidden(false)
         .git_ignore(true)
@@ -183,12 +195,9 @@ fn walk(root: &Path, filter: &SpecFilter<'_>, tx: &mpsc::Sender<Discovery>) {
                 }
                 // Looked up directly so a `.specs` listed in `.gitignore` is still found: repos
                 // often list it there and track it anyway, and git ignores the listing then.
-                let specs = entry.path().join(".specs");
-                if fs::symlink_metadata(&specs).is_ok_and(|m| m.is_dir()) {
-                    for d in specs_in(&specs, filter) {
-                        if tx.send(d).is_err() {
-                            return WalkState::Quit;
-                        }
+                for event in specs_in(entry.path(), filter) {
+                    if tx.send(event).is_err() {
+                        return WalkState::Quit;
                     }
                 }
                 WalkState::Continue
@@ -196,35 +205,68 @@ fn walk(root: &Path, filter: &SpecFilter<'_>, tx: &mpsc::Sender<Discovery>) {
         });
 }
 
-/// Lists the spec folders of one `.specs` directory.
-fn specs_in(specs_dir: &Path, filter: &SpecFilter<'_>) -> Vec<Discovery> {
-    let Some(repo_root) = specs_dir.parent().and_then(|p| p.canonicalize().ok()) else {
+/// The spec folders of the project at `root`, and the folders of it that were refused.
+///
+/// `.specs`, `features` and each spec folder are listed through [`Dir`], so one that leads out of
+/// the project is refused before anything in it is seen (ESC-01). A link to a folder of the same
+/// project is followed for `features`; a linked `.specs` or spec folder is not a spec here, so
+/// each spec is found once, where it is.
+pub(crate) fn specs_in(root: &Path, filter: &SpecFilter<'_>) -> Vec<ScanEvent> {
+    let specs = root.join(".specs");
+    let Ok(meta) = fs::symlink_metadata(&specs) else {
         return Vec::new();
     };
-    let Ok(entries) = fs::read_dir(specs_dir.join("features")) else {
+    let Ok(repo_root) = root.canonicalize() else {
         return Vec::new();
+    };
+    let refused = |path: PathBuf, e: &scope::ScopeError| {
+        ScanError::from_scope(&path, e).map(|error| ScanEvent::PathError { path, error })
+    };
+    if meta.is_symlink() {
+        let path = repo_root.join(".specs");
+        let e = match scope::check(&repo_root, &path) {
+            Scope::Outside => scope::ScopeError::Outside,
+            Scope::Broken => scope::ScopeError::Broken,
+            Scope::Inside(_) | Scope::Missing => return Vec::new(),
+        };
+        return refused(path, &e).into_iter().collect();
+    }
+    let asked = repo_root.join(".specs").join("features");
+    let listed = Dir::open(&repo_root, &asked).and_then(|d| Ok((d.entries()?, d)));
+    let (entries, features) = match listed {
+        Ok(found) => found,
+        Err(e) => return refused(asked, &e).into_iter().collect(),
     };
     let mut out = Vec::new();
-    for entry in entries.flatten() {
-        if !entry.file_type().is_ok_and(|t| t.is_dir()) {
-            continue;
+    for (name, kind) in entries {
+        let path = asked.join(&name);
+        match kind {
+            Kind::Folder => {}
+            // Only whether it is a folder is asked of the target: a link to a file is no spec.
+            Kind::Link if features.check(&name) == Scope::Outside && path.is_dir() => {
+                out.extend(refused(path, &scope::ScopeError::Outside));
+                continue;
+            }
+            Kind::File | Kind::Link | Kind::Special => continue,
         }
-        let Ok(folder) = entry.file_name().into_string() else {
+        let Ok(folder) = name.clone().into_string() else {
             continue;
         };
-        let files = list_files(&repo_root, &entry.path());
-        if !filter(&files) {
-            continue;
+        let listed = features
+            .child(&name)
+            .and_then(|d| Ok((list_open(&d)?, d.path().to_path_buf())));
+        match listed {
+            Ok((listing, spec_dir)) if filter(&listing.files) => {
+                out.push(ScanEvent::Found(Discovery {
+                    spec_dir,
+                    folder,
+                    repo_root: repo_root.clone(),
+                    files: listing.files,
+                }));
+            }
+            Ok(_) => {}
+            Err(e) => out.extend(refused(path, &e)),
         }
-        let Ok(spec_dir) = entry.path().canonicalize() else {
-            continue;
-        };
-        out.push(Discovery {
-            spec_dir,
-            folder,
-            repo_root: repo_root.clone(),
-            files,
-        });
     }
     out
 }
@@ -237,44 +279,44 @@ pub struct Listing {
     /// Entries left out, sorted by name: links out of the worktree (SCP-02) and broken links
     /// (SCP-03). Their targets are never read.
     pub excluded: Vec<(String, Exclusion)>,
+    /// Set when the folder itself was refused; then nothing else is (ESC-03).
+    pub refused: Option<ScanError>,
 }
 
-/// Lists `dir`, a spec folder of the worktree `worktree`.
+/// Lists `dir`, a spec folder of the worktree `worktree`. A missing folder is empty; one that
+/// leads out of the worktree, or cannot be read, is refused without a look at what it holds.
 pub fn list(worktree: &Path, dir: &Path) -> Listing {
+    Dir::open(worktree, dir)
+        .and_then(|d| Ok(list_open(&d)?))
+        .unwrap_or_else(|e| Listing {
+            refused: ScanError::from_scope(dir, &e),
+            ..Listing::default()
+        })
+}
+
+/// [`list`] of a folder already open and proven to be inside its worktree.
+fn list_open(dir: &Dir) -> std::io::Result<Listing> {
     let mut out = Listing::default();
-    // A plain file takes the scope of its folder; only links need their own check.
-    let folder = scope::check(worktree, dir);
-    for e in fs::read_dir(dir).into_iter().flatten().flatten() {
-        let Ok(name) = e.file_name().into_string() else {
+    for (name, kind) in dir.entries()? {
+        let item = dir.item(&name, kind);
+        let Ok(name) = name.into_string() else {
             continue;
         };
         // Temporary files of the write pipeline are not files of the spec (SAV-10).
         if crate::write::is_quire_temp(&name) {
             continue;
         }
-        let Ok(kind) = e.file_type() else { continue };
-        if kind.is_dir() {
-            continue;
-        }
         // Files, and links to files (a save writes the target and keeps the link, SAV-05).
-        let at = if kind.is_file() {
-            match &folder {
-                Scope::Inside(d) => Scope::Inside(d.join(&name)),
-                other => other.clone(),
-            }
-        } else {
-            scope::check(worktree, &e.path())
-        };
-        match at {
-            Scope::Inside(real) if real.is_file() => out.files.push(name),
-            Scope::Inside(_) | Scope::Missing => {}
-            Scope::Outside => out.excluded.push((name, Exclusion::Outside)),
-            Scope::Broken => out.excluded.push((name, Exclusion::Broken)),
+        match item {
+            Item::File => out.files.push(name),
+            Item::Outside => out.excluded.push((name, Exclusion::Outside)),
+            Item::Broken => out.excluded.push((name, Exclusion::Broken)),
+            Item::Folder | Item::Special | Item::Missing => {}
         }
     }
     out.files.sort();
     out.excluded.sort();
-    out
+    Ok(out)
 }
 
 /// Names of the files of the spec folder `dir` that lead inside `worktree`, sorted.

@@ -137,7 +137,7 @@ export function demoView(demo: QueueDemo, filter: QueueFilter, now = Date.now())
     demo === "queueroot"
       ? [{ path: ROOT, error: { code: "path_not_found", message: "pasta não encontrada" } }]
       : demo === "queuepartial"
-        ? [{ path: ROOT, error: null }, { path: "/mnt/acme_share", error: { code: "permission_denied", message: "permissão negada" } }]
+        ? [{ path: ROOT, error: null }, { path: "/mnt/acme_share", error: { code: "path_permission_denied", message: "permission denied" } }]
         : [{ path: ROOT, error: null }];
   const listed = demo === "queueempty" || demo === "queueroot";
   return {

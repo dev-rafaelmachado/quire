@@ -2,6 +2,7 @@ import { Ban, ChevronDown, ChevronRight, CircleCheck, CircleX, Clock, Eye, EyeOf
 import { type KeyboardEvent as ReactKeyboardEvent, type ReactNode, type RefObject, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { useWindowHeight } from "../../app/viewport";
 import { t } from "../../lib/i18n";
+import { errorText } from "../../lib/i18n/errors";
 import { type CopyRef, events, type QueueGroupView, type QueueView as View, type SignalKind } from "../../lib/ipc";
 import { Button, Chip, ErrorText, IconButton, Segmented, type SegmentOption, type Tone, cx, tooltipProps } from "../../ui";
 import { type ItemProps, useRovingFocus } from "../../ui/roving";
@@ -179,8 +180,8 @@ function Filters({ view, projectRef }: { view: View; projectRef: RefObject<HTMLB
 function Banners({ view }: { view: View }) {
   const failedRoots = view.roots.filter((r) => r.error !== null);
   const failures = [
-    ...failedRoots.map((r) => ({ path: r.path, message: r.error?.message ?? "" })),
-    ...view.pathErrors.filter((e) => !failedRoots.some((r) => r.path === e.path)).map((e) => ({ path: e.path, message: e.message })),
+    ...failedRoots.map((r) => ({ path: r.path, message: errorText({ code: r.error?.code ?? "" }) })),
+    ...view.pathErrors.filter((e) => !failedRoots.some((r) => r.path === e.path)).map((e) => ({ path: e.path, message: errorText(e) })),
   ];
   return (
     <>
