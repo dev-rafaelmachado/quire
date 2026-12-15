@@ -57,6 +57,9 @@ Windows installer accepts only numeric versions.
   not listed, and the app and `quire lint` name that folder and why, never what is behind it.
   Removing a leftover temporary file checks again, on the click, that the folder and the file
   are the ones that were listed. Links to a folder of the same project keep working.
+  On Linux a file that takes the place of the temporary one during the removal is kept, and a
+  file system without a rename that never replaces (NFS, for example) refuses the removal. The
+  reason of a watch that failed no longer names a folder outside the project.
 - **Structure problems in plain words (SKI-49):** the panel and `quire lint` say why a link or a
   reference does not work instead of showing a code. With `--format json` the code is still in
   `params.reason`; a target that is a folder or a special file now has the code `not_a_file`
