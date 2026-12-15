@@ -151,7 +151,7 @@ export function MoreMenu({ detail, seen = false, meta }: { detail: SpecDetail; s
                   {...roving.item(action)}
                   disabled={off(action)}
                   onClick={() => run(action)}
-                  className="flex min-w-0 items-center gap-2 rounded-[var(--radius-sm)] px-2.5 py-1.5 text-left text-[12.5px] text-text hover:bg-raise focus-visible:bg-raise disabled:opacity-60"
+                  className="flex min-w-0 items-center gap-2 rounded-[var(--radius-sm)] px-2.5 py-1.5 text-left text-[12.5px] text-text hover:bg-raise focus-visible:bg-raise disabled:text-line-strong"
                 >
                   <Glyph aria-hidden="true" className="size-3.5 flex-none text-muted" />
                   {note ? (

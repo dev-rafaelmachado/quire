@@ -1,4 +1,5 @@
 import type { ReactNode } from "react";
+import { DISABLED } from "./Button";
 import { cx } from "./cx";
 import { type SelectResult, useRovingFocus } from "./roving";
 
@@ -47,8 +48,9 @@ export function Segmented<V extends string>({ label, options, value, onChange, w
           {...roving.item(o.value)}
           onClick={() => void roving.select(o.value)}
           className={cx(
-            "inline-flex h-6 items-center gap-1 rounded-[5px] px-2.5 text-xs font-medium whitespace-nowrap disabled:cursor-not-allowed disabled:opacity-50",
-            o.value === value ? "bg-raise text-text" : "text-muted hover:text-text disabled:hover:text-muted",
+            "inline-flex h-6 items-center gap-1 rounded-[5px] px-2.5 text-xs font-medium whitespace-nowrap disabled:cursor-not-allowed",
+            DISABLED,
+            o.value === value ? "bg-raise text-text" : "text-muted hover:text-text",
           )}
         >
           {o.icon}

@@ -1,7 +1,8 @@
 // @vitest-environment jsdom
 import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type { InstanceSummary, SpecDetail } from "../../lib/ipc";
+import type { CopyRef, InstanceSummary, SpecDetail } from "../../lib/ipc";
+import type { GroupRow } from "../queue/model";
 
 const getSpec = vi.fn();
 vi.mock("../../lib/ipc", () => ({
@@ -16,6 +17,7 @@ vi.mock("../../lib/ipc", () => ({
 
 const { InstanceBadge } = await import("./InstanceBadge");
 const { useSpecView } = await import("./store");
+const { reasonText } = await import("../queue/model");
 const { tipOf } = await import("../../ui/tooltip.testing");
 
 const now = Date.now();
@@ -65,12 +67,12 @@ afterEach(() => {
 
 describe("instance switcher", () => {
   it("shows the versions badge and lists every instance with branch, kind, path, age and state (DUP-05)", () => {
-    useSpecView.setState({ detail: detail(0, three, 3), specId: 7 });
+    useSpecView.setState({ detail: detail(0, three, 2), specId: 7 });
     render(<InstanceBadge />);
-    const trigger = screen.getByRole("button", { name: "Trocar instância da spec (3 cópias)" });
-    expect(within(trigger).getByText("3 versões")).toBeTruthy();
+    const trigger = screen.getByRole("button", { name: "Trocar instância da spec (2 versões entre 3 cópias)" });
+    expect(within(trigger).getByText("2 versões")).toBeTruthy();
     fireEvent.click(trigger);
-    const dialog = screen.getByRole("dialog", { name: "3 versões de acme-170-rate-limit" });
+    const dialog = screen.getByRole("dialog", { name: "2 versões entre 3 cópias de acme-170-rate-limit" });
     const radios = within(dialog).getAllByRole("radio");
     expect(radios).toHaveLength(3);
     expect(within(dialog).getByText("aberta")).toBeTruthy();
@@ -82,9 +84,23 @@ describe("instance switcher", () => {
     expect(screen.queryByRole("dialog")).toBeNull();
   });
 
+  it("says two versions in three copies with the words of the queue (FIL-03)", () => {
+    useSpecView.setState({ detail: detail(0, three, 2), specId: 7 });
+    render(<InstanceBadge />);
+    const copy = (id: number) => ({ instanceId: id }) as CopyRef;
+    const row = { type: "diverged", divergence: { versions: [[copy(1)], [copy(2), copy(3)]], pair: null, at: null } } as unknown as GroupRow;
+    const queue = reasonText(row);
+    expect(queue).toBe("2 versões entre 3 cópias");
+    const trigger = screen.getByRole("button", { name: `Trocar instância da spec (${queue})` });
+    expect(within(trigger).getByText("2 versões")).toBeTruthy();
+    expect(queue.startsWith("2 versões ")).toBe(true);
+    fireEvent.click(trigger);
+    expect(screen.getByRole("dialog", { name: `${queue} de acme-170-rate-limit` })).toBeTruthy();
+  });
+
   it("switches instance keeping the tab and remembers it for the session (DUP-04)", async () => {
-    useSpecView.setState({ detail: detail(0, three, 3), specId: 7, tab: "tasks.md", chosen: {} });
-    getSpec.mockImplementation(async (_s: number, i: number | null) => detail(i === 2 ? 1 : 0, three, 3));
+    useSpecView.setState({ detail: detail(0, three, 2), specId: 7, tab: "tasks.md", chosen: {} });
+    getSpec.mockImplementation(async (_s: number, i: number | null) => detail(i === 2 ? 1 : 0, three, 2));
     render(<InstanceBadge />);
     fireEvent.click(screen.getByRole("button", { name: /Trocar instância/ }));
     fireEvent.click(screen.getAllByRole("radio")[1] as HTMLElement);

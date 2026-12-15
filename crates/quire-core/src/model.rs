@@ -2,12 +2,12 @@
 //!
 //! A spec is identified by `(project, folder name)` (DUP-02). Each copy on disk is an
 //! [`Instance`]. Instances whose primary files have the same content are identical; when any
-//! differs, the spec shows the "N versões" badge with N = number of instances (DUP-03, as in
-//! wireframe 4). The default instance is the most recently modified one, ties broken by path
+//! differs, the spec shows the "N versões" badge with N = number of different contents (DUP-03,
+//! FIL-03). The default instance is the most recently modified one, ties broken by path
 //! (DUP-04, A3), unless the main checkout has the same content: then it is the main copy
 //! (DEF-01). See [`default_index`].
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fs;
 use std::io::Read;
 use std::path::{Path, PathBuf};
@@ -65,6 +65,13 @@ pub struct Spec {
     pub default_index: usize,
 }
 
+/// How many different contents the copies have, or `None` when they all agree. It counts versions,
+/// not copies: two versions in three copies are 2, as the queue says (FIL-03).
+pub fn versions_badge<'a>(hashes: impl IntoIterator<Item = &'a str>) -> Option<usize> {
+    let versions = hashes.into_iter().collect::<HashSet<_>>().len();
+    (versions > 1).then_some(versions)
+}
+
 impl Spec {
     pub fn instance_count(&self) -> usize {
         self.instances.len()
@@ -79,7 +86,7 @@ impl Spec {
 
     /// N for the "N versões" badge, or `None` when all copies are identical (DUP-03).
     pub fn versions_badge(&self) -> Option<usize> {
-        self.diverges().then(|| self.instance_count())
+        versions_badge(self.instances.iter().map(|i| i.content_hash.as_str()))
     }
 
     pub fn default_instance(&self) -> Option<&Instance> {
@@ -397,13 +404,13 @@ mod tests {
     }
 
     #[test]
-    fn divergent_copies_show_instance_count_and_state() {
+    fn divergent_copies_show_version_count_and_state() {
         let s = spec(vec![
             inst("/a", Some(1), "h1"),
             inst("/b", Some(2), "h2"),
             inst("/c", Some(3), "h1"),
         ]);
-        assert_eq!(s.versions_badge(), Some(3));
+        assert_eq!(s.versions_badge(), Some(2), "versions, not copies (FIL-03)");
         assert_eq!(s.state_of(0, 2), Some(InstanceState::Identical));
         assert_eq!(s.state_of(1, 2), Some(InstanceState::Diverges));
         assert_eq!(s.state_of(9, 0), None);

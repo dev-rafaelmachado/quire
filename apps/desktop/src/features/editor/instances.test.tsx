@@ -64,6 +64,13 @@ describe("editing with several copies (INS-01, INS-02, INS-04)", () => {
     expect(screen.getByRole("note").textContent).toContain("Esta spec tem 2 cópias, e elas não são todas iguais");
   });
 
+  it("counts copies, not versions: two versions in three copies are three copies (FIL-03)", () => {
+    dirtyOn(10);
+    useSpecView.setState({ detail: detail([a, b, inst(12, "main", "/ws/.worktrees/x/acme_gateway")], 2) });
+    render(<EditBar />);
+    expect(screen.getByRole("note").textContent).toContain("Esta spec tem 3 cópias, e elas não são todas iguais");
+  });
+
   it("in a short window keeps the bar to the switch line, the copy line and a short note (T23)", () => {
     const height = window.innerHeight;
     try {

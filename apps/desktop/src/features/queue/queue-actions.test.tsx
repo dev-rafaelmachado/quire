@@ -404,7 +404,11 @@ describe("A hora da linha sob as ações (T23)", () => {
       spacing(actions.className, "right") + buttons.reduce((w, b) => w + spacing(b.className, "size"), 0) + spacing(actions.className, "gap") * (buttons.length - 1) + 2 * spacing(actions.className, "p", 0);
     const time = r.querySelector<HTMLElement>("[data-row-time]") as HTMLElement;
     const slot = Number(/min-w-\[(\d+(?:\.\d+)?)rem\]/.exec(time.className)?.[1]);
-    expect(slot + spacing(r.className, "px")).toBeGreaterThanOrEqual(reach);
+    // The row's arrow stays at the end of the row, outside the actions (FIL-01).
+    const arrow = r.querySelector("[data-row-arrow]") as SVGElement;
+    const end = spacing(r.className, "px") + spacing(arrow.getAttribute("class") ?? "", "size");
+    expect(spacing(actions.className, "right")).toBeGreaterThanOrEqual(end);
+    expect(end + spacing(r.className, "gap") + slot).toBeGreaterThanOrEqual(reach);
     expect(actions.className).toMatch(/(?:^|\s)absolute(?:\s|$)/);
     // No taller than the first line: `top-1` and the buttons, with no padding over the path below.
     expect(actions.className).toMatch(/(?:^|\s)top-1(?:\s|$)/);

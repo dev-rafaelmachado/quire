@@ -20,7 +20,7 @@ vi.mock("../lib/ipc", () => ({
 }));
 
 const zoom = await import("./zoom");
-const { installZoomKeys, loadZoom, nextZoom, NOTICE_MS, resetZoom, setZoom, stepZoom, useZoom, validZoom, zoomSettled, zoomStep } = zoom;
+const { installZoomKeys, loadZoom, nextZoom, resetZoom, setZoom, stepZoom, useZoom, validZoom, zoomSettled, zoomStep } = zoom;
 const { ZoomControl } = await import("../features/settings/ZoomControl");
 const { WorkspaceStatus } = await import("../features/workspace/WorkspaceStatus");
 const { setLocale } = await import("../lib/i18n");
@@ -123,12 +123,12 @@ describe("range and steps (ZOM-02)", () => {
     await flush();
     expect(webviewZoom.mock.calls.map(([f]) => f)).toEqual([1.1, 1.2, 1.3, 1.4, 1.5, 1.6, 1.7, 1.8, 1.9, 2]);
     const writes = updateNavigation.mock.calls.length;
-    act(() => useZoom.setState({ notice: null }));
+    const before = useZoom.getState();
     // At 200%: taken (so the webview never zooms on its own), but nothing happens.
     expect(press("=", "Equal")).toBe(true);
     expect(press("+", "NumpadAdd")).toBe(true);
     expect(percent()).toBe(200);
-    expect(useZoom.getState().notice).toBeNull();
+    expect(useZoom.getState()).toBe(before);
     await flush();
     expect(webviewZoom).toHaveBeenCalledTimes(10);
     expect(updateNavigation).toHaveBeenCalledTimes(writes);
@@ -178,7 +178,6 @@ describe("kept in navigation.json (ZOM-03)", () => {
     await act(() => loadZoom());
     expect(percent()).toBe(150);
     expect(webviewZoom).toHaveBeenCalledWith(1.5);
-    expect(useZoom.getState().notice).toBe(150);
     await flush();
     expect(updateNavigation).not.toHaveBeenCalled();
   });
@@ -273,8 +272,8 @@ describe("Preferences control (ZOM-04)", () => {
   });
 });
 
-describe("status bar notice (ZOM-05)", () => {
-  it("shows the new zoom for a moment, then goes away by itself", () => {
+describe("zoom in the status bar (LZO-06)", () => {
+  it("shows while the zoom is not 100%, with no time limit, and leaves at 100%", () => {
     vi.useFakeTimers();
     const { container } = render(<WorkspaceStatus />);
     const live = container.querySelector("[data-zoom-notice]");
@@ -282,25 +281,23 @@ describe("status bar notice (ZOM-05)", () => {
     expect(live?.textContent).toBe("");
     press("=", "Equal");
     expect(live?.textContent).toBe("Zoom 110%");
-    act(() => vi.advanceTimersByTime(NOTICE_MS - 100));
-    press("=", "Equal");
-    expect(live?.textContent).toBe("Zoom 120%");
-    // Each change restarts the time it stays.
-    act(() => vi.advanceTimersByTime(NOTICE_MS - 100));
-    expect(live?.textContent).toBe("Zoom 120%");
-    act(() => vi.advanceTimersByTime(200));
+    act(() => vi.advanceTimersByTime(60 * 60 * 1000));
+    expect(live?.textContent).toBe("Zoom 110%");
+    press("-", "Minus");
+    expect(live?.textContent).toBe("");
+    expect(container.textContent).not.toContain("Zoom");
+    press("-", "Minus");
+    expect(live?.textContent).toBe("Zoom 90%");
+    press("0", "Digit0");
     expect(live?.textContent).toBe("");
     expect(container.textContent).not.toContain("Zoom");
   });
 
   it("a saved zoom shows on start with no key pressed; 100% shows nothing", async () => {
-    vi.useFakeTimers();
     saved = { zoom: 130 };
     const first = render(<WorkspaceStatus />);
     await act(() => loadZoom());
     expect(first.container.querySelector("[data-zoom-notice]")?.textContent).toBe("Zoom 130%");
-    act(() => vi.advanceTimersByTime(NOTICE_MS));
-    expect(first.container.querySelector("[data-zoom-notice]")?.textContent).toBe("");
     first.unmount();
 
     resetZoom();
@@ -312,11 +309,10 @@ describe("status bar notice (ZOM-05)", () => {
     expect(container.textContent).not.toContain("Zoom");
   });
 
-  it("a press at a limit shows nothing", () => {
-    vi.useFakeTimers();
-    act(() => void setZoom(80, { notice: false }));
+  it("a press at a limit keeps what it shows", () => {
+    act(() => void setZoom(80));
     const { container } = render(<WorkspaceStatus />);
     press("-", "Minus");
-    expect(container.querySelector("[data-zoom-notice]")?.textContent).toBe("");
+    expect(container.querySelector("[data-zoom-notice]")?.textContent).toBe("Zoom 80%");
   });
 });

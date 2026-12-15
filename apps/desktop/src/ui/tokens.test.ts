@@ -1,5 +1,6 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
+import { DISABLED } from "./Button";
 
 const read = (rel: string) => readFileSync(new URL(rel, import.meta.url), "utf8");
 const designTokens = read("../../../../docs/design/tokens.css");
@@ -75,6 +76,18 @@ describe("design tokens", () => {
         (r) => r.ratio < 3,
       );
       expect(failures).toEqual([]);
+    });
+  }
+
+  for (const theme of ["qd", "ql"] as const) {
+    it(`a disabled button reaches 3:1 on every surface it can be on in ${theme === "qd" ? "dark" : "light"} theme (FIL-02)`, () => {
+      const p = palettes(appTokens)[theme];
+      const token = /^disabled:text-([\w-]+) aria-disabled:text-\1$/.exec(DISABLED)?.[1] ?? "";
+      // The notices and the picked rows are tinted; a button can be on them too.
+      const on = [...SURFACES, "acc-bg", "warn-bg", "err-bg", "ok-bg"];
+      const ratios = on.map((b) => ({ on: b, ratio: contrast(p[token] ?? "#000000", p[b] ?? "#ffffff") }));
+      expect(p[token]).toMatch(/^#/);
+      expect(ratios.filter((r) => r.ratio < 3)).toEqual([]);
     });
   }
 

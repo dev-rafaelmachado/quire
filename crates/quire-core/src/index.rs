@@ -125,7 +125,8 @@ pub struct SpecSummary {
     /// content is the same (DUP-04, DEF-01).
     #[cfg_attr(feature = "specta", specta(type = u32))]
     pub default_index: usize,
-    /// "N versões" badge (DUP-03).
+    /// "N versões" badge (DUP-03): different contents among the copies, as the queue counts them
+    /// (FIL-03); `None` when they all agree.
     #[cfg_attr(feature = "specta", specta(type = Option<u32>))]
     pub versions_badge: Option<usize>,
 }
@@ -415,8 +416,7 @@ impl Index {
             for (inst, h) in spec.instances.iter_mut().zip(&hs) {
                 inst.same_as_default = *h == default_hash;
             }
-            let diverges = hs.windows(2).any(|w| w[0] != w[1]);
-            spec.versions_badge = diverges.then_some(spec.instances.len());
+            spec.versions_badge = model::versions_badge(hs.iter().map(String::as_str));
         }
         projects.sort_by(|a, b| {
             a.display_name()
