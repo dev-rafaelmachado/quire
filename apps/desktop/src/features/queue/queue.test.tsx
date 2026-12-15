@@ -629,6 +629,58 @@ describe("Precisa de mim (A2b)", () => {
     expect(triageCompare).toHaveBeenLastCalledWith({ project: "acme_infra", spec: "ACME-322-queue-metrics", a: v2?.identity.copy, b: v3?.identity.copy });
   });
 
+  it("every row that opens something ends with an arrow; one that shows its versions points down and up (FIL-01)", async () => {
+    const three = withDivergence((d) => ({ ...d, versions: [...d.versions, [thirdCopy(d.versions[1]?.[0] as CopyRef)]], pair: null }));
+    const all = queue();
+    triageQueue.mockResolvedValue({ ...all, groups: [...all.groups.filter((g) => !g.divergence), ...three.groups.filter((g) => g.divergence)] });
+    useQueue.setState({ waitingOpen: true });
+    render(<QueueView />);
+    await screen.findByRole("button", { name: /tarefa T3 espera outra coisa/ });
+    const arrowOf = (r: Element) => {
+      const arrow = r.querySelector("[data-row-arrow]");
+      expect(arrow, r.getAttribute("aria-label") ?? "").toBe(r.lastElementChild);
+      // Decoration: the button already says what it does.
+      expect(arrow?.getAttribute("aria-hidden")).toBe("true");
+      return arrow?.getAttribute("data-row-arrow");
+    };
+    const row = divergedRow();
+    const others = [...document.querySelectorAll("[data-row]")].filter((r) => r !== row);
+    expect(others.length).toBeGreaterThan(5);
+    expect(new Set(others.map(arrowOf))).toEqual(new Set(["open"]));
+    expect(arrowOf(row)).toBe("expand");
+    fireEvent.click(row);
+    expect(arrowOf(divergedRow())).toBe("collapse");
+  });
+
+  it("the versions just shown scroll clear of the status bar, and coming back does not move the list (LZO-05)", async () => {
+    triageQueue.mockResolvedValue(withDivergence((d) => ({ ...d, versions: [...d.versions, [thirdCopy(d.versions[1]?.[0] as CopyRef)]], pair: null })));
+    useQueue.setState({ filter: INFRA });
+    // 960x600: the list ends at the status bar, 560 px; the row is at 300 and its versions end at 590.
+    const at = (el: Element) => (el.hasAttribute("data-queue-scroller") ? [40, 560] : el.getAttribute("role") === "group" && el.id ? [350, 590] : [300, 590]);
+    const rect = vi.spyOn(Element.prototype, "getBoundingClientRect").mockImplementation(function (this: Element) {
+      const [top, bottom] = at(this) as [number, number];
+      return { top, bottom, left: 0, right: 0, width: 0, height: bottom - top, x: 0, y: top, toJSON: () => null };
+    });
+    try {
+      const first = render(<QueueView />);
+      await screen.findByRole("heading", { name: /Métricas da fila/ });
+      const scroller = () => document.querySelector("[data-queue-scroller]") as HTMLElement;
+      const before = scroller().scrollTop;
+      fireEvent.click(divergedRow());
+      // 30 px past the edge, and 16 px of room (at least 8 asked).
+      expect(scroller().scrollTop - before).toBe(46);
+      first.unmount();
+      useQueue.setState({ scrollTop: 0 });
+      render(<QueueView />);
+      await screen.findByRole("group", { name: "Versões para comparar" });
+      expect(scroller().scrollTop).toBe(0);
+      // At the end of the list the section leaves its own room, 96 px.
+      expect(scroller().querySelector("section")?.className.split(" ")).toContain("pb-24");
+    } finally {
+      rect.mockRestore();
+    }
+  });
+
   it("lists what waits for something else apart, opening its task where it is now (R4)", async () => {
     render(<QueueView />);
     const toggle = await screen.findByRole("button", { name: "Esperando outra coisa (1)" });
