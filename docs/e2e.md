@@ -29,7 +29,9 @@ Para o CLI, use o binário gerado pelo `tauri dev` (`target/debug/quire`) com as
 | 4 | DSC-05 | Em Preferências, adicionar `/caminho/inexistente` e salvar | A pasta aparece com o motivo; o rodapé também mostra o erro; as specs das outras pastas continuam lá | sim |
 | 5 | DUP-01 | Ver os nomes dos projetos | `acme_gateway` (do origin) e `acme_billing` (da pasta); as três cópias do gateway num só projeto | sim |
 | 6 | DUP-02, DUP-03 | Ver `ACME-142` e `ACME-170` na sidebar | ACME-142 sem badge (cópias idênticas); ACME-170 com o badge de 3 versões | sim |
-| 7 | DUP-04 | Abrir `ACME-170` | Abre a cópia mais recente (worktree externa, branch `feat/acme-170-rate-limit`) | sim |
+| 7 | DUP-04, DEF-02 | Abrir `ACME-170` | Abre a cópia mais recente (worktree externa, branch `feat/acme-170-rate-limit`), porque a cópia principal tem outro conteúdo | sim |
+| 7a | DUP-04, DEF-01, DEF-04 | Com o app fechado, `touch fixtures/workspace/projects/.worktrees/acme-142/acme_gateway/.specs/features/acme-142-service-tokens/spec.md`; abrir o app e, depois da varredura, abrir `ACME-142` pela sidebar, pela palette e com `quire open ACME-142` | As cópias são iguais: abre sempre a principal (branch `main`), embora a worktree seja mais nova | sim (`tests/default_copy.rs`) |
+| 7b | DUP-04, DEF-02 | Fechar o app; `printf '\nDo agente.\n' >> fixtures/workspace/projects/.worktrees/acme-142/acme_gateway/.specs/features/acme-142-service-tokens/spec.md`; abrir o app e, depois da varredura, abrir `ACME-142` pela sidebar; no fim, `scripts/make-fixtures.sh` de novo | O conteúdo agora difere: abre a worktree (branch `feat/acme-142-service-tokens`), com o badge de 3 versões | sim (`tests/default_copy.rs`) |
 | 8 | DUP-05 | Clicar no selo de instância no topo | Popover com branch, tipo, caminho, "modificada há…" e estado (aberta, diverge, idêntica) | sim |
 | 9 | DUP-04 | Escolher outra cópia e "Abrir esta"; trocar de spec e voltar | A aba atual se mantém; ao voltar, a cópia escolhida continua | sim |
 | 10 | DUP-06 | Ver o topo com uma spec aberta | Branch e worktree da cópia exibida | sim |

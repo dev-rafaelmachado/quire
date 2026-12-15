@@ -1696,6 +1696,53 @@ mod tests {
         }
     }
 
+    #[test]
+    fn def_04_a_section_missing_from_the_default_copy_opens_the_default_of_its_holders() {
+        // ACME-170: T2 is done only in the external worktree, the newest copy; the main copy and
+        // the worktree under `projects/` still have the old text.
+        let (app, webview, tmp) = app_on_fixtures("search-holders");
+        let opened = || {
+            scan_and_wait(&app, &webview);
+            let list = invoke(&webview, "list_projects", json!({})).unwrap();
+            let spec = list[1]["specs"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|s| s["folder"] == "acme-170-rate-limit")
+                .unwrap()
+                .clone();
+            let default = &spec["instances"][spec["defaultIndex"].as_u64().unwrap() as usize];
+            let found = invoke(&webview, "search", json!({ "input": { "text": "Retry-After", "projectId": null, "file": "tasks.md", "specId": spec["id"] } })).unwrap();
+            let mut branches: Vec<String> = found["groups"][0]["hits"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .filter(|h| h["instanceId"] != default["id"])
+                .map(|h| h["branch"].as_str().unwrap().to_owned())
+                .collect();
+            branches.dedup();
+            branches
+        };
+        assert_eq!(opened(), ["main"]);
+
+        // Another `spec.md` in the worktree under `projects/`: that copy now differs from the main
+        // one and is newer, and both still have the same `tasks.md`.
+        let edited = tmp
+            .path()
+            .join("ws/projects/.worktrees/acme-142/acme_gateway")
+            .join(".specs/features/acme-170-rate-limit/spec.md");
+        let text = std::fs::read_to_string(&edited).unwrap() + "\nNota do agente.\n";
+        std::fs::write(&edited, text).unwrap();
+        let between = std::time::UNIX_EPOCH + Duration::from_secs(1_768_132_800); // 2026-01-11
+        std::fs::File::options()
+            .write(true)
+            .open(&edited)
+            .unwrap()
+            .set_modified(between)
+            .unwrap();
+        assert_eq!(opened(), ["feat/acme-142-service-tokens"]);
+    }
+
     /// The default instance of bill-40-refunds (the text format cases of T26).
     fn bill_40(webview: &WebviewWindow<MockRuntime>) -> (Value, PathBuf) {
         let list = invoke(webview, "list_projects", json!({})).unwrap();
