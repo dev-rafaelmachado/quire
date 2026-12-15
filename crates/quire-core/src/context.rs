@@ -383,6 +383,8 @@ struct Builder<'a> {
     path_at: usize,
     /// References that lead out of the worktree, as written.
     outside: Vec<String>,
+    /// How many of them were written already hidden.
+    outside_hidden: u32,
     unresolved: BTreeSet<String>,
     without_criterion: bool,
 }
@@ -489,7 +491,8 @@ impl<'a> Builder<'a> {
                     RefKind::Decision,
                 )
             });
-        let mut out: Vec<String> = Vec::new();
+        // Each line once, and the key to hide in it.
+        let mut out: Vec<(String, Option<String>)> = Vec::new();
         for (file, occurrences) in sources {
             let from = self.src.dir.join(file);
             for o in occurrences {
@@ -522,12 +525,16 @@ impl<'a> Builder<'a> {
                         format!("{}{anchor}", relative(root, &p))
                     }),
                 };
+                let mut hide = None;
                 let line = match resolved {
                     Ok(text) => text,
                     Err(why) => {
                         self.unresolved.insert(key.to_owned());
                         if why == Broken::OutsideRepo {
                             self.outside.push(key.to_owned());
+                            // Hidden here, where its end is known: the filter would take the
+                            // reason along.
+                            hide = names_another_place(key).then(|| key.to_owned());
                         }
                         let says = match why {
                             Broken::OutsideRepo => self.l.outside,
@@ -539,16 +546,22 @@ impl<'a> Builder<'a> {
                         format!("{key}: {says}")
                     }
                 };
-                if !out.contains(&line) {
-                    out.push(line);
+                if !out.iter().any(|(l, _)| *l == line) {
+                    out.push((line, hide));
                 }
             }
         }
         if !out.is_empty() {
             self.gap();
             self.heading(self.l.references);
-            for line in out {
-                self.item(&line);
+            for (line, hide) in out {
+                match hide.and_then(|key| line.strip_prefix(key.as_str())) {
+                    Some(reason) => {
+                        self.outside_hidden += 1;
+                        self.item(&format!("{}{reason}", self.l.hidden_path));
+                    }
+                    None => self.item(&line),
+                }
             }
         }
     }
@@ -922,6 +935,7 @@ pub fn build(
         out: String::new(),
         path_at: 0,
         outside: Vec::new(),
+        outside_hidden: 0,
         unresolved: BTreeSet::new(),
         without_criterion: false,
     };
@@ -954,6 +968,10 @@ pub fn build(
     let (head, body) = b.out.split_at(b.path_at);
     let (head, head_hidden) = redact::redact(head, known, |k| l.mark(k));
     let (body, body_hidden) = redact::redact(body, known, |k| l.mark(k));
+    let listed = [Hidden {
+        kind: HiddenKind::LocalPath,
+        count: b.outside_hidden,
+    }];
     let mut text = head;
     if options.absolute_path {
         let path = inspect::plain(src.worktree);
@@ -971,7 +989,7 @@ pub fn build(
         version: Fingerprint::of_bytes(seal.as_bytes()).token(),
         files: b.files.read,
         unread,
-        hidden: total(&head_hidden, &body_hidden),
+        hidden: total([&head_hidden, &body_hidden, &listed]),
         unresolved: u32::try_from(b.unresolved.len()).unwrap_or(u32::MAX),
         outside_references: u32::try_from(outside.len()).unwrap_or(u32::MAX),
         without_criterion: b.without_criterion,
@@ -995,10 +1013,11 @@ pub fn freshness(
     }
 }
 
-fn total(a: &[Hidden], b: &[Hidden]) -> Vec<Hidden> {
+fn total(parts: [&[Hidden]; 3]) -> Vec<Hidden> {
     let count = |kind| {
-        a.iter()
-            .chain(b)
+        parts
+            .into_iter()
+            .flatten()
             .filter(|h| h.kind == kind)
             .map(|h| h.count)
             .sum()

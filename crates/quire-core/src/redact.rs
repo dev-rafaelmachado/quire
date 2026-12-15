@@ -6,9 +6,22 @@
 //! machine, which only their shape gives away. The result says how many of each kind were
 //! hidden, never their value.
 //!
-//! When in doubt it hides. What it cannot know: a secret without a known shape or name next to
-//! it, and a path with spaces that is neither quoted nor under a folder of this machine.
+//! When in doubt it hides. Names of folders have spaces, so a path without quotes goes to the end
+//! of the line, or to a character that cannot be in it (see [`path_end`]), and takes the words
+//! after it along. A folder of this machine is found in any equivalent form ([`inspect::find`]).
+//!
+//! What it cannot know:
+//! - a secret without a known shape or name next to it;
+//! - the other names of a folder: a short one (`C:\PROGRA~1`) is hidden by its shape, but not
+//!   recognized as the folder it stands for;
+//! - that a line goes on with a path broken in the line before;
+//! - a path of another machine that reads as something else: inside the address of a site, with
+//!   each `/` escaped (`\/home\/x`), or `**/x/y`, a glob unless `x` is a usual top folder;
+//! - a `'` that closes nothing: in `'C:\a\The Boss' Files`, never closed, ` Files` stays;
+//! - a name of Linux with a tab, `<`, `>`, `|`, `"` or a backtick, which the system allows: what
+//!   follows that character may stay.
 
+use std::collections::BTreeSet;
 use std::ops::Range;
 use std::sync::OnceLock;
 
@@ -200,11 +213,24 @@ const ROOTS: [&str; 26] = [
     "Library",
 ];
 
+/// Whether `name` is one of them. Windows, with its `\`, writes it in any case.
+fn is_root(name: &str, windows: bool) -> bool {
+    ROOTS
+        .iter()
+        .any(|r| *r == name || (windows && r.eq_ignore_ascii_case(name)))
+}
+
 /// Whether the text before and after a lone `/` says it is a route, not a file: an HTTP method
 /// right before it, or the usual start of an API.
 fn is_route(before: &str, path: &str) -> bool {
+    // A route has no spaces: it is the word.
+    let path = path
+        .split(|c: char| c.is_whitespace() || "\"'`<>|".contains(c))
+        .next()
+        .unwrap_or("")
+        .trim_end_matches(PUNCTUATION);
     let first = path.trim_start_matches('/').split('/').next().unwrap_or("");
-    if ROOTS.contains(&first) {
+    if is_root(first, false) {
         return false;
     }
     let word = before
@@ -233,7 +259,17 @@ fn starts_path(line: &str, start: usize, mark: &str) -> bool {
             .split(['/', '\\'])
             .next()
             .unwrap_or("");
-        ROOTS.contains(&first)
+        is_root(first, mark.starts_with('\\'))
+    };
+    // `\\nas\x`, not the `\\n\\n` of an escaped text.
+    let share = || {
+        mark.len() == 2
+            && rest
+                .trim_start_matches(['/', '\\'])
+                .split_once(['/', '\\'])
+                .is_some_and(|(host, _)| {
+                    host == "?" || (host.len() > 1 && !host.contains(char::is_whitespace))
+                })
     };
     match mark {
         // `</b>` closes an HTML tag.
@@ -253,59 +289,102 @@ fn starts_path(line: &str, start: usize, mark: &str) -> bool {
                 false
             } else {
                 // `**/glob` is not a path, `**/home/x**` is one in bold.
-                !"*_-)]".contains(prev) || rooted()
+                !"*_-)]".contains(prev) || rooted() || share()
             }
         }
         _ => !(prev.is_alphanumeric()),
     }
 }
 
-/// Where the path that starts at `start` ends. Between quotes it goes to the closing one;
-/// otherwise to the end of the word, and over the next words while they go on with the path.
+/// What may follow a path without being part of it.
+const PUNCTUATION: [char; 11] = ['.', ',', ';', ':', ')', ']', '*', '_', '!', '?', '\''];
+
+/// Where the path that starts at `start` ends, looking from `from` on. Hiding too much is the safe
+/// mistake, so only these are an end:
+/// - the closing quote, when it starts right after one;
+/// - the end of the line, a tab, `<`, `>`, `|`, a `"` or a backtick, which names do not have.
+///
+/// A space, a comma or a parenthesis are: `C:\Program Files (x86)\a, b`. The punctuation and the
+/// spaces before the end stay in the text.
 fn path_end(line: &str, start: usize, from: usize) -> usize {
-    let before = &line[..start];
-    if let Some(q) = before.chars().next_back().filter(|c| "\"'`".contains(*c))
-        && before.matches(q).count() % 2 == 1
-        && let Some(close) = line[from..].find(q)
+    let quote = line[..start].chars().next_back();
+    if quote == Some('\'')
+        && let Some(close) = closing_apostrophe(line, from)
     {
-        return from + close;
+        return close;
     }
-    let stop = |c: char| c.is_whitespace() || "\"'`<>|".contains(c);
-    let word = |at: usize| line[at..].find(stop).map_or(line.len(), |n| at + n);
-    let mut end = word(from);
-    loop {
-        // `C:\Program Files (x86)\x`: a Windows path may go on a few words later.
-        let windows = line[start..end].contains('\\');
-        let mut at = end;
-        let mut next = None;
-        for _ in 0..if windows { 3 } else { 1 } {
-            if !line[at..].starts_with(' ') || line[at..].starts_with("  ") {
-                break;
+    let bar = |c: Option<char>| matches!(c, Some('/' | '\\'));
+    let end = line[from..]
+        .char_indices()
+        .map(|(i, c)| (from + i, c))
+        .find(|&(i, c)| {
+            let before = || line[..i].chars().next_back();
+            let after = || line[i + c.len_utf8()..].chars().next();
+            match c {
+                '\t' | '\r' | '\n' | '|' => true,
+                // `C:\Users\<name>\x` goes on.
+                '<' => !bar(before()),
+                '>' => !bar(after()),
+                // So does a quote in the middle of a word: `"C:\Program Files"\x`.
+                '"' | '`' => {
+                    before().is_none_or(char::is_whitespace)
+                        || !after().is_some_and(|c| c.is_alphanumeric() || "_/\\".contains(c))
+                }
+                _ => false,
             }
-            let w = at + 1..word(at + 1);
-            let text = &line[w.clone()];
-            let goes_on = if windows {
-                text.contains('\\')
-            } else {
-                text.contains('/') && text.starts_with(char::is_alphanumeric)
-            };
-            if text.is_empty() || text.contains("://") {
-                break;
-            }
-            at = w.end;
-            if goes_on {
-                next = Some(w.end);
-                break;
-            }
-        }
-        match next {
-            Some(e) => end = e,
-            None => break,
-        }
+        });
+    if let Some((i, c)) = end
+        && quote == Some(c)
+        && matches!(c, '"' | '`')
+    {
+        return i;
     }
-    let kept =
-        line[start..end].trim_end_matches(['.', ',', ';', ':', ')', ']', '*', '_', '!', '?']);
+    let path = &line[start..end.map_or(line.len(), |(i, _)| i)];
+    let kept = path.trim_end_matches(|c: char| c.is_whitespace() || PUNCTUATION.contains(&c));
     (start + kept.len()).max(from)
+}
+
+/// The `'` that closes a path, or `None` when none can be trusted: a name may have one
+/// (`O'Brien`, `The Boss' Files`, `Rock 'n' Roll`).
+fn closing_apostrophe(line: &str, from: usize) -> Option<usize> {
+    let around = |i: usize| (line[..i].chars().next_back(), line[i + 1..].chars().next());
+    let is_word = |c: Option<char>| c.is_some_and(char::is_alphanumeric);
+    let opens = |i: usize| {
+        let (before, after) = around(i);
+        before.is_none_or(|c| c.is_whitespace() || "([{<=:,;|\"`".contains(c))
+            && after.is_some_and(|c| c.is_alphanumeric() || "/\\~$%@_-{[(<".contains(c))
+    };
+    // How many opened inside the name are still to close.
+    let mut inner = 0;
+    let mut quotes = line[from..]
+        .match_indices('\'')
+        .map(|(i, _)| from + i)
+        .filter(|&i| !matches!(around(i), (a, b) if is_word(a) && is_word(b)))
+        .peekable();
+    while let Some(i) = quotes.next() {
+        let rest = &line[i + 1..];
+        let closes = match rest.chars().next() {
+            None => return Some(i),
+            Some('.') => !is_word(rest[1..].chars().next()),
+            Some(c) => c.is_whitespace() || ",;:!?)]}>|*\"`".contains(c),
+        };
+        if !closes {
+            inner += usize::from(opens(i));
+            continue;
+        }
+        if inner > 0 {
+            inner -= 1;
+            continue;
+        }
+        // The next one has to open something else, or this one is inside the name.
+        let next = quotes.peek().copied();
+        // And a bar a few words later may be the rest of the path.
+        let between = &line[i + 1..next.unwrap_or(line.len())];
+        if next.is_none_or(opens) && !(between.starts_with(' ') && between.contains(['/', '\\'])) {
+            return Some(i);
+        }
+    }
+    None
 }
 
 /// Hosts of git forges, where an address names a repository.
@@ -346,25 +425,6 @@ fn is_remote(scheme: &str, url: &str) -> bool {
 fn spans(text: &str, known: Known<'_>) -> Vec<(Range<usize>, HiddenKind)> {
     let p = patterns();
     let mut out: Vec<(Range<usize>, HiddenKind)> = Vec::new();
-    for f in inspect::find(text, known.places) {
-        if f.kind != LeakKind::User {
-            let line_end = text[f.end..].find('\n').map_or(text.len(), |n| f.end + n);
-            let line_start = text[..f.start].rfind('\n').map_or(0, |n| n + 1);
-            let end = path_end(
-                &text[line_start..line_end],
-                f.start - line_start,
-                f.end - line_start,
-            );
-            out.push((f.start..line_start + end, HiddenKind::LocalPath));
-        }
-    }
-    for key in known.external.iter().filter(|k| !k.is_empty()) {
-        for form in [key.clone(), key.replace('/', "\\")] {
-            for (s, m) in text.match_indices(form.as_str()) {
-                out.push((s..s + m.len(), HiddenKind::LocalPath));
-            }
-        }
-    }
     let mut base = 0;
     for full in text.split_inclusive('\n') {
         let line = full.trim_end_matches('\n');
@@ -393,6 +453,11 @@ fn spans(text: &str, known: Known<'_>) -> Vec<(Range<usize>, HiddenKind)> {
                 add(m.range(), HiddenKind::Secret);
             }
         }
+        // Both in order and apart, so one search tells.
+        let inside = |urls: &[Range<usize>], at: usize| {
+            let next = urls.partition_point(|u| u.end <= at);
+            urls.get(next).is_some_and(|u| u.contains(&at))
+        };
         // Addresses: a remote goes whole; another one stays, and nothing in it is a path.
         let mut urls: Vec<Range<usize>> = Vec::new();
         for c in p.url.captures_iter(line) {
@@ -400,12 +465,17 @@ fn spans(text: &str, known: Known<'_>) -> Vec<(Range<usize>, HiddenKind)> {
                 continue;
             };
             let scheme = scheme.as_str().to_lowercase();
+            // `C://Users` is a drive.
+            if scheme.len() == 1 {
+                continue;
+            }
             if matches!(
                 scheme.as_str(),
                 "file" | "vscode" | "vscode-insiders" | "cursor" | "idea" | "zed" | "jetbrains"
             ) {
+                let from = m.start() + scheme.len() + "://".len();
                 add(
-                    m.start()..path_end(line, m.start(), m.end()),
+                    m.start()..path_end(line, m.start(), from),
                     HiddenKind::LocalPath,
                 );
             } else if is_remote(&scheme, m.as_str()) {
@@ -415,39 +485,103 @@ fn spans(text: &str, known: Known<'_>) -> Vec<(Range<usize>, HiddenKind)> {
             urls.push(m.range());
         }
         for m in p.scp.find_iter(line) {
-            if !urls.iter().any(|u| u.contains(&m.start())) {
+            if !inside(&urls, m.start()) {
                 add(m.range(), HiddenKind::RemoteUrl);
             }
         }
         let mut at = 0;
         while let Some(m) = p.path.find_at(line, at) {
-            // Every mark starts with one ASCII byte: a refused one may hide another (`em:/x`).
-            at = m.start() + 1;
-            if urls.iter().any(|u| u.contains(&m.start())) {
+            let lone = matches!(m.as_str(), "/" | "//" | "\\" | "\\\\");
+            // `\\\\nas\\x`, as JSON writes it: a run of the same bar is one mark.
+            let mark_end = if lone {
+                let rest = &line[m.start()..];
+                let bar = rest.chars().next().unwrap_or_default();
+                line.len() - rest.trim_start_matches(bar).len()
+            } else {
+                m.end()
+            };
+            // Every mark starts with one ASCII byte: a refused one may hide another (`em:/x`),
+            // but not in the middle of a run.
+            at = if lone { mark_end } else { m.start() + 1 };
+            if inside(&urls, m.start()) {
                 continue;
             }
+            let rest = &line[mark_end..];
             // A lone bar between words, or the end of one, names no file.
-            let named = line[m.end()..]
-                .starts_with(|c: char| c.is_alphanumeric() || "._-@$%{?".contains(c));
-            let lone = matches!(m.as_str(), "/" | "//" | "\\" | "\\\\");
+            let named = rest.starts_with(|c: char| c.is_alphanumeric() || "._-@$%{?".contains(c));
             // `\(`, `\*`, `\n`: an escape, unless it goes on as a path.
-            let escape = m.as_str() == "\\"
-                && !ROOTS.iter().any(|r| {
-                    line[m.end()..].starts_with(r) && line[m.end() + r.len()..].starts_with('\\')
-                });
+            let escape = mark_end == m.start() + 1
+                && m.as_str() == "\\"
+                && !rest
+                    .split_once('\\')
+                    .is_some_and(|(first, _)| is_root(first, true));
             if (lone && !named) || escape || !starts_path(line, m.start(), m.as_str()) {
                 continue;
             }
-            let end = path_end(line, m.start(), m.end());
-            if m.as_str() == "/" && is_route(&line[..m.start()], &line[m.start()..end]) {
+            if m.as_str() == "/" && is_route(&line[..m.start()], &line[m.start()..]) {
                 continue;
             }
+            // `%TEMP%` and nothing glued to it is whole.
+            let whole = m.as_str().ends_with('%')
+                && !rest
+                    .trim_start_matches('.')
+                    .starts_with(|c: char| c.is_alphanumeric() || "_-%$".contains(c));
+            let end = if whole {
+                mark_end
+            } else {
+                path_end(line, m.start(), mark_end)
+            };
             add(m.start()..end, HiddenKind::LocalPath);
-            at = end.max(m.end());
+            at = end.max(mark_end);
         }
         base += full.len();
     }
+    let places = inspect::find(text, known.places)
+        .into_iter()
+        .filter(|f| f.kind != LeakKind::User)
+        .map(|f| f.start..f.end)
+        .collect();
+    add_paths(text, places, &mut out);
+    let external: BTreeSet<&String> = known.external.iter().filter(|k| !k.is_empty()).collect();
+    let mut external: Vec<Range<usize>> = external
+        .into_iter()
+        .flat_map(|key| inspect::find_path(text, key))
+        .collect();
+    external.sort_by_key(|r| r.start);
+    add_paths(text, external, &mut out);
     out
+}
+
+/// Adds the paths that start with what was `found`, in order. One inside a path of `out` is
+/// already hidden, up to an end that knew where the whole path starts (`'\\?\C:\x'`).
+fn add_paths(text: &str, found: Vec<Range<usize>>, out: &mut Vec<(Range<usize>, HiddenKind)>) {
+    if found.is_empty() {
+        return;
+    }
+    let mut paths: Vec<Range<usize>> = out
+        .iter()
+        .filter(|(_, kind)| *kind == HiddenKind::LocalPath)
+        .map(|(r, _)| r.clone())
+        .collect();
+    paths.sort_by_key(|r| r.start);
+    let mut paths = paths.into_iter().peekable();
+    let (mut hidden_to, mut line) = (0, 0..0);
+    for f in found {
+        while let Some(r) = paths.next_if(|r| r.start <= f.start) {
+            hidden_to = hidden_to.max(r.end);
+        }
+        if f.end <= hidden_to {
+            continue;
+        }
+        if f.end > line.end || line.is_empty() {
+            line.start = text[..f.start].rfind('\n').map_or(0, |n| n + 1);
+            line.end = text[f.end..].find('\n').map_or(text.len(), |n| f.end + n);
+        }
+        let at = line.start;
+        let end = at + path_end(&text[line.clone()], f.start - at, f.end - at);
+        out.push((f.start..end, HiddenKind::LocalPath));
+        hidden_to = end;
+    }
 }
 
 /// `text` with every recognized piece replaced by `mark(kind)`, and how many of each kind.
@@ -612,7 +746,7 @@ mod tests {
     #[test]
     fn absolute_paths_by_shape() {
         for (text, want) in [
-            ("ver /home/bia/x/y.rs:12 ok", "ver [P] ok"),
+            ("ver /home/bia/x/y.rs:12 ok", "ver [P]"),
             ("(/home/bia/x).", "([P])."),
             ("`/home/bia/Meus Docs/nota final.md` ok", "`[P]` ok"),
             ("\"/home/bia/Meus Docs/a b.md\"", "\"[P]\""),
@@ -620,12 +754,13 @@ mod tests {
             ("**/home/bia/x**", "**[P]**"),
             ("X=/opt/acme/bin", "X=[P]"),
             ("em:/srv/acme", "em:[P]"),
-            ("cc -I/usr/include x", "cc -I[P] x"),
+            ("cc -I/usr/include x", "cc -I[P]"),
             ("~/acme/x", "[P]"),
             ("~bia/acme", "[P]"),
-            ("$HOME/acme e ${HOME}/b", "[P] e [P]"),
+            ("$HOME/acme e ${HOME}/b", "[P]"),
+            ("(`$HOME/acme` e `${HOME}/b c`)", "(`[P]` e `[P]`)"),
             (r"%USERPROFILE%\acme", "[P]"),
-            (r"C:\Users\Bia Maria\Docs\x.md fim", "[P] fim"),
+            (r"C:\Users\Bia Maria\Docs\x.md fim", "[P]"),
             (r"C:\Program Files (x86)\Acme\x.exe", "[P]"),
             ("d:/acme/x", "[P]"),
             (r"\\servidor\pasta\x", "[P]"),
@@ -691,11 +826,11 @@ mod tests {
             external: &external,
         };
         let (out, hidden) = redact(
-            "a /dados/Ana Lima/x/y.md b ana\n[p](../../fora/plano.md) e ..\\..\\fora\\plano.md",
+            "a /dados/Ana Lima/x/y.md b ana\nb ana\n[p](../../fora/plano.md) e x\n`..\\..\\fora\\plano.md` e ana",
             known,
             mark,
         );
-        assert_eq!(out, "a [P] b ana\n[p]([P]) e [P]");
+        assert_eq!(out, "a [P]\nb ana\n[p]([P]\n`[P]` e ana");
         assert_eq!(
             hidden,
             [Hidden {
@@ -738,9 +873,330 @@ mod tests {
             for path in written {
                 for tail in ["", "/x.md", r"\x.md"] {
                     let (out, _) = redact(&format!("ver {path}{tail} aqui"), known, mark);
-                    assert_eq!(out, "ver [P] aqui", "{path}{tail}");
+                    assert_eq!(out, "ver [P]", "{path}{tail}");
+                    let (out, _) = redact(&format!("ver `{path}{tail}` aqui"), known, mark);
+                    assert_eq!(out, "ver `[P]` aqui", "{path}{tail}");
                 }
             }
+        }
+    }
+
+    /// Finding of Cipher (v0.4.2): a known folder written in another case, without quotes and
+    /// with several spaces, left part of its name in the text.
+    #[test]
+    fn a_known_windows_folder_in_another_case_leaves_no_piece() {
+        let places: Vec<_> = inspect::forms(std::path::Path::new(
+            r"\\?\C:\Users\Ana Maria de Souza Lima\Cliente Novo Sul Alfa",
+        ))
+        .into_iter()
+        .map(|f| (LeakKind::Repository, f))
+        .collect();
+        let known = Known {
+            places: &places,
+            external: &[],
+        };
+        for text in [
+            r"ver c:\users\ana maria de souza lima\cliente novo sul alfa",
+            r"ver C:/USERS/Ana Maria de Souza Lima\CLIENTE NOVO SUL ALFA\Plano Geral Dois.md",
+            r"ver c:\\users\\ana maria de souza lima\\cliente novo sul alfa",
+        ] {
+            assert_eq!(redact(text, known, mark).0, "ver [P]", "{text}");
+        }
+    }
+
+    /// Places as the app gives them, for a Windows folder, a network one, WSL and Linux.
+    fn places_of(roots: &[&str]) -> Vec<(LeakKind, String)> {
+        roots
+            .iter()
+            .flat_map(|r| inspect::forms(std::path::Path::new(r)))
+            .map(|f| (LeakKind::Repository, f))
+            .collect()
+    }
+
+    #[test]
+    fn a_path_goes_to_an_end_that_is_certain() {
+        let places = places_of(&[
+            r"\\?\C:\Users\Ana Lima\Cliente Sul Alfa",
+            r"\\?\UNC\nas\Dados Gerais\Cliente Sul",
+            r"\\wsl.localhost\Ubuntu 24\home\ana\Cliente Sul",
+            "/dados/Ana Lima/Cliente Sul",
+            r"\\?\D:\Straße Ünï\İzmir Ação",
+        ]);
+        let external = vec!["../../../Ana".to_owned()];
+        let known = Known {
+            places: &places,
+            external: &external,
+        };
+        for (text, want) in [
+            // Case, separators, spaces in the middle and in the last name.
+            (r"c:\users\ana lima\cliente sul alfa", "[P]"),
+            (
+                r"C:/Users\ANA LIMA/cliente sul alfa\Plano Geral Dois",
+                "[P]",
+            ),
+            (r"ver C:\Users\Ana Lima\Cliente Sul Alfa ontem", "ver [P]"),
+            (
+                r"C:\Users\Outra Pessoa Aqui Mesmo\Nome De Pasta Longo",
+                "[P]",
+            ),
+            (r"C:/Outra Pasta/Nome De Pasta Longo", "[P]"),
+            ("C://Outra Pasta/Nome De Pasta Longo", "[P]"),
+            ("/outra/Pasta De Nome Bem Longo Mesmo", "[P]"),
+            ("/dados/Ana Lima/Cliente Sul/Plano Geral Dois", "[P]"),
+            ("/dados//Ana Lima/Cliente Sul", "[P]"),
+            (r"\/dados\/Ana Lima\/Cliente Sul\/x", "[P]"),
+            // JSON.
+            (
+                r#"{"p":"c:\\Users\\ana lima\\Cliente Sul Alfa\\a b","q":1}"#,
+                r#"{"p":"[P]","q":1}"#,
+            ),
+            (
+                r#"{"p":"\\\\outro\\Pasta Geral\\a b","q":1}"#,
+                r#"{"p":"[P]","q":1}"#,
+            ),
+            (
+                r#"{"p":"\\\\NAS\\dados gerais\\cliente sul"}"#,
+                r#"{"p":"[P]"}"#,
+            ),
+            // Network folders and WSL.
+            (r"\\NAS\dados gerais\CLIENTE SUL\a b c", "[P]"),
+            (r"//nas\Dados Gerais/Cliente Sul", "[P]"),
+            (r"\\?\unc\NAS\Dados Gerais\Cliente Sul fim", "[P]"),
+            (r"\\WSL.LOCALHOST\ubuntu 24\home\ana\cliente sul", "[P]"),
+            (r"\\wsl.localhost\Outra Distro\home\x y\z w", "[P]"),
+            (r"\\?\C:\Outra Pasta\Nome Bem Longo", "[P]"),
+            (r"\users\Ana Lima\Cliente Sul", "[P]"),
+            // Letters that change size in another case, before and inside.
+            (r"İẞŉß d:\STRASSE x", "İẞŉß [P]"),
+            (r"İẞŉß d:\STRAẞE ÜNÏ\İZMIR AÇÃO\ŉ ß", "İẞŉß [P]"),
+            (r"ŉ `d:\straße ünï\İzmir ação` ŉİ", "ŉ `[P]` ŉİ"),
+            // Quotes.
+            (r"em 'c:\users\Ana Lima\x y' ok", "em '[P]' ok"),
+            (r#"em "c:\users\Ana Lima\x y" ok"#, r#"em "[P]" ok"#),
+            (r"em `c:\users\Ana Lima\x y` ok", "em `[P]` ok"),
+            (r"r'C:\a b\c d', 'C:\e f', 'x'", "r'[P]', '[P]', 'x'"),
+            (r"'\\?\C:\Users\Ana Lima\Cliente Sul Alfa' ok", "'[P]' ok"),
+            (
+                "'file:///C:/Users/Ana Lima/Cliente Sul Alfa' ok",
+                "'[P]' ok",
+            ),
+            // Quotes that mislead.
+            (r"'C:\Users\O'Brien Files\x'", "'[P]'"),
+            (r"'C:\Users\O'Brien Files\x' ok", "'[P]' ok"),
+            (r"'C:\Users\O'Brien Files\x", "'[P]"),
+            (r"C:\Users\O'Brien Files\x y", "[P]"),
+            (r"'C:\Users\The Boss' Files (x86)', ok", "'[P]', ok"),
+            (r"'C:\Users\The Boss' Files\x' ok", "'[P]' ok"),
+            (r"'C:\Users\The Boss' Files\x", "'[P]"),
+            ("'/music/Rock 'n' Roll Geral/x y' ok", "'[P]' ok"),
+            ("'/home/a b'/c d/e", "'[P]"),
+            (r"`C:\Users\O`Brien Files\x` ok", "`[P]` ok"),
+            (r"`C:\Users\Ana Lima\x y", "`[P]"),
+            (r#""C:\Users\Ana Lima\x y"#, r#""[P]"#),
+            (r#""C:\Program Files"\Nome Longo\x y"#, r#""[P]"#),
+            ("água d'água /home/bia/Meus Docs", "água d'água [P]"),
+            // Markdown, HTML and tables.
+            (r"[x](C:\a b\c)", "[x]([P])"),
+            (r"[x](C:\a b (x86)\c d) ok", "[x]([P]"),
+            (r"[x](<C:\a b\c d>) ok", "[x](<[P]>) ok"),
+            (r"| C:\a b\c d | ok |", "| [P] | ok |"),
+            ("<p>/home/bia/Meus Docs</p> ok", "<p>[P]</p> ok"),
+            (r"C:\Users\<nome>\Cliente Sul\x y", "[P]"),
+            ("/home/<nome>/Cliente Sul", "[P]"),
+            (r"**\\outro\Pasta Geral\a b** ok", "**[P]"),
+            (r"**fim**\\n\\nsegue", r"**fim**\\n\\nsegue"),
+            // Other marks.
+            ("~/Meus Docs/Nome Bem Longo", "[P]"),
+            (r"~\Meus Docs\Nome Bem Longo", "[P]"),
+            (r"%UserProfile%\Meus Docs\Nome Bem Longo", "[P]"),
+            (r"$env:USERPROFILE\Meus Docs\Nome Bem Longo", "[P]"),
+            ("a pasta %TEMP% fica cheia", "a pasta [P] fica cheia"),
+            ("file:///C:/Meus Docs/Nome Bem Longo", "[P]"),
+            ("[x](vscode://file/c:/Meus Docs/Nome Longo)", "[x]([P])"),
+            ("ver ../../../Ana Lima/Cliente Sul", "ver [P]"),
+            (r"ver ..\..\../Ana Lima\Cliente Sul", "ver [P]"),
+            // Where the end is certain, the rest stays.
+            ("/home/bia/x y\tok", "[P]\tok"),
+            ("/home/bia/x y.  \r\nok", "[P].  \r\nok"),
+            ("/home/bia/x y\rok", "[P]\rok"),
+            ("a\n/home/bia/x y\nb", "a\n[P]\nb"),
+            (
+                "GET /api/x e /v1/y e /home/bia/x",
+                "GET /api/x e /v1/y e [P]",
+            ),
+            ("POST /v1/x, ver C:\\a b", "POST /v1/x, ver [P]"),
+        ] {
+            assert_eq!(redact(text, known, mark).0, want, "{text}");
+        }
+    }
+
+    /// Every mix of root, names, separator, case and what is around: no name may stay. The names
+    /// are in none of the words around, and a name with a quote is not put inside the same one
+    /// when nothing tells it from the closing quote.
+    #[test]
+    fn no_name_of_a_path_stays_in_any_mix() {
+        let names = [
+            "Zeta Um",
+            "O'Brix",
+            "Boss' Kappa",
+            "Rock 'n' Wolf",
+            "Ação Ünix",
+            "İxmir",
+            "ẞtrax",
+            "Corp (x86)",
+            "Vila, Nova; Sete",
+            "a.b-c_Delta",
+            "Quux",
+            "Tres Nomes Juntos Kilo",
+        ];
+        let pieces = |name: &str| -> Vec<String> {
+            name.to_lowercase()
+                .split(|c: char| !c.is_alphanumeric())
+                .filter(|w| w.chars().count() > 2)
+                .map(str::to_owned)
+                .collect()
+        };
+        let roots = [
+            (r"C:\", true),
+            (r"\\?\C:\", true),
+            (r"\\nas\", true),
+            (r"\\?\UNC\nas\", true),
+            (r"\\wsl.localhost\Ubuntu\", true),
+            ("/dados/", false),
+            ("/home/", false),
+        ];
+        let around = [
+            ("", ""),
+            ("ver ", ""),
+            ("ver ", " e segue"),
+            ("ver ", ", e segue."),
+            ("(", ")"),
+            ("[x](", ")"),
+            ("[x](", ") e segue"),
+            ("'", "'"),
+            ("'", "' e segue"),
+            ("em '", "', 'outro' e segue"),
+            ("\"", "\""),
+            ("\"", "\" e segue"),
+            ("`", "` e segue"),
+            ("{\"p\":\"", "\",\"q\":1}"),
+            ("| ", " | outro |"),
+            ("<b>", "</b> e segue"),
+            ("**", "** e segue"),
+            ("d'água e \"aspas\" ", ""),
+            ("İẞŉ ", ""),
+            ("'", ""),
+            ("`", ""),
+        ];
+        let (mut next, mut tried) = (7_u32, 0);
+        let mut pick = |n: usize| {
+            next = next.wrapping_mul(1_103_515_245).wrapping_add(12_345);
+            (next >> 16) as usize % n
+        };
+        for _ in 0..4_000 {
+            let (root, windows) = roots[pick(roots.len())];
+            let path: Vec<&str> = (0..=pick(3)).map(|_| names[pick(names.len())]).collect();
+            let whole = format!("{root}{}", path.join(if windows { "\\" } else { "/" }));
+            // The path as the text writes it.
+            let (case, bars) = (pick(4), pick(5));
+            let mut written = String::new();
+            for c in whole.chars() {
+                match c {
+                    '\\' | '/' if bars == 1 && windows => written.push('/'),
+                    '\\' | '/' if bars == 2 => written.extend([c, c]),
+                    '\\' if bars == 3 && written.contains(char::is_alphabetic) => {
+                        written.push(['/', '\\'][pick(2)]);
+                    }
+                    _ if !windows => written.push(c),
+                    _ if case == 1 => written.extend(c.to_lowercase().take(1)),
+                    _ if case == 2 && c.to_uppercase().count() == 1 => {
+                        written.extend(c.to_uppercase());
+                    }
+                    _ if case == 3 && pick(2) == 0 => {
+                        written.push(c.to_ascii_uppercase());
+                    }
+                    _ => written.push(c),
+                }
+            }
+            let (before, mut after) = around[pick(around.len())];
+            // The limit at the top of this file: that `'` reads as the closing one.
+            if (before, after) == ("'", "") && path.last() == Some(&"Boss' Kappa") {
+                after = "'";
+            }
+            let text = format!("{before}{written}{after}");
+            // Known whole, up to one of its folders, or only by its shape.
+            // (`**/dados` by its shape is a glob, so there it is always known.)
+            let places = match pick(3) {
+                0 if (before, root) != ("**", "/dados/") => vec![],
+                1 => places_of(&[&whole]),
+                _ => places_of(&[&format!("{root}{}", path[0])]),
+            };
+            let known = Known {
+                places: &places,
+                external: &[],
+            };
+            let (out, hidden) = redact(&text, known, mark);
+            let low = out.to_lowercase();
+            for piece in path.iter().flat_map(|n| pieces(n)) {
+                assert!(!low.contains(&piece), "{piece}: {text} -> {out}");
+            }
+            assert_eq!(hidden.len(), 1, "{text} -> {out}");
+            assert!(out.starts_with(before), "{text} -> {out}");
+            tried += 1;
+        }
+        assert_eq!(tried, 4_000);
+    }
+
+    #[test]
+    fn text_without_a_path_is_the_same_byte_by_byte() {
+        let places = places_of(&[r"\\?\C:\Users\Ana Lima", "/dados/Ana Lima", r"\\nas\x y"]);
+        let external = vec!["../../../../fora/x.md".to_owned()];
+        let known = Known {
+            places: &places,
+            external: &external,
+        };
+        for text in [
+            "QUANDO a Ana Lima abre c: ou C : ENTÃO segue\r\n\r\n  - d'água 'x' \"y\" `z`\t|\n",
+            "src/Ana Lima/x.md, ../irmao/b c.md:12 e dados/Ana Lima",
+            "GET /tokens/{id} e /api/x y, https://nas.example/x?p=/a/b c",
+            "/DADOS e/ou Ana, 1/2, <b>İẞŉß</b> <br/> // fim \\ fim \\\\",
+        ] {
+            // `/DADOS` has the shape of a path, though not the case of the folder.
+            let want = text.replace("/DADOS e/ou Ana, 1/2", "[P]");
+            assert_eq!(redact(text, known, mark).0, want);
+        }
+        let (out, hidden) = redact("nada\r\naqui\r\n", known, mark);
+        assert_eq!((out.as_str(), hidden.len()), ("nada\r\naqui\r\n", 0));
+    }
+
+    /// A quadratic step would not end on these.
+    #[test]
+    fn a_huge_line_ends() {
+        let places = places_of(&[r"\\?\C:\Users\Ana Lima", "/dados/Ana Lima", r"\\nas\x y"]);
+        let known = Known {
+            places: &places,
+            external: &[],
+        };
+        for piece in [
+            "/",
+            "\\",
+            "\\/",
+            "'",
+            "\"",
+            "C:",
+            "c:\\",
+            "a'b ",
+            "'C:\\a' ",
+            "`c:\\users\\ana lima` ",
+            "https://a.example/b ",
+            "/api/x ",
+            "İ",
+            " ' ",
+            "%a% ",
+        ] {
+            let text = piece.repeat(200_000 / piece.len());
+            let (out, _) = redact(&text, known, mark);
+            assert!(!out.contains("lima"));
         }
     }
 }
