@@ -1,6 +1,6 @@
 import { type KeyboardEvent, useEffect, useRef, useState } from "react";
 import { formatNumber, t } from "../../lib/i18n";
-import { errorText as refusalText } from "../../lib/i18n/errors";
+import { errorDetail, errorText as refusalText, userStateReason } from "../../lib/i18n/errors";
 import type { StatusError, WatchStatus } from "../../lib/ipc";
 import { type DotTone, StatusDot, tooltipProps } from "../../ui";
 import { useZoom } from "../../app/zoom";
@@ -22,8 +22,11 @@ function errorText(error: StatusError): string {
       return t("statusbar.watchStart", { message: error.message });
     case "user_state_full":
       return t("statusbar.userStateFull");
-    case "user_state_denied":
-      return t("statusbar.userStateDenied");
+    case "user_state_denied": {
+      // On Windows also a refused location (SKI-50): the bar says what is wrong with it.
+      const reason = userStateReason(error);
+      return reason === null ? t("statusbar.userStateDenied") : t("statusbar.userStateRefused", { reason });
+    }
     case "user_state_failed":
       return t("statusbar.userStateFailed");
     default:
@@ -172,7 +175,7 @@ export function WorkspaceStatus() {
             ) : null}
             {error !== null && stored !== null ? " · " : null}
             {stored !== null ? (
-              <span role="status" className="text-warn" title={storage?.message}>
+              <span role="status" className="text-warn" title={storage ? errorDetail(storage) : undefined}>
                 {stored}
               </span>
             ) : null}

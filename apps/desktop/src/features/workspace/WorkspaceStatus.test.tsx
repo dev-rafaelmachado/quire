@@ -87,11 +87,31 @@ describe("status bar (WAT-03)", () => {
     render(<WorkspaceStatus />);
     const warning = screen.getByRole("status");
     expect(warning.textContent).toBe("Estado local não gravado: disco cheio");
-    expect(warning.getAttribute("title")).toBe("local state: cannot write seen.sqlite for acme/a/spec.md: disk full");
+    expect(warning.getAttribute("title")).toBe("O Quire não conseguiu gravar o histórico do que você viu de a/spec.md (disco cheio).");
     act(() => useWorkspace.setState({ storage: { code: "user_state_denied", message: "x" } }));
     expect(screen.getByRole("status").textContent).toBe("Estado local não gravado: sem permissão");
     act(() => useWorkspace.setState({ storage: null }));
     expect(screen.queryByRole("status")).toBeNull();
+  });
+
+  it("says why a Windows location was refused, in the app's language (WIN-05)", () => {
+    const refused = (reason: string) => ({ code: "user_state_denied", message: `local state: cannot write user-state: ${reason}` });
+    useWorkspace.setState({ watch: healthy, storage: refused("not on a local disk") });
+    render(<WorkspaceStatus />);
+    const shown = () => screen.getByRole("status");
+    expect(shown().textContent).toBe("Estado local não gravado: a pasta não está num disco deste computador com controle de acesso");
+    expect(shown().getAttribute("title")).toBe(
+      "O Quire não conseguiu gravar a pasta do estado local (a pasta não está num disco deste computador com controle de acesso).",
+    );
+    for (const [reason, text] of [
+      ["reached through a link", "um link no caminho leva a pasta para outro lugar"],
+      ["shared with other users", "outros usuários têm controle sobre o local"],
+      ["not private", "não deu para limitar o acesso ao seu usuário"],
+      ["no permission", "sem permissão"],
+    ] as const) {
+      act(() => useWorkspace.setState({ storage: refused(reason) }));
+      expect(shown().textContent).toBe(`Estado local não gravado: ${text}`);
+    }
   });
 });
 

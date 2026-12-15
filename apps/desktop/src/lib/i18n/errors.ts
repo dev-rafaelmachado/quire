@@ -21,11 +21,13 @@ export function failureReason(reason: string): string {
   return reason in ptBR.errors ? errorText({ code: reason }) : reason;
 }
 
-const USER_STATE = /^local state: cannot (read|write) (\S+?)(?: for (.+))?: (disk full|no permission|not private|shared with other users|write failed|read failed)$/;
+const USER_STATE = /^local state: cannot (read|write) (\S+?)(?: for (.+))?: (disk full|no permission|not private|not on a local disk|reached through a link|shared with other users|write failed|read failed)$/;
 const REASON = {
   "disk full": "errors.userStateReasonFull",
   "no permission": "errors.userStateReasonDenied",
   "not private": "errors.userStateReasonPrivate",
+  "not on a local disk": "errors.userStateReasonNotLocal",
+  "reached through a link": "errors.userStateReasonLink",
   "shared with other users": "errors.userStateReasonShared",
   "write failed": "errors.userStateReasonWrite",
   "read failed": "errors.userStateReasonRead",
@@ -36,6 +38,13 @@ const WHAT: Record<string, MessageKey> = {
   "navigation.json": "errors.userStateWhatNavigation",
   "user-state": "errors.userStateWhatFolder",
 };
+
+/** Why the local state could not be read or written, in the app's language. `null` for any other
+ *  error or a message it cannot read. */
+export function userStateReason(error: Pick<CmdError, "code" | "message">): string | null {
+  const reason = error.code.startsWith("user_state_") ? USER_STATE.exec(error.message)?.[4] : undefined;
+  return reason === undefined ? null : t(REASON[reason as keyof typeof REASON]);
+}
 
 /** A local state failure as a clause in the app's language, to follow "Não deu para …:":
  *  what the app could not read or write, said by what it keeps, and why. `null` for any other
