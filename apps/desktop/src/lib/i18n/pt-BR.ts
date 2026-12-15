@@ -444,6 +444,11 @@ export const ptBR = {
     ambiguous_hash: "o hash é ambíguo: mais de um commit começa com ele",
     content_not_local:
       "parte deste histórico não está nesta máquina (clone parcial). O Quire não baixa nada: abra o commit com o git no terminal e tente de novo",
+    partial_clone_old_git:
+      "este clone é parcial: parte do conteúdo ficou de fora. Para ler o histórico sem baixar nada, o Quire precisa do git 2.45.1 ou mais novo",
+    clone_not_checked:
+      "não deu para confirmar que este clone está completo, então nada do histórico foi lido. Com o git 2.45.1 ou mais novo, o Quire lê sem baixar nada",
+    gitFound: "{reason}. Versão encontrada: {found}",
     git_failed: "o git falhou ao ler o histórico",
     unknown: "Erro inesperado",
     details: "Detalhes",

@@ -19,9 +19,12 @@ function when(c: Commit): string {
   return formatWhen(commitDate(c.time));
 }
 
+/** The errors that can pass: by waiting, by bringing the content or with a newer `git`. */
+const CAN_RETRY = ["git_timeout", "git_failed", "cancelled", "content_not_local", "partial_clone_old_git", "clone_not_checked"];
+
 /** An error with "Tentar de novo" for the ones that can pass (HIS-06). */
 function Failure({ error, onRetry }: { error: CmdError; onRetry: () => void }) {
-  const retry = ["git_timeout", "git_failed", "cancelled", "content_not_local"].includes(error.code);
+  const retry = CAN_RETRY.includes(error.code);
   return (
     <div role="alert" className="flex flex-wrap items-center gap-2 px-3 py-2 text-[13px] text-warn">
       <ErrorText error={error} />
