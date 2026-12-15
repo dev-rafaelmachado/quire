@@ -61,7 +61,7 @@ jobs:
           "cores: $env:NUMBER_OF_PROCESSORS; temp: $env:TEMP"
           try { "realtime protection: $((Get-MpComputerStatus).RealTimeProtectionEnabled)" } catch { "defender: $_" }
           where.exe git
-          foreach ($g in (where.exe git) + 'C:\Program Files\Git\mingw64\bin\git.exe') {
+          foreach ($g in @(where.exe git) + 'C:\Program Files\Git\mingw64\bin\git.exe') {
             if (-not (Test-Path $g)) { continue }
             foreach ($a in @(@('--version'), @('rev-parse', '--git-dir'))) {
               $t = 1..40 | ForEach-Object { (Measure-Command { & $g @a | Out-Null }).TotalMilliseconds } | Sort-Object
