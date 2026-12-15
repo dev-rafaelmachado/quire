@@ -499,13 +499,16 @@ fn dif_06_a_link_out_of_the_worktree_is_not_followed() {
 
 type Snapshot = BTreeMap<PathBuf, (Option<Vec<u8>>, std::time::SystemTime)>;
 
-/// Every path under `root`, with its content and date.
+/// Every path under `root`, with its content and date. The date comes from the file or folder
+/// itself (a link is not followed): on Windows `DirEntry::metadata` gives the copy kept in the
+/// parent folder, which NTFS updates later, so a date from before the first snapshot may show up
+/// only in the second.
 fn snapshot(root: &Path) -> Snapshot {
     let mut out = Snapshot::new();
     let mut todo = vec![root.to_path_buf()];
     while let Some(dir) = todo.pop() {
         for e in fs::read_dir(dir).unwrap().flatten() {
-            let modified = e.metadata().unwrap().modified().unwrap();
+            let modified = fs::symlink_metadata(e.path()).unwrap().modified().unwrap();
             let file = e.file_type().unwrap().is_file();
             if e.file_type().unwrap().is_dir() {
                 todo.push(e.path());

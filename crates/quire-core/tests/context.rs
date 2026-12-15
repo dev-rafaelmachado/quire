@@ -11,7 +11,7 @@ use quire_core::context::{
     ContextError, ContextFreshness, ContextOptions, ContextSource, ContextTarget, CopyContext,
     Locale, build, freshness,
 };
-use quire_core::inspect::LeakKind;
+use quire_core::inspect::{self, LeakKind};
 use quire_core::preset::Preset;
 use quire_core::redact::HiddenKind;
 
@@ -99,13 +99,17 @@ fn copy(spec: &str, tasks: &str) -> Copy {
         &root.join(".specs/STATE.md"),
         "# Estado\n\n- **AD-001**: CONTEUDO-DA-DECISAO\n",
     );
+    // Each folder in all its forms, as the app gives them.
+    let mut places = vec![(LeakKind::User, "bia".to_owned())];
+    for (kind, path) in [
+        (LeakKind::Instance, &dir),
+        (LeakKind::Repository, &root),
+        (LeakKind::Home, &base),
+    ] {
+        places.extend(inspect::forms(path).into_iter().map(|f| (kind, f)));
+    }
     Copy {
-        places: vec![
-            (LeakKind::Instance, dir.to_string_lossy().into_owned()),
-            (LeakKind::Repository, root.to_string_lossy().into_owned()),
-            (LeakKind::Home, base.to_string_lossy().into_owned()),
-            (LeakKind::User, "bia".to_owned()),
-        ],
+        places,
         _tmp: tmp,
         base,
         root,
@@ -431,19 +435,32 @@ fn both_languages_have_the_same_shape() {
     );
 }
 
+/// `path` without the verbatim prefix that `canonicalize` gives on Windows.
+fn plain(path: &Path) -> String {
+    let path = path.to_string_lossy();
+    path.strip_prefix(r"\\?\").unwrap_or(&path).to_owned()
+}
+
+/// How many times `path` is in `text` in any form: verbatim, plain, with `\` or with `/`. The
+/// verbatim form has the plain one inside it.
+fn times(text: &str, path: &Path) -> usize {
+    let slashes = |s: &str| s.replace('\\', "/");
+    slashes(text).matches(&slashes(&plain(path))).count()
+}
+
 #[test]
 fn ctx_02_absolute_path_only_when_asked_and_only_of_the_copy() {
     let tasks = TASKS.replace("o teste passa", "ver `/home/MARCA/outro.md` aqui");
     let c = copy(SPEC, &tasks);
-    let root = c.root.to_string_lossy().into_owned();
     for t in [ContextTarget::Spec, task("T2"), criterion("TOK-01")] {
         let off = c.build(&t, &PT).unwrap();
-        assert!(!off.text.contains(&root));
+        assert_eq!(times(&off.text, &c.root), 0, "{}", off.text);
         let on = c.build(&t, &PT_ABSOLUTE).unwrap();
-        let line = format!("Pasta da cópia: {root}\n");
+        let line = format!("Pasta da cópia: {}\n", plain(&c.root));
         // The option adds one line and changes nothing else.
         assert_eq!(on.text.replacen(&line, "", 1), off.text);
         assert!(on.text.contains(&line) && !on.text.contains("MARCA"));
+        assert_eq!(times(&on.text, &c.root), 1, "{}", on.text);
         assert_eq!(on.hidden, off.hidden);
         let before = on.text.split_once(&line).unwrap().0;
         let last = before.lines().last().unwrap();
@@ -452,17 +469,19 @@ fn ctx_02_absolute_path_only_when_asked_and_only_of_the_copy() {
             "{last}"
         );
     }
-    // The copy's own path in the source is hidden too, with the option on.
-    let c2 = copy(SPEC, TASKS);
-    let own = TASKS.replace("o teste passa", &format!("ver {}/x.md", c2.root.display()));
-    fs::write(c2.dir.join("tasks.md"), own).unwrap();
-    let on = c2.build(&task("T2"), &PT_ABSOLUTE).unwrap();
-    assert_eq!(on.text.matches(&*c2.root.to_string_lossy()).count(), 1);
-    assert!(
-        on.text.contains("- ver [oculto: caminho local]\n"),
-        "{}",
-        on.text
-    );
+    // The copy's own path in the source is hidden too, in every form, with the option on or off.
+    let c = copy(SPEC, TASKS);
+    let verbatim = c.root.to_string_lossy().into_owned();
+    for form in [verbatim, plain(&c.root), plain(&c.root).replace('\\', "/")] {
+        let own = TASKS.replace("o teste passa", &format!("ver {form}/x.md"));
+        assert_eq!(times(&own, &c.root), 1, "{own}");
+        fs::write(c.dir.join("tasks.md"), own).unwrap();
+        for (options, written) in [(PT, 0), (PT_ABSOLUTE, 1)] {
+            let got = c.build(&task("T2"), &options).unwrap().text;
+            assert_eq!(times(&got, &c.root), written, "{got}");
+            assert!(got.contains("- ver [oculto: caminho local]\n"), "{got}");
+        }
+    }
 }
 
 /// Folders whose names have spaces: only knowing them tells where an unquoted path ends.

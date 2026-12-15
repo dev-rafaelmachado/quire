@@ -704,4 +704,43 @@ mod tests {
             }]
         );
     }
+
+    /// The index keeps a Windows folder in the verbatim form; a spec brings it as people write
+    /// it. The names have spaces, so the shape of the path alone does not tell where it ends.
+    #[test]
+    fn a_known_windows_folder_is_hidden_in_every_form() {
+        for (root, written) in [
+            (
+                r"\\?\C:\Users\Ana Maria Lima\wt\a b c",
+                [
+                    r"\\?\C:\Users\Ana Maria Lima\wt\a b c",
+                    r"C:\Users\Ana Maria Lima\wt\a b c",
+                    "C:/Users/Ana Maria Lima/wt/a b c",
+                ],
+            ),
+            (
+                r"\\?\UNC\nas\Ana Maria Lima\a b c",
+                [
+                    r"\\?\UNC\nas\Ana Maria Lima\a b c",
+                    r"\\nas\Ana Maria Lima\a b c",
+                    "//nas/Ana Maria Lima/a b c",
+                ],
+            ),
+        ] {
+            let places: Vec<_> = inspect::forms(std::path::Path::new(root))
+                .into_iter()
+                .map(|f| (LeakKind::Repository, f))
+                .collect();
+            let known = Known {
+                places: &places,
+                external: &[],
+            };
+            for path in written {
+                for tail in ["", "/x.md", r"\x.md"] {
+                    let (out, _) = redact(&format!("ver {path}{tail} aqui"), known, mark);
+                    assert_eq!(out, "ver [P] aqui", "{path}{tail}");
+                }
+            }
+        }
+    }
 }

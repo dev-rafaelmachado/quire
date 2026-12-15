@@ -61,6 +61,9 @@ Windows installer accepts only numeric versions.
   reference does not work instead of showing a code. With `--format json` the code is still in
   `params.reason`; a target that is a folder or a special file now has the code `not_a_file`
   instead of `missing_file`.
+- **Windows, a project in a network or WSL folder:** its path in the form people write
+  (`\\server\share\...`) is now recognized as a local path, also when its names have spaces, by the
+  check of the HTML export and by the filter of the context, which also writes it in that form.
 - **Special files (SKI-49):** a named pipe, socket or device in a spec folder is never opened,
   and the app says it was not read. `quire lint` names it and exits with 3.
 - **Windows, the local state (SKI-50):** Quire now checks every folder from the root of the disk
