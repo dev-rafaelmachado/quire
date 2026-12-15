@@ -510,6 +510,10 @@ export const ptBR = {
     toggle_moved: "a tarefa mudou de lugar ou de estado no tasks.md",
     toggle_not_utf8: "o tasks.md não está em UTF-8",
     invalid: "pedido inválido",
+    missing: "o arquivo não existe nesta cópia",
+    changed: "o arquivo mudou enquanto era lido; tente de novo",
+    task_not_found: "esta cópia não tem uma tarefa com esse id",
+    criterion_not_found: "esta cópia não tem um critério com esse id",
   },
   editor: {
     modeLabel: "Modo do arquivo",

@@ -7,6 +7,7 @@
 mod cli;
 mod cli_delivery;
 mod commands;
+mod context_view;
 mod edit;
 mod events;
 mod export_view;
@@ -94,6 +95,8 @@ fn specta_builder() -> tauri_specta::Builder<Rt> {
             triage_view::triage_queue,
             triage_view::triage_resolve::<Rt>,
             triage_view::triage_compare::<Rt>,
+            context_view::copy_context,
+            context_view::copy_context_current,
         ])
         .events(tauri_specta::collect_events![
             events::ScanProgress,
@@ -2896,6 +2899,59 @@ mod tests {
             .filter(|k| main.get(*k) != ext.get(*k))
             .collect();
         assert_eq!(differ, ["tasks.md"]);
+    }
+
+    #[test]
+    fn copy_context_over_ipc() {
+        // SKI-44: the text of one copy, relative by default; a changed file makes it stale.
+        let (app, webview, _tmp) = app_on_fixtures("copy-context");
+        scan_and_wait(&app, &webview);
+        let (id, dir) = acme_142(&webview);
+        let root = dir.ancestors().nth(3).unwrap().to_path_buf();
+        let root_text = root.to_string_lossy().into_owned();
+        let options = |absolute: bool| json!({ "locale": "pt-BR", "absolutePath": absolute });
+        let build = |target: Value, options: Value| {
+            invoke(
+                &webview,
+                "copy_context",
+                json!({ "instanceId": id, "target": target, "options": options }),
+            )
+        };
+        let spec = build(json!({ "kind": "spec" }), options(false)).unwrap();
+        let text = spec["text"].as_str().unwrap();
+        assert!(text.contains("\nPasta: .specs/features/acme-142-service-tokens/\n"));
+        assert!(!text.contains(&root_text), "{text}");
+        let task = json!({ "kind": "task", "id": "T1" });
+        let on = build(task.clone(), options(true)).unwrap();
+        assert_eq!(on["text"].as_str().unwrap().matches(&*root_text).count(), 1);
+        let code = |target: Value| build(target, options(false)).unwrap_err()["code"].clone();
+        assert_eq!(
+            code(json!({ "kind": "task", "id": "T99" })),
+            "task_not_found"
+        );
+        assert_eq!(
+            code(json!({ "kind": "criterion", "id": "TOK-99" })),
+            "criterion_not_found"
+        );
+        // The option is off when the interface does not send it (CTX-02).
+        let default = build(task.clone(), json!({ "locale": "en" })).unwrap();
+        assert!(!default["text"].as_str().unwrap().contains(&root_text));
+
+        let off = build(task.clone(), options(false)).unwrap();
+        let current = || {
+            invoke(
+                &webview,
+                "copy_context_current",
+                json!({ "instanceId": id, "target": task, "options": options(false), "version": off["version"] }),
+            )
+            .unwrap()["kind"]
+                .clone()
+        };
+        assert_eq!(current(), "current");
+        let spec_md = dir.join("spec.md");
+        let before = std::fs::read_to_string(&spec_md).unwrap();
+        std::fs::write(&spec_md, format!("{before}\nMais uma linha.\n")).unwrap();
+        assert_eq!(current(), "stale");
     }
 
     #[test]

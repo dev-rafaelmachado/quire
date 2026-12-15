@@ -237,6 +237,13 @@ export const commands = {
 	 *  requested so the queue follows. Never another copy.
 	 */
 	triageCompare: (target: PairTarget, options?: InvokeOptions) => __TAURI_INVOKE<PairResolutionView_Serialize>("triage_compare", { target }, options),
+	/**  The text of a spec, a task or a criterion of one copy (CTX-01), already filtered. */
+	copyContext: (instanceId: number, target: ContextTarget, options: ContextOptions_Deserialize, _options?: InvokeOptions) => __TAURI_INVOKE<CopyContext>("copy_context", { instanceId, target, options }, _options),
+	/**
+	 *  Whether the text reviewed as `version` is still the one to copy (CTX-05). Takes what was given
+	 *  to [`copy_context`].
+	 */
+	copyContextCurrent: (instanceId: number, target: ContextTarget, options: ContextOptions_Deserialize, version: string, _options?: InvokeOptions) => __TAURI_INVOKE<ContextFreshness>("copy_context_current", { instanceId, target, options, version }, _options),
 };
 
 /** Events */
@@ -467,6 +474,44 @@ export type ConfigView_Serialize = {
 	recents: number,
 };
 
+/**  Whether a reviewed text still matches its source. */
+export type ContextFreshness = 
+/**  What was reviewed can be copied. */
+{ kind: "current" } | 
+/**  The source changed: refresh and review again before copying. */
+{ kind: "stale" } | 
+/**  The text can no longer be built: the task is gone, the file is unreadable. */
+{ kind: "unavailable"; reason: string };
+
+/**
+ *  Options of one preview. `absolute_path` starts off in every preview (CTX-02): nothing here
+ *  remembers it.
+ */
+export type ContextOptions = ContextOptions_Serialize | ContextOptions_Deserialize;
+
+/**
+ *  Options of one preview. `absolute_path` starts off in every preview (CTX-02): nothing here
+ *  remembers it.
+ */
+export type ContextOptions_Deserialize = {
+	locale: Locale,
+	/**  Adds the absolute path of the selected copy, and nothing else. */
+	absolutePath?: boolean,
+};
+
+/**
+ *  Options of one preview. `absolute_path` starts off in every preview (CTX-02): nothing here
+ *  remembers it.
+ */
+export type ContextOptions_Serialize = {
+	locale: Locale,
+	/**  Adds the absolute path of the selected copy, and nothing else. */
+	absolutePath: boolean,
+};
+
+/**  What to describe. */
+export type ContextTarget = { kind: "spec" } | { kind: "task"; id: string } | { kind: "criterion"; id: string };
+
 /**  A copy of a spec with Markdown files whose disk version is not the one seen (CHG-01). */
 export type CopyChanged = CopyChanged_Serialize | CopyChanged_Deserialize;
 
@@ -490,6 +535,25 @@ export type CopyChanged_Serialize = {
 	changedAt: number | null,
 	/**  Oldest of their marks: "visto em…". */
 	seenAt: number | null,
+};
+
+/**  The finished text and what the preview says about it. */
+export type CopyContext = {
+	/**  Copied exactly as it is (CTX-04). */
+	text: string,
+	/**  Opaque: hand it back to know whether the source is still the reviewed one (CTX-05). */
+	version: string,
+	/**  Files of the copy that were read, relative to it. */
+	files: string[],
+	unread: UnreadFile[],
+	/**  What was hidden, by kind: never the value. */
+	hidden: Hidden[],
+	/**  References that do not resolve in this copy. */
+	unresolved: number,
+	/**  References that lead out of the worktree: they were not read (CTX-07). */
+	outsideReferences: number,
+	/**  The task names no requirement (CTX-06). */
+	withoutCriterion: boolean,
 };
 
 /**
@@ -927,6 +991,21 @@ export type HeaderField_Serialize = {
 	line: number,
 };
 
+/**  How many pieces of one kind were hidden. */
+export type Hidden = {
+	kind: HiddenKind,
+	count: number,
+};
+
+/**  Why a piece of text was hidden, in order of precedence when two reasons overlap. */
+export type HiddenKind = 
+/**  A password, token or key. */
+"secret" | 
+/**  An absolute path, one from the home folder, or a relative one that leaves the copy. */
+"localPath" | 
+/**  The address of a git remote. */
+"remoteUrl";
+
 /**  Main checkout or linked worktree (DUP-05). */
 export type InstanceKind = "checkout" | "worktree";
 
@@ -1163,6 +1242,12 @@ export type ListFilter_Serialize = {
 	/**  Case-insensitive match on folder, issue key or title. */
 	text: string | null,
 };
+
+/**
+ *  The language of the labels: the one the interface is showing. `pt-BR` is the source and `en`
+ *  its mirror, as in the catalogs.
+ */
+export type Locale = "pt-BR" | "en";
 
 export type LogPage = {
 	commits: Commit[],
@@ -2648,6 +2733,13 @@ export type UnknownCause =
 "gate-outcome-unknown" | 
 /**  Change detection (A3c) did not feed this copy. */
 "not-tracked";
+
+/**  A file of the spec that could not be used, and why (a stable code of [`ScopeError`]). */
+export type UnreadFile = {
+	/**  Relative to the copy. */
+	path: string,
+	reason: string,
+};
 
 /**
  *  A copy whose state could not be recognised: neither its tasks nor its summary were read

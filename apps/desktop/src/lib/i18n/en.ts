@@ -512,6 +512,10 @@ export const en: Catalog = {
     toggle_moved: "the task moved or changed state in tasks.md",
     toggle_not_utf8: "tasks.md is not UTF-8",
     invalid: "invalid request",
+    missing: "the file does not exist in this copy",
+    changed: "the file changed while it was being read; try again",
+    task_not_found: "this copy has no task with that id",
+    criterion_not_found: "this copy has no criterion with that id",
   },
   editor: {
     modeLabel: "File mode",
