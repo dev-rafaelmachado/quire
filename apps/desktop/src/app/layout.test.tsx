@@ -386,7 +386,7 @@ describe("adaptive layout (B7)", () => {
     const dpr = window.devicePixelRatio;
     try {
       // A 1200 px wide window at 150%: the webview already reports 800 CSS px.
-      act(() => void setZoom(150, { save: false, notice: false }));
+      act(() => void setZoom(150, { save: false }));
       expect(useZoom.getState().percent).toBe(150);
       Object.defineProperty(window, "devicePixelRatio", { configurable: true, value: 1.5 });
       window.innerWidth = 800;
@@ -397,7 +397,7 @@ describe("adaptive layout (B7)", () => {
       resize(1100);
       expect([sideBox().hidden, rightBox().hidden]).toEqual([false, false]);
       // Changing the zoom alone moves no limit: only the next `resize` (with a new width) does.
-      act(() => void setZoom(200, { save: false, notice: false }));
+      act(() => void setZoom(200, { save: false }));
       expect([sideBox().hidden, rightBox().hidden]).toEqual([false, false]);
       resize(1099);
       expect([sideBox().hidden, rightBox().hidden]).toEqual([false, true]);
@@ -1434,6 +1434,25 @@ describe("adaptive layout (B7), review polish (T29)", () => {
     } finally {
       useSpecView.setState({ detail: null });
     }
+  });
+
+  it("at 960 px and 150% the icons at the right of the header never shrink: the trail gives its room up (LZO-01)", async () => {
+    window.innerWidth = 640;
+    useWorkspace.setState({ selectedSpecId: 5 });
+    render(<App />);
+    await within(await screen.findByRole("tabpanel")).findByText("Texto.");
+    const header = document.querySelector("header") as HTMLElement;
+    const trail = within(header).getByRole("navigation", { name: "Localização" });
+    const items = [...header.children];
+    const after = items.slice(items.indexOf(trail) + 1).filter((el) => !el.querySelector("[data-instance-trigger]") && el.getAttribute("role") !== "group");
+    // The search, the theme, the preferences and the toggle of the right column.
+    expect(after.length).toBeGreaterThanOrEqual(4);
+    for (const el of after) {
+      const cls = el.className.split(" ");
+      expect(cls.includes("flex-none") || cls.includes("shrink-0"), el.getAttribute("aria-label") ?? el.className).toBe(true);
+    }
+    expect(trail.className.split(" ")).toEqual(expect.arrayContaining(["min-w-0", "flex-auto"]));
+    expect(trail.className).not.toMatch(/flex-none|shrink-0/);
   });
 
   describe("the branch shrinks before the project (LZO-07)", () => {

@@ -2,7 +2,7 @@ import { type KeyboardEvent, useEffect, useRef, useState } from "react";
 import { formatNumber, t } from "../../lib/i18n";
 import type { StatusError, WatchStatus } from "../../lib/ipc";
 import { type DotTone, StatusDot, tooltipProps } from "../../ui";
-import { useZoom } from "../../app/zoom";
+import { useZoom, ZOOM_DEFAULT } from "../../app/zoom";
 import { counts } from "./model";
 import { specsUnknown, useWorkspace } from "./store";
 
@@ -125,7 +125,7 @@ export function WorkspaceStatus() {
   const scan = useWorkspace((s) => s.scan);
   const watch = useWorkspace((s) => s.watch);
   const storage = useWorkspace((s) => s.storage);
-  const zoom = useZoom((s) => s.notice);
+  const zoom = useZoom((s) => s.percent);
   const updating = scan?.phase === "scanning" || scan?.phase === "indexing";
   const watching = watch !== null && watch.repos > 0;
   const error = watch?.error ? errorText(watch.error) : null;
@@ -167,13 +167,13 @@ export function WorkspaceStatus() {
       </div>
       <div className="flex-1" />
       <span className="flex-none" data-workspace-counts>
-        {/* A changed zoom, for a moment (ZOM-05). The live region is always there, empty in
-            between, so a screen reader announces each change; a plain live region, not a
-            `status`, which the bar keeps for warnings. */}
+        {/* The zoom while it is not 100% (LZO-06, which replaces the notice of ZOM-05). The live
+            region is always there, empty at 100%, so a screen reader announces each change; a
+            plain live region, not a `status`, which the bar keeps for warnings. */}
         <span aria-live="polite" aria-atomic="true" data-zoom-notice className="text-text">
-          {zoom !== null ? t("statusbar.zoom", { percent: zoom }) : null}
+          {zoom !== ZOOM_DEFAULT ? t("statusbar.zoom", { percent: zoom }) : null}
         </span>
-        {zoom !== null ? " · " : null}
+        {zoom !== ZOOM_DEFAULT ? " · " : null}
         {unknown ? t("scan.configUnread") : `${countsText(projects)} · ${updating ? t("statusbar.indexUpdating") : t("statusbar.indexFresh")}`}
       </span>
     </>
