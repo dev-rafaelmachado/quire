@@ -12,7 +12,7 @@ export const commands = {
 	getConfig: (options?: InvokeOptions) => __TAURI_INVOKE<ConfigView_Serialize>("get_config", undefined, options),
 	/**
 	 *  Reads `config.toml` again, after the user fixed it (MSG-01): a valid file is applied as a save
-	 *  would be, a bad one is reported as it is now. Writes nothing.
+	 *  would be, a bad one is reported as it is now. Never writes the file.
 	 */
 	reloadConfig: (options?: InvokeOptions) => __TAURI_INVOKE<ConfigView_Serialize>("reload_config", undefined, options),
 	/**

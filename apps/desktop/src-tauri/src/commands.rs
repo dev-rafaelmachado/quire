@@ -210,7 +210,7 @@ pub async fn get_config(state: State<'_, AppState>) -> Result<ConfigView, CmdErr
 }
 
 /// Reads `config.toml` again, after the user fixed it (MSG-01): a valid file is applied as a save
-/// would be, a bad one is reported as it is now. Writes nothing.
+/// would be, a bad one is reported as it is now. Never writes the file.
 #[tauri::command]
 #[specta::specta]
 pub async fn reload_config<R: Runtime>(
