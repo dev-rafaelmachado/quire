@@ -556,6 +556,8 @@ export const ptBR = {
     copied: "Cópia salva em {name}.",
     noticeChanged: "O arquivo mudou no disco. Suas alterações ainda não foram salvas.",
     noticeDeleted: "O arquivo foi apagado no disco. Suas alterações continuam no editor.",
+    noticeChangedClean: "O arquivo mudou no disco. O editor mostra o texto anterior.",
+    noticeDeletedClean: "O arquivo foi apagado no disco. O texto dele continua no editor.",
     options: "Ver opções",
     orphans: { one: "Sobrou {n} arquivo temporário de um salvamento interrompido. Ele não aparece nas abas, mas um git add -A pode incluí-lo.", other: "Sobraram {n} arquivos temporários de salvamentos interrompidos. Eles não aparecem nas abas, mas um git add -A pode incluí-los." },
     removeOrphan: "Remover {name}",

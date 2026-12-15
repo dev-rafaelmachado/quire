@@ -56,6 +56,9 @@ interface EditorState {
   getText: (() => string) | null;
   setGetText: (fn: (() => string) | null) => void;
   setDirty: (dirty: boolean) => void;
+  /** The buffer an editor starts on. `initialText` is handed over once: an editor mounted later
+   *  starts on the saved text, not on carried edits already saved or dropped (AJU-06). */
+  startText: () => { text: string; saved: string } | null;
   setMode: (mode: EditMode) => void;
   /** Loads what the editor needs for a file of the center column. */
   load: (instanceId: number, name: string) => Promise<void>;
@@ -117,6 +120,13 @@ export const useEditor = create<EditorState>((set, get) => ({
   },
   setGetText: (getText) => set({ getText }),
   setDirty: (dirty) => set({ dirty }),
+  startText: () => {
+    const buffer = get().buffer;
+    if (!buffer) return null;
+    const { initialText, ...rest } = buffer;
+    if (initialText !== undefined) set({ buffer: rest });
+    return { text: initialText ?? buffer.savedText, saved: buffer.savedText };
+  },
   setMode: (mode) => {
     const locked = get().buffer?.locked ?? null;
     set({ mode: mode !== "read" && locked ? "read" : mode, error: null });

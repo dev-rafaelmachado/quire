@@ -558,6 +558,8 @@ export const en: Catalog = {
     copied: "Copy saved as {name}.",
     noticeChanged: "The file changed on disk. Your changes are not saved yet.",
     noticeDeleted: "The file was deleted on disk. Your changes are still in the editor.",
+    noticeChangedClean: "The file changed on disk. The editor shows the earlier text.",
+    noticeDeletedClean: "The file was deleted on disk. Its text is still in the editor.",
     options: "See options",
     orphans: { one: "{n} temporary file was left by an interrupted save. It does not show in the tabs, but a git add -A may include it.", other: "{n} temporary files were left by interrupted saves. They do not show in the tabs, but a git add -A may include them." },
     removeOrphan: "Remove {name}",
