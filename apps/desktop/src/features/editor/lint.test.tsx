@@ -2,7 +2,7 @@
 // SKI-45: the structure lint while editing (LED-01..LED-06), on the whole app over a fake disk.
 // The fake lint reads that disk, as the real one does: a line with ERR, WARN or INFO is a problem.
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import type { ConfigView, EditableFile, LintReport, Problem, ProjectSummary, SpecDetail, TextFormat } from "../../lib/ipc";
 import type { SaveInput } from "../../lib/ipc/bindings";
 import { tipOf } from "../../ui/tooltip.testing";
@@ -244,6 +244,29 @@ describe("marks in the text (LED-01)", () => {
     await choose("Ler");
     expect(document.querySelector(".cm-editor")).toBeNull();
     expect(screen.queryByRole("button", { name: /2 erros · 3 avisos/ })).toBeNull();
+  });
+
+  // The WebKit of the Linux package (2.50) drops a `text-decoration` shorthand that has more than
+  // the line. jsdom takes it and draws nothing, so the CSS CodeMirror made loses it here first.
+  it("underlines each line with properties the packaged WebKit reads, grey when old", async () => {
+    const drawn = () =>
+      [...view().contentDOM.querySelectorAll<HTMLElement>(".cm-problem")].map((l) => {
+        const css = getComputedStyle(l);
+        return ["line", "style", "color"].map((p) => css.getPropertyValue(`text-decoration-${p}`)).join(" ");
+      });
+    const [warn, err, muted] = ["rgb(1, 0, 0)", "rgb(2, 0, 0)", "rgb(3, 0, 0)"];
+    const tokens = document.head.appendChild(document.createElement("style"));
+    tokens.textContent = `:root { --warn: ${warn}; --err: ${err}; --muted: ${muted} }`;
+    onTestFinished(() => tokens.remove());
+    await open();
+    await waitFor(() => expect(marked()).toHaveLength(3));
+    const made = [...document.querySelectorAll("style")].filter((el) => el.textContent.includes(".cm-problem["));
+    expect(made).toHaveLength(1);
+    for (const el of made) el.textContent = el.textContent.replace(/text-decoration:\s*[\w-]+\s[^;}]*;?/g, "");
+    expect(drawn()).toEqual([`underline wavy ${warn}`, `underline wavy ${err}`, `underline dotted ${muted}`]);
+    edit(0, 0, "x");
+    await waitFor(() => expect(marked()[0]).toContain("(old)"));
+    expect(drawn()).toEqual([`underline wavy ${muted}`, `underline wavy ${muted}`, `underline dotted ${muted}`]);
   });
 
   it("keeps room for the icon when there is none, so the text never moves", async () => {
