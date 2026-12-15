@@ -32,10 +32,11 @@ export function EditorPane({ onChange, onReady }: { onChange?: () => void; onRea
     let cancelled = false;
     const mountedAt = performance.now();
     void import("./codemirror").then(({ createEditor }) => {
-      if (cancelled) return;
+      // Read now, not before the import: the file may have been reloaded from disk meanwhile.
+      const start = cancelled ? null : useEditor.getState().startText();
+      if (!start) return;
       const h = createEditor(el, {
-        text: b.initialText ?? b.savedText,
-        saved: b.savedText,
+        ...start,
         label: t("editor.textOf", { name: b.name }),
         onDirty: (dirty) => useEditor.getState().setDirty(dirty),
         onChange: () => changeRef.current?.(),
