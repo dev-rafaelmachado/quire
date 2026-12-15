@@ -29,6 +29,7 @@ use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
 use super::{ATTEMPTS, FileId, Scope, ScopeError, between_hook, check_in, pin};
+use crate::write::is_set_apart;
 
 /// What an entry of a folder is, without following it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -84,6 +85,10 @@ pub enum RemoveError {
     /// cannot tell.
     #[error("it is not the file that was listed")]
     Changed,
+    /// The entry has the name an earlier removal gave it and stopped halfway, so it may be a file
+    /// of the person: only the person removes it or gives its name back (ESC-02).
+    #[error("an interrupted removal left this name, and it may be a file of yours: Quire keeps it")]
+    SetApart,
     /// Unix: the file system cannot rename without the risk of replacing another file, so a file
     /// cannot be told from one that takes its place (ESC-02).
     #[error("this file system cannot set a file apart without risking another one")]
@@ -277,8 +282,12 @@ impl Dir {
     ///
     /// - something else that had taken the place gets its name back ([`RemoveError::Changed`]), or
     ///   keeps the new one when the old is taken by now ([`RemoveError::Left`]);
-    /// - a crash in between leaves the new name, which `is_quire_temp` recognizes;
+    /// - a crash in between leaves the new name;
     /// - a system or a file system without that rename refuses ([`RemoveError::Unsupported`]).
+    ///
+    /// Whatever is left with the new name may be a file of the person, and the name says nothing
+    /// about what it was. So an entry that already has such a name ([`is_set_apart`]) is refused
+    /// here, on every system and with any token ([`RemoveError::SetApart`]).
     ///
     /// What is left: whoever lists the folder in that instant, sees the random name and puts
     /// another file or link under it between the second check and the removal has that one
@@ -286,6 +295,9 @@ impl Dir {
     /// it leads to, and a folder never is.
     pub fn remove(&self, name: &OsStr, token: &str) -> Result<(), RemoveError> {
         let name = single(name)?;
+        if is_set_apart(&name.to_string_lossy()) {
+            return Err(RemoveError::SetApart);
+        }
         between_hook(&self.real.join(name), 0);
         sys::remove(&self.handle, &self.real, name, |stat| {
             Ok(self.token_of(name, stat)?.as_deref() == Some(token))
@@ -318,7 +330,7 @@ fn single(name: &OsStr) -> io::Result<&OsStr> {
 #[cfg(unix)]
 pub(super) mod sys {
     use super::{ATTEMPTS, FileId, Kind, RemoveError, Stat, between_hook};
-    use crate::write::{rename_new_in, temp_name};
+    use crate::write::{SET_APART, rename_new_in, temp_name};
     use std::ffi::{OsStr, OsString};
     use std::fs::File;
     use std::hash::{BuildHasher, Hasher, RandomState};
@@ -541,7 +553,7 @@ pub(super) mod sys {
         let word = || RandomState::new().build_hasher().finish();
         let mut tries = 0;
         loop {
-            let apart = OsString::from(temp_name("removing", word() as u32, word()));
+            let apart = OsString::from(temp_name(SET_APART, word() as u32, word()));
             match rename(name, &apart) {
                 Ok(()) => return Ok(apart),
                 Err(e) if e.kind() == io::ErrorKind::AlreadyExists && tries < ATTEMPTS => {
@@ -1072,7 +1084,7 @@ mod tests {
             let Err(RemoveError::Left { name, .. }) = &r else {
                 panic!("{what}: {r:?}");
             };
-            assert!(crate::write::is_quire_temp(name), "{name}");
+            assert!(is_set_apart(name), "{name}");
             assert!(r.as_ref().unwrap_err().to_string().contains(name.as_str()));
             assert!(in_place(&t, what, &t.spec.join(name)), "{what}");
             let at = fs::read_to_string(t.spec.join(TMP)).unwrap();
@@ -1131,6 +1143,28 @@ mod tests {
         });
         assert!(matches!(r, Err(RemoveError::Changed)), "{r:?}");
         assert_eq!(left(&t), ["spec.md", "taken"]);
+    }
+
+    /// ESC-02: an entry already set apart may be a file of the person: it is refused here, on every
+    /// system, whoever asks and with the right token, also in the letters of a file system that
+    /// ignores case.
+    #[test]
+    fn esc_02_what_was_set_apart_is_never_removed() {
+        for name in [
+            ".removing.quire-1-2.tmp",
+            ".Removing.quire-1-3.tmp",
+            ".removing.QUIRE-1-4.TMP",
+        ] {
+            let t = tree();
+            fs::write(t.spec.join(name), "of the user").unwrap();
+            let dir = Dir::open(&t.work, &t.spec).unwrap();
+            let token = dir.token(name.as_ref()).unwrap().unwrap();
+            let r = dir.remove(name.as_ref(), &token);
+            assert!(matches!(r, Err(RemoveError::SetApart)), "{name}: {r:?}");
+            assert_eq!(names(&dir).len(), 3, "{name}");
+            let kept = fs::read_to_string(t.spec.join(name)).unwrap();
+            assert_eq!(kept, "of the user", "{name}");
+        }
     }
 
     /// The limit that remains on Unix: what is put under the random name after the last check. A

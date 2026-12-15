@@ -22,7 +22,7 @@ Depois de abrir, o caminho pedido ainda precisa levar à pasta aberta. Se não l
 
 - **Link que fica no projeto (ESC-04):** `features` como link para outra pasta do mesmo projeto é seguido. Uma pasta de spec que é link para outra do mesmo projeto não vira uma segunda spec, como antes.
 - **Recusa visível (ESC-03):** `folder_outside`, `folder_broken_link` ou `folder_changed`, com o caminho da pasta **no projeto**. O destino não é citado.
-- **Temporários (ESC-02):** a listagem devolve, com cada nome, uma ficha da pasta e do arquivo (identidade, tamanho e data). O clique abre e prova a pasta de novo e só remove um arquivo regular, com o nome exato e a mesma ficha. Se o sistema de arquivos não identifica arquivos, o temporário não é oferecido.
+- **Temporários (ESC-02):** a listagem devolve, com cada nome, uma ficha da pasta e do arquivo (identidade, tamanho e data). O clique abre e prova a pasta de novo e só remove um arquivo regular, com o nome exato e a mesma ficha. Se o sistema de arquivos não identifica arquivos, o temporário não é oferecido. O que uma remoção interrompida deixou (`.removing.quire-<n>-<n>.tmp`) é listado sem ficha e nunca é removido pelo Quire (adiante, item 2).
 
 ### Todas as enumerações de diretório (ESC-05)
 
@@ -54,9 +54,12 @@ Tudo é medido contra a raiz da worktree, resolvida uma vez por operação. Essa
 A proteção não é absoluta. O que resta, e por quê:
 
 1. **Pasta movida depois de aberta.** Se a pasta provada é movida para fora enquanto está aberta, a listagem mostra o que ela tinha. É a mesma pasta, não um destino escolhido por um link.
-2. **Remoção no Linux e no macOS.** Não há remoção por arquivo aberto, só por nome dentro da pasta aberta. Por isso o temporário primeiro ganha um nome novo e aleatório, com um `rename` que nunca substitui (`RENAME_NOREPLACE`, `RENAME_EXCL`), é conferido de novo por esse nome e só então é removido. O que tiver tomado o lugar dele depois da primeira conferência volta ao nome original, e a remoção é recusada. Se o nome original já foi ocupado, nada é apagado: a entrada fica com o nome novo, e o erro diz qual é. Restam três pontos:
-   - Entre a segunda conferência e a remoção, quem listar a pasta nesse instante e puser outro arquivo ou link sob o nome aleatório tem essa entrada removida. É sempre uma entrada da mesma pasta: o link é removido, não o destino, e uma pasta não é removida.
-   - Uma queda no meio deixa o nome novo (`.removing.quire-<n>-<n>.tmp`), que o aviso de temporários lista. Se o que tinha sido movido era um arquivo da pessoa, é ele que fica com esse nome, e o aviso o oferece como temporário.
+2. **Remoção no Linux e no macOS.** Não há remoção por arquivo aberto, só por nome dentro da pasta aberta. Por isso o temporário primeiro ganha um nome novo e aleatório, com um `rename` que nunca substitui (`RENAME_NOREPLACE`, `RENAME_EXCL`), é conferido de novo por esse nome e só então é removido. O que tiver tomado o lugar dele depois da primeira conferência volta ao nome original, e a remoção é recusada. Se o nome original já foi ocupado, nada é apagado: a entrada fica com o nome novo, e o erro diz qual é. Restam três pontos, e o primeiro ainda não foi aceito:
+   - **O intervalo final.** Entre a segunda conferência e a remoção há um instante sem verificação. **Decisão pendente:** cabe ao Alfred, depois de nova revisão do Cipher.
+     - O que pode ser atingido: um arquivo ou link da mesma pasta que alguém ponha sob o nome aleatório nesse instante. Essa entrada é removida no lugar do temporário.
+     - Quem conseguiria: um programa com permissão de escrita nessa pasta, que a liste depois do `rename`, veja o nome aleatório e faça a troca antes da remoção. O nome não pode ser adivinhado antes.
+     - O que nunca é atingido: nada fora da pasta; o destino de um link (só o link é removido); uma pasta; uma entrada com outro nome, inclusive a que tenha ocupado o nome original.
+   - **O que fica com o nome novo.** Uma queda no meio, ou uma entrada que não pôde voltar ao nome original, deixa `.removing.quire-<n>-<n>.tmp` na pasta, e pode ser um arquivo da pessoa. O nome não diz o que era, então o item é só recuperável: o aviso o lista sem ficha e sem Remover, com um texto próprio que orienta a pessoa a conferir e renomear ou apagar por conta própria. `Dir::remove` recusa esse nome em qualquer sistema, com qualquer ficha. Vale para arquivo, pasta ou link, e também quando o sistema de arquivos não identifica o item. O temporário de um salvamento em um arquivo chamado exatamente `removing` teria o mesmo nome e recebe o mesmo tratamento.
    - Um sistema de arquivos sem esse `rename` (o NFS, por exemplo) e os outros Unix recusam a remoção; o temporário continua lá para ser apagado por fora do Quire.
 
    No Windows a remoção é pelo handle do próprio arquivo.
@@ -71,7 +74,7 @@ Quem consegue fazer essas trocas já escreve na pasta do projeto com a conta da 
 | Critério | Testes |
 | --- | --- |
 | ESC-01 e ESC-03 | `esc_01_*` e `esc_01_esc_03_*` em `scope/dir.rs` e `scope/routes.rs` (varredura, índice, listagem, lint e watcher, com troca no meio); `esc_01_*` e `esc_03_*` em `watch.rs` (pasta de fora observada na janela: nenhum nome sai); `tests/lint.rs` do `quire-cli`; `WorkspaceStatus.test.tsx` |
-| ESC-02 | `esc_02_*` em `scope/dir.rs` e `scope/routes.rs`, com um temporário de mesmo nome no destino externo que precisa continuar lá; as trocas em cada passo da remoção (arquivo, pasta e links), só no Linux e no macOS, em `scope/dir.rs` e `write.rs` |
+| ESC-02 | `esc_02_*` em `scope/dir.rs` e `scope/routes.rs`, com um temporário de mesmo nome no destino externo que precisa continuar lá; as trocas em cada passo da remoção (arquivo, pasta e links), só no Linux e no macOS, em `scope/dir.rs` e `write.rs`; o item separado que só pode ser recuperado, em `scope/dir.rs`, `write.rs`, `src-tauri/src/main.rs` e `OrphanNotice.test.tsx` |
 | ESC-01 no "Copiar contexto" | `esc_01_ctx_07_*` em `scope/routes.rs` e `ctx_07_*` em `tests/context.rs` |
 | ESC-04 | `esc_04_*` em `scope/dir.rs` e `scope/routes.rs` |
 

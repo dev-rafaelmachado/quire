@@ -551,6 +551,7 @@ export const ptBR = {
     write_no_exclusive_create: "este disco não oferece um modo seguro de criar um arquivo novo sem arriscar um que já exista; nada foi criado. Crie o arquivo em outro programa e abra-o aqui",
     write_conflict: "o arquivo mudou no disco",
     write_replaced: "a pasta ou o arquivo mudou depois de listado; nada foi removido",
+    write_left: "nada foi apagado, mas um item da pasta ficou com outro nome, que começa com .removing; o aviso diz o que fazer",
     write_in_use: "o arquivo está em uso por outro programa",
     write_io: "erro de escrita no disco; o original não foi alterado",
     write_mixed_eol: "confirme a normalização dos fins de linha antes de salvar",
@@ -630,6 +631,7 @@ export const ptBR = {
     noticeDeletedClean: "O arquivo foi apagado no disco. O texto dele continua no editor.",
     options: "Ver opções",
     orphans: { one: "Sobrou {n} arquivo temporário de um salvamento interrompido. Ele não aparece nas abas, mas um git add -A pode incluí-lo.", other: "Sobraram {n} arquivos temporários de salvamentos interrompidos. Eles não aparecem nas abas, mas um git add -A pode incluí-los." },
+    setApart: { one: "{n} arquivo ou pasta ficou com um nome temporário depois de uma remoção interrompida e pode ser seu. O Quire não vai apagá-lo. Abra a pasta da spec, mostre os arquivos ocultos, confira o conteúdo e renomeie ou apague por conta própria.", other: "{n} arquivos ou pastas ficaram com nomes temporários depois de uma remoção interrompida e podem ser seus. O Quire não vai apagá-los. Abra a pasta da spec, mostre os arquivos ocultos, confira o conteúdo e renomeie ou apague por conta própria." },
     removeOrphan: "Remover {name}",
   },
   search: {

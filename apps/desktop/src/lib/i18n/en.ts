@@ -553,6 +553,7 @@ export const en: Catalog = {
     write_no_exclusive_create: "this disk has no safe way to create a new file without risking one that already exists; nothing was created. Create the file with another program and open it here",
     write_conflict: "the file changed on disk",
     write_replaced: "the folder or the file changed after it was listed; nothing was removed",
+    write_left: "nothing was deleted, but an item in the folder now has another name, which starts with .removing; the notice says what to do",
     write_in_use: "the file is in use by another program",
     write_io: "disk write error; the original was not changed",
     write_mixed_eol: "confirm the line ending normalization before saving",
@@ -632,6 +633,7 @@ export const en: Catalog = {
     noticeDeletedClean: "The file was deleted on disk. Its text is still in the editor.",
     options: "See options",
     orphans: { one: "{n} temporary file was left by an interrupted save. It does not show in the tabs, but a git add -A may include it.", other: "{n} temporary files were left by interrupted saves. They do not show in the tabs, but a git add -A may include them." },
+    setApart: { one: "{n} file or folder was left with a temporary name by an interrupted removal, and it may be yours. Quire will not delete it. Open the spec folder, show hidden files, check the content, and rename or delete it yourself.", other: "{n} files or folders were left with temporary names by an interrupted removal, and they may be yours. Quire will not delete them. Open the spec folder, show hidden files, check the content, and rename or delete them yourself." },
     removeOrphan: "Remove {name}",
   },
   search: {

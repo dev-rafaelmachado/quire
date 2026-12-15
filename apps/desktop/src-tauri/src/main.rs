@@ -585,6 +585,42 @@ mod tests {
         assert!(spec_path.exists());
     }
 
+    /// ESC-02: what an interrupted removal set apart may be a file of the person. It is listed
+    /// without a token, and the command refuses it with the one an older listing would have given.
+    #[test]
+    fn esc_02_what_a_removal_set_apart_is_listed_and_never_removed() {
+        let (app, webview, _tmp) = app_on_fixtures("set_apart");
+        // No watcher, which would scan again in the middle of the test.
+        commands::run_scan(app.handle()).unwrap();
+        let (instance_id, dir) = acme_142(&webview);
+        let apart = ".removing.quire-42-1.tmp";
+        let save = quire_core::write::temp_name("spec.md", 4242, 1);
+        std::fs::write(dir.join(apart), b"of the user").unwrap();
+        std::fs::write(dir.join(&save), b"partial").unwrap();
+        let in_worktree = |name: &str| {
+            let root = dir.ancestors().find(|d| d.join(".specs").is_dir()).unwrap();
+            let dir = quire_core::scope::Dir::open(root, &dir).unwrap();
+            dir.token(name.as_ref()).unwrap().unwrap()
+        };
+        let by_id = json!({ "instanceId": instance_id });
+        for _ in 0..2 {
+            let listed = invoke(&webview, "orphan_temps", by_id.clone()).unwrap();
+            let item = |name: &str| {
+                let mut all = listed.as_array().unwrap().iter();
+                all.find(|t| t["name"] == name).unwrap().clone()
+            };
+            assert_eq!(item(&save)["token"], json!(in_worktree(&save)));
+            assert_eq!(item(apart), json!({ "name": apart, "token": null }));
+            let r = invoke(
+                &webview,
+                "remove_orphan_temp",
+                json!({ "instanceId": instance_id, "name": apart, "token": in_worktree(apart) }),
+            );
+            assert_eq!(r.unwrap_err()["code"], "write_refused");
+            assert_eq!(std::fs::read(dir.join(apart)).unwrap(), b"of the user");
+        }
+    }
+
     /// ESC-02, ESC-03: a spec folder replaced by a link out of the worktree after the scan. The
     /// commands say why, name nothing of the target and delete nothing in it; the next scan
     /// drops the copy and reports the folder.
