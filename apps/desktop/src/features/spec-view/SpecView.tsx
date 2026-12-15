@@ -125,6 +125,7 @@ export function SpecView() {
     if (!scrollRequest || scrollRequest === handledScroll.current || !el || !target) return;
     handledScroll.current = scrollRequest;
     scrollWithin(el, target, "start");
+    useSpecView.getState().landed(el.scrollTop);
   }, [scrollRequest, active]);
 
   // The reading column takes the focus when a spec or tab opens, so PageDown, Home, End and
@@ -187,8 +188,10 @@ export function SpecView() {
       if (!target) return;
       const heading = target.closest("section")?.querySelector<HTMLElement>(".md-heading[id]");
       if (heading?.id) navigate(heading.id);
+      else useSpecView.setState({ jump: null });
       requestAnimationFrame(() => {
         scrollWithin(el, target, "center");
+        useSpecView.getState().landed(el.scrollTop);
         target.classList.add("ref-flash");
         window.setTimeout(() => target.classList.remove("ref-flash"), 1600);
       });
