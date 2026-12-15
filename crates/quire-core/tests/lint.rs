@@ -408,3 +408,30 @@ fn files_left_out_keep_their_reason() {
         |s| s.path.ends_with("spec.md") && matches!(s.reason, lint::SkipReason::Unreadable(_))
     ));
 }
+
+/// LED-03: each analysed file carries the version that was read, the one the editor compares with
+/// the text it has open. The version is of the raw bytes: a BOM and CRLF count.
+#[test]
+fn each_file_read_keeps_the_fingerprint_of_its_bytes() {
+    use quire_core::fingerprint::Fingerprint;
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let dir = root.join(".specs").join("features").join("spec-x");
+    fs::create_dir_all(&dir).unwrap();
+    let crlf = b"\xef\xbb\xbf# Spec\r\n\r\nText.\r\n";
+    let lf = b"# Tasks\n";
+    fs::write(dir.join("spec.md"), crlf).unwrap();
+    fs::write(dir.join("tasks.md"), lf).unwrap();
+    fs::write(dir.join("design.md"), [0xff, 0xfe, 0x00, 0x41]).unwrap();
+    let before = snapshot(root);
+    let input = SpecInput::read(&dir, root);
+    assert_eq!(
+        input.versions,
+        BTreeMap::from([
+            ("spec.md".to_owned(), Fingerprint::of_bytes(crlf)),
+            ("tasks.md".to_owned(), Fingerprint::of_bytes(lf)),
+        ]),
+        "a file left out of the lint has no version"
+    );
+    assert_eq!(snapshot(root), before);
+}

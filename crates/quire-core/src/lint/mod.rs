@@ -14,6 +14,7 @@ use std::path::{Path, PathBuf};
 
 use serde::Serialize;
 
+use crate::fingerprint::Fingerprint;
 use crate::scope::{Dir, Refusal, ScopeError};
 
 pub use config::{Levels, LintWarning};
@@ -132,6 +133,9 @@ pub struct SpecInput {
     pub repo_root: PathBuf,
     /// Markdown files of the folder, by name.
     pub files: BTreeMap<String, String>,
+    /// Version of each of `files`: the fingerprint of the bytes that were read (LED-03), so a
+    /// result is never taken for one of a newer or older text.
+    pub versions: BTreeMap<String, Fingerprint>,
     /// `.specs/STATE.md` of the repository, if any.
     pub state: Option<String>,
     /// Files that exist but were left out, with the reason (LNT-07): a lint that could not read
@@ -183,12 +187,13 @@ impl SpecInput {
 /// Larger files are skipped, like the index does (A8).
 pub const MAX_BYTES: u64 = 4 * 1024 * 1024;
 
-/// The text of `path`; `Ok(None)` when it is missing, a folder, or not a file of the worktree
+/// The text of `path` and the version of its bytes; `Ok(None)` when it is missing, a folder, or
+/// not a file of the worktree
 /// `root` (a link out of it or a broken link, C4a). The file is opened through the scope reader
 /// and only the open file is read, so a link pointed out of the worktree after the check is
 /// never read (SCP-04, SCP-05). The reader refuses a folder, named pipe, socket or device
 /// without waiting on it, and the size is the open file's.
-fn read_text(root: &Path, path: &Path) -> Result<Option<String>, SkipReason> {
+fn read_text(root: &Path, path: &Path) -> Result<Option<(String, Fingerprint)>, SkipReason> {
     use std::io::Read;
     let unreadable = |e: std::io::Error| SkipReason::Unreadable(e.to_string());
     let (mut file, _, meta) = match crate::scope::open_checked_meta(root, path) {
@@ -209,8 +214,9 @@ fn read_text(root: &Path, path: &Path) -> Result<Option<String>, SkipReason> {
     }
     let mut bytes = Vec::new();
     file.read_to_end(&mut bytes).map_err(unreadable)?;
+    let version = Fingerprint::of_bytes(&bytes);
     String::from_utf8(bytes)
-        .map(|t| Some(t.trim_start_matches('\u{feff}').to_owned()))
+        .map(|t| Some((t.trim_start_matches('\u{feff}').to_owned(), version)))
         .map_err(|_| SkipReason::NotText)
 }
 
@@ -220,9 +226,10 @@ impl SpecInput {
     /// itself when it leads out of `repo_root` or cannot be listed (ESC-01). Reads only.
     pub fn read(dir: &Path, repo_root: &Path) -> Self {
         let mut files = BTreeMap::new();
+        let mut versions = BTreeMap::new();
         let mut skipped = Vec::new();
-        let mut keep = |path: PathBuf, read: Result<Option<String>, SkipReason>| match read {
-            Ok(text) => text,
+        let mut keep = |path: PathBuf, read: Result<Option<_>, SkipReason>| match read {
+            Ok(found) => found,
             Err(reason) => {
                 skipped.push(Skipped { path, reason });
                 None
@@ -238,7 +245,8 @@ impl SpecInput {
                     {
                         continue;
                     }
-                    if let Some(text) = keep(path.clone(), read_text(repo_root, &path)) {
+                    if let Some((text, version)) = keep(path.clone(), read_text(repo_root, &path)) {
+                        versions.insert(name.clone(), version);
                         files.insert(name, text);
                     }
                 }
@@ -252,11 +260,13 @@ impl SpecInput {
             }
         }
         let state_path = repo_root.join(".specs").join("STATE.md");
-        let state = keep(state_path.clone(), read_text(repo_root, &state_path));
+        let state =
+            keep(state_path.clone(), read_text(repo_root, &state_path)).map(|(text, _)| text);
         Self {
             dir: dir.to_path_buf(),
             repo_root: repo_root.to_path_buf(),
             files,
+            versions,
             state,
             skipped,
         }

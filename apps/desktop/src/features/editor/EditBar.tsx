@@ -5,6 +5,7 @@ import { t } from "../../lib/i18n";
 import { errorText } from "../../lib/i18n/errors";
 import { Button, Chip, cx, SaveFailure, Segmented, tooltipProps } from "../../ui";
 import { useConflict } from "../conflict/store";
+import { LintCounter } from "../problems/LintCounter";
 import { keysText } from "../shortcuts/catalog";
 import { confirmLeave } from "../unsaved/store";
 import { displayed, worktreeName } from "../spec-view/labels";
@@ -101,7 +102,7 @@ export function EditBar({ inline = false }: { inline?: boolean }) {
   }
   return (
     <div ref={ref} className="flex flex-none flex-col border-b border-line">
-      <div className="flex min-h-11 flex-wrap items-center gap-2 px-6 py-1.5">
+      <div data-edit-line="" className="flex min-h-11 flex-wrap items-center gap-2 px-6 py-1.5">
         {modes}
         {locked ? (
           <span className="flex min-w-0 items-center gap-1.5 text-[12px] text-muted">
@@ -122,19 +123,21 @@ export function EditBar({ inline = false }: { inline?: boolean }) {
           // Which copy receives the save (INS-01).
           <span className="font-code text-xs text-muted">{targetText}</span>
         ) : null}
-        <div className="flex-1" />
         {editing ? (
-          // The tooltip sits on a wrapper: a disabled button gets no pointer events.
-          <span className="inline-flex" {...tooltipProps(t("editor.saveShortcut", { keys: keysText("save") }))}>
-            <Button
-              onClick={() => void save()}
-              disabled={!dirty || saving}
-              className="disabled:pointer-events-none"
-              icon={<Save aria-hidden="true" className="size-3.5" />}
-            >
-              {saving ? t("editor.saving") : t("editor.save")}
-            </Button>
-          </span>
+          <div className="ml-auto flex flex-none items-center gap-2">
+            <LintCounter />
+            {/* The tooltip sits on a wrapper: a disabled button gets no pointer events. */}
+            <span className="inline-flex" {...tooltipProps(t("editor.saveShortcut", { keys: keysText("save") }))}>
+              <Button
+                onClick={() => void save()}
+                disabled={!dirty || saving}
+                className="disabled:pointer-events-none"
+                icon={<Save aria-hidden="true" className="size-3.5" />}
+              >
+                {saving ? t("editor.saving") : t("editor.save")}
+              </Button>
+            </span>
+          </div>
         ) : null}
       </div>
       {editing && targetText && short ? (

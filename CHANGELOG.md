@@ -17,6 +17,14 @@ Windows installer accepts only numeric versions.
   receives to its model provider: read the README before you turn it on.
 - **Both work in the standalone Linux binary** and in the Windows console helper. To open a
   folder that is called `status` or `mcp`, write `quire ./status`.
+- **Structure problems while you edit:** in Editar and Dividir, each line with a problem has an
+  icon beside it and an underline, with the message on hover. F8 and Shift+F8 go from one to the
+  next, open the message and say it to a screen reader. The editing bar counts the errors and
+  warnings of the copy and opens a list that takes the cursor to each one, in other files too.
+  The check reads the files on disk: it runs when you save and when a file changes, never while
+  you type. Until you save, the result is marked as out of date, the marks follow the text and an
+  item whose line you deleted cannot be opened. Nothing is written or sent by it.
+- **The outline in Dividir:** "Neste arquivo", over the preview, goes to a section.
 - **Folders that lead out of the project (SKI-51):** the scan, the structure check, the watcher
   and the notice of leftover temporary files now open a spec folder and prove it is inside the
   project before listing it. One that leads outside, through a symbolic link or a junction, is

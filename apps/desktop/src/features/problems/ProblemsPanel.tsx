@@ -12,6 +12,8 @@ import { problemMessage } from "./messages";
 import { useProblems } from "./store";
 
 const ORDER: Record<Severity, number> = { error: 0, warning: 1, info: 2, off: 3 };
+/** Worst first, then by file and line. */
+export const byImportance = (a: Problem, b: Problem) => ORDER[a.severity] - ORDER[b.severity] || a.file.localeCompare(b.file) || a.line - b.line;
 
 /**
  * Text of each code of an ignored `config.toml` entry (LNT-03, STA-15), and of the old name of the `sdd` preset (T33):
@@ -30,7 +32,7 @@ const WARNING_TEXT: Record<
   legacy_preset_table_ignored: "problems.legacyPresetTableIgnored",
 };
 
-function SeverityIcon({ severity }: { severity: Severity }) {
+export function SeverityIcon({ severity }: { severity: Severity }) {
   if (severity === "error") return <CircleX aria-hidden="true" className="size-3.5 flex-none text-err" />;
   if (severity === "warning") return <TriangleAlert aria-hidden="true" className="size-3.5 flex-none text-warn" />;
   return <Info aria-hidden="true" className="size-3.5 flex-none text-muted" />;
@@ -102,7 +104,7 @@ export function ProblemsPanel() {
   const goTo = useNavigation((s) => s.goTo);
   const specId = useSpecView((s) => s.specId);
   const instanceId = useSpecView((s) => (s.detail ? (displayed(s.detail)?.id ?? null) : null));
-  const problems: Problem[] = [...(report?.problems ?? [])].sort((a, b) => ORDER[a.severity] - ORDER[b.severity] || a.file.localeCompare(b.file) || a.line - b.line);
+  const problems: Problem[] = [...(report?.problems ?? [])].sort(byImportance);
   return (
     <section aria-label={t("problems.title")} className="flex min-h-0 flex-col">
       <header className="flex items-center gap-2 border-b border-line px-4 py-3">

@@ -1117,6 +1117,11 @@ export type LintReport_Deserialize = {
 	problems: Problem[],
 	warnings: LintWarning_Deserialize[],
 	/**
+	 *  The files the problems were found in. The editor places the marks only on the version it
+	 *  has open, and says when the result is of another one.
+	 */
+	files: LintedFile[],
+	/**
 	 *  Errors and warnings among `problems` (LNT-04), counted here so the status strip, the badge
 	 *  and the panel show the same number.
 	 */
@@ -1128,6 +1133,11 @@ export type LintReport_Deserialize = {
 export type LintReport_Serialize = {
 	problems: Problem[],
 	warnings: LintWarning_Serialize[],
+	/**
+	 *  The files the problems were found in. The editor places the marks only on the version it
+	 *  has open, and says when the result is of another one.
+	 */
+	files: LintedFile[],
 	/**
 	 *  Errors and warnings among `problems` (LNT-04), counted here so the status strip, the badge
 	 *  and the panel show the same number.
@@ -1171,6 +1181,14 @@ export type LintWarning_Serialize = {
 	code: string,
 	/**  The value, when it is text. */
 	value: string | null,
+};
+
+/**  A file the lint read, and the version it read (LED-03). */
+export type LintedFile = {
+	/**  File name in the spec folder, as in [`Problem::file`]. */
+	name: string,
+	/**  The same token `open_for_edit` and `save_file` give for these bytes. */
+	fingerprint: string,
 };
 
 export type ListFilter = ListFilter_Serialize | ListFilter_Deserialize;

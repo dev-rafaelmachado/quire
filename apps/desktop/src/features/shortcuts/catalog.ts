@@ -76,6 +76,9 @@ export const CATALOG = [
   { id: "tabEnds", area: "tabs", scope: "tablist", combos: [["Home"], ["End"]], action: "shortcuts.action.tabEnds" },
   // Editor (EDT-05); CodeMirror's own keys stay with it (KTS-04).
   { id: "save", area: "editor", scope: "editor", combos: [ctrl("S")], action: "shortcuts.action.save" },
+  // The marks of the structure lint (LED-01).
+  { id: "problemNext", area: "editor", scope: "editor", combos: [["F8"]], action: "shortcuts.action.problemNext" },
+  { id: "problemPrev", area: "editor", scope: "editor", combos: [["Shift", "F8"]], action: "shortcuts.action.problemPrev" },
   // Command palette (CMD-01).
   { id: "paletteMove", area: "palette", scope: "palette", combos: [["ArrowUp"], ["ArrowDown"]], action: "shortcuts.action.paletteMove" },
   { id: "paletteRun", area: "palette", scope: "palette", combos: [["Enter"]], action: "shortcuts.action.paletteRun" },

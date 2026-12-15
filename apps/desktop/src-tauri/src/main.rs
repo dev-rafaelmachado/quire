@@ -1290,6 +1290,68 @@ mod tests {
         assert_eq!(refused["code"], "outside_repo");
     }
 
+    /// Every file under `root` with its bytes.
+    fn tree_of(root: &std::path::Path) -> std::collections::BTreeMap<std::path::PathBuf, Vec<u8>> {
+        let mut out = std::collections::BTreeMap::new();
+        let mut stack = vec![root.to_path_buf()];
+        while let Some(d) = stack.pop() {
+            for e in std::fs::read_dir(&d).unwrap() {
+                let p = e.unwrap().path();
+                if p.is_dir() {
+                    stack.push(p);
+                } else {
+                    let bytes = std::fs::read(&p).unwrap();
+                    out.insert(p, bytes);
+                }
+            }
+        }
+        out
+    }
+
+    #[test]
+    fn a_lint_says_which_version_of_each_file_it_read_and_writes_nothing() {
+        // LED-03, LED-06: the version in the report is the one the editor opens the file with, so
+        // the UI can tell a result for the text on screen from an older one.
+        let config = "scan_paths = [\"ws/lab\"]\n[projects.acme_lab]\npreset = \"sdd\"\n";
+        let (app, webview, tmp) = app_on_fixtures_with("lint-version", config);
+        scan_and_wait(&app, &webview);
+        let list = invoke(&webview, "list_projects", json!({})).unwrap();
+        let defects = instance_at(&list, "lab/acme_lab/.specs/features/spec-11-defects");
+        let lab = tmp.path().join("ws").join("lab");
+        let spec = lab
+            .join("acme_lab")
+            .join(".specs")
+            .join("features")
+            .join("spec-11-defects")
+            .join("spec.md");
+        let before = tree_of(&lab);
+        let lint = || invoke(&webview, "lint_spec", json!({ "instanceId": defects })).unwrap();
+        let opened = || {
+            let args = json!({ "instanceId": defects, "name": "spec.md" });
+            invoke(&webview, "open_for_edit", args).unwrap()["fingerprint"].clone()
+        };
+        let version = |report: &Value| {
+            report["files"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|f| f["name"] == "spec.md")
+                .unwrap()["fingerprint"]
+                .clone()
+        };
+        let first = version(&lint());
+        assert!(first.is_string());
+        assert_eq!(first, opened());
+        assert_eq!(tree_of(&lab), before, "opening and linting write nothing");
+
+        // Saved by another program with CRLF: the next lint names the new version.
+        let text = std::fs::read_to_string(&spec).unwrap();
+        std::fs::write(&spec, text.replace('\n', "\r\n")).unwrap();
+        let second = version(&lint());
+        assert_ne!(second, first);
+        assert_eq!(second, opened());
+    }
+
     #[test]
     fn lint_counts_after_the_scan_and_relints_only_the_changed_spec() {
         // LNT-04, LNT-05, LNT-08 over IPC, with the v0.3 lab as a second scan path.

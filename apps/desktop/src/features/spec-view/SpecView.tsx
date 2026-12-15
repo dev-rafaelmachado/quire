@@ -185,6 +185,9 @@ function SpecColumn() {
     const el = scroller.current;
     if (!el || !shownDoc) return;
     if (flashLine === null && anchor === null && scrollTo === null) return;
+    // In Editar and Dividir this column is only there until the file's editor loads, and the line
+    // is for the editor (LED-04). A file that cannot be edited goes back to Ler, and lands here.
+    if (flashLine !== null && mode !== "read") return;
     useSpecView.getState().requestPosition({});
     if (scrollTo !== null) el.scrollTop = scrollTo;
     if (anchor !== null) {
@@ -206,7 +209,7 @@ function SpecColumn() {
         window.setTimeout(() => target.classList.remove("ref-flash"), 1600);
       });
     }
-  }, [shownDoc, flashLine, anchor, scrollTo, scrollRequest, navigate]);
+  }, [shownDoc, flashLine, anchor, scrollTo, scrollRequest, navigate, mode]);
 
   // A search result: scroll to its section and highlight the terms (SRC-06).
   const pendingLine = useSpecView((s) => s.pendingLine);

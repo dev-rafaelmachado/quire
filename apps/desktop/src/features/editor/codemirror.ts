@@ -6,6 +6,8 @@ import { highlightSelectionMatches, search, searchKeymap } from "@codemirror/sea
 import { EditorState, Prec, type Text } from "@codemirror/state";
 import { drawSelection, EditorView, highlightActiveLine, keymap } from "@codemirror/view";
 import { tags } from "@lezer/highlight";
+import { alignLines } from "./lineMap";
+import { goToLine, type LintResult, lintMarks, muteLint, type ProblemLines, showLint } from "./lintMarks";
 import { leanMarkdown } from "./markdownLanguage";
 
 export interface EditorHandle {
@@ -18,6 +20,14 @@ export interface EditorHandle {
   /** Top visible line (1-based) and the line at a vertical offset (sync scroll, T17). */
   view: EditorView;
   focus: () => void;
+  /** The problems of the structure lint, with the text it read (LED-01, LED-03). */
+  setProblems: (result: LintResult | null) => void;
+  /** Whether the problems are of another text than the one on screen: shown without colour. */
+  setMuted: (muted: boolean) => void;
+  /** Cursor and focus at a line of the text on screen (1-based), with some context (LED-04). */
+  goToLine: (line: number) => void;
+  /** The same for a line of the saved text, wherever the edits since took it. */
+  goToSavedLine: (line: number) => void;
   destroy: () => void;
 }
 
@@ -30,6 +40,8 @@ export interface EditorOptions {
   /** Called after each change, for the live preview (T17). */
   onChange?: () => void;
   onSave: () => void;
+  /** Called when the problems are on other lines than before (LED-03). */
+  onLines?: (lines: ProblemLines) => void;
   /** Accessible name of the text area. */
   label: string;
 }
@@ -38,7 +50,8 @@ export interface EditorOptions {
 const theme = EditorView.theme({
   "&": { height: "100%", backgroundColor: "var(--bg)", color: "var(--text)", fontSize: "13.5px" },
   ".cm-scroller": { fontFamily: "var(--font-mono)", lineHeight: "1.65", padding: "24px 0 96px" },
-  ".cm-content": { caretColor: "var(--acc)", padding: "0 40px", maxWidth: "860px" },
+  // 40 px on each side of the text: on the left, the gutter of the problems is the first 20.
+  ".cm-content": { caretColor: "var(--acc)", padding: "0 40px 0 20px", maxWidth: "840px" },
   ".cm-cursor, .cm-dropCursor": { borderLeftColor: "var(--acc)" },
   "&.cm-focused > .cm-scroller > .cm-selectionLayer .cm-selectionBackground, .cm-selectionBackground, ::selection": {
     backgroundColor: "var(--acc-bg) !important",
@@ -99,6 +112,7 @@ export function createEditor(parent: HTMLElement, options: EditorOptions): Edito
         EditorView.lineWrapping,
         EditorView.contentAttributes.of({ "aria-label": options.label, "aria-multiline": "true" }),
         theme,
+        lintMarks((lines) => options.onLines?.(lines)),
         // Ctrl+S saves (EDT-05) ahead of every other binding; Ctrl+K is left alone so the
         // command palette opens from inside the editor (CMD-01).
         Prec.highest(
@@ -135,6 +149,13 @@ export function createEditor(parent: HTMLElement, options: EditorOptions): Edito
       options.onDirty(!view.state.doc.eq(saved));
     },
     focus: () => view.focus(),
+    setProblems: (result) => showLint(view, result),
+    setMuted: (muted) => muteLint(view, muted),
+    goToLine: (line) => goToLine(view, line),
+    goToSavedLine: (line) => {
+      const now = saved === null || view.state.doc.eq(saved) ? line - 1 : alignLines(saved.toString().split("\n"), view.state.doc.toString().split("\n"))[line - 1];
+      goToLine(view, (now ?? line - 1) + 1);
+    },
     destroy: () => view.destroy(),
   };
 }

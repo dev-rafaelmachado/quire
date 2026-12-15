@@ -74,6 +74,7 @@ let report: LintReport = {
     { scope: "presets.mid", key: "extends", code: "legacy_preset_name", value: null },
     { scope: "presets", key: "sdd", code: "legacy_preset_table", value: null },
   ],
+  files: [],
   errorCount: 1,
   warningCount: 1,
 };
@@ -154,7 +155,7 @@ describe("structure problems", () => {
     await waitFor(() => expect(useSpecView.getState().file).toBe("tasks.md"));
 
     // The scan thread linted again after a change: the panel and the counts follow.
-    report = { problems: report.problems.filter((p) => p.rule !== "duplicate-id"), warnings: [], errorCount: 0, warningCount: 1 };
+    report = { problems: report.problems.filter((p) => p.rule !== "duplicate-id"), warnings: [], files: [], errorCount: 0, warningCount: 1 };
     await act(async () => lintChanged?.({ payload: { instanceIds: [10] } }));
     await waitFor(() => expect(screen.queryByText(/DEF-01 está definido/)).toBeNull());
     await waitFor(() => expect(screen.getAllByLabelText("0 erros e 1 aviso de estrutura")).toHaveLength(1));

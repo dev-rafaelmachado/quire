@@ -67,7 +67,7 @@ async function show(l: Location): Promise<void> {
     return;
   }
   const view = useSpecView.getState();
-  view.requestPosition({ line: l.line, anchor: l.anchor, scrollTop: l.scrollTop });
+  view.requestPosition({ line: l.line, anchor: l.anchor, scrollTop: l.scrollTop, of: l.file === null ? null : { instanceId: l.instanceId, file: l.file } });
   if (ws.selectedSpecId === specId && view.detail) {
     const current = view.detail.spec.instances[view.detail.instanceIndex]?.id;
     if (l.instanceId !== null && current !== l.instanceId) await view.switchInstance(l.instanceId);

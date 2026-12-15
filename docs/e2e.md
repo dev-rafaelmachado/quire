@@ -338,3 +338,13 @@ Janela com 960 px de largura (o mínimo: arrastar a borda até parar) e `ACME-14
 | 147 | WAT-03 | Com o mesmo `QUIRE_INDEX`: `target/release/quire open BILL-31`, esperar a varredura terminar, olhar a barra de status e fechar a janela; repetir umas 20 vezes, contando as aberturas com "Watcher desligado" | Zero aberturas com "Watcher desligado": sempre "Watcher ativo" (ou "Watcher ativo, com avisos", com o motivo nos detalhes) | parcial (`store.test`: "keeps the watcher event over an older answer when a scan ends (WAT-03)") |
 | 148 | USR-06, USR-04 | Preferências → Estado local; "Esquecer o que vi"; "Esquecer o estado"; desligar "Lembrar o que vi" e abrir um arquivo; `ls -la "$(dirname "$QUIRE_INDEX")/user-state"` | A pasta, os arquivos vistos, o tamanho do texto guardado e os limites; depois de esquecer, nenhuma linha "Mudou desde o visto" e "Ainda não há recentes"; desligado, nada novo é marcado; pasta `drwx------` e arquivos `-rw-------` | parcial (`Preferences.test`, `forget_leaves_an_empty_file`) |
 | 149 | USR-09 | Durante o roteiro: `lsof -nP -i -a -c quire; lsof -nP -i -a -c WebKit` (ignore outros apps WebKit abertos) | Nenhuma conexão de rede do Quire | parcial (`scripts/check-no-network.sh` no CI do Linux e `csp.test.ts`; a janela real só aqui) |
+
+## v0.4.2
+
+### Lint durante a edição
+
+| # | Critério | Ação | Esperado | Auto |
+| --- | --- | --- | --- | --- |
+| 150 | LED-01, LED-04 | `SPEC-11`, aba spec, Editar; F8 três vezes; Esc; abrir o contador da barra de edição e escolher, só pelo teclado, um item de "Neste arquivo" e um de "Em outros arquivos" | Ícone e sublinhado em 7 linhas; F8 abre a mensagem de cada uma e o leitor de tela a anuncia; contador "3 erros · 8 avisos"; Enter leva o cursor à linha, também no outro arquivo | sim (`lint.test`); o anúncio só com leitor de tela real |
+| 151 | LED-02, LED-03, LED-06 | Digitar uma linha no começo, apagar a linha do `AD-099` e olhar o contador e a lista antes de salvar; `git status`; Ctrl+S | Antes de salvar: "· desatualizado", marcas na linha certa, o item do `AD-099` desativado como "linha alterada", `git status` limpo; depois: resultado novo | sim (`lint.test`, `lineMap.test`) |
+| 152 | LED-05 | Dividir; "Neste arquivo" sobre a prévia; Enter numa seção; abrir de novo e Esc | A prévia vai à seção e o editor acompanha; Esc devolve o foco ao botão | sim (`lint.test`) |

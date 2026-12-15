@@ -27,7 +27,7 @@ Coding agents write faster than you can read. Point Quire at your project folder
 - **Command palette.** Ctrl+K anywhere, or the search field at the top: open a spec, switch tab or copy, change mode, save, search (`/` + words), switch theme.
 - **Checks tasks, if you want.** Per project and off by default, the `tasks.md` tab can check and uncheck tasks; only the character between the brackets changes.
 - **Follows references.** Requirement IDs, issue keys, `AD-xxx` decisions and `file:line` are links: from a task to its criterion, from a criterion to the tasks, commits, validation line and gates that back it, and back again with Alt+← / Alt+→. See "References" below.
-- **Checks the structure.** A lint panel per spec (duplicate or unknown IDs, criteria without tasks, broken references, dead links, progress out of sync…), live as files change, and `quire lint` for CI.
+- **Checks the structure.** A lint panel per spec (duplicate or unknown IDs, criteria without tasks, broken references, dead links, progress out of sync…), live as files change, marked on their lines in the editor (F8 goes to the next), and `quire lint` for CI.
 - **Answers scripts and agents.** `quire status` prints what the app knows about each spec, as text or JSON, and `quire mcp` offers the same, read-only, to a local agent. Both are experimental. See "State for scripts and agents" below.
 - **Shows the history.** The commits that touched a spec folder, any file as it was in a commit, line diffs between commits or against the disk, and the commit behind a task hash or a gate. Read-only, through your `git`.
 - **Compares copies.** Two worktrees of the same spec side by side: which files are equal, different or only in one, and the line diff, read from disk.

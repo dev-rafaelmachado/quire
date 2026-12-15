@@ -554,7 +554,7 @@ describe("adaptive layout (B7)", () => {
     items: { progress: 116.6, next: 97.8, gate: 163.2, problems: 129.5 },
     floors: { gate: 60, problems: 70.2 },
     status: { tasks: { kind: "read", done: 5, total: 9, next: { id: "T6", title: "Medir o limite por cliente no acme_gateway", line: 40 } }, gate: { kind: "missing" } },
-    lint: () => ({ problems: [], warnings: [], errorCount: 1, warningCount: 2 }),
+    lint: () => ({ problems: [], warnings: [], files: [], errorCount: 1, warningCount: 2 }),
   };
   const LAST_GATE = { line: 3, ts: "2026-11-30T10:00:00Z", level: "bill", cmd: "cargo test" };
   /** acme-142 of the fixtures, where the T23 reports came from: "progresso indisponível neste
@@ -563,7 +563,7 @@ describe("adaptive layout (B7)", () => {
     items: { progress: 234.1, gate: 223, problems: 73.2 },
     floors: { gate: 60, problems: 37.1 },
     status: { tasks: { kind: "notApplicable" }, gate: { kind: "read", runs: 2, last: { ...LAST_GATE, outcome: "passed", head: "f6a7b8c9d0e1", status: "pass" } } },
-    lint: () => ({ problems: [], warnings: [], errorCount: 0, warningCount: 5 }),
+    lint: () => ({ problems: [], warnings: [], files: [], errorCount: 0, warningCount: 5 }),
   };
   /** `demo=statuslintunavailable`: "5/9 tarefas", "Próxima T6", "Último gate falho 0f3c2a9e…",
    *  "lint indisponível". */
