@@ -38,7 +38,6 @@ export function TopBar({ crumbs, actions, onPreferences, onFind, navigation }: T
             aria-keyshortcuts={ariaKeys("back")}
             icon={<ArrowLeft className="size-4" />}
             disabled={!navigation.canBack}
-            className="disabled:opacity-40 disabled:hover:bg-transparent"
             onClick={navigation.onBack}
           />
           <IconButton
@@ -47,7 +46,6 @@ export function TopBar({ crumbs, actions, onPreferences, onFind, navigation }: T
             aria-keyshortcuts={ariaKeys("forward")}
             icon={<ArrowRight className="size-4" />}
             disabled={!navigation.canForward}
-            className="disabled:opacity-40 disabled:hover:bg-transparent"
             onClick={navigation.onForward}
           />
         </div>

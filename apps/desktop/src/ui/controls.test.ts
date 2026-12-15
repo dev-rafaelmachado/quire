@@ -100,3 +100,16 @@ describe("form controls (RL-10)", () => {
     }
   });
 });
+
+describe("disabled buttons (FIL-02)", () => {
+  it("say it with a colour that keeps 3:1, never with an opacity over the text", () => {
+    const found = sources(root).flatMap((path) =>
+      readFileSync(path, "utf8")
+        .split("\n")
+        .flatMap((line, i) => (/disabled:opacity-/.test(line) ? [`${path.slice(root.length)}:${i + 1} ${line.trim()}`] : [])),
+    );
+    // The only one left is the class of the text fields of the preferences, not of a button.
+    expect(found).toHaveLength(1);
+    expect(found[0]).toMatch(/Preferences\.tsx:\d+ "h-\[30px\] min-w-0 .*bg-bg/);
+  });
+});
