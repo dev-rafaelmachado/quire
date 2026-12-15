@@ -6,8 +6,9 @@
 //! path are reported for that path only (DSC-05).
 
 use std::collections::HashSet;
+use std::ffi::OsStr;
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 use std::sync::mpsc;
 
 use ignore::{DirEntry, WalkBuilder, WalkState};
@@ -61,6 +62,28 @@ pub fn generic_filter(files: &[String]) -> bool {
 /// same place) are reported once. A folder of a project that leads out of it, or cannot be read,
 /// is a path error of its own: it is never listed, and the rest goes on (ESC-01, ESC-03).
 pub fn scan(
+    paths: &[PathBuf],
+    filter: &SpecFilter<'_>,
+    on_event: impl FnMut(ScanEvent),
+) -> ScanReport {
+    scan_by(walk, paths, filter, on_event)
+}
+
+/// [`scan`] for the console commands: nothing a project links to for its ignore rules is looked
+/// at. The walker follows a linked `.git`, `.jj`, `.gitignore` or `.ignore`, so a folder with one
+/// is walked without ignore rules, its own and those above it: more is found there, never less.
+pub fn scan_inside(
+    paths: &[PathBuf],
+    filter: &SpecFilter<'_>,
+    on_event: impl FnMut(ScanEvent),
+) -> ScanReport {
+    scan_by(walk_inside, paths, filter, on_event)
+}
+
+type Walk = fn(&Path, &SpecFilter<'_>, &mpsc::Sender<ScanEvent>);
+
+fn scan_by(
+    walk: Walk,
     paths: &[PathBuf],
     filter: &SpecFilter<'_>,
     mut on_event: impl FnMut(ScanEvent),
@@ -169,6 +192,78 @@ fn keep_entry(entry: &DirEntry) -> bool {
 }
 
 fn walk(root: &Path, filter: &SpecFilter<'_>, tx: &mpsc::Sender<ScanEvent>) {
+    walk_entries(root, keep_entry, filter, tx);
+}
+
+/// What the walker looks at in each folder, through links.
+const RULES: [&str; 4] = [".git", ".jj", ".gitignore", ".ignore"];
+
+/// Whether `dir` has one of [`RULES`] as a link, unless to a plain neighbour (an `.ignore` that
+/// is the `.gitignore`). Only the text of the link is read.
+fn links_its_rules(dir: &Path) -> bool {
+    let is_link = |p: &Path| fs::symlink_metadata(p).is_ok_and(|m| m.is_symlink());
+    let neighbour = |p: &Path| {
+        fs::read_link(p).is_ok_and(|to| {
+            let mut parts = to.components();
+            let one = matches!(
+                (parts.next(), parts.next()),
+                (Some(Component::Normal(_)), None)
+            );
+            one && !is_link(&dir.join(to))
+        })
+    };
+    RULES
+        .iter()
+        .map(|r| dir.join(r))
+        .any(|p| is_link(&p) && !neighbour(&p))
+}
+
+/// [`walk`] that keeps the walker out of the folders with linked rules and goes through those
+/// here, one level at a time.
+fn walk_inside(root: &Path, filter: &SpecFilter<'_>, tx: &mpsc::Sender<ScanEvent>) {
+    let mut todo = vec![root.to_path_buf()];
+    while let Some(dir) = todo.pop() {
+        if links_its_rules(&dir) {
+            for event in specs_in(&dir, filter) {
+                if tx.send(event).is_err() {
+                    return;
+                }
+            }
+            let skip = |n: &OsStr| n == ".specs" || IGNORED_DIRS.iter().any(|d| n == *d);
+            for e in fs::read_dir(&dir).into_iter().flatten().flatten() {
+                // The type of the entry itself: a link is not followed, as in the walker.
+                if e.file_type().is_ok_and(|t| t.is_dir()) && !skip(&e.file_name()) {
+                    todo.push(e.path());
+                }
+            }
+            continue;
+        }
+        let (aside, later) = mpsc::channel();
+        let keep = move |e: &DirEntry| {
+            if !e.file_type().is_some_and(|t| t.is_dir()) {
+                return false;
+            }
+            // `.specs` is read from its parent, so the walker has nothing to do in it.
+            if !keep_entry(e) || e.file_name() == ".specs" {
+                return false;
+            }
+            let linked = links_its_rules(e.path());
+            if linked {
+                let _ = aside.send(e.path().to_path_buf());
+            }
+            !linked
+        };
+        walk_entries(&dir, keep, filter, tx);
+        todo.extend(later);
+    }
+}
+
+fn walk_entries(
+    root: &Path,
+    keep: impl Fn(&DirEntry) -> bool + Send + Sync + 'static,
+    filter: &SpecFilter<'_>,
+    tx: &mpsc::Sender<ScanEvent>,
+) {
     WalkBuilder::new(root)
         .hidden(false)
         .git_ignore(true)
@@ -176,7 +271,7 @@ fn walk(root: &Path, filter: &SpecFilter<'_>, tx: &mpsc::Sender<ScanEvent>) {
         .git_global(false)
         .parents(false)
         .follow_links(false)
-        .filter_entry(keep_entry)
+        .filter_entry(keep)
         .build_parallel()
         .run(|| {
             let tx = tx.clone();
@@ -500,5 +595,64 @@ mod tests {
         );
         let (found, _) = run(std::slice::from_ref(&repo));
         assert_eq!(found[0].files, vec!["shared.md", "spec.md"]);
+    }
+
+    /// The walker would read the rules there, and look at the folder `.git` leads to.
+    #[test]
+    fn linked_rules_are_not_looked_at_by_the_console_commands() {
+        use crate::scope::folder_link;
+        let tmp = tempfile::tempdir().unwrap();
+        let (ws, out) = (tmp.path().join("ws"), tmp.path().join("out"));
+        touch(&ws.join("r/.specs/features/a-1/spec.md"));
+        touch(&ws.join("r/hidden/s/.specs/features/a-2/spec.md"));
+        touch(&ws.join("r/target/.specs/features/no/spec.md"));
+        touch(&ws.join("t/hidden/.specs/features/no/spec.md"));
+        fs::write(ws.join("t/.ignore"), "hidden/\n").unwrap();
+        // Rules hold only in a repository: that this `.git` is one is known from its target.
+        fs::write(ws.join("r/.gitignore"), "hidden/\n").unwrap();
+        fs::create_dir_all(out.join("git")).unwrap();
+        folder_link::make(&out.join("git"), &ws.join("r/.git"));
+        let names = |scan: &dyn Fn(&mut Vec<String>)| {
+            let mut out = Vec::new();
+            scan(&mut out);
+            out.sort();
+            out
+        };
+        let event = |out: &mut Vec<String>, e| match e {
+            ScanEvent::Found(d) => out.push(d.folder),
+            ScanEvent::PathError { path, .. } => panic!("{}", path.display()),
+        };
+        for root in [ws.clone(), ws.join("r")] {
+            let paths = [root];
+            let app = names(&|out| {
+                scan(&paths, &generic_filter, |e| event(out, e));
+            });
+            let console = names(&|out| {
+                scan_inside(&paths, &generic_filter, |e| event(out, e));
+            });
+            assert_eq!(
+                (app, console),
+                (vec!["a-1".into()], vec!["a-1".into(), "a-2".into()])
+            );
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_rules_file_out_of_the_project_is_not_read_by_the_console_commands() {
+        use std::os::unix::fs::symlink;
+        let tmp = tempfile::tempdir().unwrap();
+        let (ws, out) = (tmp.path().join("ws"), tmp.path().join("out"));
+        touch(&ws.join("hidden/.specs/features/a-1/spec.md"));
+        fs::create_dir_all(&out).unwrap();
+        fs::write(out.join("rules"), "hidden/\n").unwrap();
+        symlink(out.join("rules"), ws.join(".ignore")).unwrap();
+        let count = || scan_inside(std::slice::from_ref(&ws), &generic_filter, |_| {}).found;
+        assert_eq!(count(), 1);
+        // One that is the neighbour is the same file under another name.
+        fs::write(ws.join("rules"), "hidden/\n").unwrap();
+        fs::remove_file(ws.join(".ignore")).unwrap();
+        symlink("rules", ws.join(".ignore")).unwrap();
+        assert_eq!(count(), 0);
     }
 }

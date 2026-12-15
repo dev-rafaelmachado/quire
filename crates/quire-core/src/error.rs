@@ -76,6 +76,9 @@ pub enum GitError {
     NotARepository,
     #[error("the repository uses Git config includes")]
     ConfigIncludes,
+    /// Only for [`GitResolver::within`](crate::git::GitResolver::within).
+    #[error("the `.git` leads out of the folders given, or its form is not followed")]
+    NotFollowed,
     #[error("could not run git: {0}")]
     Spawn(String),
     #[error("git {args} timed out after {secs} s")]

@@ -1,8 +1,9 @@
 //! `quire lint [path…]` (LNT-07, TD-30): structure lint in the console, without the app.
 //!
 //! Reads only: the spec folders found under the paths, the `.specs/STATE.md` of their
-//! repositories and the `config.toml`. No index, no network, no git process, and nothing is
-//! written anywhere. Exit codes: 0 when no problem reaches `--fail-on`, 1 when one does, 2 for a
+//! repositories, the files of `.git` that name the project, when they are under the paths
+//! ([`quire_core::git::files`]), and the `config.toml`. No index, no network, no git process, and
+//! nothing is written anywhere. Exit codes: 0 when no problem reaches `--fail-on`, 1 when one does, 2 for a
 //! usage error, 3 when a path, a file of a spec or the configuration cannot be read, or when a
 //! folder of the project was refused because it leads out of it (ESC-03). A file left out on
 //! purpose (over the size limit, or not UTF-8 text) is named on stderr and does not change the
@@ -14,6 +15,7 @@ use std::io::Write;
 use std::path::{Component, Path, PathBuf};
 
 use clap::ArgMatches;
+use quire_core::git::files::GitFiles;
 use quire_core::lint::{self, Levels, Severity, SkipReason, SpecInput};
 use quire_core::preset::{self, Preset};
 use quire_core::scan::{self, Discovery, ScanEvent};
@@ -211,73 +213,6 @@ pub(crate) fn specs_parent(p: &Path) -> Option<&Path> {
         .and_then(Path::parent)
 }
 
-/// The repository root: going up to a `.git` folder or worktree file, without running git;
-/// without one, the folder that holds `.specs` (TD-30).
-pub(crate) fn repo_root(specs_parent: &Path) -> PathBuf {
-    specs_parent
-        .ancestors()
-        .find(|a| a.join(".git").exists())
-        .unwrap_or(specs_parent)
-        .to_path_buf()
-}
-
-/// The git common directory of `root`, following a worktree's `.git` file and `commondir`.
-fn common_dir(root: &Path) -> Option<PathBuf> {
-    let dot = root.join(".git");
-    if dot.is_dir() {
-        return Some(dot);
-    }
-    let text = std::fs::read_to_string(&dot).ok()?;
-    let gitdir = root.join(text.trim().strip_prefix("gitdir:")?.trim());
-    let common = match std::fs::read_to_string(gitdir.join("commondir")) {
-        Ok(c) => gitdir.join(c.trim()),
-        Err(_) => gitdir,
-    };
-    // `commondir` is usually `../..`: resolve it so the folder name can be read.
-    Some(common.canonicalize().unwrap_or(common))
-}
-
-/// The `origin` URL of `[remote "origin"]` in the git config, read as text.
-fn origin_url(common: &Path) -> Option<String> {
-    let text = std::fs::read_to_string(common.join("config")).ok()?;
-    let mut inside = false;
-    for line in text.lines().map(str::trim) {
-        if line.starts_with('[') {
-            inside = line.replace(' ', "") == "[remote\"origin\"]";
-        } else if inside
-            && let Some((k, v)) = line.split_once('=')
-            && k.trim() == "url"
-        {
-            return Some(v.trim().to_owned());
-        }
-    }
-    None
-}
-
-/// The project name the app would give the repository (DUP-01): the `origin` name, else the
-/// folder of the main working tree.
-pub(crate) fn project_name(root: &Path) -> String {
-    let common = common_dir(root);
-    if let Some(name) = common
-        .as_deref()
-        .and_then(origin_url)
-        .as_deref()
-        .and_then(quire_core::git::name_from_url)
-    {
-        return name;
-    }
-    let main = common
-        .as_deref()
-        .filter(|c| c.file_name().is_some_and(|n| n == ".git"))
-        .and_then(Path::parent)
-        .unwrap_or(root);
-    let main = main.canonicalize().unwrap_or_else(|_| main.to_path_buf());
-    main.file_name().map_or_else(
-        || main.display().to_string(),
-        |n| n.to_string_lossy().into_owned(),
-    )
-}
-
 /// `p` without the Windows verbatim prefix.
 pub(crate) fn plain(p: &Path) -> PathBuf {
     let s = p.to_string_lossy();
@@ -312,6 +247,8 @@ pub(crate) struct Found {
     pub(crate) all: BTreeMap<PathBuf, Vec<Vec<String>>>,
     /// Folders under the paths asked that were not listed, by their own path, and why (ESC-03).
     pub(crate) refused: BTreeMap<PathBuf, ScanError>,
+    /// The folders scanned: the only ones whose `.git` is read.
+    pub(crate) roots: Vec<PathBuf>,
 }
 
 /// `p` without `.` and `..`. A `..` is taken from where the folder before it really is, as the
@@ -406,7 +343,7 @@ pub(crate) fn find(paths: &[PathBuf], config: &Config) -> Result<Found, Fail> {
         };
         let (found, failed) = roots.entry(asked.root.clone()).or_insert_with(|| {
             let (mut found, mut failed) = (Vec::new(), Vec::new());
-            scan::scan(std::slice::from_ref(&asked.root), &filter, |e| match e {
+            scan::scan_inside(std::slice::from_ref(&asked.root), &filter, |e| match e {
                 ScanEvent::Found(d) => found.push(d),
                 ScanEvent::PathError { path, error } => failed.push((path, error)),
             });
@@ -433,6 +370,7 @@ pub(crate) fn find(paths: &[PathBuf], config: &Config) -> Result<Found, Fail> {
     }
     let mut all: BTreeMap<PathBuf, Vec<Vec<String>>> = BTreeMap::new();
     let mut seen = BTreeSet::new();
+    let scanned = roots.keys().cloned().collect();
     for d in roots.into_values().flat_map(|(found, _)| found) {
         if seen.insert(d.spec_dir.clone()) {
             all.entry(d.repo_root).or_default().push(d.files);
@@ -442,6 +380,7 @@ pub(crate) fn find(paths: &[PathBuf], config: &Config) -> Result<Found, Fail> {
         specs,
         all,
         refused,
+        roots: scanned,
     })
 }
 
@@ -559,6 +498,7 @@ fn lint_all(
         a.paths.iter().map(|p| env.cwd.join(p)).collect()
     };
     let found = find(&paths, &config)?;
+    let git = GitFiles::within(&found.roots);
 
     // One preset per repository, said once.
     let mut presets: BTreeMap<PathBuf, (&Preset, String)> = BTreeMap::new();
@@ -578,7 +518,7 @@ fn lint_all(
         .collect();
     for d in found.specs.values() {
         let entry = presets.entry(d.repo_root.clone()).or_insert_with(|| {
-            let project = project_name(&repo_root(&d.repo_root));
+            let project = git.project_name(&d.repo_root);
             let folders = found.all.get(&d.repo_root).map_or(&[][..], Vec::as_slice);
             let (p, why) = choose(a.preset.as_deref(), &config, &project, folders);
             let _ = writeln!(
@@ -591,7 +531,7 @@ fn lint_all(
         });
         let (preset, project) = (entry.0, entry.1.clone());
         let levels = warn_levels(&config, &project, preset, &d.folder, &mut warned, err);
-        let input = SpecInput::read(&d.spec_dir, &repo_root(&d.repo_root));
+        let input = SpecInput::read(&d.spec_dir, &git.repo_root(&d.repo_root));
         for s in &input.skipped {
             let (reason, error) = skip_reason(&s.reason);
             let entry = JsonSkipped {
@@ -696,30 +636,5 @@ mod tests {
         let inside = cwd.join("repo").join(".specs").join("spec.md");
         assert_eq!(display(&inside, &cwd), "repo/.specs/spec.md");
         assert_eq!(display(&cwd, &cwd), ".");
-    }
-
-    #[test]
-    fn the_origin_url_is_read_from_the_git_config() {
-        let tmp = tempfile::tempdir().unwrap_or_else(|e| panic!("{e}"));
-        let git = tmp.path().join("checkout").join(".git");
-        std::fs::create_dir_all(&git).unwrap_or_else(|e| panic!("{e}"));
-        std::fs::write(
-            git.join("config"),
-            "[core]\n\tbare = false\n[remote \"upstream\"]\n\turl = x/other.git\n[remote \"origin\"]\n\turl = git@host:org/acme_lab.git\n",
-        )
-        .unwrap_or_else(|e| panic!("{e}"));
-        assert_eq!(project_name(&tmp.path().join("checkout")), "acme_lab");
-        // Without a remote, the folder of the main working tree.
-        std::fs::write(git.join("config"), "[core]\n").unwrap_or_else(|e| panic!("{e}"));
-        assert_eq!(project_name(&tmp.path().join("checkout")), "checkout");
-        // A worktree's `.git` file leads to the common directory.
-        let wt = tmp.path().join("wt");
-        let admin = git.join("worktrees").join("wt");
-        std::fs::create_dir_all(&admin).unwrap_or_else(|e| panic!("{e}"));
-        std::fs::create_dir_all(&wt).unwrap_or_else(|e| panic!("{e}"));
-        std::fs::write(admin.join("commondir"), "../..\n").unwrap_or_else(|e| panic!("{e}"));
-        std::fs::write(wt.join(".git"), format!("gitdir: {}\n", admin.display()))
-            .unwrap_or_else(|e| panic!("{e}"));
-        assert_eq!(project_name(&wt), "checkout");
     }
 }

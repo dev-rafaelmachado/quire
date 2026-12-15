@@ -55,6 +55,17 @@ pub enum Item {
     Missing,
 }
 
+/// An entry opened without following it ([`Dir::plain`]).
+#[derive(Debug)]
+pub enum Plain {
+    Folder(Dir),
+    /// A regular file, open for reading.
+    File(File),
+    /// A link, named pipe, socket or device. It was not opened, and where a link leads was not
+    /// asked.
+    Other,
+}
+
 /// Size and time of an entry, and which one it is.
 #[derive(Debug, Clone, Copy)]
 pub struct Stat {
@@ -127,6 +138,28 @@ impl Dir {
             }
             Err(e) => Err(e.into()),
         }
+    }
+
+    /// Opens the entry `name` of this folder when it is a folder or a regular file itself, or
+    /// `None` when there is none. A link is never followed, not even to say where it leads, so a
+    /// target outside, or on another machine, is not asked for.
+    pub fn plain(&self, name: &OsStr) -> io::Result<Option<Plain>> {
+        let name = single(name)?;
+        let at = self.real.join(name);
+        between_hook(&at, 0);
+        let opened = match sys::open_plain(&self.handle, &at, name) {
+            Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
+            opened => opened?,
+        };
+        Ok(Some(match opened {
+            Some((handle, real, true)) => Plain::Folder(Self {
+                handle,
+                root: self.root.clone(),
+                real,
+            }),
+            Some((file, _, false)) => Plain::File(file),
+            None => Plain::Other,
+        }))
     }
 
     /// Where the folder is, with every link resolved.
@@ -258,7 +291,7 @@ mod sys {
     use std::io;
     use std::os::unix::ffi::OsStringExt;
     use std::os::unix::fs::MetadataExt;
-    use std::path::Path;
+    use std::path::{Path, PathBuf};
     use std::time::{Duration, SystemTime};
 
     use rustix::fs::{AtFlags, FileType, Mode, OFlags};
@@ -290,6 +323,35 @@ mod sys {
 
     pub(super) fn open_child(dir: &File, _: &Path, name: &OsStr) -> io::Result<File> {
         Ok(rustix::fs::openat(dir, name, FOLDER, Mode::empty())?.into())
+    }
+
+    /// Opens the entry `name`, at `at`, and says whether it is a folder. `None` for a link and for
+    /// what is neither a folder nor a regular file, which are not opened.
+    pub(super) fn open_plain(
+        dir: &File,
+        at: &Path,
+        name: &OsStr,
+    ) -> io::Result<Option<(File, PathBuf, bool)>> {
+        let flags = match stat(dir, at, name)?.kind {
+            Kind::Folder => FOLDER,
+            // It does not wait on a named pipe put there since.
+            Kind::File => OFlags::RDONLY
+                .union(OFlags::NOFOLLOW)
+                .union(OFlags::NONBLOCK)
+                .union(OFlags::CLOEXEC),
+            Kind::Link | Kind::Special => return Ok(None),
+        };
+        let file = match rustix::fs::openat(dir, name, flags, Mode::empty()) {
+            Ok(fd) => File::from(fd),
+            Err(e) => {
+                let e = io::Error::from(e);
+                // A link by now.
+                let link = matches!(e.raw_os_error(), Some(libc::ELOOP | libc::ENOTDIR));
+                return if link { Ok(None) } else { Err(e) };
+            }
+        };
+        let m = file.metadata()?;
+        Ok((m.is_dir() || m.is_file()).then(|| (file, at.to_path_buf(), m.is_dir())))
     }
 
     /// Whether an open failed because the folder is gone, or is something else now.
@@ -386,7 +448,7 @@ mod sys {
     use std::fs::{File, OpenOptions};
     use std::io;
     use std::os::windows::fs::OpenOptionsExt;
-    use std::path::Path;
+    use std::path::{Path, PathBuf};
 
     const FILE_LIST_DIRECTORY: u32 = 0x0001;
     const FILE_READ_ATTRIBUTES: u32 = 0x0080;
@@ -416,6 +478,31 @@ mod sys {
 
     pub(super) fn open_child(_: &File, real: &Path, _: &OsStr) -> io::Result<File> {
         open(real, real)
+    }
+
+    /// Opens the entry `name` and says where it is and whether it is a folder. `None` for a link.
+    /// The entry itself is opened, never what a link leads to, and the system has to place it in
+    /// the open folder under this name, whatever its upper and lower case.
+    pub(super) fn open_plain(
+        dir: &File,
+        _: &Path,
+        name: &OsStr,
+    ) -> io::Result<Option<(File, PathBuf, bool)>> {
+        let folder = folder::final_path(dir)?;
+        // The right to list a folder is the one to read a file.
+        let file = OpenOptions::new()
+            .access_mode(FILE_LIST_DIRECTORY | FILE_READ_ATTRIBUTES)
+            .custom_flags(BACKUP_SEMANTICS | OPEN_REPARSE_POINT)
+            .open(folder.join(name))?;
+        let m = file.metadata()?;
+        if m.is_symlink() {
+            return Ok(None);
+        }
+        let there = folder::final_path(&file)?;
+        let lower = |n: &OsStr| n.to_string_lossy().to_lowercase();
+        let here = there.parent() == Some(folder.as_path())
+            && there.file_name().is_some_and(|n| lower(n) == lower(name));
+        Ok(here.then(|| (file, there, m.is_dir())))
     }
 
     pub(super) fn moved(e: &io::Error) -> bool {

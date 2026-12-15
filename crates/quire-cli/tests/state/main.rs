@@ -4,6 +4,7 @@
 //! Each test has its own folders and gives the process its own empty home and data
 //! directories, whose names are markers that must never be in an answer.
 
+mod git;
 mod mcp;
 mod status;
 

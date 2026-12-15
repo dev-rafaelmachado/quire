@@ -10,7 +10,7 @@ use crate::status::assert_hostile;
 use crate::*;
 
 /// A running server, spoken to like a client does: one message, one answer.
-struct Session {
+pub struct Session {
     child: Child,
     input: Option<ChildStdin>,
     output: BufReader<ChildStdout>,
@@ -18,7 +18,7 @@ struct Session {
 
 impl Session {
     /// Starts the server and shakes hands.
-    fn start(lab: &Lab, args: &[&str]) -> Self {
+    pub fn start(lab: &Lab, args: &[&str]) -> Self {
         let mut all = vec!["mcp"];
         all.extend(args);
         let mut child = lab
@@ -80,14 +80,14 @@ impl Session {
         result
     }
 
-    fn ok(&mut self, tool: &str, arguments: &Value) -> Value {
+    pub fn ok(&mut self, tool: &str, arguments: &Value) -> Value {
         let r = self.call(tool, arguments);
         assert_eq!(r["isError"], false, "{r}");
         r["structuredContent"].clone()
     }
 
     /// The code of the error a call must give.
-    fn refused(&mut self, tool: &str, arguments: &Value) -> Value {
+    pub fn refused(&mut self, tool: &str, arguments: &Value) -> Value {
         let r = self.call(tool, arguments);
         assert_eq!(r["isError"], true, "{r}");
         r["structuredContent"].clone()
@@ -95,7 +95,7 @@ impl Session {
 
     /// Closes the input: the server ends by itself, with 0 and nothing more on stdout
     /// (MCP-05). Gives what it said on stderr.
-    fn close(mut self) -> String {
+    pub fn close(mut self) -> String {
         drop(self.input.take());
         let mut rest = String::new();
         std::io::Read::read_to_string(&mut self.output, &mut rest).unwrap();

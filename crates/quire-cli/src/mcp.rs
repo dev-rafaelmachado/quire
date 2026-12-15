@@ -1,10 +1,9 @@
 //! `quire mcp <path…>` (SKI-56, MCP-01 to MCP-06): the results of `quire status` and
 //! `quire lint` for a local agent, over the Model Context Protocol on standard input and output.
 //!
-//! The server opens no port and no connection, starts no process but the `git` reads of the
-//! status, and writes nothing. Its two tools take no path: the roots are fixed by who starts
-//! it, and each call reads the disk again. What it answers is data of the specs (titles, ids,
-//! states), never instructions, and no text of a document; every string goes through the same
+//! The server opens no port and no connection, starts no process and writes nothing. Its two
+//! tools take no path: the roots are fixed by who starts it, and each call reads the disk again.
+//! What it answers is data of the specs (titles, ids, states), never instructions, and no text of a document; every string goes through the same
 //! [`Scrub`](crate::scrub::Scrub) as the command line.
 //!
 //! The protocol is the small part a tools-only server needs, written here over `serde_json`

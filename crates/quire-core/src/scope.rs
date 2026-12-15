@@ -22,7 +22,7 @@ mod dir;
 #[cfg(test)]
 mod routes;
 
-pub use dir::{Dir, Item, Kind, RemoveError, Stat};
+pub use dir::{Dir, Item, Kind, Plain, RemoveError, Stat};
 
 use std::fs::{self, File};
 use std::io::{self, Read};

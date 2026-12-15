@@ -6,6 +6,11 @@
 //!
 //! The app scans after every save, so the number of processes matters: two per working tree and
 //! two per project, half of them the check of the configuration that comes before each command.
+//!
+//! The console commands run no `git`: [`GitResolver::within`] gives the same answers from the
+//! files of `.git` under the folders they were given ([`files`]).
+
+pub mod files;
 
 use std::collections::HashMap;
 use std::io::Read;
@@ -14,6 +19,7 @@ use std::process::Stdio;
 use std::time::{Duration, Instant};
 
 pub use crate::error::GitError;
+use files::{GitFiles, Head, KnownWorktrees};
 
 const DEFAULT_TIMEOUT: Duration = Duration::from_secs(5);
 
@@ -63,6 +69,8 @@ struct RepoFacts {
     common_dir: PathBuf,
     git_dir: PathBuf,
     branch: Option<String>,
+    /// Whether `branch` is what `HEAD` says: `None` is then a detached one.
+    head_known: bool,
     origin_url: Option<String>,
 }
 
@@ -76,6 +84,8 @@ struct Answer {
 /// Resolves and caches git facts during a scan.
 #[derive(Debug)]
 pub struct GitResolver {
+    /// Reads the files of `.git` instead of running `binary`.
+    files: Option<GitFiles>,
     binary: PathBuf,
     timeout: Duration,
     repos: HashMap<PathBuf, Result<RepoFacts, GitError>>,
@@ -94,9 +104,19 @@ impl GitResolver {
         Self::with_binary("git")
     }
 
+    /// Never runs `git`: reads the files of `.git`, and only of one proven to be inside `roots`,
+    /// which are resolved. Any other gives [`GitError::NotFollowed`].
+    pub fn within(roots: &[PathBuf]) -> Self {
+        Self {
+            files: Some(GitFiles::within(roots)),
+            ..Self::new()
+        }
+    }
+
     /// Uses a specific git binary (tests use a missing one to exercise the fallback).
     pub fn with_binary(binary: impl Into<PathBuf>) -> Self {
         Self {
+            files: None,
             binary: binary.into(),
             timeout: DEFAULT_TIMEOUT,
             repos: HashMap::new(),
@@ -151,6 +171,22 @@ impl GitResolver {
         }
     }
 
+    /// Whether the branch of [`GitResolver::worktree_facts`] is what `HEAD` says, so that none
+    /// means a detached one.
+    pub fn head_is_known(&mut self, repo_root: &Path) -> bool {
+        self.repo(repo_root).is_ok_and(|f| f.head_known)
+    }
+
+    /// The worktrees of the repository of `repo_root`, for a resolver made by
+    /// [`GitResolver::within`].
+    pub fn known_worktrees(&mut self, repo_root: &Path) -> Result<KnownWorktrees, GitError> {
+        let common = self.repo(repo_root)?.common_dir;
+        match &self.files {
+            Some(files) => Ok(files.worktrees(&common)),
+            None => Err(GitError::NotFollowed),
+        }
+    }
+
     /// All worktrees of the repository that `repo_root` belongs to (cached per repository).
     pub fn worktrees(&mut self, repo_root: &Path) -> Result<Vec<WorktreeEntry>, GitError> {
         let common = self.repo(repo_root)?.common_dir;
@@ -167,7 +203,10 @@ impl GitResolver {
         if let Some(r) = self.repos.get(repo_root) {
             return r.clone();
         }
-        let result = self.load_repo(repo_root);
+        let result = match &self.files {
+            Some(files) => read_repo(files, repo_root),
+            None => self.load_repo(repo_root),
+        };
         self.repos.insert(repo_root.to_path_buf(), result.clone());
         result
     }
@@ -230,6 +269,7 @@ impl GitResolver {
             common_dir: canon(common_dir),
             git_dir: canon(git_dir),
             branch,
+            head_known: true,
             origin_url: out.origin_url,
         })
     }
@@ -252,6 +292,9 @@ impl GitResolver {
     }
 
     fn exec(&self, dir: &Path, args: &[&str]) -> Result<Vec<u8>, GitError> {
+        if self.files.is_some() {
+            return Err(GitError::NotFollowed);
+        }
         let mut child = crate::gitcmd::command(&self.binary, dir)
             .args(args)
             .stdin(Stdio::null())
@@ -304,6 +347,24 @@ impl GitResolver {
             })
         }
     }
+}
+
+/// [`GitResolver::load_repo`] from the files. A configuration with an include is refused, as there.
+fn read_repo(files: &GitFiles, repo_root: &Path) -> Result<RepoFacts, GitError> {
+    let repo = files.repo(repo_root)?;
+    if repo.config.includes {
+        return Err(GitError::ConfigIncludes);
+    }
+    Ok(RepoFacts {
+        common_dir: repo.common_dir,
+        git_dir: repo.git_dir,
+        head_known: repo.head != Head::Unknown,
+        branch: match repo.head {
+            Head::Branch(name) => Some(name),
+            Head::Detached | Head::Unknown => None,
+        },
+        origin_url: repo.config.origin_url,
+    })
 }
 
 fn fallback_identity(repo_root: &Path, error: GitError) -> ProjectIdentity {

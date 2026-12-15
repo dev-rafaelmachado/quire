@@ -8,7 +8,7 @@ use serde_json::{Value, json};
 use crate::*;
 
 /// The unknowns of a copy as `about: cause`.
-fn unknown(copy: &Value) -> BTreeSet<String> {
+pub fn unknown(copy: &Value) -> BTreeSet<String> {
     copy["unknown"]
         .as_array()
         .unwrap()

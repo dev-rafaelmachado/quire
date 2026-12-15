@@ -9,7 +9,9 @@
 //! state of the app is read, so "changed since seen" does not exist here.
 //!
 //! Reads only, and only under the paths given: a worktree of the same repository elsewhere is
-//! not followed, only counted as something not compared. Every string goes through [`Scrub`].
+//! not followed, only counted as something not compared. No `git` is run: branches and worktrees
+//! come from the files of a `.git` under the paths ([`quire_core::git::files`]); one that leads
+//! out of them gives `git-not-followed`. Every string goes through [`Scrub`].
 //! Exit codes: 0 when the paths were read (files left out are listed in `unread`), 2 for a
 //! usage error or a `--spec` that does not name one spec, 3 when a path or the configuration
 //! cannot be read, or when a folder of a project was refused, as in `quire lint` (ESC-03).
@@ -20,7 +22,8 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use clap::ArgMatches;
-use quire_core::git::{GitResolver, ProjectIdentity};
+use quire_core::git::files::GitFiles;
+use quire_core::git::{GitError, GitResolver, ProjectIdentity};
 use quire_core::index::derive_meta;
 use quire_core::lint::{Severity, SkipReason, SpecInput};
 use quire_core::model::{self, Instance, InstanceKind, Project, Spec};
@@ -356,7 +359,9 @@ pub(crate) fn report(
 ) -> Result<Report, Stop> {
     let config = lint::load_config(q.config, q.preset, env)?;
     let found = lint::find(&roots.asked, &config)?;
-    let mut git = GitResolver::new();
+    // It runs no `git`, and reads a `.git` only under the folders scanned.
+    let files = GitFiles::within(&found.roots);
+    let mut git = GitResolver::within(&found.roots);
 
     // Folders that were not listed: the same reasons and words as `quire lint` (ESC-03).
     let mut unread = BTreeSet::new();
@@ -391,10 +396,9 @@ pub(crate) fn report(
     }
     let mut projects = Vec::new();
     for (id, discoveries) in groups.into_values() {
-        let name = discoveries.first().map_or_else(
-            || id.name.clone(),
-            |d| lint::project_name(&lint::repo_root(&d.repo_root)),
-        );
+        let name = discoveries
+            .first()
+            .map_or_else(|| id.name.clone(), |d| files.project_name(&d.repo_root));
         let repos: BTreeSet<&Path> = discoveries.iter().map(|d| d.repo_root.as_path()).collect();
         let folders: Vec<Vec<String>> = repos
             .iter()
@@ -590,20 +594,14 @@ impl Reader<'_> {
     }
 
     /// Whether the repository has a worktree that was not read, so another copy may exist and
-    /// differ (`None` when git cannot list them).
+    /// differ (`None` when its `.git` is not read).
     fn worktrees_elsewhere(&mut self, spec: &Spec) -> Option<bool> {
         let first = spec.instances.first()?;
-        let list = self.git.worktrees(&first.repo_root).ok()?;
-        Some(list.iter().any(|w| {
-            !w.bare
-                && !w.prunable
-                && w.path.canonicalize().is_ok_and(|p| !self.roots.cover(&p))
-                && !spec.instances.iter().any(|i| {
-                    w.path
-                        .canonicalize()
-                        .is_ok_and(|p| i.repo_root.starts_with(p))
-                })
-        }))
+        let known = self.git.known_worktrees(&first.repo_root).ok()?;
+        let read = |w: &PathBuf| {
+            self.roots.cover(w) || spec.instances.iter().any(|i| i.repo_root.starts_with(w))
+        };
+        Some(known.elsewhere || !known.here.iter().all(read))
     }
 
     fn copy(
@@ -616,6 +614,10 @@ impl Reader<'_> {
         elsewhere: Option<bool>,
     ) -> (Copy, Option<String>) {
         let has_git = f.project.git_error.is_none();
+        let no_git = match f.project.git_error {
+            Some(GitError::NotFollowed) => "git-not-followed",
+            _ => "no-git",
+        };
         let identity = |i: &Instance| CopyIdentity {
             project: f.name.clone(),
             spec: spec.folder.clone(),
@@ -688,6 +690,7 @@ impl Reader<'_> {
 
         let mut unknown = Unknowns {
             left_out: &left_out,
+            no_git,
             list: Vec::new(),
         };
         let meta = derive_meta(
@@ -711,10 +714,15 @@ impl Reader<'_> {
             );
         }
         if inst.branch.is_none() {
-            unknown.add("branch", if has_git { "detached-head" } else { "no-git" });
+            let cause = match has_git {
+                false => no_git,
+                true if self.git.head_is_known(&inst.repo_root) => "detached-head",
+                true => "head-unreadable",
+            };
+            unknown.add("branch", cause);
         }
         if !has_git {
-            unknown.add("kind", "no-git");
+            unknown.add("kind", no_git);
         }
         let (progress, next_task) = tasks_of(&input, &mut unknown);
         let last_gate = gate_of(&input, &mut unknown);
@@ -727,7 +735,7 @@ impl Reader<'_> {
             match elsewhere {
                 Some(true) => unknown.add("diverged", "worktrees-outside-paths"),
                 Some(false) => {}
-                None => unknown.add("diverged", "no-git"),
+                None => unknown.add("diverged", no_git),
             }
         }
         let (tasks, requirements) = if self.detail {
@@ -769,6 +777,8 @@ impl Reader<'_> {
 /// What stayed unknown in one copy.
 struct Unknowns<'a> {
     left_out: &'a BTreeSet<String>,
+    /// Why git says nothing of the copy, when it does not.
+    no_git: &'static str,
     list: Vec<Unknown>,
 }
 
@@ -797,7 +807,7 @@ impl Unknowns<'_> {
             UnknownCause::NoSummary => "no-summary",
             UnknownCause::SummaryUnreadable => "summary-unreadable",
             UnknownCause::NoBlockersField => "no-blockers-field",
-            UnknownCause::NoGit => "no-git",
+            UnknownCause::NoGit => self.no_git,
             UnknownCause::GateOutcomeUnknown => "gate-outcome-unknown",
             UnknownCause::NotTracked => "not-tracked",
         }
