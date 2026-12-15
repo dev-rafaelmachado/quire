@@ -520,7 +520,7 @@ export function SpecView() {
             </p>
           ) : null}
           {content ? (
-            <TabBoundary resetKey={boundaryKey} name={content.name} text={content.text} onReload={reload}>
+            <TabBoundary resetKey={boundaryKey} name={content.name} text={content.text} onReload={reload} inColumn>
               <RefsContext.Provider value={refsValue}>
                 <FileView content={content} doc={shownDoc} collapsed={collapsed} onToggle={toggle} />
               </RefsContext.Provider>
