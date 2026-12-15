@@ -84,8 +84,10 @@ fn entries(bytes: &[u8], out: &mut Vec<(OsString, ItemKind)>) -> io::Result<()> 
         let units: Vec<u16> = bytes
             .get(from..from + len)
             .ok_or_else(bad)?
-            .chunks_exact(2)
-            .map(|c| u16::from_ne_bytes([c[0], c[1]]))
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .map(|c| u16::from_ne_bytes(*c))
             .collect();
         let name = OsString::from_wide(&units);
         if name != "." && name != ".." {
