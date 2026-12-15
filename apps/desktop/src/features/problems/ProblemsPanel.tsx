@@ -3,7 +3,7 @@
 import { CircleX, Info, TriangleAlert, X } from "lucide-react";
 import { useOverContent } from "../../app/columns";
 import { t } from "../../lib/i18n";
-import type { Problem, Severity } from "../../lib/ipc";
+import type { LintReport, Problem, Severity } from "../../lib/ipc";
 import { cx, ErrorText, IconButton, tooltipProps } from "../../ui";
 import { useNavigation } from "../navigation/store";
 import { displayed } from "../spec-view/labels";
@@ -76,6 +76,24 @@ export function ProblemBadge({ instanceId, onClick }: { instanceId: number | und
   );
 }
 
+/** One `config.toml` entry to review (LZO-03): where it is on a line of its own, then what to do in
+ *  at most two lines. What is cut stays in the page for screen readers and in the tooltip; the
+ *  scope is cut before the key, which is what the reader looks for in the file. */
+function ConfigNotice({ warning: { scope, key, code, value } }: { warning: LintReport["warnings"][number] }) {
+  const text = t(WARNING_TEXT[code] ?? "problems.unknownLevel", { scope, key, value: value ?? "" });
+  return (
+    <li {...tooltipProps(`${scope}.${key}: ${text}`)}>
+      <span data-notice-where="" className="flex font-mono text-xs whitespace-nowrap text-text">
+        <span className="min-w-0 truncate">{scope}</span>
+        <span className="max-w-full flex-none truncate">.{key}</span>
+      </span>
+      <span data-notice-text="" className="line-clamp-2 [overflow-wrap:anywhere]">
+        {text}
+      </span>
+    </li>
+  );
+}
+
 export function ProblemsPanel() {
   const report = useProblems((s) => s.report);
   const error = useProblems((s) => s.error);
@@ -115,12 +133,12 @@ export function ProblemsPanel() {
         </ul>
         {report && report.warnings.length > 0 ? (
           <div className="mt-3 border-t border-line px-3 pt-2 text-[12px] text-muted">
-            <p className="m-0 pb-1 font-semibold">{t("problems.configIgnored")}</p>
-            <ul className="m-0 flex list-none flex-col gap-1.5 p-0">
+            <p id="config-notices" className="m-0 pb-1 font-semibold">
+              {t("problems.configIgnored")}
+            </p>
+            <ul aria-labelledby="config-notices" className="m-0 flex list-none flex-col gap-2 p-0">
               {report.warnings.map((w, i) => (
-                <li key={`${w.scope}.${w.key}.${i}`} className="font-mono text-xs">
-                  {t(WARNING_TEXT[w.code] ?? "problems.unknownLevel", { scope: w.scope, key: w.key, value: w.value ?? "" })}
-                </li>
+                <ConfigNotice key={`${w.scope}.${w.key}.${i}`} warning={w} />
               ))}
             </ul>
           </div>
