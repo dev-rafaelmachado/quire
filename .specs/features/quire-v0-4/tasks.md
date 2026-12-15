@@ -101,9 +101,9 @@ T12 → T32
 
 > Não bloqueiam a v0.4. Na v0.4 entraram só as correções triviais: o "Zoom N%" aparece por 2 s ao abrir com zoom salvo, e o painel de link externo leva o foco ao próximo botão depois de "Abrir para leitura", "Permitir edição" e "Fechar acesso".
 
-- [ ] Cabeçalho a 150% numa janela de 960 px: a trilha some e os ícones da direita (Preferências, coluna direita) são cortados. Esconder a trilha primeiro e reservar a largura dos ícones.
+- [x] Cabeçalho a 150% numa janela de 960 px: a trilha some e os ícones da direita (Preferências, coluna direita) são cortados. Esconder a trilha primeiro e reservar a largura dos ícones. **Feito na v0.4.2 (LZO-01).**
 - [ ] "Alterações não salvas" que não some depois de um Ctrl+Z que volta ao texto salvo: não reproduzido nos testes (o estado sujo já compara o texto com o salvo, e um teste de regressão cobre o fluxo). Pedir os passos exatos (houve Ctrl+S antes?) e reproduzir no app real.
-- [ ] Zoom: mostrar "Zoom N%" fixo na barra de status enquanto o zoom for diferente de 100%, com o aviso breve só para anunciar a mudança (muda a ZOM-05).
+- [x] Zoom: mostrar "Zoom N%" fixo na barra de status enquanto o zoom for diferente de 100%, com o aviso breve só para anunciar a mudança (muda a ZOM-05). **Feito na v0.4.2 (LZO-06), sem o aviso com tempo.**
 - [ ] Painel de link externo: depois de "Permitir edição" o foco vai para o editor; avaliar se deve ir para "Fechar acesso".
 
 #### Para a v0.5: ressalvas da revisão visual da T33 e da A2b (`revisao-v0-4-T33-A2b.md`, 2026-12-11)
@@ -124,7 +124,7 @@ T12 → T32
 - [ ] Config inválida mal explicada: o app abre vazio com "Nenhuma pasta de busca configurada" e a causa real fica só na linha laranja. Mostrar a causa no lugar do estado vazio, com o caminho do arquivo e a linha.
 - [ ] A recusa do `QUIRE_INDEX` (caminho relativo ou dentro de `.specs`) só aparece no terminal, em inglês, sem janela. Mostrar numa janela, traduzida.
 - [ ] O lint mostra códigos internos em inglês ("outside_repo", "does not resolve") para um link que existe. Traduzir e explicar o motivo.
-- [ ] Contagem divergente: o cabeçalho diz "3 versões" e a fila diz "2 versões entre 3 cópias". Usar a mesma contagem e as mesmas palavras nos dois.
+- [x] Contagem divergente: o cabeçalho diz "3 versões" e a fila diz "2 versões entre 3 cópias". Usar a mesma contagem e as mesmas palavras nos dois. **Feito na v0.4.2 (FIL-03).**
 
 #### Para a v0.5: limites conhecidos da auditoria do Cipher em `b6ab3f8` (`auditoria-v0-4-cipher-recheck3.md`, 2026-12-11)
 
