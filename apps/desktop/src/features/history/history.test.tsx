@@ -305,6 +305,17 @@ describe("history of a spec", () => {
     expect(within(view).queryByRole("alert")).toBeNull();
   });
 
+  it("says the repository's Git configuration includes other files, and offers a retry (HIS-06)", async () => {
+    refusedOnce = { code: "git_config_includes", message: "the repository uses Git config includes" };
+    const view = await openHistory();
+    const alert = await within(view).findByRole("alert");
+    expect(alert.textContent).toContain("a configuração do repositório inclui outros arquivos");
+    expect(alert.textContent).not.toContain("git_config_includes");
+    fireEvent.click(within(alert).getByRole("button", { name: "Tentar de novo" }));
+    await waitFor(() => expect(within(view).getAllByRole("checkbox")).toHaveLength(50));
+    expect(within(view).queryByRole("alert")).toBeNull();
+  });
+
   it("a task hash opens its commit (HIS-04)", async () => {
     useWorkspace.setState({ selectedSpecId: 5 });
     render(<App />);

@@ -448,6 +448,10 @@ export const ptBR = {
       "este clone é parcial: parte do conteúdo ficou de fora. Para ler o histórico sem baixar nada, o Quire precisa do git 2.45.1 ou mais novo",
     clone_not_checked:
       "não deu para confirmar que este clone está completo, então nada do histórico foi lido. Com o git 2.45.1 ou mais novo, o Quire lê sem baixar nada",
+    git_config_includes:
+      "a configuração do repositório inclui outros arquivos. O Quire não segue essas inclusões ao ler o histórico",
+    git_config_not_checked:
+      "não foi possível verificar a configuração do repositório sem seguir inclusões. Confira a configuração do Git e tente de novo",
     gitFound: "{reason}. Versão encontrada: {found}",
     git_failed: "o git falhou ao ler o histórico",
     unknown: "Erro inesperado",

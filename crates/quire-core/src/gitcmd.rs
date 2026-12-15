@@ -6,6 +6,8 @@
 //! - no program named by the configuration runs: pager, editor, credential prompt, external
 //!   diff, fsmonitor, signature check;
 //! - the optional locks are not taken and `GIT_DIR`-style variables are ignored;
+//! - system and user configuration is skipped. Callers check repository configuration with
+//!   includes disabled before running commands that could follow them;
 //! - the download of missing objects in a partial clone is turned off with `GIT_NO_LAZY_FETCH`,
 //!   in the versions that have it ([`blocks_lazy_fetch`]). The others ignore the variable.
 //!
@@ -21,6 +23,7 @@
 //! the address of the remote before it checks the list.
 
 use std::collections::hash_map::RandomState;
+use std::env;
 use std::hash::{BuildHasher, Hasher};
 use std::path::Path;
 use std::process::Command;
@@ -28,8 +31,10 @@ use std::process::Command;
 /// Prepended to every call.
 const HARDENING: [&str; 13] = [
     "--no-pager",
+    // Empty, not `false`: old versions (2.30.2, for one) only know the path of a program here, and
+    // `diff-tree` would run the `false` of the `PATH`. Empty is off in old and new versions.
     "-c",
-    "core.fsmonitor=false",
+    "core.fsmonitor=",
     "-c",
     "core.untrackedCache=false",
     "-c",
@@ -47,9 +52,24 @@ const HARDENING: [&str; 13] = [
 /// `git -C dir`, hardened. The caller adds the subcommand and the pipes.
 pub(crate) fn command(binary: &Path, dir: &Path) -> Command {
     let mut cmd = Command::new(binary);
+    for (key, _) in env::vars_os() {
+        if key
+            .to_string_lossy()
+            .get(..4)
+            .is_some_and(|prefix| prefix.eq_ignore_ascii_case("GIT_"))
+        {
+            cmd.env_remove(key);
+        }
+    }
     cmd.arg("-C")
         .arg(dir)
         .args(HARDENING)
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .env("GIT_CONFIG_GLOBAL", "/dev/null")
+        // Older Git uses these paths even when GIT_CONFIG_GLOBAL is set. On Windows,
+        // leaving HOME unset can make Git probe a network home before processing arguments.
+        .env("HOME", "/dev/null")
+        .env("XDG_CONFIG_HOME", "/dev/null")
         .env("GIT_OPTIONAL_LOCKS", "0")
         .env("GIT_NO_LAZY_FETCH", "1")
         .env("GIT_ALLOW_PROTOCOL", unknown_protocol())
@@ -57,15 +77,7 @@ pub(crate) fn command(binary: &Path, dir: &Path) -> Command {
         .env("GIT_PAGER", "cat")
         .env("GIT_EDITOR", "true")
         .env("GIT_ASKPASS", "")
-        .env("LC_ALL", "C")
-        .env_remove("GIT_DIR")
-        .env_remove("GIT_WORK_TREE")
-        .env_remove("GIT_COMMON_DIR")
-        .env_remove("GIT_INDEX_FILE")
-        .env_remove("GIT_EXTERNAL_DIFF")
-        // `git config` alone reads this file instead of the configuration every other command
-        // sees.
-        .env_remove("GIT_CONFIG");
+        .env("LC_ALL", "C");
     cmd
 }
 
@@ -141,22 +153,23 @@ pub(crate) enum CloneKind {
     Full,
     /// Some remote does.
     Partial,
+    /// Git must not follow configuration includes during another command.
+    Includes,
     /// The answer is not one this module understands.
     Unknown,
 }
 
-/// Lists what makes `git` download on demand, from every source `git` itself reads: system,
-/// user, repository and worktree files, with their includes. It reads no object and, being a
-/// `git config`, starts nothing. `quire.probe` comes last in that order: seeing it means the
-/// whole configuration was read, so "nothing found" is told apart from "did not work".
+/// Reads clone settings and detects includes without opening their targets. This uses the same
+/// repository and worktree config as the other commands. `quire.probe` comes last, so an empty
+/// or incomplete answer is distinguished from a configuration with no matching settings.
 pub(crate) const CLONE_KIND_ARGS: [&str; 7] = [
     "-c",
     "quire.probe=true",
     "config",
     "-z",
-    "--includes",
+    "--no-includes",
     "--get-regexp",
-    r"^(extensions\.partialclone|remote\.(.*\.)?(promisor|partialclonefilter)|quire\.probe)$",
+    r"^includeif\.|^(include\.path|extensions\.partialclone|remote\.(.*\.)?(promisor|partialclonefilter)|quire\.probe)$",
 ];
 
 /// Reads the answer to [`CLONE_KIND_ARGS`]: `<key>\n<value>\0`, or `<key>\0` without a value.
@@ -173,6 +186,9 @@ pub(crate) fn clone_kind(stdout: &[u8]) -> CloneKind {
         };
         if key == "quire.probe" {
             continue;
+        }
+        if key == "include.path" || key.starts_with("includeif.") {
+            return CloneKind::Includes;
         }
         let name = key.rsplit('.').next().unwrap_or_default();
         match (name, value) {
@@ -273,17 +289,16 @@ mod tests {
     }
 
     #[test]
-    fn a_setting_is_seen_through_an_include_and_in_a_worktree() {
-        let dir = repo();
-        let included = dir.path().join("included");
-        git(
-            dir.path(),
-            &["config", "-f", "included", "remote.origin.promisor", "true"],
-        );
-        let included = included.to_string_lossy().replace('\\', "/");
-        git(dir.path(), &["config", "include.path", &included]);
-        assert_eq!(kind(dir.path()), CloneKind::Partial);
+    fn config_includes_are_refused_without_reading_their_targets() {
+        for key in ["include.path", "includeIf.onbranch:other.path"] {
+            let dir = repo();
+            git(dir.path(), &["config", key, "unused-config"]);
+            assert_eq!(kind(dir.path()), CloneKind::Includes);
+        }
+    }
 
+    #[test]
+    fn partial_clone_settings_are_seen_in_a_worktree() {
         let dir = repo();
         git(dir.path(), &["config", "extensions.worktreeConfig", "true"]);
         assert_eq!(kind(dir.path()), CloneKind::Full);
@@ -386,12 +401,39 @@ mod tests {
     }
 
     #[test]
-    fn no_variable_hides_the_configuration_from_the_check() {
+    fn each_command_ignores_system_and_user_configuration() {
         let cmd = command(Path::new("git"), Path::new("."));
-        assert!(
-            cmd.get_envs()
-                .any(|(key, value)| key == "GIT_CONFIG" && value.is_none())
-        );
+        for (name, setting) in [
+            ("GIT_CONFIG_NOSYSTEM", "1"),
+            ("GIT_CONFIG_GLOBAL", "/dev/null"),
+            ("HOME", "/dev/null"),
+            ("XDG_CONFIG_HOME", "/dev/null"),
+        ] {
+            assert!(cmd.get_envs().any(|(key, value)| {
+                key == name && value.is_some_and(|value| value == setting)
+            }));
+        }
+    }
+
+    /// In old versions `core.fsmonitor` is the path of a program, and in new ones also a yes or no.
+    /// The value has to mean "off" in both readings. `--bool` also reads the value of the file, so
+    /// the one there has to be a boolean for the question to be answered at all.
+    #[test]
+    fn fsmonitor_is_off_in_every_version() {
+        let dir = repo();
+        let read = |reading: &str| {
+            let out = command(Path::new("git"), dir.path())
+                .args(["config", reading, "--get", "core.fsmonitor"])
+                .output()
+                .unwrap();
+            String::from_utf8_lossy(&out.stdout).into_owned()
+        };
+        // A path, which an old `git` would run as a program: the value seen is not one.
+        git(dir.path(), &["config", "core.fsmonitor", "/program"]);
+        assert_eq!(read("--path"), "\n");
+        // A yes, which a new `git` reads as on: the value seen is off.
+        git(dir.path(), &["config", "core.fsmonitor", "true"]);
+        assert_eq!(read("--bool"), "false\n");
     }
 
     /// A repository with a remote that promises objects, and the name of one it does not have.

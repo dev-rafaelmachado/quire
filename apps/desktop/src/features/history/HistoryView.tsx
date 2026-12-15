@@ -20,7 +20,16 @@ function when(c: Commit): string {
 }
 
 /** The errors that can pass: by waiting, by bringing the content or with a newer `git`. */
-const CAN_RETRY = ["git_timeout", "git_failed", "cancelled", "content_not_local", "partial_clone_old_git", "clone_not_checked"];
+const CAN_RETRY = [
+  "git_timeout",
+  "git_failed",
+  "cancelled",
+  "content_not_local",
+  "partial_clone_old_git",
+  "clone_not_checked",
+  "git_config_includes",
+  "git_config_not_checked",
+];
 
 /** An error with "Tentar de novo" for the ones that can pass (HIS-06). */
 function Failure({ error, onRetry }: { error: CmdError; onRetry: () => void }) {

@@ -64,6 +64,10 @@ pub enum HistoryError {
     /// A partial clone without the content, which is never downloaded.
     #[error("the content is not on this machine: {0}")]
     NotLocal(String),
+    #[error("the repository uses Git config includes")]
+    ConfigIncludes,
+    #[error("could not check the repository's Git config without following includes")]
+    ConfigNotChecked,
     /// A partial clone, and a `git` that could download what it left out.
     #[error(
         "this is a partial clone: the history needs git {} or newer, {}",
@@ -104,6 +108,8 @@ impl HistoryError {
             Self::NotFound(_) => "commit_not_found",
             Self::Ambiguous { .. } => "ambiguous_hash",
             Self::NotLocal(_) => "content_not_local",
+            Self::ConfigIncludes => "git_config_includes",
+            Self::ConfigNotChecked => "git_config_not_checked",
             Self::PartialCloneOldGit { .. } => "partial_clone_old_git",
             Self::CloneNotChecked { .. } => "clone_not_checked",
             Self::Failed(_) => "git_failed",
@@ -329,8 +335,10 @@ impl History {
     /// replaced is seen. The version is only asked when the first answer is not "complete".
     fn open<'a>(&self, repo: &'a Path, cancel: &Cancel) -> Result<Repo<'a>, HistoryError> {
         let kind = self.clone_kind(repo, cancel)?;
-        if kind == CloneKind::Full {
-            return Ok(Repo(repo));
+        match kind {
+            CloneKind::Full => return Ok(Repo(repo)),
+            CloneKind::Includes => return Err(HistoryError::ConfigIncludes),
+            CloneKind::Partial | CloneKind::Unknown => {}
         }
         let found = match self.exec(repo, &["--version"], None, cancel) {
             Ok(out) if out.timed_out => return Err(self.timeout_error()),
@@ -339,7 +347,11 @@ impl History {
             Err(_) => None,
         };
         if found.as_deref().is_some_and(gitcmd::blocks_lazy_fetch) {
-            return Ok(Repo(repo));
+            return if kind == CloneKind::Partial {
+                Ok(Repo(repo))
+            } else {
+                Err(HistoryError::ConfigNotChecked)
+            };
         }
         Err(match kind {
             CloneKind::Partial => HistoryError::PartialCloneOldGit { found },
