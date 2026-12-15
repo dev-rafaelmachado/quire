@@ -33,6 +33,7 @@ fn specta_builder() -> tauri_specta::Builder<Rt> {
     tauri_specta::Builder::<Rt>::new()
         .commands(tauri_specta::collect_commands![
             commands::get_config,
+            commands::reload_config::<Rt>,
             commands::set_config::<Rt>,
             commands::start_scan::<Rt>,
             commands::get_watch_status,
@@ -2082,6 +2083,77 @@ mod tests {
     }
 
     #[test]
+    fn a_config_that_cannot_be_read_says_where_and_is_read_again_on_request() {
+        // MSG-01: the cause, the file and the line; "Tentar de novo" reads the file again.
+        let tmp = tempfile::tempdir().unwrap();
+        let cfg = tmp.path().join("quire.toml");
+        std::fs::write(&cfg, "scan_paths = [\n").unwrap();
+        let state = state::AppState::from_env(
+            Some(cfg.clone().into_os_string()),
+            Some(tmp.path().join("index.sqlite").into_os_string()),
+        )
+        .unwrap();
+        let (_app, webview) = app_with_state(state);
+        let work = tmp.path().join("work");
+        std::fs::create_dir(&work).unwrap();
+        for (text, code, at) in [
+            (
+                "scan_paths = []\npoll_interval_ms = = 3\n",
+                "config_parse",
+                json!({ "line": 2, "column": 20 }),
+            ),
+            (
+                "[presets.a]\nextends = \"b\"\n[presets.b]\nextends = \"a\"\n",
+                "config_preset_cycle",
+                json!({ "line": 2, "column": 11 }),
+            ),
+            (
+                "scan_paths = []\n\ntheme = \"blue\"\n",
+                "config_invalid",
+                json!({ "line": 3, "column": 9 }),
+            ),
+        ] {
+            std::fs::write(&cfg, text).unwrap();
+            let view = invoke(&webview, "reload_config", json!({})).unwrap();
+            assert_eq!(view["error"]["code"], code, "{view}");
+            assert_eq!(view["errorAt"], at, "{view}");
+            assert_eq!(view["path"], cfg.display().to_string());
+            assert_eq!(view["editable"], false);
+            assert_eq!(invoke(&webview, "get_config", json!({})).unwrap(), view);
+            assert_eq!(std::fs::read_to_string(&cfg).unwrap(), text);
+        }
+        // Not a text file: a cause, and no line.
+        std::fs::write(&cfg, [0xff, 0xfe]).unwrap();
+        let view = invoke(&webview, "reload_config", json!({})).unwrap();
+        assert_eq!(view["error"]["code"], "config_io", "{view}");
+        assert!(view.get("errorAt").is_none(), "{view}");
+
+        // Fixed: the error goes away and the preferences can be saved again.
+        std::fs::write(
+            &cfg,
+            "# my notes\nscan_paths = [\"work\"]\ntheme = \"light\"\n",
+        )
+        .unwrap();
+        let view = invoke(&webview, "reload_config", json!({})).unwrap();
+        assert_eq!(view["error"], Value::Null, "{view}");
+        assert!(view.get("errorAt").is_none(), "{view}");
+        assert_eq!(view["scanPaths"], json!([work.display().to_string()]));
+        assert_eq!(view["theme"], "light");
+        assert_eq!(view["editable"], true);
+        invoke(
+            &webview,
+            "set_config",
+            json!({ "settings": { "scanPaths": [work], "pollIntervalMs": 3000, "theme": null, "language": null, "projects": [] } }),
+        )
+        .unwrap();
+        assert!(
+            std::fs::read_to_string(&cfg)
+                .unwrap()
+                .starts_with("# my notes\n")
+        );
+    }
+
+    #[test]
     fn local_state_lives_next_to_the_index_and_is_forgotten_on_request() {
         // A3a: USR-01, USR-06, USR-07.
         let tmp = tempfile::tempdir().unwrap();
@@ -3194,7 +3266,7 @@ mod tests {
             json!({ "settings": { "scanPaths": [], "pollIntervalMs": 3000, "theme": null,
                 "projects": [{ "name": "x", "preset": "nope", "alias": null, "issueUrlBase": null }] } }),
         );
-        assert_eq!(bad_preset.unwrap_err()["code"], "config_invalid");
+        assert_eq!(bad_preset.unwrap_err()["code"], "config_unknown_preset");
         assert_eq!(
             std::fs::read_to_string(tmp.path().join("quire.toml")).unwrap(),
             text,

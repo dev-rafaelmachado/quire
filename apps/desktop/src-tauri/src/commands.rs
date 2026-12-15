@@ -21,7 +21,7 @@ use tauri::{AppHandle, Manager, Runtime, State};
 use tauri_specta::Event;
 
 use crate::events::{ScanPathError, ScanPhase, ScanProgress, SpecsChanged, WatchStatus};
-use crate::state::AppState;
+use crate::state::{AppState, ConfigFailure};
 
 /// Files above this size open with a warning and without syntax highlighting.
 pub const LARGE_FILE_BYTES: u64 = 2 * 1024 * 1024;
@@ -66,6 +66,9 @@ pub struct ConfigView {
     pub path: Option<String>,
     /// Why `config.toml` was ignored, if it was.
     pub error: Option<CmdError>,
+    /// Where in the file `error` is; absent when that is not known (MSG-01).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub error_at: Option<FilePosition>,
     pub scan_paths: Vec<String>,
     pub poll_interval_ms: u32,
     pub projects: Vec<ProjectConfigView>,
@@ -84,6 +87,13 @@ pub struct ConfigView {
     pub on_open: OnOpenView,
     /// Recent specs shown on the home screen (RES-01).
     pub recents: u32,
+}
+
+/// 1-based, as editors count.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Type)]
+pub struct FilePosition {
+    pub line: u32,
+    pub column: u32,
 }
 
 /// "Ao abrir" (RES-02): the home screen, the last spec, or nothing.
@@ -145,9 +155,18 @@ fn config_view(state: &AppState) -> ConfigView {
         .config
         .read()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let failure = state.config_failure();
     ConfigView {
         path: state.config_path.as_ref().map(|p| p.display().to_string()),
-        error: state.config_error.clone(),
+        error_at: failure.as_ref().and_then(|f| f.at).map(|(line, column)| {
+            let number = |n| u32::try_from(n).unwrap_or(u32::MAX);
+            FilePosition {
+                line: number(line),
+                column: number(column),
+            }
+        }),
+        editable: state.config_path.is_some() && failure.is_none(),
+        error: failure.map(|f| f.error),
         scan_paths: config
             .scan_paths
             .iter()
@@ -178,7 +197,6 @@ fn config_view(state: &AppState) -> ConfigView {
                     .map(|e| err(e.code(), e)),
             })
             .collect(),
-        editable: state.config_path.is_some() && state.config_error.is_none(),
         remember_seen: config.remember_seen,
         on_open: config.on_open.into(),
         recents: config.recents,
@@ -188,6 +206,39 @@ fn config_view(state: &AppState) -> ConfigView {
 #[tauri::command]
 #[specta::specta]
 pub async fn get_config(state: State<'_, AppState>) -> Result<ConfigView, CmdError> {
+    Ok(config_view(&state))
+}
+
+/// Reads `config.toml` again, after the user fixed it (MSG-01): a valid file is applied as a save
+/// would be, a bad one is reported as it is now. Writes nothing.
+#[tauri::command]
+#[specta::specta]
+pub async fn reload_config<R: Runtime>(
+    app: AppHandle<R>,
+    state: State<'_, AppState>,
+) -> Result<ConfigView, CmdError> {
+    let Some(path) = &state.config_path else {
+        return Ok(config_view(&state));
+    };
+    let (config, failure) = match quire_core::Config::load(path) {
+        Ok(config) => (Some(config), None),
+        Err(e) => (None, Some(e.into())),
+    };
+    let read = config.is_some();
+    if let Some(config) = config {
+        *state
+            .config
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = config;
+    }
+    *state
+        .config_error
+        .write()
+        .unwrap_or_else(std::sync::PoisonError::into_inner) = failure;
+    if read {
+        crate::triage_view::reset(&app);
+        crate::live::request_scan(&app, Vec::new()).map_err(|e| err("scan", e))?;
+    }
     Ok(config_view(&state))
 }
 
@@ -201,7 +252,7 @@ pub async fn set_config<R: Runtime>(
     settings: SettingsInput,
 ) -> Result<ConfigView, CmdError> {
     use quire_core::config::{ProjectConfig, Settings, Theme, save_settings};
-    if let Some(e) = &state.config_error {
+    if let Some(ConfigFailure { error: e, .. }) = state.config_failure() {
         // Same code as the reason it is not editable, so the UI says what to fix.
         return Err(err(
             &e.code,

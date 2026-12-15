@@ -3,15 +3,32 @@
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, RwLock};
 
-use quire_core::{Config, Index};
+use quire_core::{Config, ConfigError, Index};
 
 use crate::commands::{CmdError, err};
+
+/// Why `config.toml` was not read, and where in it (1-based line and column) when that is known.
+#[derive(Debug, Clone)]
+pub struct ConfigFailure {
+    pub error: CmdError,
+    pub at: Option<(usize, usize)>,
+}
+
+impl From<ConfigError> for ConfigFailure {
+    fn from(e: ConfigError) -> Self {
+        Self {
+            error: err(e.code(), &e),
+            at: e.position(),
+        }
+    }
+}
 
 pub struct AppState {
     pub config: RwLock<Config>,
     pub config_path: Option<PathBuf>,
-    /// Set when `config.toml` could not be read; the app runs with defaults and shows it.
-    pub config_error: Option<CmdError>,
+    /// Set when `config.toml` could not be read; the app runs with defaults and shows it, until
+    /// `reload_config` reads the file (MSG-01).
+    pub config_error: RwLock<Option<ConfigFailure>>,
     pub index_path: PathBuf,
     /// Connection used by queries; reconciliation opens its own (WAL allows both).
     pub index: Mutex<Index>,
@@ -53,10 +70,13 @@ impl AppState {
         let (config_path, refused) = match config_var.map(PathBuf::from) {
             Some(p) if !p.is_absolute() => (
                 None,
-                Some(err(
-                    "config_env_relative",
-                    format!("QUIRE_CONFIG must be an absolute path, got {}", p.display()),
-                )),
+                Some(ConfigFailure {
+                    error: err(
+                        "config_env_relative",
+                        format!("QUIRE_CONFIG must be an absolute path, got {}", p.display()),
+                    ),
+                    at: None,
+                }),
             ),
             Some(p) => (Some(p), None),
             None => (Config::default_path(), None),
@@ -64,7 +84,7 @@ impl AppState {
         let (config, config_error) = match (refused, config_path.as_deref().map(Config::load)) {
             (Some(e), _) => (Config::default(), Some(e)),
             (None, Some(Ok(c))) => (c, None),
-            (None, Some(Err(e))) => (Config::default(), Some(err(e.code(), &e))),
+            (None, Some(Err(e))) => (Config::default(), Some(e.into())),
             (None, None) => (Config::default(), None),
         };
         let index_path = match index_var.map(PathBuf::from) {
@@ -77,7 +97,7 @@ impl AppState {
     pub fn new(
         config: Config,
         config_path: Option<PathBuf>,
-        config_error: Option<CmdError>,
+        config_error: Option<ConfigFailure>,
         index_path: PathBuf,
     ) -> Result<Self, String> {
         let index = Index::open(&index_path).map_err(|e| e.to_string())?;
@@ -86,7 +106,7 @@ impl AppState {
         Ok(Self {
             config: RwLock::new(config),
             config_path,
-            config_error,
+            config_error: RwLock::new(config_error),
             index_path,
             index: Mutex::new(index),
             live: crate::live::Live::default(),
@@ -97,6 +117,13 @@ impl AppState {
             user_state,
             external: crate::external::Grants::default(),
         })
+    }
+
+    pub fn config_failure(&self) -> Option<ConfigFailure> {
+        self.config_error
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone()
     }
 }
 
