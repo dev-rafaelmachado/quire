@@ -72,6 +72,8 @@ const page1 = [commit(10), commit(9)];
 
 let logCalls: number[] = [];
 let timeoutOnce = false;
+let notLocalOnce = false;
+let refusedOnce: { code: string; message: string } | null = null;
 const cancelled: number[] = [];
 let pendingCommit: ((v: unknown) => void) | null = null;
 const handlers: Record<string, (...a: unknown[]) => unknown> = {
@@ -84,6 +86,11 @@ const handlers: Record<string, (...a: unknown[]) => unknown> = {
   orphanTemps: () => [],
   historyLog: (_id, page) => {
     logCalls.push(page as number);
+    if (refusedOnce) {
+      const refused = refusedOnce;
+      refusedOnce = null;
+      throw refused;
+    }
     if (timeoutOnce) {
       timeoutOnce = false;
       throw { code: "git_timeout", message: "git took longer than 5 s" };
@@ -93,6 +100,21 @@ const handlers: Record<string, (...a: unknown[]) => unknown> = {
   historyCommit: (_id, hash) => {
     if (hash === "dead123") throw { code: "commit_not_found", message: "no commit dead123" };
     if (hash === "slow123") return new Promise((resolve) => (pendingCommit = resolve));
+    if (hash === "part123") {
+      const path = (name: string) => `.specs/features/spec-10-clean/${name}`;
+      return {
+        commit: page0[0]!,
+        body: "",
+        files: [
+          { status: "modified", path: path("spec.md"), oldPath: null },
+          { status: "added", path: path("tasks.md"), oldPath: null },
+        ],
+        specFiles: [
+          { path: path("spec.md"), before: null, after: "# SPEC-10\n", notLocal: true },
+          { path: path("tasks.md"), before: null, after: "# Tasks\n", notLocal: false },
+        ],
+      };
+    }
     const c = page0.find((x) => x.hash.startsWith(hash as string)) ?? page0[0]!;
     return {
       commit: c,
@@ -101,10 +123,16 @@ const handlers: Record<string, (...a: unknown[]) => unknown> = {
         { status: "modified", path: ".specs/features/spec-10-clean/spec.md", oldPath: null },
         { status: "modified", path: "src/catalog.rs", oldPath: null },
       ],
-      specFiles: [{ path: ".specs/features/spec-10-clean/spec.md", before: "# SPEC-10\n\nAntes.\n", after: "# SPEC-10\n\nDepois.\n" }],
+      specFiles: [{ path: ".specs/features/spec-10-clean/spec.md", before: "# SPEC-10\n\nAntes.\n", after: "# SPEC-10\n\nDepois.\n", notLocal: false }],
     };
   },
-  historyFile: (_id, hash, file) => `# ${file as string} em ${(hash as string).slice(0, 7)}\n\nConteúdo antigo.\n`,
+  historyFile: (_id, hash, file) => {
+    if (notLocalOnce) {
+      notLocalOnce = false;
+      throw { code: "content_not_local", message: "the content is not on this machine" };
+    }
+    return `# ${file as string} em ${(hash as string).slice(0, 7)}\n\nConteúdo antigo.\n`;
+  },
   historyChanges: () => [{ status: "modified", path: ".specs/features/spec-10-clean/spec.md", oldPath: null }],
   historyCancel: (id) => {
     cancelled.push(id as number);
@@ -237,6 +265,55 @@ describe("history of a spec", () => {
     await act(async () => pendingCommit?.(null));
     expect(screen.queryByRole("region", { name: "Histórico da spec" })).toBeNull();
     expect(useSpecView.getState().file).toBe("spec.md");
+  });
+
+  it("explains a content that is not on this machine, and never shows it as a change (SKI-108)", async () => {
+    await openHistory();
+    await act(async () => useHistory.getState().openCommit(10, "part123"));
+    const file = await screen.findByRole("region", { name: "spec.md" });
+    // Changed in the commit, not added: the missing side is not an empty file.
+    expect(file.textContent).toContain("alterado");
+    expect(within(file).getByRole("note").textContent).toContain("não está nesta máquina (clone parcial)");
+    expect(screen.queryByLabelText("Diferenças em spec.md")).toBeNull();
+    // The other file of the same commit still shows.
+    expect(screen.getByLabelText("Diferenças em tasks.md")).toBeTruthy();
+
+    notLocalOnce = true;
+    await act(async () => useHistory.getState().openFile(page0[0]!, "spec.md"));
+    const alert = await screen.findByRole("alert");
+    expect(alert.textContent).toContain("O Quire não baixa nada");
+    fireEvent.click(within(alert).getByRole("button", { name: "Tentar de novo" }));
+    expect(await screen.findByText("Conteúdo antigo.")).toBeTruthy();
+  });
+
+  it.each([
+    ["partial_clone_old_git", "this is a partial clone", "este clone é parcial"],
+    ["clone_not_checked", "could not check that this clone is complete", "não deu para confirmar que este clone está completo"],
+  ])("says which git a partial clone needs, and reads it after an update: %s (HIS-06)", async (code, message, text) => {
+    refusedOnce = { code, message: `${message}: the history needs git 2.45.1 or newer, found 2.43.0` };
+    const view = await openHistory();
+    const alert = await within(view).findByRole("alert");
+    expect(alert.textContent).toContain(text);
+    expect(alert.textContent).toContain("git 2.45.1 ou mais novo");
+    expect(alert.textContent).toContain("Versão encontrada: 2.43.0");
+    expect(alert.textContent).not.toContain(code);
+    expect(within(view).queryAllByRole("checkbox")).toHaveLength(0);
+    // The rest of the app is as it was: closing the history shows the file again.
+    expect(useSpecView.getState().file).toBe("spec.md");
+    fireEvent.click(within(alert).getByRole("button", { name: "Tentar de novo" }));
+    await waitFor(() => expect(within(view).getAllByRole("checkbox")).toHaveLength(50));
+    expect(within(view).queryByRole("alert")).toBeNull();
+  });
+
+  it("says the repository's Git configuration includes other files, and offers a retry (HIS-06)", async () => {
+    refusedOnce = { code: "git_config_includes", message: "the repository uses Git config includes" };
+    const view = await openHistory();
+    const alert = await within(view).findByRole("alert");
+    expect(alert.textContent).toContain("a configuração do repositório inclui outros arquivos");
+    expect(alert.textContent).not.toContain("git_config_includes");
+    fireEvent.click(within(alert).getByRole("button", { name: "Tentar de novo" }));
+    await waitFor(() => expect(within(view).getAllByRole("checkbox")).toHaveLength(50));
+    expect(within(view).queryByRole("alert")).toBeNull();
   });
 
   it("a task hash opens its commit (HIS-04)", async () => {

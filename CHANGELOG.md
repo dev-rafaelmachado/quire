@@ -4,6 +4,26 @@ All notable changes to Quire. Versions follow [Semantic Versioning](https://semv
 Release candidates are tagged `vX.Y.Z-rc.N` and built from the same `X.Y.Z` version: the
 Windows installer accepts only numeric versions.
 
+## v0.4.1
+
+Fixes for the history and the queue.
+
+- **History runs no configured program:** the history no longer runs repository-configured
+  programs. The signature check is off, so a signed commit also shows its right hash in the
+  list and in the detail. Every `git` call of the app, the discovery of
+  repositories and worktrees included, now starts from the same protected settings.
+- **History downloads nothing:** in a partial clone, reading the history no longer makes `git`
+  fetch missing content from the remote. The screen says which content is not on this machine
+  and how to bring it, and still shows the rest of the commit. This needs a `git` that can turn
+  the download off: 2.45.1 or newer, or a maintenance release from 2.39.4, 2.40.2, 2.41.1,
+  2.42.2, 2.43.4 or 2.44.1 on. With any other, the history of a partial clone is not read and
+  the screen says which version it needs. Complete clones are not affected.
+- **Known limit, renames in a partial clone:** a rename that cannot be confirmed without the
+  content that was left out shows as a deleted and an added file.
+- **The queue keeps the focus on a task whose line moved:** after you open such a task and come
+  back with Alt+←, the row is still selected and Enter works at once.
+- **README:** a new opening that says what Quire is for.
+
 ## v0.4.0
 
 What needs you, what changed since you saw it, the keyboard and the zoom.

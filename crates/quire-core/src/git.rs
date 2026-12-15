@@ -1,13 +1,13 @@
 //! Project identity and worktree discovery through the system `git` binary (TD-03).
 //!
 //! Every call has a timeout, never takes optional locks (agents may be committing at the same
-//! time) and ignores `GIT_DIR`-style variables from the environment. Results are cached per
+//! time) and has the same hardening as the history (`gitcmd`, TD-31). Results are cached per
 //! repository for the lifetime of a [`GitResolver`], which is meant to live for one scan.
 
 use std::collections::HashMap;
 use std::io::Read;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 use std::time::{Duration, Instant};
 
 pub use crate::error::GitError;
@@ -110,7 +110,10 @@ impl GitResolver {
         }
         let main_root = main_root_of(&facts.common_dir);
         let origin = self
-            .run(repo_root, &["config", "--get", "remote.origin.url"])
+            .run(
+                repo_root,
+                &["config", "--no-includes", "--get", "remote.origin.url"],
+            )
             .ok()
             .map(|s| s.trim().to_owned())
             .filter(|s| !s.is_empty());
@@ -207,16 +210,20 @@ impl GitResolver {
 
     /// Runs `git -C dir args...` with a timeout and returns stdout.
     fn run(&self, dir: &Path, args: &[&str]) -> Result<String, GitError> {
-        let mut child = Command::new(&self.binary)
-            .arg("-C")
-            .arg(dir)
+        use crate::gitcmd::{CLONE_KIND_ARGS, CloneKind, clone_kind};
+
+        let config = self.exec(dir, &CLONE_KIND_ARGS)?;
+        match clone_kind(&config) {
+            CloneKind::Full | CloneKind::Partial => String::from_utf8(self.exec(dir, args)?)
+                .map_err(|_| GitError::UnexpectedOutput(args[0].into())),
+            CloneKind::Includes => Err(GitError::ConfigIncludes),
+            CloneKind::Unknown => Err(GitError::UnexpectedOutput("config".into())),
+        }
+    }
+
+    fn exec(&self, dir: &Path, args: &[&str]) -> Result<Vec<u8>, GitError> {
+        let mut child = crate::gitcmd::command(&self.binary, dir)
             .args(args)
-            .env("GIT_OPTIONAL_LOCKS", "0")
-            .env("LC_ALL", "C")
-            .env_remove("GIT_DIR")
-            .env_remove("GIT_WORK_TREE")
-            .env_remove("GIT_COMMON_DIR")
-            .env_remove("GIT_INDEX_FILE")
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
@@ -227,8 +234,8 @@ impl GitResolver {
             })?;
         let stdout = child.stdout.take().map(|mut s| {
             std::thread::spawn(move || {
-                let mut buf = String::new();
-                let _ = s.read_to_string(&mut buf);
+                let mut buf = Vec::new();
+                let _ = s.read_to_end(&mut buf);
                 buf
             })
         });

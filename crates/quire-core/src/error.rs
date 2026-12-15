@@ -46,6 +46,8 @@ pub enum GitError {
     NotInstalled,
     #[error("folder is not inside a git repository")]
     NotARepository,
+    #[error("the repository uses Git config includes")]
+    ConfigIncludes,
     #[error("could not run git: {0}")]
     Spawn(String),
     #[error("git {args} timed out after {secs} s")]

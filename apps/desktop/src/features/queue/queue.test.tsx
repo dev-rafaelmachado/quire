@@ -646,4 +646,70 @@ describe("Precisa de mim (A2b)", () => {
     expect(rows()).toContain(document.activeElement);
     expect(screen.queryByText(/Esse motivo não está mais lá/)).toBeNull();
   });
+
+  /** Opens the waiting task T3 from the queue, then leaves the queue as opening a spec does. */
+  async function openWaitingAndLeave(): Promise<{ item: WaitingView; uninstall: () => void }> {
+    const uninstall = installNavigationKeys(window);
+    useQueue.setState({ waitingOpen: true });
+    const { unmount } = render(<QueueView />);
+    const row = await screen.findByRole("button", { name: /tarefa T3 espera outra coisa/ });
+    const [item] = queue().waiting as [WaitingView];
+    triageResolve.mockResolvedValue({ resolution: { kind: "found", origin: { kind: "task", id: "T3", line: item.line, requirements: [] } }, specId: 77, instanceId: 78 });
+    row.focus();
+    fireEvent.click(row);
+    await waitFor(() => expect(useWorkspace.getState().selectedSpecId).toBe(77));
+    await useSpecView.getState().open(77);
+    unmount();
+    return { item, uninstall };
+  }
+
+  async function comeBack(): Promise<void> {
+    fireEvent.keyDown(window, { key: "ArrowLeft", altKey: true });
+    await waitFor(() => expect(useWorkspace.getState().selectedSpecId).toBeNull());
+    render(<QueueView />);
+    await screen.findByRole("heading", { name: /Repetir cobrança/ });
+  }
+
+  it("Alt+← back to a waiting task whose line moved while its spec was open puts the focus back on it, and opening it opens it (119d)", async () => {
+    const { item, uninstall } = await openWaitingAndLeave();
+    // A note added above the task while its spec was open: the watcher refreshes the queue, and
+    // the task is now a line down.
+    triageQueue.mockResolvedValue({ ...queue(), waiting: [{ ...item, line: item.line + 1 }] });
+    await act(() => useQueue.getState().load());
+
+    await comeBack();
+    const row = screen.getByRole("button", { name: /tarefa T3 espera outra coisa/ });
+    await waitFor(() => expect(document.activeElement).toBe(row));
+    // The cause is gone by the time of the key: the notice, not silence.
+    triageResolve.mockClear();
+    triageResolve.mockResolvedValue({ resolution: { kind: "gone" }, specId: null, instanceId: null });
+    fireEvent.click(document.activeElement as HTMLElement);
+    expect(await screen.findByText(/Esse motivo não está mais lá/)).toBeTruthy();
+    expect(triageResolve).toHaveBeenCalledWith(expect.objectContaining({ key: item.key }));
+    uninstall();
+  });
+
+  it("a waiting task that moves a line while it has the focus keeps it (119d)", async () => {
+    useQueue.setState({ waitingOpen: true });
+    render(<QueueView />);
+    const waitingRow = () => screen.getByRole("button", { name: /tarefa T3 espera outra coisa/ });
+    await waitFor(() => expect(waitingRow()).toBeTruthy());
+    const [item] = queue().waiting as [WaitingView];
+    waitingRow().focus();
+    triageQueue.mockResolvedValue({ ...queue(), waiting: [{ ...item, line: item.line + 1 }] });
+    await act(() => useQueue.getState().load());
+    expect(document.activeElement).toBe(waitingRow());
+  });
+
+  it("Alt+← back to a queue that lost the row that was opened puts the focus on the nearest row left (119d)", async () => {
+    const { uninstall } = await openWaitingAndLeave();
+    triageQueue.mockResolvedValue({ ...queue(), waiting: [] });
+    await act(() => useQueue.getState().load());
+
+    await comeBack();
+    expect(screen.queryByRole("button", { name: /tarefa T3 espera outra coisa/ })).toBeNull();
+    await waitFor(() => expect(rows()).toContain(document.activeElement));
+    expect(useQueue.getState().focused).not.toMatch(/^waiting/);
+    uninstall();
+  });
 });

@@ -444,6 +444,17 @@ export const en: Catalog = {
     invalid_path: "invalid path",
     commit_not_found: "commit not found in this repository (shallow clone or another repository)",
     ambiguous_hash: "the hash is ambiguous: more than one commit starts with it",
+    content_not_local:
+      "part of this history is not on this machine (partial clone). Quire downloads nothing: open the commit with git in a terminal and try again",
+    partial_clone_old_git:
+      "this is a partial clone: part of the content was left out. To read the history without downloading anything, Quire needs git 2.45.1 or newer",
+    clone_not_checked:
+      "could not confirm that this clone is complete, so nothing of the history was read. With git 2.45.1 or newer, Quire reads it without downloading anything",
+    git_config_includes:
+      "the repository's Git configuration includes other files. Quire does not follow those includes when reading history",
+    git_config_not_checked:
+      "could not check the repository's Git configuration without following includes. Check the Git configuration and try again",
+    gitFound: "{reason}. Version found: {found}",
     git_failed: "git failed to read the history",
     unknown: "Unexpected error",
     details: "Details",
@@ -715,6 +726,7 @@ export const en: Catalog = {
     viewAt: "See {file} at {hash}",
     fileBanner: "{file} at commit",
     fileAbsent: "The file is not in this commit or is not text.",
+    notLocal: "The content of this version is not on this machine (partial clone). Quire downloads nothing: open the commit with git in a terminal and try again.",
     backToCurrent: "Back to the current version",
     compareTitle: "From {from} to {to}",
     compareDiskTitle: "From {from} to the current version on disk",

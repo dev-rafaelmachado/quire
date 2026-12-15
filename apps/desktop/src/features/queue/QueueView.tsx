@@ -562,6 +562,10 @@ function Loading() {
   );
 }
 
+/** The rows the list showed last, kept when it goes away (a row opened a spec), so that coming
+ *  back to a row that is gone finds the nearest one left (119d). */
+let lastShown: string[] = [];
+
 function List({ view, split, now }: { view: View; split: Split; now: number }) {
   const focused = useQueue((s) => s.focused);
   const waitingOpen = useQueue((s) => s.waitingOpen);
@@ -596,13 +600,14 @@ function List({ view, split, now }: { view: View; split: Split; now: number }) {
       useQueueActions.getState().focusLater(null);
     }
   });
-  // A refresh with no action (the watcher) took away the row that had the focus: the focus goes
-  // to the nearest row left, else to the empty state's heading, never to the page, where a key
-  // would do nothing (119d).
-  const shown = useRef<string[]>([]);
+  // A refresh with no action (the watcher) took away the row that had the focus, here or while
+  // a spec was open (back with Alt+←): the focus goes to the nearest row left, else to the empty
+  // state's heading, never to the page, where a key would do nothing (119d).
+  const shown = useRef<string[]>(lastShown);
   useLayoutEffect(() => {
     const before = shown.current;
     shown.current = items;
+    lastShown = items;
     if (focusAfter || !focused || items.includes(focused)) return;
     const active = document.activeElement;
     if (active && active !== document.body) return;
