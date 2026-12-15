@@ -251,6 +251,10 @@ pub struct TriageState {
 
 impl TriageState {
     /// Folders the last reconciliation could not read, kept for the next view.
+    pub(crate) fn path_errors(&self) -> Vec<ScanPathError> {
+        lock(&self.path_errors).clone()
+    }
+
     pub(crate) fn set_path_errors(&self, errors: Vec<ScanPathError>) {
         *lock(&self.path_errors) = errors;
     }

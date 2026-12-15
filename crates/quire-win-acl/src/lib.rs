@@ -34,10 +34,14 @@
 //! provisional exception recorded in TD-07 of `.specs/features/quire-v0-4/design.md` (subject
 //! to the author's veto): `std` has no API for access lists, so the Win32 calls are made here
 //! through `windows-sys`, each one checked. The workspace lints `forbid` it everywhere else, so
-//! the compiler is the guarantee; this crate denies it and only its `win` module, compiled on
-//! Windows only, allows it back. On other systems the crate holds only the pure [`policy`]
-//! (whose tests run there too) and the error types. Each `unsafe` block holds one unsafe
+//! the compiler is the guarantee; this crate denies it and only its `win` and `folder`
+//! modules, compiled on Windows only, allow it back. On other systems the crate holds only the
+//! pure [`policy`] (whose tests run there too) and the error types. Each `unsafe` block holds one unsafe
 //! operation and says, in a `SAFETY:` comment, why it holds.
+//!
+//! **Open folders.** The `folder` module (Windows only, the same rules for `unsafe`) lists a
+//! folder and deletes a file through a handle that is already open, which `std` cannot do: the
+//! scope check of `quire-core` needs it so a folder swapped for a junction is never followed.
 
 #![deny(
     clippy::undocumented_unsafe_blocks,
@@ -57,6 +61,11 @@ mod win;
 
 #[cfg(windows)]
 pub use route::{Access, Route, access_of, create_file, protect};
+
+/// SKI-51: folders listed and files deleted through an open handle.
+#[cfg(windows)]
+#[allow(unsafe_code)]
+pub mod folder;
 
 /// An access list that could not be set, or read to be checked. The state is then not written
 /// at all rather than left readable by others (fail closed).

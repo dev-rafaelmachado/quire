@@ -75,7 +75,7 @@ const createSpecFile = vi.fn(async (_id: number, _name: string) => createResult(
 const openForEdit = vi.fn(async () => created);
 const handlers: Record<string, (...a: unknown[]) => unknown> = {
   getConfig: () => config,
-  getWatchStatus: () => ({ repos: 1, native: 1, polled: 0, pollIntervalMs: 3000, fallbacks: [], error: null }),
+  getWatchStatus: () => ({ repos: 1, native: 1, polled: 0, pollIntervalMs: 3000, fallbacks: [], refused: [], error: null }),
   listProjects: () => projects,
   getSpec: () => detail,
   readFile: (_id, name) => ({ name, kind: "markdown", size: 1, text: name === "validation.md" ? "# Escrito por fora\n" : "# x\n", large: false }),

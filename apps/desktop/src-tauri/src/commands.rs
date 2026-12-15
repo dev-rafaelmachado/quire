@@ -621,7 +621,13 @@ pub async fn get_spec(
         .then(|| scope::read_to_string(&info.repo_root, &info.path.join("summary.md")))
         .flatten();
     let status_tone = vocab.status_of(&header);
-    let excluded = quire_core::scan::list(&info.repo_root, &info.path).excluded;
+    let listing = quire_core::scan::list(&info.repo_root, &info.path);
+    // The folder came to lead out of the worktree since the last scan: the reason, not a spec
+    // with nothing in it (ESC-03).
+    if let Some(e) = listing.refused {
+        return Err(err(e.code(), e));
+    }
+    let excluded = listing.excluded;
     let excluded_names: Vec<String> = excluded.iter().map(|(n, _)| n.clone()).collect();
     let blockers = vocab.blockers(summary.as_deref());
     Ok(SpecDetail {

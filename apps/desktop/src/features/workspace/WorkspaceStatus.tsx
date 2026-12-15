@@ -1,6 +1,6 @@
 import { type KeyboardEvent, useEffect, useRef, useState } from "react";
 import { formatNumber, t } from "../../lib/i18n";
-import { errorDetail, userStateReason } from "../../lib/i18n/errors";
+import { errorDetail, errorText as refusalText, userStateReason } from "../../lib/i18n/errors";
 import type { StatusError, WatchStatus } from "../../lib/ipc";
 import { type DotTone, StatusDot, tooltipProps } from "../../ui";
 import { useZoom } from "../../app/zoom";
@@ -34,16 +34,24 @@ function errorText(error: StatusError): string {
   }
 }
 
+/** Part of what should be watched is not, or not by the system's events. A refused folder leads
+ *  out of its project and is not watched (ESC-01, ESC-03). */
+function warned(watch: WatchStatus): boolean {
+  return watch.fallbacks.length > 0 || watch.refused.length > 0;
+}
+
 /** The watcher's technical details (T21), for the popover of its button. */
 function watchDetails(watch: WatchStatus | null): string[] {
-  if (watch === null || watch.repos === 0) return [t("statusbar.watcherOff")];
+  if (watch === null) return [t("statusbar.watcherOff")];
+  const refused = watch.refused.length > 0 ? [t("statusbar.refused", { n: watch.refused.length })] : [];
+  if (watch.repos === 0) return [t("statusbar.watcherOff"), ...refused];
   const lines = [t("statusbar.watching", { n: watch.repos })];
   if (watch.polled > 0) {
     const seconds = Math.round(watch.pollIntervalMs / 100) / 10;
     lines.push(t("statusbar.polling", { seconds: formatNumber(seconds, Number.isInteger(seconds) ? 0 : 1), n: watch.polled }));
   }
   if (watch.fallbacks.length > 0) lines.push(t("statusbar.fallbacks", { n: watch.fallbacks.length }));
-  return lines;
+  return [...lines, ...refused];
 }
 
 /** The counts of the workspace, said once in the window (RL-16): the sidebar footer keeps the
@@ -71,7 +79,7 @@ function WatcherButton({ watch, tone }: { watch: WatchStatus | null; tone: DotTo
     return () => window.removeEventListener("mousedown", onDown);
   }, [open]);
   const watching = watch !== null && watch.repos > 0;
-  const label = !watching ? t("statusbar.watcherOff") : watch.fallbacks.length > 0 ? t("statusbar.watcherWarn") : t("statusbar.watcherOn");
+  const label = !watching ? t("statusbar.watcherOff") : warned(watch) ? t("statusbar.watcherWarn") : t("statusbar.watcherOn");
   const details = watchDetails(watch);
   const paths = watch?.fallbacks.map((f) => f.path).filter((p) => p !== "") ?? [];
   const onKey = (e: KeyboardEvent<HTMLDivElement>) => {
@@ -114,6 +122,11 @@ function WatcherButton({ watch, tone }: { watch: WatchStatus | null; tone: DotTo
                 {path}
               </span>
             ))}
+            {watch?.refused.map((e) => (
+              <span key={e.path} className="break-all text-warn">
+                {t("scan.pathError", { path: e.path, message: refusalText(e) })}
+              </span>
+            ))}
           </>
         ) : null}
       </div>
@@ -137,7 +150,7 @@ export function WorkspaceStatus() {
   // A failed write of the local state: the last good version stays (USR-08). The detail names
   // the file and, for a mark, the spec file; never its text.
   const stored = storage ? errorText(storage) : null;
-  const tone = error !== null || stored !== null || (watching && watch.fallbacks.length > 0) ? "warn" : watching ? "ok" : "faint";
+  const tone = error !== null || stored !== null || (watch !== null && (watch.refused.length > 0 || (watching && warned(watch)))) ? "warn" : watching ? "ok" : "faint";
   return (
     <>
       <div className="flex min-w-0 items-center gap-2">

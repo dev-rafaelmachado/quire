@@ -68,7 +68,7 @@ import type {
 } from "./bindings";
 
 export { commands, events } from "./bindings";
-export type { CmdError, Eol, FileKind, GateOutcome, NoteCategory, StatusTone, InstanceKind, ListFilter, PhaseState, ScanPhase, SettingsInput, TextFormat, StatusError, ExcludedFile, Exclusion } from "./bindings";
+export type { CmdError, Eol, FileKind, GateOutcome, NoteCategory, StatusTone, InstanceKind, ListFilter, PhaseState, ScanPhase, SettingsInput, TextFormat, StatusError, ExcludedFile, Exclusion, OrphanTemp } from "./bindings";
 export type { CliOpen_Serialize as CliOpen } from "./bindings";
 export type { Bulk, BulkAction, FileSeen, NoBase, NoDiff, OpenOrigin, PairInfo, SeenState, Shown, SeenOutcome_Serialize as SeenOutcome } from "./bindings";
 export type { CopyChanged_Serialize as CopyChanged, FileChanged_Serialize as FileChanged, SeenDiff_Serialize as SeenDiff } from "./bindings";

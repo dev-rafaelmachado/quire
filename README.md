@@ -194,7 +194,7 @@ quire lint [path…]         check the structure of the specs under the paths (d
 quire --help | --version
 ```
 
-`quire lint` prints one line per problem, `path:line: severity rule message`, and on stderr the preset it used for each repository: `--preset`, else the project's preset in `config.toml`, else the one detected from the folders, else `generic`. On Windows it runs in the `quire.cmd` console helper, with the same output and exit codes. A spec file it cannot read is named on stderr and turns the exit code into 3, so CI never takes an unread file for a clean one; a file over 4 MiB or not UTF-8 text is named on stderr and skipped without changing the code. With `--format json` these files are listed under `skipped`.
+`quire lint` prints one line per problem, `path:line: severity rule message`, and on stderr the preset it used for each repository: `--preset`, else the project's preset in `config.toml`, else the one detected from the folders, else `generic`. On Windows it runs in the `quire.cmd` console helper, with the same output and exit codes. A spec file it cannot read is named on stderr and turns the exit code into 3, so CI never takes an unread file for a clean one; so do a special file (named pipe, socket or device), which is never opened, and a spec folder that leads out of the project, which is never listed; a file over 4 MiB or not UTF-8 text is named on stderr and skipped without changing the code. With `--format json` these files are listed under `skipped`.
 
 | Keys | Action |
 | --- | --- |

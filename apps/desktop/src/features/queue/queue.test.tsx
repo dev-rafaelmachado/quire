@@ -185,6 +185,17 @@ describe("Precisa de mim (A2b)", () => {
     expect(long.startsWith("aguardando teste manual")).toBe(true);
   });
 
+  it("says in words why a file or the folder was not read, never by the internal code (MSG-03, MSG-04)", () => {
+    const rows = queue().groups.flatMap(rowsOf);
+    const row = rows.find((r) => r.type === "reason" && r.kind === "unreadable");
+    if (row?.type !== "reason") throw new Error("no unreadable row in the demo queue");
+    const said = (file: string, reason: string) =>
+      reasonText({ ...row, reasons: row.reasons.map((r) => ({ ...r, signal: { ...r.signal, origin: { kind: "file" as const, file, reason } } })) });
+    expect(said("spec.md", "special_file")).toBe("spec.md: arquivo especial, não lido");
+    expect(said(".", "folder_outside")).not.toContain("folder_outside");
+    expect(said("spec.md", "Permission denied (os error 13)")).toBe("spec.md: Permission denied (os error 13)");
+  });
+
   it("names the file that changed since seen, not a count alone", () => {
     const changed = (spec: string) => {
       const g = queue().groups.find((x) => x.spec === spec) as View["groups"][number];
@@ -419,8 +430,17 @@ describe("Precisa de mim (A2b)", () => {
       triageQueue.mockResolvedValue(demoView("queuepartial", NO_FILTER, NOW));
       render(<QueueView />);
       expect(await screen.findByText(/1 pasta não pôde ser lida/)).toBeTruthy();
-      expect(screen.getByText(/\/mnt\/acme_share: permissão negada/)).toBeTruthy();
+      expect(screen.getByText(/\/mnt\/acme_share: sem permissão para ler a pasta/)).toBeTruthy();
       expect(rows().length).toBeGreaterThan(0);
+    });
+
+    it("a refused spec folder is named with its reason (ESC-03)", async () => {
+      const path = "/w/acme/.specs/features/spec-x";
+      const pathErrors = [{ path, code: "folder_outside", message: "x" }];
+      triageQueue.mockResolvedValue({ ...queue(), pathErrors });
+      render(<QueueView />);
+      expect(await screen.findByText(new RegExp(`${path}.*a pasta aponta para fora da worktree`))).toBeTruthy();
+      expect(screen.queryByText(/folder_outside/)).toBeNull();
     });
 
     it("no match for the filters", async () => {

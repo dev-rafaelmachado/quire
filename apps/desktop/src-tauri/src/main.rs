@@ -527,15 +527,15 @@ mod tests {
         // Orphan temps: listed on request, never in the file list, removed only by name (SAV-10).
         let orphan = quire_core::write::temp_name("spec.md", 4242, 1);
         std::fs::write(dir.join(&orphan), b"partial").unwrap();
-        assert_eq!(
-            invoke(
-                &webview,
-                "orphan_temps",
-                json!({ "instanceId": instance_id })
-            )
-            .unwrap(),
-            json!([orphan])
-        );
+        let listed = invoke(
+            &webview,
+            "orphan_temps",
+            json!({ "instanceId": instance_id }),
+        )
+        .unwrap();
+        assert_eq!(listed.as_array().unwrap().len(), 1);
+        assert_eq!(listed[0]["name"], json!(orphan));
+        let token = &listed[0]["token"];
         scan_and_wait(&app, &webview);
         let (instance_id, _) = acme_142(&webview);
         let detail_files = invoke(&webview, "get_spec", json!({ "specId": invoke(&webview, "list_projects", json!({})).unwrap()[1]["specs"].as_array().unwrap().iter().find(|s| s["folder"] == "acme-142-service-tokens").unwrap()["id"] })).unwrap();
@@ -550,17 +550,217 @@ mod tests {
         invoke(
             &webview,
             "remove_orphan_temp",
-            json!({ "instanceId": instance_id, "name": orphan }),
+            json!({ "instanceId": instance_id, "name": orphan, "token": token }),
         )
         .unwrap();
         assert!(!dir.join(&orphan).exists());
         let r = invoke(
             &webview,
             "remove_orphan_temp",
-            json!({ "instanceId": instance_id, "name": "spec.md" }),
+            json!({ "instanceId": instance_id, "name": "spec.md", "token": token }),
         );
         assert_eq!(r.unwrap_err()["code"], "write_refused");
         assert!(spec_path.exists());
+    }
+
+    /// ESC-02, ESC-03: a spec folder replaced by a link out of the worktree after the scan. The
+    /// commands say why, name nothing of the target and delete nothing in it; the next scan
+    /// drops the copy and reports the folder.
+    #[cfg(unix)]
+    #[test]
+    fn esc_03_a_folder_that_came_to_lead_outside_says_so() {
+        let (app, webview, tmp) = app_on_fixtures("outside");
+        // No watcher, which would scan again in the middle of the test.
+        commands::run_scan(app.handle()).unwrap();
+        let (instance_id, dir) = acme_142(&webview);
+        let list = invoke(&webview, "list_projects", json!({})).unwrap();
+        let spec = list[1]["specs"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|s| s["folder"] == "acme-142-service-tokens")
+            .unwrap()["id"]
+            .clone();
+        let orphan = quire_core::write::temp_name("spec.md", 4242, 1);
+        std::fs::write(dir.join(&orphan), b"partial").unwrap();
+        let by_id = json!({ "instanceId": instance_id });
+        let listed = invoke(&webview, "orphan_temps", by_id.clone()).unwrap();
+        let token = &listed[0]["token"];
+
+        let away = tmp.path().join("secret-folder");
+        std::fs::rename(&dir, &away).unwrap();
+        std::os::unix::fs::symlink(&away, &dir).unwrap();
+
+        let get = json!({ "specId": spec, "instanceId": instance_id });
+        let remove = json!({ "instanceId": instance_id, "name": orphan, "token": token });
+        for (command, args) in [
+            ("get_spec", get),
+            ("orphan_temps", by_id),
+            ("remove_orphan_temp", remove),
+        ] {
+            let e = invoke(&webview, command, args).unwrap_err();
+            assert_eq!(e["code"], "folder_outside", "{command}: {e}");
+            assert!(!e.to_string().contains("secret"), "{command}: {e}");
+        }
+        assert!(away.join(&orphan).exists());
+
+        commands::run_scan(app.handle()).unwrap();
+        triage_view::after_scan(app.handle(), None);
+        let all = json!({ "filter": { "projects": [], "kinds": [] } });
+        let queue = invoke(&webview, "triage_queue", all).unwrap();
+        let said = queue["pathErrors"].as_array().unwrap();
+        assert!(
+            said.iter()
+                .any(|e| e["code"] == "folder_outside" && e["path"] == json!(dir)),
+            "{said:?}"
+        );
+        assert!(!queue.to_string().contains("secret"));
+        let list = invoke(&webview, "list_projects", json!({})).unwrap();
+        assert!(!list.to_string().contains("secret"));
+        assert!(!list.to_string().contains(dir.to_str().unwrap()));
+    }
+
+    /// MSG-04: pipes in the place of files of a spec. The spec keeps its tabs, and each file says
+    /// that it was not read. No command waits for a writer: the test would never end.
+    #[cfg(unix)]
+    #[test]
+    fn msg_04_a_spec_whose_files_are_pipes_opens_and_says_so() {
+        let (app, webview, _tmp) = app_on_fixtures("pipes");
+        // No watcher, which would scan again in the middle of the test.
+        commands::run_scan(app.handle()).unwrap();
+        let (instance_id, dir) = acme_142(&webview);
+        for name in ["spec.md", "tasks.md", "gates.jsonl"] {
+            let _ = std::fs::remove_file(dir.join(name));
+            let made = std::process::Command::new("mkfifo")
+                .arg(dir.join(name))
+                .status()
+                .unwrap();
+            assert!(made.success(), "mkfifo {name}");
+        }
+        commands::run_scan(app.handle()).unwrap();
+        triage_view::after_scan(app.handle(), None);
+
+        let list = invoke(&webview, "list_projects", json!({})).unwrap();
+        let specs = list[1]["specs"].as_array().unwrap();
+        let spec = specs
+            .iter()
+            .find(|s| s["folder"] == "acme-142-service-tokens")
+            .expect("a folder whose spec.md is a pipe is still a spec");
+        let get = json!({ "specId": spec["id"], "instanceId": instance_id });
+        let shown = invoke(&webview, "get_spec", get).unwrap();
+        assert!(shown["tabs"].to_string().contains("spec.md"), "{shown}");
+
+        let by_id = json!({ "instanceId": instance_id });
+        let read = json!({ "instanceId": instance_id, "name": "spec.md" });
+        for (command, args) in [
+            ("read_file", read),
+            ("get_tasks", by_id.clone()),
+            ("get_gates", by_id),
+        ] {
+            let e = invoke(&webview, command, args).unwrap_err();
+            assert_eq!(e["code"], "special_file", "{command}: {e}");
+        }
+        let all = json!({ "filter": { "projects": [], "kinds": [] } });
+        let queue = invoke(&webview, "triage_queue", all).unwrap().to_string();
+        assert!(queue.contains("special_file"), "{queue}");
+    }
+
+    /// Moves the folder `at` to `aside` and puts a link to `target` in its place: a junction on
+    /// Windows, which needs no privilege. The watcher and a scan may have it open for an instant.
+    fn swap_folder(at: &std::path::Path, aside: &std::path::Path, target: &std::path::Path) {
+        rename_folder(at, aside);
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(target, at).unwrap();
+        #[cfg(windows)]
+        {
+            let win = |p: &std::path::Path| {
+                let p = p.to_string_lossy().replace('/', "\\");
+                p.strip_prefix(r"\\?\").unwrap_or(&p).to_owned()
+            };
+            let out = std::process::Command::new("cmd")
+                .args(["/C", "mklink", "/J", &win(at), &win(target)])
+                .output()
+                .unwrap();
+            assert!(out.status.success(), "mklink /J failed: {out:?}");
+        }
+    }
+
+    fn rename_folder(from: &std::path::Path, to: &std::path::Path) {
+        let mut tries = 50;
+        while let Err(e) = std::fs::rename(from, to) {
+            tries -= 1;
+            assert!(tries > 0, "{}: {e}", from.display());
+            std::thread::sleep(Duration::from_millis(100));
+        }
+    }
+
+    /// ESC-01, ESC-03: folders that came to lead out of their project while the app runs are not
+    /// watched, the watcher says so by their own names, and it looks again when they are back:
+    /// the `.specs` of a project, then the whole project.
+    #[test]
+    fn esc_01_esc_03_the_watcher_says_what_it_refuses_and_looks_again() {
+        let (app, webview, tmp) = app_on_fixtures("watch-refused");
+        scan_and_wait(&app, &webview);
+        let root = acme_142(&webview)
+            .1
+            .ancestors()
+            .nth(3)
+            .unwrap()
+            .to_path_buf();
+        let away = tmp.path().canonicalize().unwrap().join("secret-place");
+        std::fs::create_dir_all(away.join("features/secret-1")).unwrap();
+        std::fs::write(away.join("features/secret-1/spec.md"), "# Secret\n").unwrap();
+        let status = || invoke(&webview, "get_watch_status", json!({})).unwrap();
+        let wait = |refused: &[&std::path::Path]| {
+            let expected: Vec<Value> = refused.iter().map(|p| json!(p)).collect();
+            let until = std::time::Instant::now() + Duration::from_secs(20);
+            loop {
+                let now = status();
+                let said = now["refused"].as_array().unwrap();
+                let paths: Vec<Value> = said.iter().map(|e| e["path"].clone()).collect();
+                if paths == expected {
+                    assert!(said.iter().all(|e| e["code"] == "folder_outside"), "{now}");
+                    assert!(!now.to_string().contains("secret"), "{now}");
+                    return now;
+                }
+                assert!(
+                    std::time::Instant::now() < until,
+                    "expected {expected:?}: {now}\n{}",
+                    crate::live::raw_events(app.handle()).join("\n")
+                );
+                std::thread::sleep(Duration::from_millis(50));
+            }
+        };
+        let repos = wait(&[])["repos"].as_u64().unwrap();
+
+        let specs = root.join(".specs");
+        let aside = tmp.path().join("aside");
+        swap_folder(&specs, &aside, &away);
+        // The root is still watched, so the folder put back is seen without a manual scan.
+        assert_eq!(wait(&[&specs])["repos"].as_u64().unwrap(), repos);
+        let list = invoke(&webview, "list_projects", json!({})).unwrap();
+        assert!(!list.to_string().contains("secret"), "{list}");
+        remove_folder_link(&specs);
+        rename_folder(&aside, &specs);
+        assert_eq!(wait(&[])["repos"].as_u64().unwrap(), repos);
+        wait_scan(&app);
+
+        // The root itself: the scan does not follow it, and the status says why it is gone.
+        swap_folder(&root, &aside, &away);
+        scan_and_wait(&app, &webview);
+        assert!(wait(&[&root])["repos"].as_u64().unwrap() < repos);
+        remove_folder_link(&root);
+        rename_folder(&aside, &root);
+        scan_and_wait(&app, &webview);
+        assert_eq!(wait(&[])["repos"].as_u64().unwrap(), repos);
+    }
+
+    /// Removes a link to a folder, not what it leads to.
+    fn remove_folder_link(at: &std::path::Path) {
+        #[cfg(unix)]
+        std::fs::remove_file(at).unwrap();
+        #[cfg(windows)]
+        std::fs::remove_dir(at).unwrap();
     }
 
     #[test]

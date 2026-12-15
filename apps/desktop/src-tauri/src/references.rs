@@ -148,7 +148,7 @@ mod tests {
             (absolute.as_str(), "outside_repo"),
             ("src/../../outside.rs", "outside_repo"),
             ("src/missing.rs", "missing_file"),
-            ("src", "missing_file"),
+            ("src", "not_a_file"),
         ] {
             let e = open_checked(&root, rel, |_| panic!("the opener must not run for {rel}"))
                 .unwrap_err();
