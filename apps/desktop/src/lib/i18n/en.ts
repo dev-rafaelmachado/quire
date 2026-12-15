@@ -91,6 +91,7 @@ export const en: Catalog = {
     watching: { one: "Watching {n} repository", other: "Watching {n} repositories" },
     polling: { one: "Polling every {seconds} s in {n} path", other: "Polling every {seconds} s in {n} paths" },
     fallbacks: { one: "{n} path without native events", other: "{n} paths without native events" },
+    refused: { one: "{n} folder not watched", other: "{n} folders not watched" },
     indexFresh: "index up to date",
     indexUpdating: "updating index",
     userStateFull: "Local state not saved: disk full",

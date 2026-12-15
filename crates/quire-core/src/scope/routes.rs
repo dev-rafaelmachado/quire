@@ -120,7 +120,7 @@ fn esc_01_the_scan_refuses_features_and_specs_that_lead_outside() {
 }
 
 #[test]
-fn esc_01_the_scan_follows_features_to_a_folder_of_the_same_project() {
+fn esc_04_the_scan_follows_features_to_a_folder_of_the_same_project() {
     let t = Tree::new();
     fs::rename(t.features(), t.work.join("elsewhere")).unwrap();
     folder_link::make(&t.work.join("elsewhere"), &t.features());
@@ -240,27 +240,125 @@ fn esc_01_the_watcher_knows_nothing_of_a_folder_that_leads_outside() {
     assert!(watch::diff(&t.work, &after, &watch::snapshot(&t.work)).is_empty());
 }
 
+/// What the watcher would watch of the worktree, recursively, and what it refuses.
+fn planned(t: &Tree) -> (Vec<PathBuf>, Vec<(PathBuf, Refusal)>) {
+    let plan = watch::plan(std::slice::from_ref(&t.work), &Config::default());
+    let recursive = plan.targets.into_iter().filter(|w| w.recursive);
+    (recursive.map(|w| w.path).collect(), plan.refused)
+}
+
 #[test]
-fn esc_01_features_that_lead_outside_are_neither_watched_nor_read() {
+fn esc_01_esc_03_what_leads_outside_is_not_watched_and_the_plan_says_so() {
     let t = Tree::new();
-    let recursive = || -> Vec<PathBuf> {
-        watch::plan(std::slice::from_ref(&t.work), &Config::default())
-            .into_iter()
-            .filter(|w| w.recursive)
-            .map(|w| w.path)
-            .collect()
-    };
-    assert_eq!(recursive(), [t.work.join(".specs")]);
-    fs::rename(t.features(), t.work.join("before")).unwrap();
-    folder_link::make(&t.away, &t.features());
-    assert_eq!(recursive(), [t.work.join(".specs")], "links not followed");
+    let (specs, features) = (t.work.join(".specs"), t.features());
+    assert_eq!(planned(&t), (vec![specs.clone()], vec![]));
+    fs::rename(&features, t.work.join("before")).unwrap();
+    folder_link::make(&t.away, &features);
+    assert_eq!(
+        planned(&t),
+        (
+            vec![specs.clone()],
+            vec![(features.clone(), Refusal::Outside)]
+        ),
+        "links not followed"
+    );
     let state = watch::snapshot(&t.work);
     assert!(state.specs.is_empty() && state.refused.contains(""));
 
     // The whole `.specs` outside: only the root of the project is watched.
-    fs::rename(t.work.join(".specs"), t.work.join("specs-before")).unwrap();
-    folder_link::make(&t.away, &t.work.join(".specs"));
-    assert!(recursive().is_empty());
+    fs::rename(&specs, t.work.join("specs-before")).unwrap();
+    folder_link::make(&t.away, &specs);
+    assert_eq!(planned(&t), (vec![], vec![(specs, Refusal::Outside)]));
+}
+
+/// ESC-04: `features` as a link inside the project is watched where it is.
+#[test]
+fn esc_04_features_linked_inside_the_project_are_watched() {
+    let t = Tree::new();
+    let elsewhere = t.work.join("elsewhere");
+    fs::rename(t.features(), &elsewhere).unwrap();
+    folder_link::make(&elsewhere, &t.features());
+    assert_eq!(
+        planned(&t),
+        (vec![t.work.join(".specs"), elsewhere], vec![])
+    );
+}
+
+/// The root of the project is a link to somewhere else by now: it is neither watched nor read.
+#[test]
+fn esc_01_a_root_swapped_after_the_scan_is_neither_watched_nor_read() {
+    let t = Tree::new();
+    let other = t.away.join("other");
+    fs::create_dir_all(other.join(".specs/features/secret-1")).unwrap();
+    fs::write(other.join(".specs/features/secret-1/spec.md"), "# S\n").unwrap();
+    folder_link::swap(&other, &t.work);
+    let plan = watch::plan(std::slice::from_ref(&t.work), &Config::default());
+    assert!(plan.targets.is_empty(), "{plan:?}");
+    assert_eq!(plan.refused, [(t.work.clone(), Refusal::Outside)]);
+    let state = watch::snapshot(&t.work);
+    assert!(state.specs.is_empty() && state.refused.contains(""));
+}
+
+/// The folder changes between the plan and the start, or in the moment the watch starts: the
+/// watch is not kept, the refusal is said, and the next plan looks at it again.
+#[test]
+fn esc_01_esc_03_a_folder_swapped_after_the_plan_is_refused_by_the_start() {
+    for level in ["", ".specs"] {
+        for (poll, during) in [(false, false), (false, true), (true, false), (true, true)] {
+            let t = Tree::new();
+            let mut plan = watch::plan(std::slice::from_ref(&t.work), &Config::default());
+            plan.targets.iter_mut().for_each(|w| w.poll = poll);
+            let at = if level.is_empty() {
+                t.work.clone()
+            } else {
+                t.work.join(level)
+            };
+            let hook = during.then(|| {
+                let (at, away, done) = (at.clone(), t.away.clone(), Cell::new(false));
+                swap_hook::install(move |path, _| {
+                    if path == at && !done.replace(true) {
+                        folder_link::swap(&away, &at);
+                    }
+                })
+            });
+            if !during {
+                folder_link::swap(&t.away, &at);
+            }
+            let long = std::time::Duration::from_secs(60);
+            let w = watch::SpecWatcher::start(&plan.targets, long, long, |_| {}).unwrap();
+            drop(hook);
+            let case = format!("{level:?} poll {poll} during {during}: {:?}", w.status);
+            let refused = &w.status.refused;
+            assert!(refused.contains(&(at.clone(), Refusal::Outside)), "{case}");
+            assert!(
+                refused.iter().all(|(p, _)| p.starts_with(&t.work)),
+                "{case}"
+            );
+            assert!(!case.contains("away"), "{case}");
+            // A swapped root takes its `.specs` along; a swapped `.specs` leaves the root.
+            let left = usize::from(!level.is_empty());
+            assert_eq!(w.status.native + w.status.polled, left, "{case}");
+            assert_eq!(w.status.repos, left, "{case}");
+
+            // Put back, the next plan has nothing to refuse.
+            drop(w);
+            remove_link(&at);
+            let mut aside = at.clone().into_os_string();
+            aside.push("-before");
+            fs::rename(aside, &at).unwrap();
+            let (again, refused) = planned(&t);
+            assert_eq!(again, [t.work.join(".specs")], "{case}");
+            assert!(refused.is_empty(), "{case}");
+        }
+    }
+}
+
+/// Removes a link to a folder, not what it leads to.
+fn remove_link(at: &Path) {
+    #[cfg(unix)]
+    fs::remove_file(at).unwrap();
+    #[cfg(windows)]
+    fs::remove_dir(at).unwrap();
 }
 
 // ---------------------------------------------------------------- temporaries of a save
@@ -284,9 +382,9 @@ fn esc_02_temporaries_of_a_folder_that_leads_outside_are_not_listed() {
     }
 }
 
-/// ESC-04: the folder is swapped after the listing the user looked at.
+/// ESC-02: the folder is swapped after the listing the user looked at.
 #[test]
-fn esc_04_a_folder_swapped_after_the_listing_refuses_the_removal() {
+fn esc_02_a_folder_swapped_after_the_listing_refuses_the_removal() {
     let t = Tree::new();
     let spec = t.spec("acme-1");
     let listed = write::orphan_temps(&t.work, &spec).unwrap().remove(0);
@@ -307,9 +405,9 @@ fn esc_04_a_folder_swapped_after_the_listing_refuses_the_removal() {
     assert!(t.spec("acme-2").join(TMP).exists());
 }
 
-/// ESC-04: swapped while the removal validates the folder, and right before it removes.
+/// ESC-02: swapped while the removal validates the folder, and right before it removes.
 #[test]
-fn esc_04_a_folder_swapped_during_the_removal_leaves_the_outside_alone() {
+fn esc_02_a_folder_swapped_during_the_removal_leaves_the_outside_alone() {
     for at_the_removal in [false, true] {
         let t = Tree::new();
         let spec = t.spec("acme-1");
@@ -333,9 +431,9 @@ fn esc_04_a_folder_swapped_during_the_removal_leaves_the_outside_alone() {
     }
 }
 
-/// ESC-04: the folder is the same and the file is another one of the same name.
+/// ESC-02: the folder is the same and the file is another one of the same name.
 #[test]
-fn esc_04_a_temporary_replaced_after_the_listing_is_kept() {
+fn esc_02_a_temporary_replaced_after_the_listing_is_kept() {
     let t = Tree::new();
     let spec = t.spec("acme-1");
     let listed = write::orphan_temps(&t.work, &spec).unwrap().remove(0);

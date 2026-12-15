@@ -181,10 +181,10 @@ fn open_nonblocking(path: &Path) -> io::Result<File> {
 }
 
 #[cfg(not(test))]
-fn between_hook(_: &Path, _: usize) {}
+pub(crate) fn between_hook(_: &Path, _: usize) {}
 
 #[cfg(test)]
-use swap_hook::run as between_hook;
+pub(crate) use swap_hook::run as between_hook;
 
 /// Tests of the callers of [`open_checked`] (index, compare, save) move a target between the open
 /// and the second check of every scoped read on their thread, as `open_checked_with` does here;
@@ -219,7 +219,7 @@ pub(crate) mod swap_hook {
         Installed
     }
 
-    pub(super) fn run(path: &Path, attempt: usize) {
+    pub(crate) fn run(path: &Path, attempt: usize) {
         HOOK.with(|h| {
             if let Some(hook) = h.borrow_mut().as_mut() {
                 hook(path, attempt);
@@ -270,8 +270,12 @@ pub(crate) mod folder_link {
 
     #[cfg(windows)]
     pub(crate) fn make(target: &Path, at: &Path) {
-        // `cmd` reads a `/` in a path as a switch ("Invalid switch - features").
-        let win = |p: &Path| p.to_string_lossy().replace('/', "\\");
+        // `cmd` reads a `/` in a path as a switch ("Invalid switch - features"), and `mklink` is
+        // given no verbatim prefix.
+        let win = |p: &Path| {
+            let p = p.to_string_lossy().replace('/', "\\");
+            p.strip_prefix(r"\\?\").unwrap_or(&p).to_owned()
+        };
         let out = std::process::Command::new("cmd")
             .args(["/C", "mklink", "/J"])
             .arg(win(at))

@@ -89,6 +89,7 @@ export const ptBR = {
     watching: { one: "Observando {n} repositório", other: "Observando {n} repositórios" },
     polling: { one: "Polling a cada {seconds} s em {n} caminho", other: "Polling a cada {seconds} s em {n} caminhos" },
     fallbacks: { one: "{n} caminho sem eventos nativos", other: "{n} caminhos sem eventos nativos" },
+    refused: { one: "{n} pasta não observada", other: "{n} pastas não observadas" },
     indexFresh: "índice atualizado",
     indexUpdating: "atualizando índice",
     userStateFull: "Estado local não gravado: disco cheio",

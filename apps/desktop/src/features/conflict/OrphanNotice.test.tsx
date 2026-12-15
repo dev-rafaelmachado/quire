@@ -40,7 +40,7 @@ describe("orphan temporary files (SAV-10)", () => {
     await waitFor(() => expect(screen.queryByText(/a pasta aponta/)).toBeNull());
   });
 
-  it("a refused removal says why and lists the folder again (ESC-04)", async () => {
+  it("a refused removal says why and lists the folder again (ESC-02)", async () => {
     removeOrphanTemp.mockRejectedValueOnce({ code: "write_replaced", message: "x" });
     render(<OrphanNotice instanceId={4} version={1} />);
     fireEvent.click(await screen.findByRole("button", { name: `Remover ${NAME}` }));

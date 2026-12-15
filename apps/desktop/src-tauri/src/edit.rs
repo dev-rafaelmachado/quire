@@ -309,7 +309,7 @@ pub async fn orphan_temps(
 }
 
 /// Removes one of them, on an explicit click (SAV-10). `token` is the one it was listed with: a
-/// folder or a file that is another one by now is left alone (ESC-04).
+/// folder or a file that is another one by now is left alone (ESC-02).
 #[tauri::command]
 #[specta::specta]
 pub async fn remove_orphan_temp(

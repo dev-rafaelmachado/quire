@@ -121,7 +121,7 @@ const openForEdit = vi.fn(async (_id: number, name: string): Promise<EditableFil
 const saveFile = vi.fn();
 const handlers: Record<string, (...a: unknown[]) => unknown> = {
   getConfig: () => config,
-  getWatchStatus: () => ({ repos: 1, native: 1, polled: 0, pollIntervalMs: 3000, fallbacks: [], error: null }),
+  getWatchStatus: () => ({ repos: 1, native: 1, polled: 0, pollIntervalMs: 3000, fallbacks: [], refused: [], error: null }),
   listProjects: () => projects,
   getSpec: () => detail,
   readFile: (...a) => readFile(...(a as [number, string])),

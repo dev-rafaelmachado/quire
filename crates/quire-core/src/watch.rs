@@ -32,7 +32,7 @@ use notify::{
 
 use crate::config::{Config, WatchMode};
 use crate::error::WatchError;
-use crate::scope::{self, Dir, Kind, Scope, ScopeError};
+use crate::scope::{self, Dir, Kind, Refusal, Scope, ScopeError};
 
 /// What changed, after grouping raw events.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
@@ -62,6 +62,18 @@ pub struct WatchStatus {
     pub polled: usize,
     /// Native watches that failed and fell back to polling: (path, error).
     pub fallbacks: Vec<(PathBuf, String)>,
+    /// Targets that led out of their project, or nowhere, when the watch started. They are not
+    /// watched, and nothing is said of where they lead (ESC-01, ESC-03).
+    pub refused: Vec<(PathBuf, Refusal)>,
+}
+
+/// What [`plan`] decided for a set of repository roots.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Plan {
+    pub targets: Vec<WatchTarget>,
+    /// Folders left out because they lead out of their project or nowhere, by their own paths,
+    /// with the reason for the status bar (ESC-01, ESC-03).
+    pub refused: Vec<(PathBuf, Refusal)>,
 }
 
 /// Filesystem types that do not deliver change events to a local watcher.
@@ -125,15 +137,20 @@ pub fn decide(path: &Path, config: &Config) -> (bool, Option<String>) {
 ///
 /// Links are not followed by the watchers. `.specs`, or its `features`, as a link to another
 /// folder of the same project is watched where it really is; one that leads out of the project
-/// is not watched (ESC-01).
-pub fn plan(repo_roots: &[PathBuf], config: &Config) -> Vec<WatchTarget> {
+/// is not watched, and neither is a root that became a link: they are in [`Plan::refused`], for
+/// the status bar (ESC-01).
+pub fn plan(repo_roots: &[PathBuf], config: &Config) -> Plan {
     let mut roots: Vec<&PathBuf> = repo_roots.iter().collect();
     roots.sort();
     roots.dedup();
-    let mut out = Vec::new();
+    let mut out = Plan::default();
     for root in roots {
+        if let Some(why) = root_refusal(root) {
+            out.refused.push((root.clone(), why));
+            continue;
+        }
         let (poll, reason) = decide(root, config);
-        out.push(WatchTarget {
+        out.targets.push(WatchTarget {
             path: root.clone(),
             recursive: false,
             poll,
@@ -141,8 +158,18 @@ pub fn plan(repo_roots: &[PathBuf], config: &Config) -> Vec<WatchTarget> {
         });
         let mut watched: Vec<PathBuf> = Vec::new();
         for asked in [root.join(".specs"), root.join(".specs").join("features")] {
-            let Scope::Inside(real) = scope::check(root, &asked) else {
-                continue;
+            let real = match scope::check(root, &asked) {
+                Scope::Inside(real) => real,
+                Scope::Missing => continue,
+                refused => {
+                    let why = match refused {
+                        Scope::Broken => Refusal::Broken,
+                        _ => Refusal::Outside,
+                    };
+                    out.refused.push((asked, why));
+                    // What is under it is not looked at.
+                    break;
+                }
             };
             let link = std::fs::symlink_metadata(&asked).is_ok_and(|m| m.is_symlink());
             if !real.is_dir() || (!watched.is_empty() && !link) {
@@ -151,7 +178,7 @@ pub fn plan(repo_roots: &[PathBuf], config: &Config) -> Vec<WatchTarget> {
             let path = if link { real } else { asked };
             if !watched.iter().any(|w| path.starts_with(w)) {
                 watched.push(path.clone());
-                out.push(WatchTarget {
+                out.targets.push(WatchTarget {
                     path,
                     recursive: true,
                     poll,
@@ -161,6 +188,20 @@ pub fn plan(repo_roots: &[PathBuf], config: &Config) -> Vec<WatchTarget> {
         }
     }
     out
+}
+
+/// Why a repository root is neither watched nor read. The index stores a root with every link
+/// resolved, so one that resolves to another path now was swapped, or is below a folder that was.
+/// `None` for a root that is where it was, and for one that is gone.
+fn root_refusal(root: &Path) -> Option<Refusal> {
+    match root.canonicalize() {
+        Ok(real) if comparable(&real) == comparable(root) => None,
+        Ok(_) => Some(Refusal::Outside),
+        Err(_) if std::fs::symlink_metadata(root).is_ok_and(|m| m.is_symlink()) => {
+            Some(Refusal::Broken)
+        }
+        Err(_) => None,
+    }
 }
 
 /// Form of a path used to match event paths with watched roots: without the Windows verbatim
@@ -213,15 +254,20 @@ pub type FolderState = BTreeMap<String, (u64, Option<SystemTime>)>;
 pub struct RootState {
     pub specs: BTreeMap<String, FolderState>,
     /// Folders that lead out of the project or could not be opened, by their own names (`""` is
-    /// `features` as a whole). Nothing about what they hold is read (ESC-01); they are kept so
+    /// `features`, or the root, as a whole). Nothing about what they hold is read (ESC-01); they are kept so
     /// that one that appears, or goes away, brings a new scan and its message.
     pub refused: BTreeSet<String>,
 }
 
 /// Reads the state of a repository root from disk; a missing root or `.specs` is empty. Folders
-/// are listed through [`Dir`], so one that leads out of the project gives no name, size or time.
+/// are listed through [`Dir`], so one that leads out of the project gives no name, size or time,
+/// and neither does a root that became a link.
 pub fn snapshot(root: &Path) -> RootState {
     let mut out = RootState::default();
+    if root_refusal(root).is_some() {
+        out.refused.insert(String::new());
+        return out;
+    }
     let listed =
         Dir::open(root, &root.join(".specs").join("features")).and_then(|d| Ok((d.entries()?, d)));
     let (entries, features) = match listed {
@@ -359,10 +405,7 @@ impl SpecWatcher {
             .filter(|t| !t.recursive)
             .map(|t| t.path.clone())
             .collect();
-        let mut status = WatchStatus {
-            repos: roots.len(),
-            ..WatchStatus::default()
-        };
+        let mut status = WatchStatus::default();
         // The state to compare against is read before watching starts, so a change made
         // right after `start` returns is never part of it.
         let states: Vec<Root> = roots
@@ -379,17 +422,34 @@ impl SpecWatcher {
         // and a watch that leads out of the project is taken back. Were the folder swapped and
         // put back in between, the watch would bring events of another folder; events only say
         // which project to look at, and `snapshot` then reads that project alone (ESC-01).
-        let inside = |t: &WatchTarget| {
-            !t.recursive
-                || roots
-                    .iter()
-                    .any(|r| matches!(scope::check(r, &t.path), Scope::Inside(_)))
+        let refusal = |t: &WatchTarget| -> Option<Refusal> {
+            if !t.recursive {
+                return root_refusal(&t.path);
+            }
+            // The project it belongs to: the innermost root that holds it.
+            let root = roots
+                .iter()
+                .filter(|r| t.path.starts_with(r))
+                .max_by_key(|r| r.as_os_str().len());
+            let Some(root) = root.filter(|r| root_refusal(r).is_none()) else {
+                return Some(Refusal::Outside);
+            };
+            match scope::check(root, &t.path) {
+                // One that is gone is the OS watcher's to report.
+                Scope::Inside(_) | Scope::Missing => None,
+                Scope::Outside => Some(Refusal::Outside),
+                Scope::Broken => Some(Refusal::Broken),
+            }
         };
         let cfg = NotifyConfig::default().with_follow_symlinks(false);
         let mut native = RecommendedWatcher::new(tx.clone(), cfg)
             .map_err(|e| WatchError::Start(e.to_string()))?;
         let mut to_poll: Vec<&WatchTarget> = Vec::new();
-        for t in targets.iter().filter(|t| inside(t)) {
+        for t in targets {
+            if let Some(why) = refusal(t) {
+                status.refused.push((t.path.clone(), why));
+                continue;
+            }
             if t.poll {
                 to_poll.push(t);
                 continue;
@@ -399,11 +459,15 @@ impl SpecWatcher {
             } else {
                 RecursiveMode::NonRecursive
             };
+            scope::between_hook(&t.path, 0);
             match native.watch(&t.path, mode) {
-                Ok(()) if !inside(t) => {
-                    let _ = native.unwatch(&t.path);
-                }
-                Ok(()) => status.native += 1,
+                Ok(()) => match refusal(t) {
+                    Some(why) => {
+                        let _ = native.unwatch(&t.path);
+                        status.refused.push((t.path.clone(), why));
+                    }
+                    None => status.native += 1,
+                },
                 Err(e) => {
                     status.fallbacks.push((t.path.clone(), e.to_string()));
                     to_poll.push(t);
@@ -422,17 +486,24 @@ impl SpecWatcher {
                 } else {
                     RecursiveMode::NonRecursive
                 };
+                scope::between_hook(&t.path, 0);
                 if p.watch(&t.path, mode).is_ok() {
-                    if inside(t) {
-                        status.polled += 1;
-                    } else {
-                        let _ = p.unwatch(&t.path);
+                    match refusal(t) {
+                        Some(why) => {
+                            let _ = p.unwatch(&t.path);
+                            status.refused.push((t.path.clone(), why));
+                        }
+                        None => status.polled += 1,
                     }
                 }
             }
             Some(p)
         };
         drop(tx);
+        status.repos = roots
+            .iter()
+            .filter(|r| !status.refused.iter().any(|(p, _)| p == *r))
+            .count();
 
         std::thread::Builder::new()
             .name("quire-watch".into())
@@ -806,7 +877,7 @@ mod tests {
     #[test]
     fn state_changes_decide_the_events() {
         let tmp = tempfile::tempdir().unwrap();
-        let root = tmp.path().join("r");
+        let root = tmp.path().canonicalize().unwrap().join("r");
         let features = root.join(".specs/features");
         let x = features.join("x");
         write(&x.join("spec.md"), "# x\n");
@@ -898,7 +969,7 @@ mod tests {
                 .unwrap();
         };
         let measure = |name: &str, poll: bool| -> Vec<Duration> {
-            let root = tmp.path().join(name);
+            let root = tmp.path().canonicalize().unwrap().join(name);
             let spec = root.join(".specs/features/x/spec.md");
             save(&spec, "# x\n", 0);
             let targets = [
@@ -959,13 +1030,14 @@ mod tests {
     #[test]
     fn plan_watches_roots_and_specs_with_config_overrides() {
         let tmp = tempfile::tempdir().unwrap();
-        let a = tmp.path().join("a");
-        let b = tmp.path().join("b");
+        let base = tmp.path().canonicalize().unwrap();
+        let (a, b) = (base.join("a"), base.join("b"));
         std::fs::create_dir_all(a.join(".specs")).unwrap();
         std::fs::create_dir_all(&b).unwrap();
         let text = format!("[watch.paths]\n'{}' = 'poll'\n", b.display());
         let config = Config::parse(&text).unwrap();
-        let targets = plan(&[b.clone(), a.clone(), a.clone()], &config);
+        let Plan { targets, refused } = plan(&[b.clone(), a.clone(), a.clone()], &config);
+        assert!(refused.is_empty());
         let summary: Vec<(PathBuf, bool, bool)> = targets
             .iter()
             .map(|t| (t.path.clone(), t.recursive, t.poll))

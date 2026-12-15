@@ -582,9 +582,9 @@ mod tests {
         assert_eq!((stat.len, stat.modified), (3, meta.modified().ok()));
     }
 
-    /// ESC-01: a link to a folder of the same worktree keeps working.
+    /// ESC-04: a link to a folder of the same worktree keeps working.
     #[test]
-    fn esc_01_a_link_inside_the_worktree_is_followed() {
+    fn esc_04_a_link_inside_the_worktree_is_followed() {
         let t = tree();
         let l = t.work.join(".specs/features/b");
         folder_link::make(&t.spec, &l);
@@ -715,7 +715,7 @@ mod tests {
     }
 
     #[test]
-    fn esc_04_the_file_listed_is_removed_and_nothing_else() {
+    fn esc_02_the_file_listed_is_removed_and_nothing_else() {
         let t = tree();
         let dir = Dir::open(&t.work, &t.spec).unwrap();
         dir.remove(TMP.as_ref(), &token(&dir)).unwrap();
@@ -723,10 +723,10 @@ mod tests {
         assert!(t.away.join(TMP).exists());
     }
 
-    /// ESC-04: the folder is swapped between the validation and the removal. The removal goes to
+    /// ESC-02: the folder is swapped between the validation and the removal. The removal goes to
     /// the folder that was opened; the file of the same name outside stays.
     #[test]
-    fn esc_04_a_folder_swapped_before_the_removal_never_takes_it_outside() {
+    fn esc_02_a_folder_swapped_before_the_removal_never_takes_it_outside() {
         let t = tree();
         let dir = Dir::open(&t.work, &t.spec).unwrap();
         let token = token(&dir);
@@ -737,9 +737,9 @@ mod tests {
         assert!(t.away.join("secret.md").exists());
     }
 
-    /// ESC-04: the file is another one by now, or a link.
+    /// ESC-02: the file is another one by now, or a link.
     #[test]
-    fn esc_04_a_file_swapped_after_the_listing_is_not_removed() {
+    fn esc_02_a_file_swapped_after_the_listing_is_not_removed() {
         let t = tree();
         let dir = Dir::open(&t.work, &t.spec).unwrap();
         let old = token(&dir);

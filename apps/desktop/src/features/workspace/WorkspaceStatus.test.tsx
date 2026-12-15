@@ -7,7 +7,7 @@ import { tipOf } from "../../ui/tooltip.testing";
 import { useWorkspace } from "./store";
 import { WorkspaceStatus } from "./WorkspaceStatus";
 
-const healthy: WatchStatus = { repos: 3, native: 6, polled: 0, pollIntervalMs: 3000, fallbacks: [], error: null };
+const healthy: WatchStatus = { repos: 3, native: 6, polled: 0, pollIntervalMs: 3000, fallbacks: [], refused: [], error: null };
 /** What the backend gives when config.toml could not be read: the defaults and the reason. */
 const UNREAD: ConfigView = { path: "/home/dev/.config/quire/config.toml", error: { code: "config_parse", message: "config.toml line 2, column 1: x" }, scanPaths: [], pollIntervalMs: 3000, projects: [], presets: [], theme: null, language: null, scanPathStatus: [], editable: false, rememberSeen: true, onOpen: "home", recents: 8 };
 
@@ -65,6 +65,7 @@ describe("status bar (WAT-03)", () => {
         polled: 0,
         pollIntervalMs: 0,
         fallbacks: [{ path: "", code: "watch_start", message: "inotify limit reached" }],
+        refused: [],
         error: { code: "watch_start", message: "inotify limit reached" },
       },
     });
@@ -101,6 +102,7 @@ describe("status bar: one place per count, watcher details on demand (RL-16)", (
     polled: 2,
     pollIntervalMs: 1500,
     fallbacks: [{ path: "/home/dev/acme/nfs/acme_lab", code: "watch_start", message: "inotify limit reached" }],
+    refused: [],
     error: null,
   };
 
@@ -169,5 +171,37 @@ describe("status bar: one place per count, watcher details on demand (RL-16)", (
     render(<WorkspaceStatus />);
     expect(counts()).toBeUndefined();
     expect(document.querySelector("[data-workspace-counts]")?.textContent).toBe("1 spec · 1 projeto · 1 worktree extra · índice atualizado");
+  });
+});
+
+describe("status bar: folders the watcher refuses (ESC-01, ESC-03)", () => {
+  const refused = [{ path: "/home/dev/acme/acme_lab/.specs", code: "folder_outside", message: "the folder leads out" }];
+
+  it.each([
+    ["pt-BR", "Watcher ativo, com avisos", "1 pasta não observada", "a pasta aponta para fora da worktree e não foi lida"],
+    ["en", "Watcher on, with warnings", "1 folder not watched", "the folder points outside the worktree and was not read"],
+  ] as const)("says which folder and why, in %s, without codes", (locale, label, count, why) => {
+    setLocale(locale);
+    useWorkspace.setState({ watch: { ...healthy, refused } });
+    render(<WorkspaceStatus />);
+    const button = screen.getByRole("button", { name: label });
+    expect(tipOf(button)).toContain(count);
+    fireEvent.click(button);
+    const group = screen.getByRole("group");
+    expect(within(group).getByText(count)).toBeTruthy();
+    expect(group.textContent).toContain("/home/dev/acme/acme_lab/.specs");
+    expect(group.textContent).toContain(why);
+    expect(group.textContent).not.toContain("folder_outside");
+    expect(group.textContent).not.toContain("the folder leads out");
+    // Checked again by the next round: the warning goes away with the refusal.
+    act(() => useWorkspace.setState({ watch: healthy }));
+    expect(group.textContent).not.toContain("/home/dev/acme/acme_lab/.specs");
+  });
+
+  it("says it too when nothing else is watched", () => {
+    useWorkspace.setState({ watch: { ...healthy, repos: 0, native: 0, refused } });
+    render(<WorkspaceStatus />);
+    const button = screen.getByRole("button", { name: "Watcher desligado" });
+    expect(tipOf(button)).toBe("Watcher desligado · 1 pasta não observada");
   });
 });

@@ -106,7 +106,7 @@ export const commands = {
 	revokeExternal: (instanceId: number, name: string, options?: InvokeOptions) => __TAURI_INVOKE<ExternalLink_Serialize>("revoke_external", { instanceId, name }, options),
 	/**
 	 *  Removes one of them, on an explicit click (SAV-10). `token` is the one it was listed with: a
-	 *  folder or a file that is another one by now is left alone (ESC-04).
+	 *  folder or a file that is another one by now is left alone (ESC-02).
 	 */
 	removeOrphanTemp: (instanceId: number, name: string, token: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("remove_orphan_temp", { instanceId, name, token }, options),
 	/**
@@ -2856,6 +2856,12 @@ export type WatchStatus_Deserialize = {
 	/**  Paths whose native watch failed and fell back to polling. */
 	fallbacks: ScanPathError[],
 	/**
+	 *  Folders of the projects that are not watched because they lead out of their project or
+	 *  nowhere, with the reason as a code of the scan's path errors. `path` is the folder's own;
+	 *  nothing is said of where it leads (ESC-01, ESC-03).
+	 */
+	refused: ScanPathError[],
+	/**
 	 *  Why the last scan round or watcher start failed; the next round that succeeds clears
 	 *  it (WAT-03).
 	 */
@@ -2871,6 +2877,12 @@ export type WatchStatus_Serialize = {
 	pollIntervalMs: number,
 	/**  Paths whose native watch failed and fell back to polling. */
 	fallbacks: ScanPathError[],
+	/**
+	 *  Folders of the projects that are not watched because they lead out of their project or
+	 *  nowhere, with the reason as a code of the scan's path errors. `path` is the folder's own;
+	 *  nothing is said of where it leads (ESC-01, ESC-03).
+	 */
+	refused: ScanPathError[],
 	/**
 	 *  Why the last scan round or watcher start failed; the next round that succeeds clears
 	 *  it (WAT-03).

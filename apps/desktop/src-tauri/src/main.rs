@@ -563,7 +563,7 @@ mod tests {
         assert!(spec_path.exists());
     }
 
-    /// ESC-03, ESC-04: a spec folder replaced by a link out of the worktree after the scan. The
+    /// ESC-02, ESC-03: a spec folder replaced by a link out of the worktree after the scan. The
     /// commands say why, name nothing of the target and delete nothing in it; the next scan
     /// drops the copy and reports the folder.
     #[cfg(unix)]
@@ -618,6 +618,104 @@ mod tests {
         let list = invoke(&webview, "list_projects", json!({})).unwrap();
         assert!(!list.to_string().contains("secret"));
         assert!(!list.to_string().contains(dir.to_str().unwrap()));
+    }
+
+    /// Moves the folder `at` to `aside` and puts a link to `target` in its place: a junction on
+    /// Windows, which needs no privilege. The watcher and a scan may have it open for an instant.
+    fn swap_folder(at: &std::path::Path, aside: &std::path::Path, target: &std::path::Path) {
+        rename_folder(at, aside);
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(target, at).unwrap();
+        #[cfg(windows)]
+        {
+            let win = |p: &std::path::Path| {
+                let p = p.to_string_lossy().replace('/', "\\");
+                p.strip_prefix(r"\\?\").unwrap_or(&p).to_owned()
+            };
+            let out = std::process::Command::new("cmd")
+                .args(["/C", "mklink", "/J", &win(at), &win(target)])
+                .output()
+                .unwrap();
+            assert!(out.status.success(), "mklink /J failed: {out:?}");
+        }
+    }
+
+    fn rename_folder(from: &std::path::Path, to: &std::path::Path) {
+        let mut tries = 50;
+        while let Err(e) = std::fs::rename(from, to) {
+            tries -= 1;
+            assert!(tries > 0, "{}: {e}", from.display());
+            std::thread::sleep(Duration::from_millis(100));
+        }
+    }
+
+    /// ESC-01, ESC-03: folders that came to lead out of their project while the app runs are not
+    /// watched, the watcher says so by their own names, and it looks again when they are back:
+    /// the `.specs` of a project, then the whole project.
+    #[test]
+    fn esc_01_esc_03_the_watcher_says_what_it_refuses_and_looks_again() {
+        let (app, webview, tmp) = app_on_fixtures("watch-refused");
+        scan_and_wait(&app, &webview);
+        let root = acme_142(&webview)
+            .1
+            .ancestors()
+            .nth(3)
+            .unwrap()
+            .to_path_buf();
+        let away = tmp.path().canonicalize().unwrap().join("secret-place");
+        std::fs::create_dir_all(away.join("features/secret-1")).unwrap();
+        std::fs::write(away.join("features/secret-1/spec.md"), "# Secret\n").unwrap();
+        let status = || invoke(&webview, "get_watch_status", json!({})).unwrap();
+        let wait = |refused: &[&std::path::Path]| {
+            let expected: Vec<Value> = refused.iter().map(|p| json!(p)).collect();
+            let until = std::time::Instant::now() + Duration::from_secs(20);
+            loop {
+                let now = status();
+                let said = now["refused"].as_array().unwrap();
+                let paths: Vec<Value> = said.iter().map(|e| e["path"].clone()).collect();
+                if paths == expected {
+                    assert!(said.iter().all(|e| e["code"] == "folder_outside"), "{now}");
+                    assert!(!now.to_string().contains("secret"), "{now}");
+                    return now;
+                }
+                assert!(
+                    std::time::Instant::now() < until,
+                    "expected {expected:?}: {now}\n{}",
+                    crate::live::raw_events(app.handle()).join("\n")
+                );
+                std::thread::sleep(Duration::from_millis(50));
+            }
+        };
+        let repos = wait(&[])["repos"].as_u64().unwrap();
+
+        let specs = root.join(".specs");
+        let aside = tmp.path().join("aside");
+        swap_folder(&specs, &aside, &away);
+        // The root is still watched, so the folder put back is seen without a manual scan.
+        assert_eq!(wait(&[&specs])["repos"].as_u64().unwrap(), repos);
+        let list = invoke(&webview, "list_projects", json!({})).unwrap();
+        assert!(!list.to_string().contains("secret"), "{list}");
+        remove_folder_link(&specs);
+        rename_folder(&aside, &specs);
+        assert_eq!(wait(&[])["repos"].as_u64().unwrap(), repos);
+        wait_scan(&app);
+
+        // The root itself: the scan does not follow it, and the status says why it is gone.
+        swap_folder(&root, &aside, &away);
+        scan_and_wait(&app, &webview);
+        assert!(wait(&[&root])["repos"].as_u64().unwrap() < repos);
+        remove_folder_link(&root);
+        rename_folder(&aside, &root);
+        scan_and_wait(&app, &webview);
+        assert_eq!(wait(&[])["repos"].as_u64().unwrap(), repos);
+    }
+
+    /// Removes a link to a folder, not what it leads to.
+    fn remove_folder_link(at: &std::path::Path) {
+        #[cfg(unix)]
+        std::fs::remove_file(at).unwrap();
+        #[cfg(windows)]
+        std::fs::remove_dir(at).unwrap();
     }
 
     #[test]
