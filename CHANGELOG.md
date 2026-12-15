@@ -43,6 +43,10 @@ Windows installer accepts only numeric versions.
 - **Queue:** every row that opens something ends with an arrow. Disabled buttons are easier to
   read in both themes. The notice "No spec found for …" leaves when you close it or go somewhere
   else, when the queue changes or when a new request arrives.
+- **Half the `git` processes after a save:** the check of the configuration that v0.4.1 added
+  before each `git` call doubled the processes of every refresh of the list. The folders, the
+  branch and the address of `origin` now come with fewer calls, so a refresh starts as many as
+  in v0.4.0. The check still runs right before each call.
 
 ## v0.4.1
 
