@@ -1,10 +1,12 @@
 # Quire
 
+**Quire shows which of your specs need you, and what changed since you last saw them, across repositories and git worktrees.**
+
+Coding agents write faster than you can read. Point Quire at your project folders and it gathers the `.specs/` folders below them in one local app. A failed gate, a structure error (with the `sdd` preset), a blocker, diverging copies or a file changed since you saw it show up in a single queue, each with its reason. Read and safely edit the Markdown, follow a requirement to the commits and gates that back it (with the `sdd` preset), and run `quire lint` in CI. Your files are the source of truth. Quire sends nothing over the network and needs no account or AI key. Open source (MIT).
+
 > A quire is a gathering of folded sheets bound together. A spec folder is the same thing: `spec`, `design`, `tasks`, `summary` and friends, read as one unit.
 
-Quire is a lightweight, local-first desktop app (Tauri 2) to **read and edit spec-driven folders** (`spec.md`, `design.md`, `tasks.md`, `summary.md`, `validation.md`, `gates.jsonl`, `lessons.jsonl`) across many repositories and git worktrees, in a single place.
-
-**Status:** v0.4 (what needs you, what changed since you saw it, keyboard and zoom).
+**Status:** v0.4, a desktop app (Tauri 2) for Linux and Windows.
 
 ## What it does
 
@@ -92,7 +94,9 @@ An unknown rule or level is reported as a warning of the lint and ignored; it ne
 
 "Histórico" in a spec lists the commits that touched its folder from the copy's `HEAD`, 50 per page. Open any file as it was in a commit (read-only, rendered as in Ler), compare two commits or a commit with the disk, line by line. A task hash in the tasks tab and the `head` of a gate open their commit.
 
-It needs `git` on the `PATH`; without it, or outside a repository, the panel says so and the rest of the app works. Quire runs only read subcommands from a fixed list, with no pager, editor, credential prompt, external diff, `textconv`, `fsmonitor` or optional locks, and never anything that writes to the repository or its index; a slow `git` is stopped after 5 seconds and you can retry.
+It needs `git` on the `PATH`; without it, or outside a repository, the panel says so and the rest of the app works. Quire runs only read subcommands from a fixed list, with no pager, editor, credential prompt, external diff, `textconv`, `fsmonitor`, signature check or optional locks, and never anything that writes to the repository or its index; a slow `git` is stopped after 5 seconds and you can retry.
+
+**Partial clones.** In a clone made with `--filter`, `git` normally downloads missing content on demand. Quire never lets it: the history shows what is on your machine, and where a version is not, it says so instead of showing an empty file. A rename it cannot confirm without that content shows as a deleted and an added file. To bring the content, open the commit with `git` in a terminal and try again. This holds for every `git` version: 2.45.0 and later have a switch for it, and for older ones Quire allows no transport, so the download stops before it connects.
 
 **Comparing copies.** When a spec has divergent copies, the copy picker offers "Comparar com a aberta": the files of both folders (equal, different, only in one) and the line diff of each. It reads the disk, so unsaved edits are not included, and it does not need `git`.
 
@@ -111,14 +115,14 @@ Before anything is written, Quire looks for paths of your machine in the content
 Download the `.deb` or the `.AppImage` from the [releases page](https://github.com/dev-rafaelmachado/quire/releases).
 
 ```bash
-sudo apt install ./Quire_0.4.0_amd64.deb      # installs /usr/bin/quire and a menu entry
+sudo apt install ./Quire_0.4.1_amd64.deb      # installs /usr/bin/quire and a menu entry
 ```
 
 For the AppImage, make it executable and put it on your `PATH` as `quire`:
 
 ```bash
-chmod +x Quire_0.4.0_amd64.AppImage
-mkdir -p ~/.local/bin && mv Quire_0.4.0_amd64.AppImage ~/.local/bin/quire
+chmod +x Quire_0.4.1_amd64.AppImage
+mkdir -p ~/.local/bin && mv Quire_0.4.1_amd64.AppImage ~/.local/bin/quire
 ```
 
 Quire needs WebKitGTK 4.1 (`libwebkit2gtk-4.1`), present on current desktop distributions.
@@ -140,7 +144,7 @@ It installs `quire-cli.exe` next to `quire.exe` and a `bin\quire.cmd` that it ad
 Each release also carries `quire-cli-<version>-x86_64-unknown-linux-gnu.tar.gz`: a single `quire` binary that runs only `quire lint`, without WebKit or GTK, for CI runners and servers. It needs only the base system libraries and glibc 2.35 or newer (Ubuntu 22.04, Debian 12, Fedora 36 and later). Called with anything that opens the app (`quire`, `quire .`, `quire open …`), it says that it only carries the lint and exits with 1.
 
 ```bash
-VERSION=0.4.0
+VERSION=0.4.1
 base=https://github.com/dev-rafaelmachado/quire/releases/download/v$VERSION
 file=quire-cli-$VERSION-x86_64-unknown-linux-gnu.tar.gz
 curl -fsSL -O "$base/$file" -O "$base/$file.sha256"
@@ -153,7 +157,7 @@ In GitHub Actions:
 ```yaml
 - name: Lint the specs
   run: |
-    VERSION=0.4.0
+    VERSION=0.4.1
     base=https://github.com/dev-rafaelmachado/quire/releases/download/v$VERSION
     file=quire-cli-$VERSION-x86_64-unknown-linux-gnu.tar.gz
     curl -fsSL -O "$base/$file" -O "$base/$file.sha256"
