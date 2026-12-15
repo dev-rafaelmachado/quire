@@ -74,6 +74,22 @@ describe("Sidebar", () => {
     expect(screen.getByText(/config.toml com erro de sintaxe/)).toBeTruthy();
   });
 
+  it("does not say there are no specs when the config could not be read, until it is read (MSG-01)", () => {
+    const config = useWorkspace.getState().config!;
+    useWorkspace.setState({ projects: [], config: { ...config, scanPaths: [], editable: false, error: { code: "config_parse", message: "config.toml line 2, column 1: x" } } });
+    const { container } = render(<Sidebar />);
+    const list = container.querySelector<HTMLElement>("[data-sidebar-list]")!;
+    expect(list.textContent).toBe("Não deu para ler a configuração");
+    expect(within(list).queryByRole("button")).toBeNull();
+
+    // Read, but nothing found yet: the normal empty state.
+    act(() => useWorkspace.setState({ config }));
+    expect(within(list).getByText("Nenhuma spec encontrada ainda.")).toBeTruthy();
+    expect(within(list).getByRole("button", { name: "Abrir Preferências" })).toBeTruthy();
+    act(() => useWorkspace.setState({ projects }));
+    expect(within(list).getByRole("group", { name: "acme_gateway" })).toBeTruthy();
+  });
+
   it("names a busy index in the footer with the status bar's typed reason, short (T30)", () => {
     useWorkspace.setState({
       scan: { phase: "failed", found: 0, processed: 0, total: 0, errors: [], message: "index busy: database is locked", code: "index_busy" },

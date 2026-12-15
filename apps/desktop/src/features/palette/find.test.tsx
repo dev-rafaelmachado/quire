@@ -92,7 +92,7 @@ beforeEach(() => {
   setContentSource(null);
   useContent.getState().clear();
   usePalette.setState({ open: false, query: "", recent: [] });
-  useWorkspace.setState({ projects: PROJECTS, selectedSpecId: null, prefsOpen: false, scan: null });
+  useWorkspace.setState({ projects: PROJECTS, selectedSpecId: null, prefsOpen: false, scan: null, config: null });
   useEditor.setState({ dirty: false, buffer: null, mode: "read" });
   useSearch.setState({ open: false, text: "", results: null, terms: [], notice: null });
   useSpecView.setState({ specId: null, detail: null, chosen: {}, requestedTab: null, pendingLine: null });
@@ -298,6 +298,18 @@ describe("states of the list (FND-04)", () => {
     type("/xyzzy");
     await waitFor(() => expect(footer()).toBe("Nada encontrado. Confira a grafia, use menos palavras ou abra a busca em tela cheia (Ctrl+Shift+F)."));
     expect(screen.queryAllByRole("option")).toHaveLength(0);
+  });
+
+  it.each(["/xyzzy", "tema"])("a config that was not read: '%s' does not say there is nothing (MSG-01)", async (query) => {
+    const config = { path: "/home/dev/.config/quire/config.toml", error: { code: "config_parse", message: "config.toml line 2, column 1: x" }, scanPaths: [], pollIntervalMs: 3000, projects: [], presets: [], theme: null, language: null, scanPathStatus: [], editable: false, rememberSeen: true, onOpen: "home" as const, recents: 8 };
+    useWorkspace.setState({ projects: [], config });
+    render(<Harness />);
+    act(() => usePalette.getState().setOpen(true));
+    type(query);
+    await waitFor(() => expect(useContent.getState().results).not.toBeNull());
+    expect(footer()).toBe("Não deu para ler a configuração");
+    act(() => useWorkspace.setState({ config: { ...config, error: null } }));
+    await waitFor(() => expect(footer()).toMatch(/^(Nada encontrado|Nenhum trecho)/));
   });
 
   it("specs found but no snippet: the items stay and the line says the content has none", async () => {

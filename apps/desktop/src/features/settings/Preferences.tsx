@@ -7,7 +7,7 @@ import { InlineMd } from "../../lib/markdown/InlineMd";
 import { asCmdError, type CmdError, commands, type ConfigView, type OnOpenView, type ProjectSummary } from "../../lib/ipc";
 import { Button, Chip, ErrorDetail, ErrorText, IconButton, Segmented } from "../../ui";
 import { keysText } from "../shortcuts/catalog";
-import { useWorkspace } from "../workspace/store";
+import { specsUnknown, useWorkspace } from "../workspace/store";
 import { LocalState } from "./LocalState";
 import { ZoomControl } from "./ZoomControl";
 
@@ -63,6 +63,7 @@ export function Preferences({ config }: { config: ConfigView }) {
   const [rows, setRows] = useState<ProjectDraft[]>(() => draftProjects(config, projects));
   const [state, setState] = useState<{ kind: "idle" | "saving" | "saved" } | { kind: "error"; error: CmdError }>({ kind: "idle" });
   const editable = config.editable;
+  const unknown = useWorkspace(specsUnknown);
   const reason = config.error ? errorText(config.error) : t("prefs.noConfigDir");
 
   const statusOf = (path: string) => config.scanPathStatus.find((s) => s.path === path);
@@ -161,7 +162,7 @@ export function Preferences({ config }: { config: ConfigView }) {
         </Section>
 
         <Section title={t("prefs.projects")} hint={t("prefs.projectsHint")}>
-          {rows.length === 0 ? <p className="m-0 text-[12.5px] text-muted">{t("prefs.noProjects")}</p> : null}
+          {rows.length === 0 ? <p className="m-0 text-[12.5px] text-muted">{t(unknown ? "queue.configTitle" : "prefs.noProjects")}</p> : null}
           {rows.length > 0 ? (
             <table className="w-full border-collapse text-[12.5px]">
               <thead>

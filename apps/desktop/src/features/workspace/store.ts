@@ -79,6 +79,10 @@ export function settingsWithPreset(config: ConfigView, projectName: string, pres
   };
 }
 
+/** config.toml was not read and no spec is listed: whether there are any is unknown, so no
+ *  screen may say there are none (MSG-01). */
+export const specsUnknown = (s: Pick<WorkspaceState, "config" | "projects">): boolean => Boolean(s.config?.error) && s.projects.length === 0;
+
 export const useWorkspace = create<WorkspaceState>((set, get) => ({
   projects: [],
   loaded: false,
