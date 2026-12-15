@@ -501,8 +501,11 @@ mod tests {
                 })
         }
 
+        /// Puts the first folder back. Windows may refuse the second step while something in that
+        /// folder is open (one opened before the swap follows it to `aside`), so a later call goes
+        /// on from where this one stopped.
         fn back(base: &Path) -> bool {
-            fs::rename(base.join("root"), base.join("new")).is_ok()
+            (base.join("new").exists() || fs::rename(base.join("root"), base.join("new")).is_ok())
                 && fs::rename(base.join("aside"), base.join("root")).is_ok()
         }
 
