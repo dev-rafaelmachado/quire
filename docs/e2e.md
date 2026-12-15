@@ -348,3 +348,23 @@ Janela com 960 px de largura (o mínimo: arrastar a borda até parar) e `ACME-14
 | 150 | LED-01, LED-04 | `SPEC-11`, aba spec, Editar; F8 três vezes; Esc; abrir o contador da barra de edição e escolher, só pelo teclado, um item de "Neste arquivo" e um de "Em outros arquivos" | Ícone e sublinhado em 7 linhas; F8 abre a mensagem de cada uma e o leitor de tela a anuncia; contador "3 erros · 8 avisos"; Enter leva o cursor à linha, também no outro arquivo | sim (`lint.test`); o anúncio só com leitor de tela real |
 | 151 | LED-02, LED-03, LED-06 | Digitar uma linha no começo, apagar a linha do `AD-099` e olhar o contador e a lista antes de salvar; `git status`; Ctrl+S | Antes de salvar: "· desatualizado", marcas na linha certa, o item do `AD-099` desativado como "linha alterada", `git status` limpo; depois: resultado novo | sim (`lint.test`, `lineMap.test`) |
 | 152 | LED-05 | Dividir; "Neste arquivo" sobre a prévia; Enter numa seção; abrir de novo e Esc | A prévia vai à seção e o editor acompanha; Esc devolve o foco ao botão | sim (`lint.test`) |
+
+### Copiar contexto
+
+| # | Critério | Ação | Esperado | Auto |
+| --- | --- | --- | --- | --- |
+| 153 | CTX-01, CTX-04 | `ACME-142`, aba tasks, selecionar uma tarefa, "Copiar contexto"; antes de copiar, colar em outro programa; depois "Copiar" e colar | A prévia mostra o texto final e a área de transferência não muda ao abrir; depois de "Copiar" o que se cola é exatamente o texto da prévia; "Cancelar" ou Esc deixam o que havia | sim (`tests/context.rs`, `copy-context.test`) |
+| 154 | CTX-02, CTX-03 | Na prévia, ligar e desligar "Incluir caminho absoluto"; olhar a linha "Ocultado:" | Desligada ao abrir; ligada, só o caminho da própria cópia aparece; segredos e caminhos locais reconhecidos vêm ocultos, contados por tipo, sem o valor | sim (`ctx_02_absolute_path_only_when_asked_and_only_of_the_copy`, `copy-context.test`) |
+| 155 | CTX-05 | Com a prévia aberta, editar o `tasks.md` por fora e salvar | A prévia avisa "Os arquivos mudaram depois desta prévia"; só copia depois de "Atualizar prévia" | sim (`ctx_05_version_follows_the_source`, `copy-context.test`) |
+| 156 | CTX-06, CTX-07 | Copiar o contexto de uma tarefa sem `Requirement`; e de uma spec com referência para fora da worktree | A primeira diz que não há critério vinculado; a segunda conta as referências fora da worktree como não lidas, sem ler o arquivo | sim (`ctx_06_task_without_requirement`, `ctx_07_counts_references_out_of_the_worktree`) |
+| 157 | CTX-08, CTX-09 | Num webview sem área de transferência (ou com ela recusada), "Copiar" | O texto fica selecionado e focado, com o aviso de como copiar à mão; a nota diz que o histórico da área de transferência não é do Quire | sim (`copy-context.test`) |
+
+### Resumo de requisitos na comparação
+
+| # | Critério | Ação | Esperado | Auto |
+| --- | --- | --- | --- | --- |
+| 158 | DIF-01, DIF-02 | `ACME-142`, "Comparar com a aberta" numa cópia com um critério do `spec.md` editado, outro apagado e outro novo | "Requisitos" acima dos arquivos, com "N alterado", "N novo", "N removido" e os ids em cada grupo; só mudar espaços, fim de linha ou a posição de um critério não o torna alterado | sim (`dif_01_dif_02_dif_04_what_counts_as_a_change`, `requirement-summary.test`) |
+| 159 | DIF-03 | Pelo teclado, setas/Home/End entre os itens e Enter num deles | Abre o diff de `spec.md` no critério, o foco fica no item e ele é marcado; Tab segue para os arquivos | sim (`requirement-summary.test`) |
+| 160 | DIF-04 | Comparar cópias em que só mudou texto fora dos critérios | Nenhum requisito mudou, mas "Há mudanças fora dos requisitos" e "Ver spec.md"; nunca "cópias iguais" | sim (`dif_01_dif_02_dif_04_what_counts_as_a_change`) |
+| 161 | DIF-05 | Repetir um id num `spec.md` e comparar | O id aparece em "Não comparados" ("id repetido em" a branch) e não entra nas contagens | sim (`dif_05_a_repeated_id_is_not_compared`, `requirement-summary.test`) |
+| 162 | DIF-06, DIF-07 | Comparar com uma cópia sem `spec.md`, e com um `spec.md` que é link para fora da worktree; `git status` e hash da árvore depois | Mensagem com a branch ("Sem spec.md em…", "aponta para fora da worktree e não foi lido"); a lista de arquivos e o diff continuam; nada foi escrito | sim (`dif_06_each_reason_names_its_copy`, `dif_06_a_link_out_of_the_worktree_is_not_followed`, `dif_07_comparing_changes_no_file`) |

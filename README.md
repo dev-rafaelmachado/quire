@@ -112,7 +112,7 @@ It needs `git` on the `PATH`; without it, or outside a repository, the panel say
 
 **Configuration that includes another file.** When the repository's own `.git/config` has an `include` or an `includeIf`, Quire does not follow it, because the included file could change what `git` runs or downloads. The history of that repository is not read, its project takes the name of the folder, and only the worktrees inside the folders you added are shown. Specs, editing and the rest of the app work. Quire never reads your personal `~/.gitconfig`, so an include there changes nothing.
 
-**Comparing copies.** When a spec has divergent copies, the copy picker offers "Comparar com a aberta": the files of both folders (equal, different, only in one) and the line diff of each. It reads the disk, so unsaved edits are not included, and it does not need `git`.
+**Comparing copies.** When a spec has divergent copies, the copy picker offers "Comparar com a aberta": the files of both folders (equal, different, only in one) and the line diff of each. It reads the disk, so unsaved edits are not included, and it does not need `git`. Above the files, "Requisitos" lists the requirement ids that are changed, new or removed in `spec.md` (a criterion counts as changed when its text differs beyond line ends, repeated spaces and list numbers); each item opens the line diff at its place. An empty list never means the copies are equal, and when a `spec.md` is missing, unreadable or outside the worktree the summary says which, and the file list stays.
 
 ## Export
 

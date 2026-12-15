@@ -15,6 +15,20 @@ Windows installer accepts only numeric versions.
   path of the copy is included only if you turn it on, in that preview. If the source changes,
   the preview says so and has to be refreshed before it can be copied. If the clipboard refuses,
   the text stays selected for a manual copy. Nothing outside the worktree is read.
+- **Requirements in the comparison of copies (SKI-55):** the comparison of two copies shows, above
+  the files, "Requisitos": the ids of `spec.md` that are changed, new or removed in the second
+  copy, with counts, each in its own list. A criterion counts as changed when its text differs
+  after line ends, repeated spaces and the list number are ignored; moving it is not a change,
+  and a renumbered id is one removed and one new. An id that appears twice in a copy is listed as
+  "Não comparados" with the copy that repeats it, and is not counted. Choosing an item (mouse or
+  keyboard; arrows, Home and End move inside the list) opens the line diff of `spec.md` at that
+  criterion. When nothing changed by requirement the summary says so and never that the copies
+  are equal: it says "O spec.md é igual nas duas" only when the text is the same, notes when the
+  difference is only in spaces, blank lines or the order of the criteria, and warns "Há mudanças
+  fora dos requisitos" when other lines changed, with "Ver spec.md". When a side cannot be read
+  the summary gives the reason instead of a list, naming the branch: no `spec.md`, one that
+  points outside the worktree (not followed), or one that cannot be read; a `spec.md` with no ids
+  says so. The file list and the line diff stay. It only reads, in the two worktrees.
 - **Known limit, the filter of the context:** it recognizes known formats and names. A secret
   with neither, a path with spaces and no quotes outside the folders Quire knows, and the
   addresses of ordinary sites pass. Read the text before copying.
