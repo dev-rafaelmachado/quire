@@ -1,10 +1,11 @@
-import { CircleCheck, CircleDashed, FileQuestion, HelpCircle, Lock, PartyPopper, X } from "lucide-react";
+import { CircleCheck, CircleDashed, ClipboardCopy, FileQuestion, HelpCircle, Lock, PartyPopper, X } from "lucide-react";
 import type { ReactNode } from "react";
 import { t } from "../../lib/i18n";
 import type { TasksView } from "../../lib/ipc";
-import { Chip, IconButton, ProgressBar, tooltipProps } from "../../ui";
+import { Button, Chip, IconButton, ProgressBar, tooltipProps } from "../../ui";
 import { CommitChip, NextButton, TasksEmpty } from "./TasksPanel";
 import { DetailSkeleton } from "./states";
+import { useCopyContext } from "../copy-context/store";
 import { useSpecStatus } from "../spec-status/store";
 import { NoteBadge } from "../spec-view/state";
 import { dependsOn, fieldItems, fieldList, fieldText, gateRunOf, markOf, phaseKey } from "./model";
@@ -30,6 +31,7 @@ export function TaskDetailPanel() {
   const selected = useTasks((s) => s.selected);
   const gates = useTasks((s) => s.gates);
   const loading = useTasks((s) => s.loading);
+  const instanceId = useTasks((s) => s.instanceId);
   const close = useTasks((s) => s.clearSelection);
   if (!view) return loading ? <DetailSkeleton /> : null;
   if (!selected) {
@@ -84,6 +86,17 @@ export function TaskDetailPanel() {
         <h3 className="m-0 text-base leading-snug font-semibold [overflow-wrap:anywhere]">
           <InlineMd text={task?.title ?? detail?.title ?? ""} />
         </h3>
+        {instanceId !== null ? (
+          // The preview of this task's context (SKI-44); nothing is copied by the click itself.
+          <Button
+            data-copy-context="task"
+            icon={<ClipboardCopy aria-hidden="true" className="size-3.5" />}
+            onClick={() => useCopyContext.getState().show({ instanceId, target: { kind: "task", id: selected }, name: selected })}
+            className="-mt-2 flex-none self-start"
+          >
+            {t("copyContext.open")}
+          </Button>
+        ) : null}
         {!detail ? <p className="m-0 text-[12.5px] text-muted">{t("tasks.noDetail", { id: selected })}</p> : null}
         {what ? (
           <Field label={t("tasks.what")}>

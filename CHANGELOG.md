@@ -4,6 +4,20 @@ All notable changes to Quire. Versions follow [Semantic Versioning](https://semv
 Release candidates are tagged `vX.Y.Z-rc.N` and built from the same `X.Y.Z` version: the
 Windows installer accepts only numeric versions.
 
+## v0.4.2
+
+- **Copy the context (SKI-44):** "Copiar contexto", in the panel of a task and in the status
+  strip of a spec, opens a preview of the finished text (objective, criteria, decisions, progress
+  and the last gate, with paths relative to the copy). Nothing reaches the clipboard until
+  "Copiar", and what is copied is exactly the text on screen. Secrets and local paths Quire
+  recognizes are already hidden in the preview, counted by kind and never shown; the absolute
+  path of the copy is included only if you turn it on, in that preview. If the source changes,
+  the preview says so and has to be refreshed before it can be copied. If the clipboard refuses,
+  the text stays selected for a manual copy. Nothing outside the worktree is read.
+- **Known limit, the filter of the context:** it recognizes known formats and names. A secret
+  with neither, a path with spaces and no quotes outside the folders Quire knows, and the
+  addresses of ordinary sites pass. Read the text before copying.
+
 ## v0.4.1
 
 Fixes for the history and the queue.

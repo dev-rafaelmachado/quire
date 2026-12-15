@@ -28,6 +28,7 @@ import { useSearch } from "./features/search/store";
 import { installNavigationKeys, useNavigation } from "./features/navigation/store";
 import { useProblemUpdates } from "./features/problems/store";
 import { ExportDialog } from "./features/export/ExportDialog";
+import { CopyContextDialog } from "./features/copy-context/CopyContextDialog";
 import { pinDocument } from "./features/spec-view/scrollWithin";
 import { useChangedUpdates } from "./features/seen/changes";
 import { QueueView } from "./features/queue/QueueView";
@@ -166,6 +167,7 @@ export function App() {
           <UnsavedDialog />
           <ConflictDialog />
           <ExportDialog />
+          <CopyContextDialog />
           <CliPicker />
         </>
       }

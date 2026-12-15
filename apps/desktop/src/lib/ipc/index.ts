@@ -75,6 +75,7 @@ export type { CopyChanged_Serialize as CopyChanged, FileChanged_Serialize as Fil
 export type { OnOpenView } from "./bindings";
 export type { Access, LinkState, ExternalLink_Serialize as ExternalLink } from "./bindings";
 export type { SignalKind, QueueFilter, UnknownCause, ReasonTarget, PairTarget, PairResolution, CopyIdentity, ProjectOption, KindOption, ScanPathError } from "./bindings";
+export type { CopyContext, ContextTarget, ContextOptions, ContextFreshness, Hidden, HiddenKind } from "./bindings";
 export type { TargetKind, UsedKind, ChainTask, ChainValidation, LintCount, Problem, Rule, Severity, Commit, LogPage, ChangeStatus, Leak, LeakKind } from "./bindings";
 
 export type ConfigView = ConfigView_Serialize;
