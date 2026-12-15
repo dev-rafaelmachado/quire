@@ -3434,7 +3434,12 @@ mod tests {
         scan_and_wait(&app, &webview);
         let (id, dir) = acme_142(&webview);
         let root = dir.ancestors().nth(3).unwrap().to_path_buf();
-        let root_text = root.to_string_lossy().into_owned();
+        // On Windows the index keeps the verbatim form and the text has the plain one. `times`
+        // finds the folder in any form: verbatim (the plain one is inside it), with `\` or `/`.
+        let root_text = root.to_string_lossy();
+        let root_text = root_text.strip_prefix(r"\\?\").unwrap_or(&root_text);
+        let slashes = |s: &str| s.replace('\\', "/");
+        let times = |text: &str| slashes(text).matches(&slashes(root_text)).count();
         let options = |absolute: bool| json!({ "locale": "pt-BR", "absolutePath": absolute });
         let build = |target: Value, options: Value| {
             invoke(
@@ -3446,10 +3451,15 @@ mod tests {
         let spec = build(json!({ "kind": "spec" }), options(false)).unwrap();
         let text = spec["text"].as_str().unwrap();
         assert!(text.contains("\nPasta: .specs/features/acme-142-service-tokens/\n"));
-        assert!(!text.contains(&root_text), "{text}");
+        assert_eq!(times(text), 0, "{text}");
         let task = json!({ "kind": "task", "id": "T1" });
         let on = build(task.clone(), options(true)).unwrap();
-        assert_eq!(on["text"].as_str().unwrap().matches(&*root_text).count(), 1);
+        let on = on["text"].as_str().unwrap();
+        assert_eq!(times(on), 1, "{on}");
+        assert!(
+            on.contains(&format!("\nPasta da cópia: {root_text}\n")),
+            "{on}"
+        );
         let code = |target: Value| build(target, options(false)).unwrap_err()["code"].clone();
         assert_eq!(
             code(json!({ "kind": "task", "id": "T99" })),
@@ -3461,7 +3471,25 @@ mod tests {
         );
         // The option is off when the interface does not send it (CTX-02).
         let default = build(task.clone(), json!({ "locale": "en" })).unwrap();
-        assert!(!default["text"].as_str().unwrap().contains(&root_text));
+        assert_eq!(times(default["text"].as_str().unwrap()), 0);
+
+        // The path of the copy in the source is hidden in every form it can be written.
+        let tasks_md = dir.join("tasks.md");
+        let tasks = std::fs::read_to_string(&tasks_md).unwrap();
+        for form in [
+            root.to_string_lossy().into_owned(),
+            root_text.to_owned(),
+            slashes(root_text),
+        ] {
+            let own = tasks.replacen("- [x] T1: ", &format!("- [x] T1: {form}/x.md "), 1);
+            assert_eq!(times(&own), 1);
+            std::fs::write(&tasks_md, own).unwrap();
+            let got = build(task.clone(), options(false)).unwrap();
+            let got = got["text"].as_str().unwrap();
+            assert_eq!(times(got), 0, "{got}");
+            assert!(got.contains("[oculto: caminho local] Tabela"), "{got}");
+        }
+        std::fs::write(&tasks_md, tasks).unwrap();
 
         let off = build(task.clone(), options(false)).unwrap();
         let current = || {
