@@ -774,8 +774,8 @@ fn deleting_the_cache_rebuilds_disk_signals_and_starts_personal_state_over() {
     // The reader at work: indexes, opens a copy from the queue (seen) and leaves it (resume).
     let mut index = Index::open(&index_path).unwrap();
     reconcile(&mut index, &s.ws, &config);
-    ensure_dir(&user_dir).unwrap();
-    let (mut store, _) = SeenStore::open(&user_dir, Limits::default()).unwrap();
+    let state = ensure_dir(&user_dir).unwrap();
+    let (mut store, _) = SeenStore::open(&state, Limits::default()).unwrap();
     let all = infos(&index);
     let a = all.iter().find(label_a).unwrap().clone();
     for (name, _, _) in a.files.iter().filter(|f| reading::eligible(&f.0)) {
@@ -786,7 +786,7 @@ fn deleting_the_cache_rebuilds_disk_signals_and_starts_personal_state_over() {
             .mark(&id, &reading::fingerprint(&bytes), Some(&text), 1_000)
             .unwrap();
     }
-    let (nav_store, mut nav, _) = NavigationStore::open(&user_dir);
+    let (nav_store, mut nav, _) = NavigationStore::open(&state);
     let list = index.list().unwrap();
     let recent = resume::recent_for(&list, a.id, Some("tasks.md".into()), 2_000).unwrap();
     assert!(resume::visit(&mut nav.recents, recent.clone()));
@@ -821,6 +821,7 @@ fn deleting_the_cache_rebuilds_disk_signals_and_starts_personal_state_over() {
     // ---- The cache deleted: index and personal state, the whole folder.
     drop(store);
     drop(nav_store);
+    drop(state);
     drop(index);
     fs::remove_dir_all(index_path.parent().unwrap()).unwrap();
     assert!(!user_dir.exists());
@@ -836,8 +837,8 @@ fn deleting_the_cache_rebuilds_disk_signals_and_starts_personal_state_over() {
     every_reason_opens_in_place(&mut triage, &src, &disk_after);
 
     // Personal signals start over: no mark, no "changed", no recent.
-    ensure_dir(&user_dir).unwrap();
-    let (store, recreated) = SeenStore::open(&user_dir, Limits::default()).unwrap();
+    let state = ensure_dir(&user_dir).unwrap();
+    let (store, recreated) = SeenStore::open(&state, Limits::default()).unwrap();
     assert!(recreated.is_none());
     let all = infos(&index);
     let a_now = all.iter().find(label_a).unwrap();
@@ -845,7 +846,7 @@ fn deleting_the_cache_rebuilds_disk_signals_and_starts_personal_state_over() {
     let personal_after = Triage::new().refresh(&personal_sources(&index, &config, &store));
     assert!(changed_reasons(&personal_after).is_empty());
     assert_eq!(rows(&personal_after), rows(&disk_after));
-    let (_, nav, _) = NavigationStore::open(&user_dir);
+    let (_, nav, _) = NavigationStore::open(&state);
     assert!(nav.recents.is_empty());
     // The copy itself is still there for a recent made now (resume works, it just starts over).
     let list = index.list().unwrap();

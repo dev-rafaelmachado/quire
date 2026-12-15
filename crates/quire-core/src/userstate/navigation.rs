@@ -19,7 +19,9 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
-use super::{Recreated, UserStateError, create_private, make_private, remove_if_present, sync_dir};
+use super::{
+    Recreated, StateDir, UserStateError, create_private, make_private, remove_if_present, sync_dir,
+};
 
 pub const FILE: &str = "navigation.json";
 /// Version of the file's format; another value is read as unknown and starts over (USR-05),
@@ -209,20 +211,18 @@ pub enum Saved {
     AfterSwap(UserStateError),
 }
 
-/// The file in its folder. Holds no handle: each save replaces the file.
+/// The file in its folder. Holds no handle of the file: each save replaces it.
 #[derive(Debug, Clone)]
 pub struct NavigationStore {
-    dir: PathBuf,
+    dir: StateDir,
 }
 
 impl NavigationStore {
     /// The store in `dir` (made by `ensure_dir`), with what it held. Temporary files left by
     /// an interrupted save are removed; a damaged file or one of an unknown version starts over
     /// empty and is reported (USR-05).
-    pub fn open(dir: &Path) -> (Self, Navigation, Option<Recreated>) {
-        let store = Self {
-            dir: dir.to_path_buf(),
-        };
+    pub fn open(dir: &StateDir) -> (Self, Navigation, Option<Recreated>) {
+        let store = Self { dir: dir.clone() };
         store.remove_temps();
         let (navigation, loaded) = store.load();
         match loaded {
@@ -362,7 +362,7 @@ mod tests {
     fn store() -> (tempfile::TempDir, NavigationStore) {
         let tmp = tempfile::tempdir().unwrap();
         let dir = tmp.path().join("user-state");
-        ensure_dir(&dir).unwrap();
+        let dir = ensure_dir(&dir).unwrap();
         let (store, nav, recreated) = NavigationStore::open(&dir);
         assert_eq!((nav, recreated), (Navigation::default(), None));
         (tmp, store)

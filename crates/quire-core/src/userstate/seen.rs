@@ -5,16 +5,21 @@
 //! `journal_mode=DELETE` (no WAL copy outlives a transaction). Only Markdown up to
 //! `Limits::max_file_bytes` keeps its text, and all texts together stay under
 //! `Limits::budget_bytes`: the oldest bases go first and their marks stay (USR-03).
+//! The journal (and the WAL of an older database) is always made next to the database, in the
+//! private folder; SQLite's other temporary files, which it would make in the system's
+//! temporary folder, are kept in memory (<https://www.sqlite.org/tempfiles.html>, WIN-03).
 //! `meta` records that the first scan pinned what it found, so it runs once per store (USR-02).
 
 use std::fs::{self, OpenOptions};
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 
-use rusqlite::{Connection, OpenFlags, OptionalExtension, Transaction, params};
+use rusqlite::{
+    Connection, ErrorCode, OpenFlags, OptionalExtension, Transaction, TransactionBehavior, params,
+};
 
 use super::{
-    BUDGET_BYTES, Failure, MAX_FILE_BYTES, Op, Recreated, UserStateError, create_private,
+    BUDGET_BYTES, Failure, MAX_FILE_BYTES, Op, Recreated, StateDir, UserStateError, create_private,
     make_private, remove_if_present, sync_dir,
 };
 
@@ -157,55 +162,114 @@ pub struct Usage {
 }
 
 pub struct SeenStore {
-    dir: PathBuf,
-    /// `None` after a forget that could not finish; the next open finishes it.
+    /// `None` after a forget that could not finish; the next open finishes it. Before `dir`:
+    /// closed while the folder is still held.
     conn: Option<Connection>,
+    dir: StateDir,
     limits: Limits,
 }
 
+/// How a store is opened; tests make each part fail.
+struct Opening<'a> {
+    /// Makes one file private (`make_private`).
+    protect: &'a dyn Fn(&Path) -> io::Result<()>,
+    /// Run after each step: `protected` (nothing opened yet), `opened` (a WAL is already back in
+    /// the database), `validated`, `migrating` (written, not committed) and `migrated`. An error
+    /// stops the opening there, as a failure or a crash would.
+    step: &'a mut dyn FnMut(&str) -> io::Result<()>,
+}
+
 impl SeenStore {
-    /// Opens or creates the store in `dir` (made by `ensure_dir`). A forget cut short is
-    /// finished first. A damaged database or one of an unknown version is removed and created
-    /// empty, and reported (USR-05).
+    /// Opens or creates the store in `dir`. A forget cut short is finished first. A damaged
+    /// database or one of an unknown version is removed and created empty, and reported
+    /// (USR-05).
     ///
-    /// An existing database is made private first (`0600`; on Windows the owner-only list,
-    /// after checking its owner); if that fails the error is returned and the database is left
-    /// as it is: not opened, migrated or removed (USR-04).
-    pub fn open(dir: &Path, limits: Limits) -> Result<(Self, Option<Recreated>), UserStateError> {
-        Self::open_with(dir, limits, &make_private)
+    /// Before any of it, the database and every file that may be next to it (journal, WAL, its
+    /// index, the marker of a forget) are made private: `0600`, on Windows the owner-only list
+    /// after judging what each had. If one cannot be, the error is returned and all of them keep
+    /// their bytes: not opened, migrated or removed (USR-04, WIN-03).
+    ///
+    /// Any other failure to open, check or bring up to date an existing database (locked, no
+    /// permission, disk full, an I/O error) is returned too and loses nothing: the upgrade is one
+    /// transaction, tried again by the next open.
+    pub fn open(
+        dir: &StateDir,
+        limits: Limits,
+    ) -> Result<(Self, Option<Recreated>), UserStateError> {
+        Self::open_with(
+            dir,
+            limits,
+            Opening {
+                protect: &make_private,
+                step: &mut |_| Ok(()),
+            },
+        )
     }
 
-    /// [`Self::open`], with `protect` in place of `make_private` (tests make it fail).
     fn open_with(
-        dir: &Path,
+        dir: &StateDir,
         limits: Limits,
-        protect: &dyn Fn(&Path) -> io::Result<()>,
+        opening: Opening<'_>,
     ) -> Result<(Self, Option<Recreated>), UserStateError> {
-        let mut store = Self {
-            dir: dir.to_path_buf(),
-            conn: None,
-            limits,
-        };
+        let mut store = Self::closed(dir, limits, opening.protect)?;
+        (opening.step)("protected").map_err(io_err)?;
         if store.marker().exists() {
             store.finish_forget(&mut |_| Ok(()))?;
         }
         let mut recreated = None;
-        if store.path().exists() {
-            // Before SQLite reads or changes it: a database that cannot be made private is not
-            // handed out, migrated or started over.
-            protect(&store.path()).map_err(io_err)?;
-            match connect_existing(&store.path()) {
-                Some(conn) => store.conn = Some(conn),
-                None => {
-                    store.remove_files(&mut |_| Ok(())).map_err(io_err)?;
-                    recreated = Some(Recreated { file: FILE });
-                }
+        if store.conn.is_none() && store.path().exists() {
+            store.conn = connect_existing(&store.path(), opening.step)?;
+            if store.conn.is_none() {
+                store.remove_files(&mut |_| Ok(())).map_err(io_err)?;
+                recreated = Some(Recreated { file: FILE });
             }
         }
         if store.conn.is_none() {
             store.conn = Some(store.create()?);
         }
         Ok((store, recreated))
+    }
+
+    /// "Esquecer o que vi" for a store that [`Self::open`] could not open: what is on disk is
+    /// removed without being read and an empty store takes its place (USR-06). Refused, with
+    /// every file as it was, when one of them cannot be made private.
+    pub fn open_forgotten(dir: &StateDir, limits: Limits) -> Result<Self, UserStateError> {
+        let mut store = Self::closed(dir, limits, &make_private)?;
+        store.forget()?;
+        Ok(store)
+    }
+
+    /// [`Self::open`], running `step` after each step of it.
+    #[cfg(all(test, windows))]
+    pub(super) fn open_watched(
+        dir: &StateDir,
+        step: &mut dyn FnMut(&str) -> io::Result<()>,
+    ) -> Result<(Self, Option<Recreated>), UserStateError> {
+        let protect = &make_private;
+        Self::open_with(dir, Limits::default(), Opening { protect, step })
+    }
+
+    /// The store with its files made private and none of them opened.
+    fn closed(
+        dir: &StateDir,
+        limits: Limits,
+        protect: &dyn Fn(&Path) -> io::Result<()>,
+    ) -> Result<Self, UserStateError> {
+        dir.verify()?;
+        let store = Self {
+            conn: None,
+            dir: dir.clone(),
+            limits,
+        };
+        let companions = COMPANIONS.map(|suffix| store.companion(suffix));
+        for path in [store.path(), store.marker()].iter().chain(&companions) {
+            match protect(path) {
+                // Most are not there most of the time.
+                Err(e) if e.kind() == io::ErrorKind::NotFound => {}
+                done => done.map_err(io_err)?,
+            }
+        }
+        Ok(store)
     }
 
     pub fn path(&self) -> PathBuf {
@@ -577,6 +641,7 @@ fn io_err(e: io::Error) -> UserStateError {
 
 fn configure(conn: &Connection) -> rusqlite::Result<()> {
     conn.pragma_update(None, "secure_delete", "ON")?;
+    conn.pragma_update(None, "temp_store", "MEMORY")?;
     let mode: String =
         conn.pragma_update_and_check(None, "journal_mode", "DELETE", |r| r.get(0))?;
     if !mode.eq_ignore_ascii_case("delete") {
@@ -585,48 +650,117 @@ fn configure(conn: &Connection) -> rusqlite::Result<()> {
     conn.pragma_update(None, "synchronous", "FULL")
 }
 
-/// An existing database usable as it is, or `None` when it is damaged, of another version or
-/// not a database at all. The caller has made it private already (`SeenStore::open_with`).
-fn connect_existing(path: &Path) -> Option<Connection> {
+/// An existing database, brought up to date, or `None` when it is damaged, of another version or
+/// not a database at all. Any other failure is an error: the database may be good, so it is
+/// kept. The caller has made it private already (`SeenStore::closed`).
+fn connect_existing(
+    path: &Path,
+    step: &mut dyn FnMut(&str) -> io::Result<()>,
+) -> Result<Option<Connection>, UserStateError> {
+    let Some((mut conn, version)) = undamaged(connect(path))? else {
+        return Ok(None);
+    };
+    step("opened").map_err(io_err)?;
+    if undamaged(is_sound(&conn, version))? != Some(true) {
+        return Ok(None);
+    }
+    step("validated").map_err(io_err)?;
+    if version < VERSION {
+        migrate(&mut conn, step)?;
+        step("migrated").map_err(io_err)?;
+    }
+    Ok(Some(conn))
+}
+
+/// `None` for what SQLite says is damaged or not a database; its other failures (locked, no
+/// permission, an I/O error) say nothing about what the file holds.
+fn undamaged<T>(result: rusqlite::Result<T>) -> Result<Option<T>, UserStateError> {
+    match result {
+        Ok(value) => Ok(Some(value)),
+        Err(e) => match e.sqlite_error_code() {
+            Some(ErrorCode::NotADatabase | ErrorCode::DatabaseCorrupt) => Ok(None),
+            _ => Err(UserStateError::from_sql(FILE, &e)),
+        },
+    }
+}
+
+/// Opens the database and reads its version. Leaving the WAL mode of an older one puts what
+/// only the WAL held in the database and removes the WAL.
+fn connect(path: &Path) -> rusqlite::Result<(Connection, i64)> {
     let conn = Connection::open_with_flags(
         path,
         OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_NO_MUTEX,
-    )
-    .ok()?;
-    configure(&conn).ok()?;
-    let version: i64 = conn
-        .pragma_query_value(None, "user_version", |r| r.get(0))
-        .ok()?;
+    )?;
+    configure(&conn)?;
+    let version = version_of(&conn)?;
+    Ok((conn, version))
+}
+
+fn version_of(conn: &Connection) -> rusqlite::Result<i64> {
+    conn.pragma_query_value(None, "user_version", |r| r.get(0))
+}
+
+/// Whether the database is whole and has the tables of `version`, one this app knows.
+fn is_sound(conn: &Connection, version: i64) -> rusqlite::Result<bool> {
     if !(1..=VERSION).contains(&version) {
-        return None;
+        return Ok(false);
     }
-    let check: String = conn
-        .pragma_query_value(None, "integrity_check", |r| r.get(0))
-        .ok()?;
+    let check: String = conn.pragma_query_value(None, "integrity_check", |r| r.get(0))?;
     if check != "ok" {
-        return None;
+        return Ok(false);
+    }
+    let mut columns = vec![
+        ("seen", "identity"),
+        ("seen", "hash"),
+        ("seen", "seen_at"),
+        ("seen", "base"),
+        ("seen", "base_len"),
+    ];
+    if version >= 2 {
+        columns.push(("seen", "missing"));
+    }
+    if version >= 3 {
+        columns.extend([("meta", "key"), ("meta", "value")]);
+    }
+    let mut find = conn.prepare("SELECT 1 FROM pragma_table_info(?1) WHERE name = ?2")?;
+    for (table, column) in columns {
+        if !find.exists([table, column])? {
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}
+
+/// Brings a store of version 1 or 2 up to date in one transaction: cut short anywhere, the
+/// database is still of its version, with every mark, and the next open does it again.
+///
+/// The marks stay; the bases dropped so far get the reason `Unknown` (from 1). A store from
+/// before the first scan was recorded had its first scan: an upgrade never counts every file as
+/// seen (USR-02).
+fn migrate(
+    conn: &mut Connection,
+    step: &mut dyn FnMut(&str) -> io::Result<()>,
+) -> Result<(), UserStateError> {
+    let fail = |e: rusqlite::Error| UserStateError::from_sql(FILE, &e);
+    let tx = conn
+        .transaction_with_behavior(TransactionBehavior::Immediate)
+        .map_err(fail)?;
+    // Read again, now that no one else can write: another instance may have just done it.
+    let version = version_of(&tx).map_err(fail)?;
+    if version == 1 {
+        tx.execute_batch("ALTER TABLE seen ADD COLUMN missing TEXT;")
+            .map_err(fail)?;
     }
     if version < VERSION {
-        // v0.4 A3a: the marks stay; the bases dropped so far get the reason `Unknown` (from 1).
-        // A store from before the first scan was recorded had its first scan: an upgrade
-        // never counts every file as seen (USR-02).
-        let missing = if version == 1 {
-            "ALTER TABLE seen ADD COLUMN missing TEXT;"
-        } else {
-            ""
-        };
-        conn.execute_batch(&format!(
-            "BEGIN; {missing}
-             CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+        tx.execute_batch(&format!(
+            "CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
              INSERT INTO meta (key, value) VALUES ('{FIRST_SCAN_DONE}', '1');
-             PRAGMA user_version = {VERSION}; COMMIT;"
+             PRAGMA user_version = {VERSION};"
         ))
-        .ok()?;
+        .map_err(fail)?;
     }
-    conn.prepare("SELECT identity, hash, seen_at, base, base_len, missing FROM seen LIMIT 0")
-        .ok()?;
-    conn.prepare("SELECT key, value FROM meta LIMIT 0").ok()?;
-    Some(conn)
+    step("migrating").map_err(io_err)?;
+    tx.commit().map_err(fail)
 }
 
 /// Marks each file not marked yet at its fingerprint, with no text ("never shown").
@@ -698,21 +832,20 @@ fn evict(tx: &Transaction<'_>, budget: u64) -> rusqlite::Result<Vec<String>> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
     use crate::userstate::ensure_dir;
 
     /// Text no file of the store, log or error may show once forgotten or failed.
     const SECRET: &str = "BASE-SECRETA-7f3a";
 
-    fn fresh() -> (tempfile::TempDir, PathBuf) {
+    fn fresh() -> (tempfile::TempDir, StateDir) {
         let tmp = tempfile::tempdir().unwrap();
-        let dir = tmp.path().join("user-state");
-        ensure_dir(&dir).unwrap();
+        let dir = ensure_dir(&tmp.path().join("user-state")).unwrap();
         (tmp, dir)
     }
 
-    fn open(dir: &Path) -> (SeenStore, Option<Recreated>) {
+    fn open(dir: &StateDir) -> (SeenStore, Option<Recreated>) {
         SeenStore::open(dir, Limits::default()).unwrap()
     }
 
@@ -768,7 +901,11 @@ mod tests {
         let mode: String = conn
             .pragma_query_value(None, "journal_mode", |r| r.get(0))
             .unwrap();
-        assert_eq!((secure, mode.as_str()), (1, "delete"));
+        // 2 is MEMORY: no temporary file outside the private folder (WIN-03).
+        let temp: i64 = conn
+            .pragma_query_value(None, "temp_store", |r| r.get(0))
+            .unwrap();
+        assert_eq!((secure, mode.as_str(), temp), (1, "delete", 2));
     }
 
     #[test]
@@ -906,30 +1043,268 @@ mod tests {
             )
             .unwrap();
         }
-        let before = fs::read(dir.join(FILE)).unwrap();
-        let listing = |dir: &Path| {
-            let mut names: Vec<_> = fs::read_dir(dir)
-                .unwrap()
-                .map(|e| e.unwrap().file_name())
-                .collect();
-            names.sort();
-            names
-        };
-        let files = listing(&dir);
+        let before = contents(&dir);
         let refuse = |_: &Path| -> io::Result<()> {
             Err(io::Error::new(io::ErrorKind::PermissionDenied, "refused"))
         };
-        let err = SeenStore::open_with(&dir, Limits::default(), &refuse)
-            .map(|_| ())
-            .unwrap_err();
+        let err = open_stopped(&dir, &refuse, &mut |_| Ok(()));
         assert_eq!(err.failure, Failure::Denied);
         assert_eq!(err.code(), "user_state_denied");
-        assert_eq!(fs::read(dir.join(FILE)).unwrap(), before);
-        assert_eq!(listing(&dir), files);
+        assert_eq!(contents(&dir), before);
         // Once it can be made private, it opens as before, with its marks.
         let (s, recreated) = open(&dir);
         assert_eq!(recreated, None);
         assert_eq!(s.usage().unwrap().marks, 1);
+    }
+
+    /// Every file of the folder with its bytes.
+    pub(in crate::userstate) fn contents(dir: &Path) -> Vec<(String, Vec<u8>)> {
+        let mut files: Vec<_> = fs::read_dir(dir)
+            .unwrap()
+            .map(|entry| {
+                let entry = entry.unwrap();
+                let name = entry.file_name().to_string_lossy().into_owned();
+                (name, fs::read(entry.path()).unwrap())
+            })
+            .collect();
+        files.sort();
+        files
+    }
+
+    /// Opens with parts of the opening replaced, and expects the error they cause.
+    fn open_stopped(
+        dir: &StateDir,
+        protect: &dyn Fn(&Path) -> io::Result<()>,
+        step: &mut dyn FnMut(&str) -> io::Result<()>,
+    ) -> UserStateError {
+        SeenStore::open_with(dir, Limits::default(), Opening { protect, step })
+            .map(|_| ())
+            .unwrap_err()
+    }
+
+    /// Puts in `dir` the `seen.sqlite` of an older version left in WAL mode by an app that did
+    /// not close it: the mark of `a.md` is in the database, and that of `b.md`, whose base is
+    /// [`SECRET`], is in a committed transaction that only the WAL holds.
+    pub(in crate::userstate) fn legacy_in_wal(dir: &Path, version: i64) {
+        let source = tempfile::tempdir().unwrap();
+        let path = source.path().join(FILE);
+        let conn = Connection::open(&path).unwrap();
+        let mode: String = conn
+            .pragma_update_and_check(None, "journal_mode", "WAL", |r| r.get(0))
+            .unwrap();
+        assert_eq!(mode, "wal");
+        let (column, none) = if version == 1 {
+            ("", "")
+        } else {
+            (", missing TEXT", ", NULL")
+        };
+        conn.execute_batch(&format!(
+            "PRAGMA wal_autocheckpoint = 0;
+             CREATE TABLE seen (identity TEXT PRIMARY KEY, hash TEXT NOT NULL,
+                 seen_at INTEGER NOT NULL, base TEXT, base_len INTEGER NOT NULL DEFAULT 0{column});
+             INSERT INTO seen VALUES ('a.md', 'ha', 1, 'texto', 5{none});
+             PRAGMA user_version = {version};
+             PRAGMA wal_checkpoint(TRUNCATE);
+             INSERT INTO seen VALUES ('b.md', 'hb', 2, '{SECRET}', {}{none});",
+            SECRET.len()
+        ))
+        .unwrap();
+        // Copied while it is open: closing it would put the WAL back in the database.
+        let wal = format!("{FILE}-wal");
+        fs::copy(&path, dir.join(FILE)).unwrap();
+        fs::copy(source.path().join(&wal), dir.join(&wal)).unwrap();
+        let holds = |name: &str| {
+            let bytes = fs::read(dir.join(name)).unwrap();
+            bytes.windows(SECRET.len()).any(|w| w == SECRET.as_bytes())
+        };
+        assert!(!holds(FILE) && holds(&wal), "only the WAL has the mark");
+    }
+
+    /// The store of [`legacy_in_wal`] opens up to date with both marks and their texts.
+    pub(in crate::userstate) fn has_both_marks(dir: &StateDir) {
+        let (s, recreated) = open(dir);
+        assert_eq!(recreated, None);
+        let base = |id: &str| s.get(id).unwrap().unwrap().base;
+        assert_eq!(base("a.md").as_deref(), Some("texto"));
+        assert_eq!(base("b.md").as_deref(), Some(SECRET));
+        assert_eq!(s.usage().unwrap().marks, 2);
+        assert!(s.first_scan_done().unwrap());
+        assert_eq!(version_of(s.conn().unwrap()).unwrap(), VERSION);
+    }
+
+    #[test]
+    fn win_03_a_transaction_only_the_wal_held_survives_the_upgrade_and_a_restart() {
+        for version in [1, 2] {
+            let (_tmp, dir) = fresh();
+            legacy_in_wal(&dir, version);
+            has_both_marks(&dir);
+            // In the database by now: nothing is left next to it.
+            let names: Vec<_> = contents(&dir).into_iter().map(|(name, _)| name).collect();
+            assert_eq!(names, [FILE], "from {version}");
+            has_both_marks(&dir);
+        }
+    }
+
+    #[test]
+    fn win_03_every_file_is_made_private_before_any_is_opened_or_removed() {
+        // Also before a forget cut short is finished, which removes them.
+        for forgetting in [false, true] {
+            let (_tmp, dir) = fresh();
+            legacy_in_wal(&dir, 2);
+            for suffix in ["-shm", "-journal"] {
+                fs::write(dir.join(format!("{FILE}{suffix}")), "left behind").unwrap();
+            }
+            if forgetting {
+                fs::write(dir.join(MARKER), "").unwrap();
+            }
+            let before = contents(&dir);
+            #[cfg(unix)]
+            for (name, _) in &before {
+                use std::os::unix::fs::PermissionsExt;
+                fs::set_permissions(dir.join(name), fs::Permissions::from_mode(0o644)).unwrap();
+            }
+            let protected = std::cell::RefCell::new(vec![]);
+            let protect = |path: &Path| {
+                make_private(path)?;
+                let name = path.file_name().unwrap().to_string_lossy().into_owned();
+                protected.borrow_mut().push(name);
+                Ok(())
+            };
+            let mut stop = |step: &str| {
+                assert_eq!(step, "protected");
+                Err(io::Error::other("stop"))
+            };
+            open_stopped(&dir, &protect, &mut stop);
+            let mut protected = protected.into_inner();
+            protected.sort();
+            let names: Vec<_> = before.iter().map(|(name, _)| name.clone()).collect();
+            assert_eq!(protected, names);
+            assert_eq!(names.len(), 4 + usize::from(forgetting));
+            assert_eq!(contents(&dir), before);
+            #[cfg(unix)]
+            for name in &names {
+                use std::os::unix::fs::PermissionsExt;
+                let mode = fs::metadata(dir.join(name)).unwrap().permissions().mode();
+                assert_eq!(mode & 0o777, 0o600, "{name}");
+            }
+        }
+    }
+
+    #[test]
+    fn win_03_one_file_that_cannot_be_made_private_leaves_all_of_them_as_they_were() {
+        let refused = [
+            FILE,
+            MARKER,
+            "seen.sqlite-wal",
+            "seen.sqlite-shm",
+            "seen.sqlite-journal",
+        ];
+        for name in refused {
+            let (_tmp, dir) = fresh();
+            legacy_in_wal(&dir, 2);
+            if !dir.join(name).exists() {
+                fs::write(dir.join(name), "left behind").unwrap();
+            }
+            let before = contents(&dir);
+            let protect = |path: &Path| {
+                if path.file_name().is_some_and(|f| f == name) {
+                    return Err(io::Error::from(io::ErrorKind::PermissionDenied));
+                }
+                make_private(path)
+            };
+            let err = open_stopped(&dir, &protect, &mut |step| {
+                panic!("{name}: went on to {step}");
+            });
+            assert_eq!(err.failure, Failure::Denied, "{name}");
+            // The same files with the same bytes: none opened, removed or made.
+            assert_eq!(contents(&dir), before, "{name}");
+        }
+    }
+
+    #[test]
+    fn win_03_an_upgrade_that_fails_or_is_cut_short_is_done_by_the_next_open() {
+        for version in [1, 2] {
+            for stop in ["protected", "opened", "validated", "migrating", "migrated"] {
+                let (_tmp, dir) = fresh();
+                legacy_in_wal(&dir, version);
+                // What a crash there would leave: the files as they are on disk at that moment.
+                let (_crash, crashed) = fresh();
+                let mut reached = false;
+                let mut step = |now: &str| {
+                    if now != stop {
+                        return Ok(());
+                    }
+                    reached = true;
+                    for (name, bytes) in contents(&dir) {
+                        fs::write(crashed.join(name), bytes)?;
+                    }
+                    Err(io::Error::from(io::ErrorKind::StorageFull))
+                };
+                let err = open_stopped(&dir, &make_private, &mut step);
+                assert!(reached, "from {version}: {stop}");
+                // Reported, not started over.
+                assert_eq!(err.failure, Failure::Full);
+                has_both_marks(&dir);
+                has_both_marks(&dir);
+                has_both_marks(&crashed);
+            }
+        }
+    }
+
+    #[test]
+    fn win_03_an_upgrade_another_instance_finished_meanwhile_is_not_done_twice() {
+        let (_tmp, dir) = fresh();
+        legacy_in_wal(&dir, 1);
+        let mut step = |now: &str| {
+            if now == "validated" {
+                has_both_marks(&dir);
+            }
+            Ok(())
+        };
+        let opening = Opening {
+            protect: &make_private,
+            step: &mut step,
+        };
+        let (s, recreated) = SeenStore::open_with(&dir, Limits::default(), opening).unwrap();
+        assert_eq!(recreated, None);
+        assert_eq!(s.usage().unwrap().marks, 2);
+    }
+
+    #[test]
+    fn a_store_that_does_not_open_can_still_be_forgotten() {
+        // Neither read nor brought up to date: removed, with the WAL, and created empty.
+        let (_tmp, dir) = fresh();
+        legacy_in_wal(&dir, 2);
+        let s = SeenStore::open_forgotten(&dir, Limits::default()).unwrap();
+        assert_eq!(s.usage().unwrap().marks, 0);
+        drop(s);
+        nothing_holds(&dir, SECRET);
+        let (s, recreated) = open(&dir);
+        assert_eq!((recreated, s.usage().unwrap().marks), (None, 0));
+    }
+
+    #[test]
+    fn a_database_with_other_tables_starts_over_empty() {
+        for (version, tables) in [
+            (1, "CREATE TABLE other (x);"),
+            (
+                2,
+                "CREATE TABLE seen (identity, hash, seen_at, base, base_len);",
+            ),
+            (
+                3,
+                "CREATE TABLE seen (identity, hash, seen_at, base, base_len, missing);",
+            ),
+        ] {
+            let (_tmp, dir) = fresh();
+            Connection::open(dir.join(FILE))
+                .unwrap()
+                .execute_batch(&format!("{tables} PRAGMA user_version = {version};"))
+                .unwrap();
+            let (s, recreated) = open(&dir);
+            assert_eq!(recreated, Some(Recreated { file: FILE }), "{version}");
+            assert_eq!(s.usage().unwrap().marks, 0);
+        }
     }
 
     #[test]
