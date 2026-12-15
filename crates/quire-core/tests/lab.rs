@@ -5,12 +5,10 @@
 
 mod common;
 
-use std::process::Command;
-
-use common::Fixtures;
+use common::{Fixtures, git_command};
 
 fn git(repo: &std::path::Path, args: &[&str]) -> String {
-    let out = Command::new("git")
+    let out = git_command()
         .arg("-C")
         .arg(repo)
         .args(args)

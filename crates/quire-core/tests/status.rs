@@ -3,9 +3,10 @@
 //! Status strip of a copy (A4, BAR-07, TEC-10): the counter of files read (CI) and the latency of
 //! building the strip of the biggest spec, lint included (by hand). Synthetic data only.
 
+mod common;
+
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::process::Command;
 use std::time::{Duration, Instant};
 
 use quire_core::Config;
@@ -20,7 +21,7 @@ const BIG_TASKS: usize = 200;
 const BIG_GATES: usize = 1000;
 
 fn git(dir: &Path, args: &[&str]) {
-    let out = Command::new("git")
+    let out = common::git_command()
         .args(["-c", "init.defaultBranch=main"])
         .args(args)
         .current_dir(dir)
