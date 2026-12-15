@@ -41,5 +41,5 @@ pub mod watch;
 pub mod write;
 
 pub use config::Config;
-pub use error::{ConfigError, GitError, IndexError, ScanError, WatchError};
+pub use error::{ConfigError, GitError, IndexError, InvalidReason, ScanError, WatchError};
 pub use index::Index;

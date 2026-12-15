@@ -122,6 +122,21 @@ describe("preferences", () => {
     expect(useTheme.getState().theme).toBe("light");
   });
 
+  it("does not say there are no projects when the config could not be read (MSG-01)", () => {
+    const unread: ConfigView = { ...config, projects: [], scanPaths: [], editable: false, error: { code: "config_parse", message: "config.toml line 2, column 1: x" } };
+    useWorkspace.setState({ config: unread });
+    const { unmount } = render(<Preferences config={unread} />);
+    const section = () => screen.getByRole("heading", { name: "Projetos" }).closest("section")!;
+    expect(section().textContent).toContain("Não deu para ler a configuração");
+    expect(screen.queryByText("Nenhum projeto encontrado ainda.")).toBeNull();
+    unmount();
+
+    const read = { ...unread, editable: true, error: null };
+    useWorkspace.setState({ config: read });
+    render(<Preferences config={read} />);
+    expect(section().textContent).toContain("Nenhum projeto encontrado ainda.");
+  });
+
   it("is read-only when config.toml cannot be saved", () => {
     render(<Preferences config={{ ...config, editable: false, error: { code: "config_parse", message: "config.toml line 2, column 1: bad" } }} />);
     expect(screen.getByRole("alert").textContent).toContain("config.toml com erro de sintaxe");

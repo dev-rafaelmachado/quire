@@ -33,6 +33,12 @@ libc = "0.2.191"
 # location other accounts control. The Win32 calls (`unsafe`) live in that crate alone (TD-07).
 [target.'cfg(windows)'.dependencies]
 quire-win-acl = { path = "../quire-win-acl" }
+# ATM-02: `TempPath::persist_noclobber`, a safe call for the rename that never replaces.
+tempfile = { version = "3.27.0", default-features = false }
+
+# ATM-02: the same rename on Linux and macOS (`RENAME_NOREPLACE`, `RENAME_EXCL`).
+[target.'cfg(any(target_os = "linux", target_vendor = "apple"))'.dependencies]
+rustix = { version = "1.1.6", features = ["fs"] }
 
 [lints]
 workspace = true

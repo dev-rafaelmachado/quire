@@ -61,12 +61,24 @@ export interface Rankable {
   fields: ReadonlyArray<{ text: string; weight: number }>;
 }
 
-/** Best weighted score over the fields of an item, or `null` when none matches. */
+/** More than any score of letters in order, so the two groups never mix. */
+const HELD = 10_000;
+
+/** Words of `s` folded, one space between them: "ACME-142 — Ação" is "acme 142 acao". */
+function words(s: string): string {
+  return fold(s).split(SEPARATOR).filter(Boolean).join(" ");
+}
+
+/** Best weighted score over the fields of an item, or `null` when none matches. An item that
+ *  holds the query in one stretch comes before any that only has its letters in order (AJU-05). */
 export function rank(query: string, item: Rankable): number | null {
+  const term = words(query);
   let best: number | null = null;
   for (const f of item.fields) {
     const s = fuzzyScore(query, f.text);
-    if (s !== null && (best === null || s * f.weight > best)) best = s * f.weight;
+    if (s === null) continue;
+    const total = s * f.weight + (term !== "" && words(f.text).includes(term) ? HELD : 0);
+    if (best === null || total > best) best = total;
   }
   return best;
 }

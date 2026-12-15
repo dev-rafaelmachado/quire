@@ -66,7 +66,7 @@ Entram na v0.2 ou depois (ver `docs/ideation/moscow.md`):
 1. QUANDO duas pastas pertencem ao mesmo repositório git (mesmo git common dir) ENTÃO o sistema DEVE agrupá-las no mesmo projeto, cujo nome vem do `origin` (sem `.git`), com fallback para o nome da pasta do repo principal e alias configurável. <!-- DUP-01 -->
 2. QUANDO pastas de spec têm o mesmo nome dentro do mesmo projeto ENTÃO o sistema DEVE tratá-las como instâncias da mesma spec. <!-- DUP-02 -->
 3. QUANDO todas as instâncias têm conteúdo idêntico nos arquivos primários ENTÃO o sistema DEVE mostrar uma entrada sem indicação de versões; QUANDO divergem ENTÃO DEVE mostrar o badge "N versões". <!-- DUP-03 -->
-4. QUANDO uma spec tem várias instâncias ENTÃO o sistema DEVE abrir por padrão a modificada mais recentemente (A3) e DEVE permitir trocar de instância, valendo a escolha até o fim da sessão. <!-- DUP-04 -->
+4. QUANDO uma spec tem várias instâncias ENTÃO o sistema DEVE abrir por padrão a modificada mais recentemente (A3) e DEVE permitir trocar de instância, valendo a escolha até o fim da sessão. **Mudança na v0.4.2 (SKI-54, DEF-01 a DEF-04):** se a cópia principal (o checkout que não é worktree ligada) tem o mesmo conteúdo que essa, nos arquivos primários (DUP-03), abre a principal, mesmo que seja mais antiga; se o conteúdo difere ou não há cópia principal, vale a mais recente. <!-- DUP-04 -->
 5. QUANDO o usuário abre o seletor ENTÃO o sistema DEVE listar, por instância: branch, tipo (worktree ou checkout), caminho, há quanto tempo foi modificada e estado (aberta, diverge, idêntica). <!-- DUP-05 -->
 6. QUANDO uma spec está aberta ENTÃO o cabeçalho DEVE mostrar a branch e a worktree da instância exibida. <!-- DUP-06 -->
 

@@ -101,6 +101,8 @@ export const useConflict = create<ConflictState>((set, get) => ({
     if (decision === "reload") await get().reload();
     else if (decision === "notice") set({ notice: "changed" });
     else if (decision === "deleted") set({ notice: "deleted" });
+    // The disk is back to the text the edits started from: nothing to warn about (AJU-06).
+    else if (decision === "ignore" && get().notice !== null) set({ notice: null });
     return decision;
   },
   reload: async () => {

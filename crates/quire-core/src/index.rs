@@ -119,7 +119,8 @@ pub struct SpecSummary {
     pub issue_key: Option<String>,
     /// Sorted by path.
     pub instances: Vec<InstanceSummary>,
-    /// Index into `instances` (DUP-04).
+    /// Index into `instances` of the copy to open: the newest one, or the main checkout when its
+    /// content is the same (DUP-04, DEF-01).
     #[cfg_attr(feature = "specta", specta(type = u32))]
     pub default_index: usize,
     /// "N versões" badge (DUP-03).
@@ -319,7 +320,7 @@ impl Index {
                 "SELECT p.id, p.git_common_dir, p.name, p.alias, p.preset, p.suggested_preset, p.git_warning,
                         s.id, s.folder, s.issue_key,
                         i.id, i.path, i.repo_root, i.branch, i.kind, i.mtime, i.content_hash,
-                        m.title, m.status, m.issue_url, m.tasks_done, m.tasks_total
+                        m.title, m.status, m.issue_url, m.tasks_done, m.tasks_total, i.unreadable
                  FROM projects p
                  JOIN specs s ON s.project_id = p.id
                  JOIN instances i ON i.spec_id = s.id
@@ -329,6 +330,7 @@ impl Index {
             .map_err(sql)?;
         let mut projects: Vec<ProjectSummary> = Vec::new();
         let mut hashes: HashMap<i64, Vec<String>> = HashMap::new();
+        let mut unreadable: HashSet<i64> = HashSet::new();
         let mut rows = stmt.query([]).map_err(sql)?;
         while let Some(r) = rows.next().map_err(sql)? {
             let project_id: i64 = r.get(0).map_err(sql)?;
@@ -372,11 +374,7 @@ impl Index {
                 path: PathBuf::from(r.get::<_, String>(11).map_err(sql)?),
                 repo_root: PathBuf::from(r.get::<_, String>(12).map_err(sql)?),
                 branch: r.get(13).map_err(sql)?,
-                kind: if kind == "worktree" {
-                    InstanceKind::Worktree
-                } else {
-                    InstanceKind::Checkout
-                },
+                kind: stored_kind(&kind),
                 mtime_ms: r.get(15).map_err(sql)?,
                 same_as_default: true,
                 content_hash: r.get(16).map_err(sql)?,
@@ -389,6 +387,9 @@ impl Index {
                 .entry(spec_id)
                 .or_default()
                 .push(r.get(16).map_err(sql)?);
+            if r.get(22).map_err(sql)? {
+                unreadable.insert(r.get(10).map_err(sql)?);
+            }
         }
         for spec in projects.iter_mut().flat_map(|p| p.specs.iter_mut()) {
             let hs = hashes.remove(&spec.id).unwrap_or_default();
@@ -403,6 +404,7 @@ impl Index {
                     kind: i.kind,
                     mtime_ms: i.mtime_ms,
                     content_hash: h.clone(),
+                    unreadable: unreadable.contains(&i.id),
                     files: vec![],
                 })
                 .collect();
@@ -420,6 +422,13 @@ impl Index {
                 .then_with(|| a.key.cmp(&b.key))
         });
         Ok(projects)
+    }
+
+    /// The copy to open for something that only the copies `holders` of a spec have, such as a
+    /// section found by the search (DEF-04).
+    pub fn copy_to_open(&self, spec_id: i64, holders: &[i64]) -> Result<Option<i64>, IndexError> {
+        let copies = copies_of(&self.conn, spec_id)?;
+        Ok(copy_to_open(&copies, |id| holders.contains(&id)))
     }
 
     /// Where an instance lives and how its project reads it.
@@ -854,6 +863,65 @@ impl Index {
         }
         Ok(())
     }
+}
+
+/// `instances.kind` as stored.
+fn stored_kind(kind: &str) -> InstanceKind {
+    if kind == "worktree" {
+        InstanceKind::Worktree
+    } else {
+        InstanceKind::Checkout
+    }
+}
+
+/// The copies of a spec, with what [`model::default_index`] reads.
+pub(crate) fn copies_of(
+    conn: &Connection,
+    spec_id: i64,
+) -> Result<Vec<(i64, Instance)>, IndexError> {
+    let mut stmt = conn
+        .prepare_cached(
+            "SELECT id, path, repo_root, branch, kind, mtime, content_hash, unreadable
+             FROM instances WHERE spec_id = ?1 ORDER BY path",
+        )
+        .map_err(sql)?;
+    let rows = stmt
+        .query_map([spec_id], |r| {
+            Ok((
+                r.get(0)?,
+                Instance {
+                    spec_dir: PathBuf::from(r.get::<_, String>(1)?),
+                    repo_root: PathBuf::from(r.get::<_, String>(2)?),
+                    branch: r.get(3)?,
+                    kind: stored_kind(&r.get::<_, String>(4)?),
+                    mtime_ms: r.get(5)?,
+                    content_hash: r.get(6)?,
+                    unreadable: r.get(7)?,
+                    files: vec![],
+                },
+            ))
+        })
+        .map_err(sql)?;
+    rows.collect::<Result<_, _>>().map_err(sql)
+}
+
+/// The default copy of a spec when `holds` accepts it, otherwise the default among the copies it
+/// accepts (DUP-04, DEF-04).
+pub(crate) fn copy_to_open(copies: &[(i64, Instance)], holds: impl Fn(i64) -> bool) -> Option<i64> {
+    let default = |copies: &[(i64, Instance)]| {
+        let instances: Vec<Instance> = copies.iter().map(|(_, i)| i.clone()).collect();
+        copies
+            .get(model::default_index(&instances))
+            .map(|(id, _)| *id)
+    };
+    default(copies).filter(|id| holds(*id)).or_else(|| {
+        let holders: Vec<_> = copies
+            .iter()
+            .filter(|(id, _)| holds(*id))
+            .cloned()
+            .collect();
+        default(&holders)
+    })
 }
 
 /// A preset name read from the index: an index written before T33 may hold the old name of

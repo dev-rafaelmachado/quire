@@ -2,11 +2,17 @@ import type { CmdError } from "../ipc";
 import { type MessageKey, t } from "./index";
 import { ptBR } from "./pt-BR";
 
+/** The history refused for the version of `git`: the message ends with the one that was found. */
+const NEEDS_GIT = new Set(["partial_clone_old_git", "clone_not_checked"]);
+const GIT_FOUND = /, found (.+)$/;
+
 /** Translates a backend error by its stable code (DEB-02). The backend text, in English, is
  *  never the message; it is only offered as detail. */
-export function errorText(error: Pick<CmdError, "code">): string {
+export function errorText(error: Pick<CmdError, "code"> & Partial<Pick<CmdError, "message">>): string {
   const key = `errors.${error.code}`;
-  return error.code in ptBR.errors ? t(key as MessageKey) : t("errors.unknown");
+  const text = error.code in ptBR.errors ? t(key as MessageKey) : t("errors.unknown");
+  const found = NEEDS_GIT.has(error.code) ? GIT_FOUND.exec(error.message ?? "")?.[1] : undefined;
+  return found === undefined ? text : t("errors.gitFound", { reason: text, found });
 }
 
 const USER_STATE = /^local state: cannot (read|write) (\S+?)(?: for (.+))?: (disk full|no permission|not private|shared with other users|write failed|read failed)$/;
