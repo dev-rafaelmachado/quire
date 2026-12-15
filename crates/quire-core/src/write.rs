@@ -176,6 +176,10 @@ pub enum WriteError {
     /// The folder or the temporary file is not the one that was listed (ESC-02).
     #[error("the file or its folder is not the one that was listed")]
     Replaced,
+    /// The same, or the system refused the removal, and an entry of the folder was left with a new
+    /// name, which the text gives (ESC-02, Unix).
+    #[error("{0}")]
+    Left(String),
     #[error("the file is read-only")]
     ReadOnly,
     #[error("the file belongs to another user")]
@@ -206,7 +210,7 @@ impl WriteError {
             Self::BrokenLink => "write_broken_link",
             Self::Outside => "write_outside_worktree",
             Self::Repointed => "write_external_changed",
-            Self::Replaced => "write_replaced",
+            Self::Replaced | Self::Left(_) => "write_replaced",
             Self::ReadOnly => "write_read_only",
             Self::ForeignOwner => "write_foreign_owner",
             Self::UnreliableFs(_) => "write_unreliable_fs",
@@ -348,12 +352,17 @@ impl Fs for RealFs {
 }
 
 /// The rename that never replaces: `renameat2(RENAME_NOREPLACE)` on Linux, `renameatx_np`
-/// (`RENAME_EXCL`) on macOS. The kernel answers `EINVAL` when the file system lacks it.
+/// (`RENAME_EXCL`) on macOS. The kernel answers `EINVAL` when the file system lacks it. A
+/// relative path is taken from the open folder `dir`.
 #[cfg(any(target_os = "linux", target_vendor = "apple"))]
-fn rename_new(from: &Path, to: &Path) -> std::io::Result<()> {
-    use rustix::fs::{CWD, RenameFlags, renameat_with};
+pub(crate) fn rename_new_in(
+    dir: impl std::os::fd::AsFd,
+    from: &Path,
+    to: &Path,
+) -> std::io::Result<()> {
+    use rustix::fs::{RenameFlags, renameat_with};
     use rustix::io::Errno;
-    renameat_with(CWD, from, CWD, to, RenameFlags::NOREPLACE).map_err(|e| {
+    renameat_with(&dir, from, &dir, to, RenameFlags::NOREPLACE).map_err(|e| {
         let missing = [Errno::INVAL, Errno::NOSYS, Errno::NOTSUP, Errno::OPNOTSUPP];
         if missing.contains(&e) {
             std::io::ErrorKind::Unsupported.into()
@@ -379,9 +388,15 @@ fn rename_new(from: &Path, to: &Path) -> std::io::Result<()> {
     tmp.persist_noclobber(long(to)).map_err(|e| e.error)
 }
 
-#[cfg(not(any(target_os = "linux", target_vendor = "apple", windows)))]
-fn rename_new(_from: &Path, _to: &Path) -> std::io::Result<()> {
+/// The other Unix systems have no such rename.
+#[cfg(all(unix, not(any(target_os = "linux", target_vendor = "apple"))))]
+pub(crate) fn rename_new_in(_: impl std::os::fd::AsFd, _: &Path, _: &Path) -> std::io::Result<()> {
     Err(std::io::ErrorKind::Unsupported.into())
+}
+
+#[cfg(unix)]
+fn rename_new(from: &Path, to: &Path) -> std::io::Result<()> {
+    rename_new_in(rustix::fs::CWD, from, to)
 }
 
 /// Prefix and suffix of the temporary files of the pipeline:
@@ -443,7 +458,7 @@ pub fn orphan_temps(worktree: &Path, dir: &Path) -> Result<Vec<OrphanTemp>, Scop
 /// Removes one orphan temporary file, on an explicit click (SAV-10). Only a name of the
 /// pipeline's temporary files is accepted, and only while the folder and the file are still the
 /// ones [`orphan_temps`] listed with `token` (ESC-02): the folder is opened and proven again, and
-/// the removal goes through the open folder.
+/// the removal goes through the open folder, as [`Dir::remove`] says.
 pub fn remove_orphan_temp(
     worktree: &Path,
     dir: &Path,
@@ -468,7 +483,8 @@ pub fn remove_orphan_temp(
     dir.remove(std::ffi::OsStr::new(name), token)
         .map_err(|e| match e {
             RemoveError::Changed => WriteError::Replaced,
-            RemoveError::Io(e) => io(e.to_string()),
+            e @ RemoveError::Left { .. } => WriteError::Left(e.to_string()),
+            e @ (RemoveError::Unsupported | RemoveError::Io(_)) => io(e.to_string()),
         })
 }
 
@@ -2169,6 +2185,52 @@ mod tests {
         remove(&orphan).unwrap();
         assert!(orphan_temps(d.path(), d.path()).unwrap().is_empty());
         assert!(d.path().join("spec.md").exists() && d.path().join(".other.tmp").exists());
+    }
+
+    /// ESC-02: what took the place of the temporary file after its check is put back, or is named
+    /// by the error; a crash in between leaves a name that is listed again.
+    #[cfg(unix)]
+    #[test]
+    fn esc_02_a_file_that_takes_the_place_of_a_temporary_is_never_removed() {
+        use crate::scope::swap_hook;
+        for taken_again in [false, true] {
+            let d = tmpdir();
+            let orphan = d.path().join(temp_name("spec.md", 99, 1));
+            fs::write(&orphan, b"partial").unwrap();
+            let listed = orphan_temps(d.path(), d.path()).unwrap().remove(0);
+            let (at, kept) = (orphan.clone(), d.path().join("kept"));
+            let hook = swap_hook::install(move |path, n| match n {
+                1 => {
+                    fs::rename(&at, &kept).unwrap();
+                    fs::write(&at, b"of the user").unwrap();
+                }
+                2 => {
+                    // What a crash here would leave: the notice lists every file named so.
+                    let name = path.file_name().unwrap().to_str().unwrap();
+                    assert!(path.is_file() && is_quire_temp(name), "{name}");
+                    if taken_again {
+                        fs::write(&at, b"another").unwrap();
+                    }
+                }
+                _ => {}
+            });
+            let r = remove_orphan_temp(d.path(), d.path(), &listed.name, &listed.token);
+            drop(hook);
+            let e = r.unwrap_err();
+            assert_eq!(e.code(), "write_replaced");
+            let user = if taken_again {
+                assert_eq!(fs::read(&orphan).unwrap(), b"another");
+                let mut left = orphan_temps(d.path(), d.path()).unwrap();
+                left.retain(|t| t.name != listed.name);
+                assert!(e.to_string().contains(&left[0].name), "{e}");
+                d.path().join(&left[0].name)
+            } else {
+                assert_eq!(e, WriteError::Replaced);
+                orphan
+            };
+            assert_eq!(fs::read(user).unwrap(), b"of the user");
+            assert_eq!(fs::read(d.path().join("kept")).unwrap(), b"partial");
+        }
     }
 
     // ---------------------------------------------------------------- conflicts (T13)
