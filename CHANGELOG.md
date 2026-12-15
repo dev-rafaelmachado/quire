@@ -6,6 +6,17 @@ Windows installer accepts only numeric versions.
 
 ## v0.4.2
 
+- **`quire status` (experimental):** prints what the app knows about each spec under the folders
+  you give, as text or JSON, without a window: copies, header status, progress, next task, last
+  gate, lint counts, why it needs you and what could not be told. `--spec` adds the tasks and the
+  requirements of one spec. It reads neither the index nor what you marked as seen, writes
+  nothing and includes no text of the documents.
+- **`quire mcp` (experimental):** a read-only server for a local agent, over standard input and
+  output, with two tools, `quire_status` and `quire_lint`. The folders are fixed when it starts
+  and the tools take no path. Quire uses no network, but the connected agent may send what it
+  receives to its model provider: read the README before you turn it on.
+- **Both work in the standalone Linux binary** and in the Windows console helper. To open a
+  folder that is called `status` or `mcp`, write `quire ./status`.
 - **Folders that lead out of the project (SKI-51):** the scan, the structure check, the watcher
   and the notice of leftover temporary files now open a spec folder and prove it is inside the
   project before listing it. One that leads outside, through a symbolic link or a junction, is

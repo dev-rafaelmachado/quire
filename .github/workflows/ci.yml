@@ -130,6 +130,19 @@ jobs:
           expect 2 --preset nope
           expect 3 does-not-exist
           [ -z "$(git status --porcelain)" ] || { echo "quire lint changed the repository"; git status; exit 1; }
+          # CLJ-08, MCP-05: the codes of `quire status`, and an mcp session that ends with its input.
+          code() { local want=$1; shift; set +e; "$bin" "$@" > /dev/null 2>&1 < /dev/null; local got=$?; set -e
+            if [ "$got" -ne "$want" ]; then echo "quire $* exited $got, expected $want"; exit 1; fi
+            echo "quire $*: $got"; }
+          code 0 status
+          code 0 status --format json --spec SPEC-11
+          code 2 status --format xml
+          code 2 status --spec NOPE-1
+          code 3 status does-not-exist
+          code 0 mcp .
+          code 2 mcp
+          code 3 mcp does-not-exist
+          [ -z "$(git status --porcelain)" ] || { echo "quire status changed the repository"; git status; exit 1; }
 
       # OSS-08: the Quire's own specs. Informative until the author makes it blocking.
       - name: quire lint on the Quire's own specs (informative)
@@ -189,8 +202,25 @@ jobs:
           }
           $line = (& $cmdFile lint .specs\features\spec-11-defects 2>$null | Select-Object -First 1)
           if ($line -notmatch '^\.specs/features/spec-11-defects/spec\.md:9: info criterion-without-evidence ') { throw "unexpected line: $line" }
+          # CLJ-08, MCP-01: status and an mcp session through quire.cmd, as a client starts it.
+          $json = (& $cmdFile status --format json --spec SPEC-11 2>$null) -join "`n"
+          if ($LASTEXITCODE -ne 0) { throw "pwsh quire status exited $LASTEXITCODE" }
+          if (($json | ConvertFrom-Json).specs.Count -ne 1) { throw "unexpected status: $json" }
+          cmd /c "`"$cmdFile`" status does-not-exist >nul 2>nul"
+          if ($LASTEXITCODE -ne 3) { throw "cmd quire status does-not-exist exited $LASTEXITCODE" }
+          $session = Join-Path $env:RUNNER_TEMP 'mcp-session.jsonl'
+          [IO.File]::WriteAllText($session, (@(
+            '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{}}}',
+            'not json',
+            '{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"quire_status","arguments":{"spec":"SPEC-11"}}}'
+          ) -join "`n") + "`n")
+          $answers = @(cmd /c "`"$cmdFile`" mcp . < $session")
+          if ($LASTEXITCODE -ne 0) { throw "cmd quire mcp exited $LASTEXITCODE" }
+          if ($answers.Count -ne 3) { throw "quire mcp gave $($answers.Count) answers: $answers" }
+          $status = ($answers[2] | ConvertFrom-Json).result
+          if ($status.isError -or $status.structuredContent.specs.Count -ne 1) { throw "unexpected answer: $($answers[2])" }
           Pop-Location
-          Write-Output "pwsh and cmd: quire lint exit codes 0, 1, 2 and 3 as on Linux"
+          Write-Output "pwsh and cmd: quire lint exit codes 0, 1, 2 and 3 as on Linux; status and an mcp session answer"
           # The runner ends a pwsh step with the last native exit code (1, expected above).
           exit 0
 
