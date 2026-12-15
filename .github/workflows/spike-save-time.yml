@@ -1,0 +1,105 @@
+# Throwaway measurement (v0.4.2): where the time of a save goes on Windows. This branch is not
+# merged. Three versions on the same machine, with their runs interleaved.
+name: spike save time
+
+on:
+  push:
+    branches: [spike/v0-4-2-windows-save-time]
+
+permissions:
+  contents: read
+
+env:
+  PYTHONUTF8: "1"
+  V040: 89b57bd
+  V041: 2bc8c79
+  FIX: a969c63
+
+jobs:
+  measure:
+    name: measure (${{ matrix.machine }})
+    runs-on: windows-latest
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        machine: [1, 2, 3]
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - name: Build the three versions with the timers
+        shell: pwsh
+        run: |
+          $env:CARGO_TARGET_DIR = Join-Path $env:RUNNER_TEMP 'target'
+          $bin = New-Item -ItemType Directory -Force (Join-Path $env:RUNNER_TEMP 'bin')
+          foreach ($v in @(@('v040', $env:V040), @('v041', $env:V041), @('fix', $env:FIX))) {
+            $src = Join-Path $env:RUNNER_TEMP "src-$($v[0])"
+            git worktree add --detach $src $v[1]
+            if ($LASTEXITCODE -ne 0) { throw "worktree $($v[0])" }
+            python spike/instrument.py $src
+            if ($LASTEXITCODE -ne 0) { throw "instrument $($v[0])" }
+            # Cargo goes by the date of the files, and the three share one target folder.
+            Get-ChildItem $src -Recurse -Filter *.rs | ForEach-Object { $_.LastWriteTime = Get-Date }
+            Push-Location (Join-Path $src 'apps/desktop/src-tauri')
+            $out = cargo test --no-run 2>&1 | ForEach-Object { "$_" }
+            if ($LASTEXITCODE -ne 0) { $out | Select-Object -Last 40; throw "build $($v[0])" }
+            Pop-Location
+            $line = ($out | Select-String 'Executable unittests src.main\.rs \((.+)\)').Matches[0].Groups[1].Value
+            if (-not [IO.Path]::IsPathRooted($line)) { $line = Join-Path (Join-Path $src 'apps/desktop/src-tauri') $line }
+            Copy-Item $line (Join-Path $bin "$($v[0]).exe")
+            Write-Output "$($v[0]): $line"
+          }
+
+      - name: The machine and the cost of one git process
+        shell: pwsh
+        run: |
+          git --version
+          "cores: $env:NUMBER_OF_PROCESSORS; temp: $env:TEMP"
+          try { "realtime protection: $((Get-MpComputerStatus).RealTimeProtectionEnabled)" } catch { "defender: $_" }
+          where.exe git
+          foreach ($g in (where.exe git) + 'C:\Program Files\Git\mingw64\bin\git.exe') {
+            if (-not (Test-Path $g)) { continue }
+            foreach ($a in @(@('--version'), @('rev-parse', '--git-dir'))) {
+              $t = 1..40 | ForEach-Object { (Measure-Command { & $g @a | Out-Null }).TotalMilliseconds } | Sort-Object
+              "{0} {1}: median {2:n1} ms, p95 {3:n1}, max {4:n1}" -f $g, ($a -join ' '), $t[20], $t[37], $t[39]
+            }
+          }
+
+      - name: The test alone, 15 times each
+        shell: pwsh
+        run: |
+          $t = $env:RUNNER_TEMP
+          foreach ($v in 'v040', 'v041', 'fix') { New-Item -ItemType Directory -Force "$t/logs/$v" | Out-Null }
+          foreach ($i in 1..15) { foreach ($v in 'v040', 'v041', 'fix') {
+            Push-Location "$t/src-$v/apps/desktop/src-tauri"
+            $env:SPIKE_LOG = "$t/logs/$v/iso-$i.log"
+            $out = & "$t/bin/$v.exe" --exact tests::checkbox_and_progress_without_the_watcher 2>&1 | ForEach-Object { "$_" }
+            if ($LASTEXITCODE -ne 0) { "FAILED $v $i"; $out | Select-Object -Last 15 }
+            Pop-Location
+          } }
+          foreach ($v in 'v040', 'v041', 'fix') { python spike/summarize.py "$t/logs/$v" 'iso-*.log' "Windows isolated $v" }
+          exit 0
+
+      - name: The whole binary in parallel, 5 times each
+        shell: pwsh
+        run: |
+          $t = $env:RUNNER_TEMP
+          foreach ($i in 1..5) { foreach ($v in 'v040', 'v041', 'fix') {
+            Push-Location "$t/src-$v/apps/desktop/src-tauri"
+            $env:SPIKE_LOG = "$t/logs/$v/par-$i.log"
+            $out = & "$t/bin/$v.exe" 2>&1 | ForEach-Object { "$_" }
+            "$v ${i}: " + (($out | Select-String 'test result|\.\.\. FAILED') -join '; ')
+            Pop-Location
+          } }
+          foreach ($v in 'v040', 'v041', 'fix') { python spike/summarize.py "$t/logs/$v" 'par-*.log' "Windows parallel $v" }
+          exit 0
+
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: logs-${{ matrix.machine }}
+          path: ${{ runner.temp }}/logs
