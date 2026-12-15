@@ -726,6 +726,34 @@ fn ctx_07_a_folder_of_specs_out_of_the_copy_is_not_listed() {
     assert!(!got.text.contains("nome-de-fora"), "{}", got.text);
 }
 
+/// What exists and is not a regular file is named as that, not as missing, and a named pipe does
+/// not hold the preview (SKI-49).
+#[cfg(unix)]
+#[test]
+fn ctx_07_what_is_not_a_file_is_named_and_not_read() {
+    let c = copy(SPEC, &TASKS.replace("plano.md#etapa-dois", "notas.md#x"));
+    fs::create_dir_all(c.dir.join("notas.md")).unwrap();
+    fs::remove_file(c.dir.join("spec.md")).unwrap();
+    let made = std::process::Command::new("mkfifo")
+        .arg(c.dir.join("spec.md"))
+        .status()
+        .unwrap();
+    assert!(made.success());
+    let got = c.build(&task("T2"), &PT).unwrap();
+    assert!(
+        got.text.contains("- notas.md#x: não é um arquivo\n"),
+        "{}",
+        got.text
+    );
+    assert!(
+        got.text
+            .contains(&format!("Não lido: {F}/spec.md (não é um arquivo)\n")),
+        "{}",
+        got.text
+    );
+    assert_eq!(got.unread[0].reason, "special_file");
+}
+
 #[test]
 fn ctx_05_version_follows_the_source() {
     let c = copy(SPEC, TASKS);

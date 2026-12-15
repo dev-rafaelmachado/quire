@@ -16,7 +16,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::ops::RangeInclusive;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
@@ -29,7 +29,7 @@ use crate::parse::{self, Fence, TasksDoc};
 use crate::preset::{Preset, TasksGrammar};
 use crate::redact::{self, Hidden, HiddenKind, Known};
 use crate::refs::{self, Broken, FileRole, Occurrence, RefKind};
-use crate::scope::{self, Scope, ScopeError};
+use crate::scope::{self, Dir, Item, ScopeError};
 use crate::status::{TasksStatus, tasks_status};
 
 /// What to describe.
@@ -181,6 +181,7 @@ struct Labels {
     references: &'static str,
     not_found: &'static str,
     outside: &'static str,
+    not_a_file: &'static str,
     missing_line: &'static str,
     missing_anchor: &'static str,
     repeated: &'static str,
@@ -225,6 +226,7 @@ const PT_BR: Labels = Labels {
     references: "Referências",
     not_found: "não encontrada",
     outside: "fora da worktree, não lida",
+    not_a_file: "não é um arquivo",
     missing_line: "linha não encontrada",
     missing_anchor: "seção não encontrada",
     repeated: "id repetido",
@@ -269,6 +271,7 @@ const EN: Labels = Labels {
     references: "References",
     not_found: "not found",
     outside: "outside the worktree, not read",
+    not_a_file: "not a file",
     missing_line: "line not found",
     missing_anchor: "section not found",
     repeated: "repeated id",
@@ -302,8 +305,9 @@ impl Labels {
 
     fn reason(&self, code: &str) -> &'static str {
         match code {
-            "missing" => self.unread_missing,
-            "outside_worktree" | "broken_link" => self.unread_outside,
+            "missing" | "broken_link" => self.unread_missing,
+            "outside_worktree" => self.unread_outside,
+            "special_file" => self.not_a_file,
             _ => self.unread_error,
         }
     }
@@ -527,6 +531,7 @@ impl<'a> Builder<'a> {
                         }
                         let says = match why {
                             Broken::OutsideRepo => self.l.outside,
+                            Broken::NotAFile => self.l.not_a_file,
                             Broken::LineOutOfRange { .. } => self.l.missing_line,
                             Broken::MissingAnchor => self.l.missing_anchor,
                             _ => self.l.not_found,
@@ -558,25 +563,21 @@ impl<'a> Builder<'a> {
     }
 
     /// The folder of the spec of `key` next to this one, in the same worktree. Only the names of
-    /// the folders are read, and only once the folder that holds them is known to be inside the
-    /// worktree: the one that was checked is the one that is listed.
+    /// the folders are read, from a folder already open and proven to be inside the worktree
+    /// (ESC-01); a link there that leads out of it is not a spec of this copy.
     fn folder_of(&self, key: &str) -> Option<String> {
         let around = self.src.dir.parent()?;
-        let Scope::Inside(real) = scope::check(self.src.worktree, around) else {
-            return None;
-        };
-        let mut found: Vec<PathBuf> = std::fs::read_dir(real)
-            .ok()?
-            .filter_map(|e| Some(around.join(e.ok()?.file_name())))
-            .filter(|p| {
-                let name = p.file_name().unwrap_or_default().to_string_lossy();
-                let own = self.src.preset.issue_key(&name);
-                own.is_some_and(|k| k.eq_ignore_ascii_case(key))
-                    && matches!(scope::check(self.src.worktree, p), Scope::Inside(_))
-            })
-            .collect();
-        found.sort();
-        found.first().map(|p| relative(self.src.worktree, p))
+        let open = Dir::open(self.src.worktree, around).ok()?;
+        // Sorted by name, so the first one found is always the same.
+        for (name, kind) in open.entries().ok()? {
+            let own = self.src.preset.issue_key(&name.to_string_lossy());
+            if own.is_some_and(|k| k.eq_ignore_ascii_case(key))
+                && open.item(&name, kind) == Item::Folder
+            {
+                return Some(relative(self.src.worktree, &around.join(name)));
+            }
+        }
+        None
     }
 
     fn folder(&self) -> String {

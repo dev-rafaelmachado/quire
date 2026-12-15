@@ -3,10 +3,12 @@
 
 use super::{Refusal, ScopeError, folder_link, swap_hook};
 use crate::config::Config;
+use crate::context::{self, ContextOptions, ContextSource, ContextTarget, Locale};
 use crate::error::ScanError;
 use crate::git::GitResolver;
 use crate::index::{Index, IndexEvent};
 use crate::lint::{SkipReason, SpecInput};
+use crate::preset::Preset;
 use crate::scan::{self, ScanEvent};
 use crate::watch;
 use crate::write::{self, WriteError};
@@ -505,4 +507,75 @@ fn esc_02_a_temporary_replaced_after_the_listing_is_kept() {
     assert!(!spec.join(TMP).exists());
     assert!(spec.join("spec.md").exists() && spec.join("kept").exists());
     outside_kept(&t);
+}
+
+// ---------------------------------------------------------------- context (SKI-44)
+
+/// The specs ACME-101 and ACME-102, whose only task refers to ACME-101; outside, ACME-101 has
+/// another name.
+fn context_tree() -> Tree {
+    let t = Tree::new();
+    fs::rename(t.spec("acme-1"), t.spec("acme-101-one")).unwrap();
+    fs::rename(t.spec("acme-2"), t.spec("acme-102-two")).unwrap();
+    fs::rename(t.away.join("acme-1"), t.away.join("acme-101-secret")).unwrap();
+    let tasks = "- [ ] T1: Swap\n\n### T1: Swap\n\n**Pronto quando**: ver ACME-101\n";
+    fs::write(t.spec("acme-102-two").join("tasks.md"), tasks).unwrap();
+    t
+}
+
+/// The copied text of that task.
+fn context_of(t: &Tree) -> String {
+    context::build(
+        &ContextSource {
+            worktree: &t.work,
+            dir: &t.spec("acme-102-two"),
+            files: &["spec.md".into(), "tasks.md".into()],
+            preset: &Preset::sdd(),
+            repository: "acme",
+            branch: Some("main"),
+            places: &[],
+        },
+        &ContextTarget::Task { id: "T1".into() },
+        &ContextOptions {
+            locale: Locale::PtBr,
+            absolute_path: false,
+        },
+    )
+    .unwrap()
+    .text
+}
+
+fn names_nothing_outside(text: &str) {
+    assert!(text.contains("- ACME-101: não encontrada\n"), "{text}");
+    assert!(!text.contains("secret") && !text.contains("away"), "{text}");
+}
+
+/// The spec a task refers to is found by the name of its folder. `features` leads outside from
+/// the middle of that listing on: no name of the destination gets into the text.
+#[test]
+fn esc_01_ctx_07_features_swapped_during_the_context_gives_no_name() {
+    let t = context_tree();
+    let got = context_of(&t);
+    assert!(got.contains(".specs/features/acme-101-one/\n"), "{got}");
+
+    let (at, away) = (t.features(), t.away.clone());
+    let (before, done) = (t.work.join("before"), Cell::new(false));
+    let hook = swap_hook::install(move |path, _| {
+        if path == at && !done.replace(true) {
+            fs::rename(&at, &before).unwrap();
+            folder_link::make(&away, &at);
+        }
+    });
+    names_nothing_outside(&context_of(&t));
+    drop(hook);
+}
+
+/// A spec folder that leads out of the project is not given as the place of that spec.
+#[test]
+fn esc_01_ctx_07_the_context_does_not_point_to_a_spec_folder_outside() {
+    let t = context_tree();
+    let one = t.spec("acme-101-one");
+    fs::remove_dir_all(&one).unwrap();
+    folder_link::make(&t.away.join("acme-101-secret"), &one);
+    names_nothing_outside(&context_of(&t));
 }
