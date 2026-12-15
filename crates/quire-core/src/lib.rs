@@ -27,6 +27,7 @@ pub mod preset;
 pub mod redact;
 pub mod reference_index;
 pub mod refs;
+pub mod reqdiff;
 pub mod scan;
 pub mod scope;
 pub mod search;
