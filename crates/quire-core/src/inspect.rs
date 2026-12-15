@@ -27,11 +27,25 @@ pub struct Found {
     pub kind: LeakKind,
 }
 
-/// `p` in the forms it can take in a text: as is, with `/` and with `\`.
+/// `p` as a person writes it: without the Windows verbatim prefix, which the canonical form of a
+/// folder carries (`\\?\C:\x` is `C:\x`, `\\?\UNC\nas\x` is `\\nas\x`).
+pub(crate) fn plain(p: &Path) -> String {
+    let s = p.to_string_lossy();
+    match s.strip_prefix(r"\\?\UNC\") {
+        Some(rest) => format!(r"\\{rest}"),
+        None => s.strip_prefix(r"\\?\").unwrap_or(&s).to_owned(),
+    }
+}
+
+/// `p` in the forms it can take in a text: as people write it, with `/` and with `\`. The
+/// verbatim form of a drive has the plain one inside it; the one of a network folder does not, so
+/// what follows its prefix is a form too.
 pub fn forms(p: &Path) -> Vec<String> {
     let s = p.to_string_lossy();
-    let s = s.strip_prefix(r"\\?\").unwrap_or(&s).to_owned();
-    let mut out = vec![s.clone(), s.replace('\\', "/"), s.replace('/', "\\")];
+    let mut out = Vec::new();
+    for s in [plain(p), s.strip_prefix(r"\\?\").unwrap_or(&s).to_owned()] {
+        out.extend([s.replace('\\', "/"), s.replace('/', "\\"), s]);
+    }
     out.retain(|f| f.len() > 3);
     out.sort();
     out.dedup();
@@ -67,4 +81,21 @@ pub fn find(text: &str, needles: &[(LeakKind, String)]) -> Vec<Found> {
     }
     taken.sort_by_key(|f| f.start);
     taken
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn plain_is_a_path_that_opens() {
+        for (path, want) in [
+            (r"\\?\C:\acme\wt", r"C:\acme\wt"),
+            (r"\\?\UNC\nas\acme\wt", r"\\nas\acme\wt"),
+            (r"\\nas\acme\wt", r"\\nas\acme\wt"),
+            ("/acme/wt", "/acme/wt"),
+        ] {
+            assert_eq!(plain(Path::new(path)), want);
+        }
+    }
 }

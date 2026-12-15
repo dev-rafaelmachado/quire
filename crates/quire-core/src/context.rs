@@ -24,7 +24,7 @@ use thiserror::Error;
 use crate::criteria::{self, Criteria, Criterion};
 use crate::fingerprint::Fingerprint;
 use crate::index::{self, InstanceMeta};
-use crate::inspect::LeakKind;
+use crate::inspect::{self, LeakKind};
 use crate::parse::{self, Fence, TasksDoc};
 use crate::preset::{Preset, TasksGrammar};
 use crate::redact::{self, Hidden, HiddenKind, Known};
@@ -956,8 +956,7 @@ pub fn build(
     let (body, body_hidden) = redact::redact(body, known, |k| l.mark(k));
     let mut text = head;
     if options.absolute_path {
-        let path = src.worktree.to_string_lossy();
-        let path = path.strip_prefix(r"\\?\").unwrap_or(&path);
+        let path = inspect::plain(src.worktree);
         text.push_str(&format!("{}: {path}\n", l.absolute));
     }
     text.push_str(&body);
