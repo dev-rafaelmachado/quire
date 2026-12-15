@@ -123,12 +123,12 @@ describe("range and steps (ZOM-02)", () => {
     await flush();
     expect(webviewZoom.mock.calls.map(([f]) => f)).toEqual([1.1, 1.2, 1.3, 1.4, 1.5, 1.6, 1.7, 1.8, 1.9, 2]);
     const writes = updateNavigation.mock.calls.length;
-    act(() => useZoom.setState({ notice: null }));
+    const before = useZoom.getState();
     // At 200%: taken (so the webview never zooms on its own), but nothing happens.
     expect(press("=", "Equal")).toBe(true);
     expect(press("+", "NumpadAdd")).toBe(true);
     expect(percent()).toBe(200);
-    expect(useZoom.getState().notice).toBeNull();
+    expect(useZoom.getState()).toBe(before);
     await flush();
     expect(webviewZoom).toHaveBeenCalledTimes(10);
     expect(updateNavigation).toHaveBeenCalledTimes(writes);
