@@ -504,6 +504,7 @@ export const en: Catalog = {
     write_read_only: "the file is read-only",
     write_foreign_owner: "the file belongs to another user",
     write_unreliable_fs: "writing is off on this file system (\\\\wsl$, DrvFs or 9p) until an atomic replace is verified",
+    write_no_exclusive_create: "this disk has no safe way to create a new file without risking one that already exists; nothing was created. Create the file with another program and open it here",
     write_conflict: "the file changed on disk",
     write_in_use: "the file is in use by another program",
     write_io: "disk write error; the original was not changed",

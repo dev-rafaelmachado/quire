@@ -502,6 +502,7 @@ export const ptBR = {
     write_read_only: "o arquivo é somente leitura",
     write_foreign_owner: "o arquivo pertence a outro usuário",
     write_unreliable_fs: "escrita desativada neste sistema de arquivos (\\\\wsl$, DrvFs ou 9p) até a troca atômica ser verificada",
+    write_no_exclusive_create: "este disco não oferece um modo seguro de criar um arquivo novo sem arriscar um que já exista; nada foi criado. Crie o arquivo em outro programa e abra-o aqui",
     write_conflict: "o arquivo mudou no disco",
     write_in_use: "o arquivo está em uso por outro programa",
     write_io: "erro de escrita no disco; o original não foi alterado",
