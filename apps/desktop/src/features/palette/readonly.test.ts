@@ -12,6 +12,7 @@ import type { ProjectSummary, SearchResults, SpecDetail } from "../../lib/ipc";
  *  counted as writers on purpose. Kept in step with `bindings.ts` by the last test. */
 const WRITERS = [
   "setConfig",
+  "reloadConfig",
   "startScan",
   "exportSave",
   "exportImage",
@@ -75,6 +76,9 @@ const READERS = [
   "changedSummary",
   "triageQueue",
   "externalLink",
+  "copyContext",
+  "copyContextCurrent",
+  "compareRequirements",
 ];
 
 const calls: string[] = [];

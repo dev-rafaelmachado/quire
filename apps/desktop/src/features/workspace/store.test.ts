@@ -4,8 +4,8 @@ type Handler = (e: { payload: unknown }) => void;
 const handlers: Record<string, Handler> = {};
 const calls: string[] = [];
 let lists: unknown[][] = [];
-const OFF = { repos: 0, native: 0, polled: 0, pollIntervalMs: 3000, fallbacks: [], error: null };
-const ON = { repos: 5, native: 10, polled: 0, pollIntervalMs: 3000, fallbacks: [], error: null };
+const OFF = { repos: 0, native: 0, polled: 0, pollIntervalMs: 3000, fallbacks: [], refused: [], error: null };
+const ON = { repos: 5, native: 10, polled: 0, pollIntervalMs: 3000, fallbacks: [], refused: [], error: null };
 let watchAnswer: () => Promise<unknown> = async () => OFF;
 
 /** A promise to settle by hand, like an IPC answer that arrives late. */

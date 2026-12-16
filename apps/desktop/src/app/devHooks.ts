@@ -5,6 +5,7 @@ import { currentEditor } from "../features/editor/EditorPane";
 import type { EditorHandle } from "../features/editor/codemirror";
 import { useEditor } from "../features/editor/store";
 import { useConflict } from "../features/conflict/store";
+import { useCopyContext } from "../features/copy-context/store";
 import { useExport } from "../features/export/store";
 import { setContentSource, useContent } from "../features/palette/content";
 import { useCompare } from "../features/history/compare";
@@ -22,6 +23,7 @@ import { holdLogs, useLogs } from "../features/logs-view/store";
 import { defaultExpanded, phaseKey } from "../features/tasks-view/model";
 import { useTasks } from "../features/tasks-view/store";
 import { guard, useUnsaved } from "../features/unsaved/store";
+import { setClipboardWriter } from "../lib/clipboard";
 import { devParam } from "../lib/devParams";
 import { t } from "../lib/i18n";
 import { commands, type CopyChanged, type ExternalLink, type SpecStatus, type TasksView } from "../lib/ipc";
@@ -137,7 +139,7 @@ function statusHook(): void {
       return;
     }
     // A later healthy round would clear it: put it back on every update.
-    const watch = s.watch ?? { repos: 1, native: 1, polled: 0, pollIntervalMs: 0, fallbacks: [], error: null };
+    const watch = s.watch ?? { repos: 1, native: 1, polled: 0, pollIntervalMs: 0, fallbacks: [], refused: [], error: null };
     if (watch.error === null) useWorkspace.setState({ watch: { ...watch, error: pretend.watch } });
     // The sidebar footer names the same failure from the last scan's progress.
     if (demo === "indexbusy" && s.scan?.code !== "index_busy") {
@@ -344,7 +346,7 @@ function resumeHook(): void {
 function zoomHook(): void {
   const value = devParam("zoom");
   if (value === null) return;
-  setZoom(Number(value), { save: false, notice: false });
+  setZoom(Number(value), { save: false });
 }
 
 const STATUS_DEMOS = ["statusloading", "statuserror", "statusnotasks", "statusnogates", "statusgatesunreadable", "statuslintunavailable", "statusalldone"] as const;
@@ -390,14 +392,14 @@ function specStatusHook(): void {
       }
       if (which === "statuserror") {
         useSpecStatus.setState({ instanceId: id, status: null, error: { code: "index_busy", message: "index busy: database is locked" } });
-        useProblems.setState({ instanceId: id, report: { problems: [], warnings: [], errorCount: 1, warningCount: 2 }, error: null });
+        useProblems.setState({ instanceId: id, report: { problems: [], warnings: [], files: [], errorCount: 1, warningCount: 2 }, error: null });
         return;
       }
       useSpecStatus.setState({ instanceId: id, status: demoStatus(which), error: null });
       useProblems.setState(
         which === "statuslintunavailable"
           ? { instanceId: id, report: null, error: { code: "index_busy", message: "" } }
-          : { instanceId: id, report: { problems: [], warnings: [], errorCount: 1, warningCount: 2 }, error: null },
+          : { instanceId: id, report: { problems: [], warnings: [], files: [], errorCount: 1, warningCount: 2 }, error: null },
       );
     }, 600);
   });
@@ -618,6 +620,32 @@ function externalHook(): void {
   });
 }
 
+const CONTEXT_DEMOS = ["copied", "copyrefused", "copystale", "copyfail"] as const;
+
+/** `?context=spec|task` (the task with `&tab=tasks.md`): the preview of "Copiar contexto" (SKI-44)
+ *  with the real text, opened by its own button. With `&demo=copied|copyrefused|copystale|copyfail`
+ *  it goes on to that state: "Copiar" with a clipboard that only pretends to take (or refuse) the
+ *  text, the source changed, or a text that could not be built. The system clipboard is never
+ *  written. */
+function contextHook(): void {
+  const kind = devParam("context");
+  if (kind !== "spec" && kind !== "task") return;
+  const demo = CONTEXT_DEMOS.find((d) => d === devParam("demo"));
+  if (demo === "copied") setClipboardWriter(() => Promise.resolve());
+  if (demo === "copyrefused") setClipboardWriter(() => Promise.reject(new Error("demo")));
+  whenSettled(() => {
+    document.querySelector<HTMLElement>(`[data-copy-context="${kind}"]`)?.click();
+    if (!demo) return;
+    const unsubscribe = useCopyContext.subscribe((s) => {
+      if (s.phase !== "ready") return;
+      unsubscribe();
+      if (demo === "copystale") useCopyContext.setState({ stale: true });
+      else if (demo === "copyfail") useCopyContext.setState({ phase: "failed", preview: null, error: DEMO_IO });
+      else void useCopyContext.getState().copy();
+    });
+  });
+}
+
 /** Runs `fn` once the spec is on screen and the window has kept its size for 2 s (the screenshot
  *  script resizes it after launch), like `?click=`. */
 function whenSettled(fn: () => void): void {
@@ -713,6 +741,7 @@ export function startDevHooks(): void {
   statusHook();
   exportHook();
   compareHook();
+  contextHook();
   usesHook();
   problemsHook();
   historyHook();

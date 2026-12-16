@@ -1,9 +1,10 @@
-import { Ban, ChevronDown, ChevronRight, CircleCheck, CircleX, Clock, Eye, EyeOff, FilePen, FileX, FolderX, GitCompare, Info, RefreshCw, Settings, ShieldQuestion, SkipForward, TriangleAlert, Undo2, UserRound, X } from "lucide-react";
+import { Ban, ChevronDown, ChevronRight, ChevronUp, CircleCheck, CircleX, Clock, Eye, EyeOff, FilePen, FileX, FolderX, GitCompare, Info, RefreshCw, Settings, ShieldQuestion, SkipForward, TriangleAlert, Undo2, UserRound, X } from "lucide-react";
 import { type KeyboardEvent as ReactKeyboardEvent, type ReactNode, type RefObject, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { useWindowHeight } from "../../app/viewport";
 import { t } from "../../lib/i18n";
-import { type CopyRef, events, type QueueGroupView, type QueueView as View, type SignalKind } from "../../lib/ipc";
-import { Button, Chip, ErrorText, IconButton, Segmented, type SegmentOption, type Tone, cx, tooltipProps } from "../../ui";
+import { errorText } from "../../lib/i18n/errors";
+import { type CmdError, type ConfigView, type CopyRef, events, type QueueGroupView, type QueueView as View, type SignalKind } from "../../lib/ipc";
+import { Button, Chip, ErrorDetail, ErrorText, IconButton, Segmented, type SegmentOption, type Tone, cx, tooltipProps } from "../../ui";
 import { type ItemProps, useRovingFocus } from "../../ui/roving";
 import { SeenBar } from "../seen/SeenBar";
 import { useSeen } from "../seen/store";
@@ -60,8 +61,8 @@ function when(at: number | null, now: number): string {
 /** A row's time. Its row's actions show over its slot on hover and while the focus is in the
  *  row, so the time hides then (it stays in the row's accessible name) instead of peeking out
  *  beside them as a clipped "há". The slot is at least as wide as the actions reach into the row
- *  (`right-1` + two `size-7` buttons + `gap-0.5`, less the row's `px-3`: 3.125rem), so they never
- *  cover the reason either; hiding keeps the slot, so nothing moves (T23). */
+ *  (`right-7` + two `size-7` buttons + `gap-0.5`, less the row's `px-3` and its arrow: 3.125rem),
+ *  so they never cover the reason either; hiding keeps the slot, so nothing moves (T23). */
 function RowTime({ at, now }: { at: number | null; now: number }) {
   return (
     <span data-row-time className="min-w-[3.125rem] flex-none text-right text-xs text-muted group-focus-within/row:invisible group-hover/row:invisible">
@@ -179,8 +180,8 @@ function Filters({ view, projectRef }: { view: View; projectRef: RefObject<HTMLB
 function Banners({ view }: { view: View }) {
   const failedRoots = view.roots.filter((r) => r.error !== null);
   const failures = [
-    ...failedRoots.map((r) => ({ path: r.path, message: r.error?.message ?? "" })),
-    ...view.pathErrors.filter((e) => !failedRoots.some((r) => r.path === e.path)).map((e) => ({ path: e.path, message: e.message })),
+    ...failedRoots.map((r) => ({ path: r.path, message: errorText({ code: r.error?.code ?? "" }) })),
+    ...view.pathErrors.filter((e) => !failedRoots.some((r) => r.path === e.path)).map((e) => ({ path: e.path, message: errorText(e) })),
   ];
   return (
     <>
@@ -254,6 +255,14 @@ function rowTip(row: Row): string | undefined {
   return undefined;
 }
 
+/** What the row does, at its end (FIL-01): an arrow to the right opens something else; one up or
+ *  down shows and hides the versions below. Beside both lines and before the row's actions, which
+ *  never cover it. The row's name and `aria-expanded` already say it. */
+function RowArrow({ expanded }: { expanded: boolean | undefined }) {
+  const Icon = expanded === undefined ? ChevronRight : expanded ? ChevronUp : ChevronDown;
+  return <Icon aria-hidden="true" data-row-arrow={expanded === undefined ? "open" : expanded ? "collapse" : "expand"} className="size-4 flex-none text-muted" />;
+}
+
 function RowButton({
   row,
   item,
@@ -289,9 +298,10 @@ function RowButton({
       data-row={row.id}
       onClick={() => (onOpen ? onOpen() : void open(row))}
       {...tooltipProps(rowTip(row))}
-      className="flex w-full flex-col gap-0.5 rounded-[var(--radius-md)] px-3 py-2 text-left hover:bg-raise focus-visible:bg-raise"
+      className="flex w-full items-center gap-2 rounded-[var(--radius-md)] px-3 py-2 text-left hover:bg-raise focus-visible:bg-raise"
     >
-      {children}
+      <span className="flex min-w-0 flex-1 flex-col gap-0.5">{children}</span>
+      <RowArrow expanded={controls?.expanded} />
     </button>
   );
 }
@@ -307,7 +317,8 @@ interface RowAct {
 
 /** "Marcar como visto" and "Pular por agora" (or "Voltar à fila" for a skipped row), shown on
  *  hover and while the focus is in the row (QAC-01), over the time's slot of the first line and
- *  no taller than it reaches (`top-1` + `size-7`, no padding), so the path below stays whole. Seeing a row the core does not clear by
+ *  no taller than it reaches (`top-1` + `size-7`, no padding), so the path below stays whole, and
+ *  before the row's arrow (`right-7`: `right-1` + its `size-4` + `gap-2`). Seeing a row the core does not clear by
  *  seeing keeps its place, marked unavailable, and says why (QAC-04). Only the focused row's
  *  buttons are in the Tab order. */
 function RowActions({ row, act, stop, skipped }: { row: GroupRow; act: RowAct; stop: boolean; skipped: boolean }) {
@@ -320,7 +331,7 @@ function RowActions({ row, act, stop, skipped }: { row: GroupRow; act: RowAct; s
       role="group"
       aria-label={t("queue.actions.group", { subject })}
       data-row-actions
-      className="absolute top-1 right-1 flex items-center gap-0.5 rounded-[var(--radius-md)] bg-raise opacity-0 group-focus-within/row:opacity-100 group-hover/row:opacity-100"
+      className="absolute top-1 right-7 flex items-center gap-0.5 rounded-[var(--radius-md)] bg-raise opacity-0 group-focus-within/row:opacity-100 group-hover/row:opacity-100"
     >
       {skipped ? null : blocked === null ? (
         <IconButton label={t("queue.actions.markSeen", { subject })} tip={t("queue.actions.markSeenTip", { keys: keysText("queueSeen") })} icon={<Eye className="size-4" />} aria-keyshortcuts={SEEN_KEY} tabIndex={tabIndex} onClick={act.seen} />
@@ -336,7 +347,7 @@ function RowActions({ row, act, stop, skipped }: { row: GroupRow; act: RowAct; s
             data-no-seen={blocked}
             tabIndex={tabIndex}
             onClick={act.seen}
-            className="cursor-default text-faint hover:bg-transparent hover:text-faint"
+            className="cursor-default hover:bg-transparent"
           />
           <span id={whyId} className="sr-only">
             {t(`queue.actions.why.${blocked}`)}
@@ -369,6 +380,9 @@ function ActionItem({ row, act, item, skipped, children }: { row: GroupRow; act:
     </li>
   );
 }
+
+/** Room left between the versions just shown and the status bar (LZO-05). */
+const PICKER_ROOM = 16;
 
 /** Three or more versions of a spec (A2b): two of them to compare, picked with their boxes (two
  *  at most, the oldest pick gives way, as in the history), or one copy opened as it is. The
@@ -422,8 +436,26 @@ function GroupRows({ group, rows, item, act, now }: { group: QueueGroupView; row
   const expanded = useQueue((s) => s.expanded[groupId(group)] === true);
   const opening = useQueue((s) => s.opening);
   const pickerId = useId();
+  const list = useRef<HTMLUListElement>(null);
+  const wasExpanded = useRef(expanded);
+  // The versions just shown may start below the fold or end right at the status bar, which cut
+  // "Comparar as duas" at 960x600 (LZO-05). Only when the row opens them: coming back to the queue
+  // restores the scroll it had (QUE-02).
+  useLayoutEffect(() => {
+    const opened = expanded && !wasExpanded.current;
+    wasExpanded.current = expanded;
+    if (!opened) return;
+    const picker = document.getElementById(pickerId);
+    const scroller = list.current?.closest<HTMLElement>("[data-queue-scroller]");
+    if (!picker || !scroller) return;
+    const box = scroller.getBoundingClientRect();
+    const past = picker.getBoundingClientRect().bottom + PICKER_ROOM - box.bottom;
+    // The row itself, above its versions, never scrolls out of sight.
+    const above = (picker.parentElement ?? picker).getBoundingClientRect().top - box.top;
+    if (past > 0) scroller.scrollTop += Math.max(0, Math.min(past, above));
+  }, [expanded, pickerId]);
   return (
-    <ul className="m-0 flex list-none flex-col p-0">
+    <ul ref={list} className="m-0 flex list-none flex-col p-0">
       {rows.map((row) => {
         const acts = act(row);
         const choose = row.type === "diverged" && !row.divergence.pair;
@@ -791,6 +823,52 @@ function Body({ view, split, projectRef }: { view: View; split: Split; projectRe
   );
 }
 
+/** In place of the queue when config.toml was not read (MSG-01): the folders are unknown, which is
+ *  not the same as having none. The line is shown only when the core could tell it. */
+function ConfigUnread({ config, error, onRead }: { config: ConfigView; error: CmdError; onRead: () => void }) {
+  const [reading, setReading] = useState(false);
+  const [stillFailing, setStillFailing] = useState(false);
+  const retry = async () => {
+    setReading(true);
+    setStillFailing(false);
+    // The last answer is about no folder at all: it must not show while the new one comes.
+    useQueue.setState({ view: null, answered: false });
+    const read = await useWorkspace.getState().reloadConfig();
+    void useQueue.getState().load();
+    if (read) {
+      onRead();
+      return;
+    }
+    setReading(false);
+    setStillFailing(true);
+  };
+  return (
+    <Centered icon={<FileX aria-hidden="true" className="size-8 text-err" />} title={t("queue.configTitle")}>
+      <div role="alert" className="flex max-w-full flex-col items-center gap-1 text-[12.5px]">
+        <p className="m-0">{t("errors.cause", { cause: errorText(error) })}</p>
+        {config.path ? (
+          <p className="m-0 text-muted">
+            <span className="font-code text-xs break-all">{config.path}</span>
+            {config.errorAt ? <>, {t("queue.configPosition", { line: config.errorAt.line, column: config.errorAt.column })}</> : null}
+          </p>
+        ) : null}
+        <ErrorDetail error={error} />
+      </div>
+      {config.path ? (
+        <>
+          <p className="m-0 text-[12.5px] text-muted">{t("queue.configHint")}</p>
+          <Button className="mt-2" icon={<RefreshCw aria-hidden="true" className="size-3.5" />} aria-disabled={reading} onClick={() => (reading ? undefined : void retry())}>
+            {t("queue.retry")}
+          </Button>
+        </>
+      ) : null}
+      <p role="status" className="m-0 text-[12.5px] text-muted">
+        {stillFailing ? t("queue.configStillFailing") : null}
+      </p>
+    </Centered>
+  );
+}
+
 /** The home screen with no spec open (A2b): what needs the author, grouped by spec. `before` is
  *  where "Continuar" and the recent specs go (A2c). */
 export function QueueView({ before }: { before?: ReactNode }) {
@@ -842,19 +920,24 @@ export function QueueView({ before }: { before?: ReactNode }) {
   const pending = useQueueActions((s) => s.pending);
   const split = view ? splitRows(view, skips, pending) : null;
   const noWorkspace = view ? view.roots.length === 0 : config !== null && config.scanPaths.length === 0;
+  const configError = config?.error ?? null;
+  const title = useRef<HTMLHeadingElement>(null);
   const groups = split?.groups.length ?? 0;
   const compact = useHomeFit() === "compact";
   return (
-    <div ref={scroller} className="min-h-0 flex-1 overflow-y-auto" onScroll={(e) => useQueue.getState().setScrollTop(e.currentTarget.scrollTop)}>
+    <div ref={scroller} data-queue-scroller className="min-h-0 flex-1 overflow-y-auto" onScroll={(e) => useQueue.getState().setScrollTop(e.currentTarget.scrollTop)}>
       <section aria-labelledby="queue-title" className={cx("mx-auto max-w-[880px] px-10 pb-24", compact ? "pt-5" : "pt-8")}>
-        {before}
+        {/* Without the config no copy is known, so the visits kept would look gone. */}
+        {configError ? null : before}
         <header className="flex items-baseline gap-3">
-          <h1 id="queue-title" className="m-0 text-lg font-semibold">
+          <h1 ref={title} id="queue-title" tabIndex={-1} className="m-0 text-lg font-semibold">
             {t("queue.title")}
           </h1>
-          {view && !noWorkspace && groups > 0 ? <span className="text-[12.5px] text-muted">{t("queue.count", { n: groups })}</span> : null}
+          {view && !configError && !noWorkspace && groups > 0 ? <span className="text-[12.5px] text-muted">{t("queue.count", { n: groups })}</span> : null}
         </header>
-        {noWorkspace ? (
+        {config && configError ? (
+          <ConfigUnread config={config} error={configError} onRead={() => title.current?.focus()} />
+        ) : noWorkspace ? (
           <Centered icon={<FolderX aria-hidden="true" className="size-8 text-faint" />} title={t("queue.noWorkspaceTitle")}>
             <p className="m-0 text-[12.5px] text-muted">{t("queue.noWorkspaceHint")}</p>
             <Button className="mt-2" icon={<Settings aria-hidden="true" className="size-3.5" />} onClick={openPreferences}>

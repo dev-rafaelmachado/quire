@@ -34,7 +34,7 @@ function read(over: Partial<SpecStatus> = {}): SpecStatus {
 }
 
 function lint(errors: number, warnings: number): LintReport {
-  return { problems: [], warnings: [], errorCount: errors, warningCount: warnings };
+  return { problems: [], warnings: [], files: [], errorCount: errors, warningCount: warnings };
 }
 
 function detail(over: Partial<SpecDetail> = {}): SpecDetail {
@@ -312,6 +312,12 @@ describe("status strip", () => {
     expect(strip().textContent).toContain("Próxima T8");
     cleanup();
 
+    // MSG-04: what Quire refused comes as a code, and is said in words.
+    show(read({ tasks: { kind: "unreadable", reason: "special_file" }, gate: { kind: "unreadable", reason: "special_file" } }), lint(0, 0));
+    expect(screen.getByRole("button", { name: "gates.jsonl ilegível: arquivo especial, não lido. Abrir o gates.jsonl" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: /tasks\.md.*arquivo especial, não lido/ })).toBeTruthy();
+    cleanup();
+
     show(read(), null, { code: "index_busy", message: "" });
     expect(strip().textContent).toContain("lint indisponível");
     expect(strip().textContent).toContain("Próxima T8");
@@ -391,14 +397,21 @@ describe("spec header", () => {
     useSpecStatus.setState({ instanceId: 9, status: read(), error: null });
     render(<SpecHeader detail={detail()} />);
     const more = screen.getByRole("button", { name: "Mais ações" });
+    const copy = screen.getByRole("button", { name: "Copiar contexto da spec" });
+    // Right before "···" (SKI-44).
+    expect(copy.nextElementSibling?.contains(more)).toBe(true);
     const group = more.closest("div.ml-auto") as HTMLElement;
     expect(group.className).toContain("max-w-full");
     expect(group.className).toContain("flex-wrap");
     expect(group.className).not.toContain("flex-none");
     for (const button of within(group).getAllByRole("button")) {
       expect(tipOf(button)).toBeTruthy();
-      // The text actions shrink to an ellipsis; "···" is an icon of fixed size.
-      if (button !== more) {
+      // The text actions shrink to an ellipsis; "Copiar contexto da spec" and "···" are icons of
+      // fixed size.
+      if (button === copy) {
+        expect(button.className).toContain("flex-none");
+        expect(button.textContent).toBe("");
+      } else if (button !== more) {
         expect(button.className).toContain("min-w-0");
         expect(button.querySelector(".truncate")).not.toBeNull();
       }

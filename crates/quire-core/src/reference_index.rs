@@ -5,13 +5,15 @@
 //! reference points to depends on the instance and on the disk now, so it is resolved when asked.
 //! `STATE.md` files are documents of their repository root (`state_docs`), outside any spec.
 
-use std::collections::{BTreeMap, HashSet};
+use std::collections::btree_map::{BTreeMap, Entry};
 use std::path::Path;
 
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::Serialize;
 
 use crate::error::IndexError;
+use crate::index::{copies_of, copy_to_open};
+use crate::model;
 use crate::refs::{self, Broken, FileRole, Occurrence, RefKind, Role, TokenClass};
 
 pub(crate) const SCHEMA: &str = "
@@ -94,7 +96,7 @@ pub enum TargetKind {
 pub struct SpecLink {
     #[cfg_attr(feature = "specta", specta(type = u32))]
     pub spec_id: i64,
-    /// The copy to open: the most recently modified one (DUP-04).
+    /// The copy to open: the spec's default one (DUP-04, DEF-04).
     #[cfg_attr(feature = "specta", specta(type = u32))]
     pub instance_id: i64,
     #[cfg_attr(feature = "specta", specta(type = u32))]
@@ -299,8 +301,7 @@ fn specs_with_key(
 ) -> Result<Vec<SpecLink>, IndexError> {
     let mut stmt = conn
         .prepare_cached(
-            "SELECT s.id, s.folder, s.issue_key, p.id, COALESCE(p.alias, p.name),
-                    (SELECT i.id FROM instances i WHERE i.spec_id = s.id ORDER BY i.mtime DESC, i.path LIMIT 1)
+            "SELECT s.id, s.folder, s.issue_key, p.id, COALESCE(p.alias, p.name)
              FROM specs s JOIN projects p ON p.id = s.project_id
              WHERE s.issue_key = ?1 ORDER BY p.id, s.folder",
         )
@@ -313,13 +314,14 @@ fn specs_with_key(
                 issue_key: r.get(2)?,
                 project_id: r.get(3)?,
                 project: r.get(4)?,
-                instance_id: r.get::<_, Option<i64>>(5)?.unwrap_or(0),
+                instance_id: 0,
                 other_project: false,
             })
         })
         .map_err(sql)?;
     let mut links: Vec<SpecLink> = rows.collect::<Result<_, _>>().map_err(sql)?;
     for l in &mut links {
+        l.instance_id = copy_to_open(&copies_of(conn, l.spec_id)?, |_| true).unwrap_or(0);
         l.other_project = l.project_id != from_project;
     }
     Ok(refs::same_project_first(links, |l| !l.other_project))
@@ -524,7 +526,7 @@ fn uses(
          FROM refs r JOIN file_docs f ON f.doc_id = r.doc_id JOIN instances i ON i.id = f.instance_id
          JOIN specs s ON s.id = i.spec_id JOIN projects p ON p.id = s.project_id
          WHERE r.kind IN ({kinds}) AND r.key = ?1 AND {scope} = ?2
-         ORDER BY s.id, f.name, r.line, i.mtime DESC, i.id"
+         ORDER BY s.id, f.name, r.line, i.id"
     );
     let mut stmt = conn.prepare_cached(&q).map_err(sql)?;
     let rows = stmt
@@ -547,33 +549,52 @@ fn uses(
     rows.collect::<Result<_, _>>().map_err(sql)
 }
 
-/// Turns rows into uses, one per (spec, file, line): identical copies are shown once.
-fn to_uses(rows: Vec<UseRow>, from_project: i64, skip: impl Fn(&UseRow) -> bool) -> Vec<RefUse> {
-    let mut seen = HashSet::new();
+/// Turns rows into uses, one per (spec, file, line): identical copies are shown once, and the
+/// use opens the default copy among those that have it (DEF-04).
+fn to_uses(
+    conn: &Connection,
+    mut rows: Vec<UseRow>,
+    from_project: i64,
+    skip: impl Fn(&UseRow) -> bool,
+) -> Result<Vec<RefUse>, IndexError> {
+    rows.retain(|r| !skip(r));
+    let mut copies: BTreeMap<i64, Vec<(i64, model::Instance)>> = BTreeMap::new();
     let mut out: Vec<RefUse> = Vec::new();
-    for r in rows {
-        if skip(&r) || !seen.insert((r.spec_id, r.name.clone(), r.line)) {
+    // `uses` orders the rows by spec, file and line, so the copies of one use are together.
+    for same_use in
+        rows.chunk_by(|a, b| (a.spec_id, &a.name, a.line) == (b.spec_id, &b.name, b.line))
+    {
+        let Some(first) = same_use.first() else {
             continue;
-        }
+        };
+        let of_spec = match copies.entry(first.spec_id) {
+            Entry::Occupied(e) => e.into_mut(),
+            Entry::Vacant(e) => e.insert(copies_of(conn, first.spec_id)?),
+        };
+        let open = copy_to_open(of_spec, |id| same_use.iter().any(|r| r.instance_id == id));
+        let r = same_use
+            .iter()
+            .find(|r| Some(r.instance_id) == open)
+            .unwrap_or(first);
         let line = usize::try_from(r.line).unwrap_or(0);
         out.push(RefUse {
             spec_id: Some(r.spec_id),
             instance_id: Some(r.instance_id),
-            folder: Some(r.folder),
-            issue_key: r.issue_key,
+            folder: Some(r.folder.clone()),
+            issue_key: r.issue_key.clone(),
             other_project: r.project_id != from_project,
-            project: r.project,
+            project: r.project.clone(),
             text: line_text(
                 Path::new(&r.repo_root),
                 &Path::new(&r.path).join(&r.name),
                 line,
             ),
-            file: r.name,
+            file: r.name.clone(),
             line: n32(line),
             definition: r.role == 0,
         });
     }
-    out
+    Ok(out)
 }
 
 /// "Referenciado em" (REF-05): where `key` is defined and cited, grouped by spec and ordered
@@ -604,7 +625,7 @@ pub(crate) fn referenced_by(
                 "i.id",
                 inst.id,
             )?;
-            to_uses(rows, inst.project_id, |_| false)
+            to_uses(conn, rows, inst.project_id, |_| false)?
         }
         UsedKind::Decision => {
             let rows = uses(
@@ -614,7 +635,7 @@ pub(crate) fn referenced_by(
                 "s.project_id",
                 inst.project_id,
             )?;
-            let mut v = to_uses(rows, inst.project_id, |_| false);
+            let mut v = to_uses(conn, rows, inst.project_id, |_| false)?;
             // The STATE.md of the instance's repository: definitions and uses.
             let doc: Option<i64> = conn
                 .query_row(
@@ -652,14 +673,13 @@ pub(crate) fn referenced_by(
             let rows = uses(conn, &[RefKind::Token as i64], &key.to_uppercase(), "1", 1)?;
             let mut defines: BTreeMap<i64, bool> = BTreeMap::new();
             for r in &rows {
-                if let std::collections::btree_map::Entry::Vacant(e) = defines.entry(r.instance_id)
-                {
+                if let Entry::Vacant(e) = defines.entry(r.instance_id) {
                     e.insert(requirement_defs(conn, r.instance_id)?.contains_key(key));
                 }
             }
-            to_uses(rows, inst.project_id, |r| {
+            to_uses(conn, rows, inst.project_id, |r| {
                 r.spec_id == inst.spec_id || defines.get(&r.instance_id).copied().unwrap_or(false)
-            })
+            })?
         }
     };
     out.sort_by(|a, b| {

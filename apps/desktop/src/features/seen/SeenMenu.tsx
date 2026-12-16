@@ -73,7 +73,7 @@ export function SeenMenu({ detail }: { detail: SpecDetail }) {
           setStart(e.key === "ArrowDown" ? "first" : "last");
           setOpen(true);
         }}
-        className="inline-flex min-w-0 max-w-full items-center gap-1 text-[12px] text-muted underline hover:text-acc disabled:opacity-60"
+        className="inline-flex min-w-0 max-w-full items-center gap-1 text-[12px] text-muted underline hover:text-acc disabled:text-line-strong"
       >
         <Eye aria-hidden="true" className="size-3.5 flex-none" />
         <span className="truncate">{t("seen.menu")}</span>

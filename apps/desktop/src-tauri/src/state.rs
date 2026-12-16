@@ -3,15 +3,33 @@
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, RwLock};
 
-use quire_core::{Config, Index};
+use quire_core::{Config, ConfigError, Index};
 
 use crate::commands::{CmdError, err};
+use crate::start_error::{StartError, StartFailure};
+
+/// Why `config.toml` was not read, and where in it (1-based line and column) when that is known.
+#[derive(Debug, Clone)]
+pub struct ConfigFailure {
+    pub error: CmdError,
+    pub at: Option<(usize, usize)>,
+}
+
+impl From<ConfigError> for ConfigFailure {
+    fn from(e: ConfigError) -> Self {
+        Self {
+            error: err(e.code(), &e),
+            at: e.position(),
+        }
+    }
+}
 
 pub struct AppState {
     pub config: RwLock<Config>,
     pub config_path: Option<PathBuf>,
-    /// Set when `config.toml` could not be read; the app runs with defaults and shows it.
-    pub config_error: Option<CmdError>,
+    /// Set when `config.toml` could not be read; the app runs with defaults and shows it, until
+    /// `reload_config` reads the file (MSG-01).
+    pub config_error: RwLock<Option<ConfigFailure>>,
     pub index_path: PathBuf,
     /// Connection used by queries; reconciliation opens its own (WAL allows both).
     pub index: Mutex<Index>,
@@ -35,7 +53,7 @@ impl AppState {
     /// Loads config and opens the cache. `QUIRE_CONFIG` and `QUIRE_INDEX` override the default
     /// locations (A2), which is how the fixtures and tests run.
     #[cfg_attr(test, allow(dead_code))]
-    pub fn load() -> Result<Self, String> {
+    pub fn load() -> Result<Self, StartFailure> {
         Self::from_env(
             std::env::var_os("QUIRE_CONFIG"),
             std::env::var_os("QUIRE_INDEX"),
@@ -49,14 +67,17 @@ impl AppState {
     pub fn from_env(
         config_var: Option<std::ffi::OsString>,
         index_var: Option<std::ffi::OsString>,
-    ) -> Result<Self, String> {
+    ) -> Result<Self, StartFailure> {
         let (config_path, refused) = match config_var.map(PathBuf::from) {
             Some(p) if !p.is_absolute() => (
                 None,
-                Some(err(
-                    "config_env_relative",
-                    format!("QUIRE_CONFIG must be an absolute path, got {}", p.display()),
-                )),
+                Some(ConfigFailure {
+                    error: err(
+                        "config_env_relative",
+                        format!("QUIRE_CONFIG must be an absolute path, got {}", p.display()),
+                    ),
+                    at: None,
+                }),
             ),
             Some(p) => (Some(p), None),
             None => (Config::default_path(), None),
@@ -64,29 +85,39 @@ impl AppState {
         let (config, config_error) = match (refused, config_path.as_deref().map(Config::load)) {
             (Some(e), _) => (Config::default(), Some(e)),
             (None, Some(Ok(c))) => (c, None),
-            (None, Some(Err(e))) => (Config::default(), Some(err(e.code(), &e))),
+            (None, Some(Err(e))) => (Config::default(), Some(e.into())),
             (None, None) => (Config::default(), None),
         };
-        let index_path = match index_var.map(PathBuf::from) {
-            Some(p) => check_index_path(p)?,
-            None => Index::default_path().ok_or("no data directory for the index cache")?,
-        };
-        Self::new(config, config_path, config_error, index_path)
+        let language = config.language.clone();
+        let theme = config.theme.map(|t| t.as_str().to_owned());
+        match index_var.map(PathBuf::from) {
+            Some(p) => check_index_path(p),
+            None => Index::default_path().ok_or(StartError::NoDataDir),
+        }
+        .and_then(|index_path| Self::new(config, config_path, config_error, index_path))
+        .map_err(|error| StartFailure {
+            error: Box::new(error),
+            language,
+            theme,
+        })
     }
 
     pub fn new(
         config: Config,
         config_path: Option<PathBuf>,
-        config_error: Option<CmdError>,
+        config_error: Option<ConfigFailure>,
         index_path: PathBuf,
-    ) -> Result<Self, String> {
-        let index = Index::open(&index_path).map_err(|e| e.to_string())?;
+    ) -> Result<Self, StartError> {
+        let index = Index::open(&index_path).map_err(|e| StartError::IndexOpen {
+            path: index_path.clone(),
+            message: e.to_string(),
+        })?;
         let user_state =
             crate::user_state::UserState::open(&quire_core::userstate::dir_for(&index_path));
         Ok(Self {
             config: RwLock::new(config),
             config_path,
-            config_error,
+            config_error: RwLock::new(config_error),
             index_path,
             index: Mutex::new(index),
             live: crate::live::Live::default(),
@@ -97,6 +128,13 @@ impl AppState {
             user_state,
             external: crate::external::Grants::default(),
         })
+    }
+
+    pub fn config_failure(&self) -> Option<ConfigFailure> {
+        self.config_error
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone()
     }
 }
 
@@ -110,49 +148,44 @@ impl AppState {
 /// default location; the `user-state` folder and its files then get an access list for the
 /// user alone, wherever they are (USR-04, `userstate::ensure_dir`). Nothing is created before
 /// these checks.
-pub fn check_index_path(path: PathBuf) -> Result<PathBuf, String> {
+pub fn check_index_path(path: PathBuf) -> Result<PathBuf, StartError> {
     if !path.is_absolute() {
-        return Err(format!(
-            "QUIRE_INDEX must be an absolute path, got {}",
-            path.display()
-        ));
+        return Err(StartError::IndexRelative { path });
     }
     if path.components().any(|c| c.as_os_str() == ".specs") {
-        return Err(format!(
-            "QUIRE_INDEX must not be inside a .specs folder: {}",
-            path.display()
-        ));
+        return Err(StartError::IndexInSpecs { path, real: None });
     }
     let state_dir = quire_core::userstate::dir_for(&path);
     let mut targets = vec![path.clone(), state_dir.clone()];
     if let Ok(entries) = std::fs::read_dir(&state_dir) {
         targets.extend(entries.flatten().map(|e| e.path()));
     }
-    for target in &targets {
-        let real = resolve(target)
-            .map_err(|e| format!("QUIRE_INDEX cannot be resolved: {}: {e}", target.display()))?;
+    for target in targets {
+        let real = match resolve(&target) {
+            Ok(real) => real,
+            Err(e) => {
+                return Err(StartError::IndexUnresolved {
+                    path: target,
+                    message: e.to_string(),
+                });
+            }
+        };
         if real.components().any(|c| c.as_os_str() == ".specs") {
-            return Err(format!(
-                "QUIRE_INDEX must not be inside a .specs folder: {} leads to {}",
-                path.display(),
-                real.display()
-            ));
+            return Err(StartError::IndexInSpecs {
+                path,
+                real: Some(real),
+            });
         }
-        if let Some(repo) = git_worktree_of(&real) {
-            return Err(format!(
-                "QUIRE_INDEX must not be inside a git repository, where a commit could take \
-                 the local state (copies of the specs you read) along: {} is inside {}",
-                real.display(),
-                repo.display()
-            ));
+        if let Some(repository) = git_worktree_of(&real).map(Path::to_path_buf) {
+            return Err(StartError::IndexInRepository {
+                path,
+                real,
+                repository,
+            });
         }
         #[cfg(windows)]
         if !inside_profile(&real) {
-            return Err(format!(
-                "QUIRE_INDEX must be inside your user profile folder, whose permissions keep \
-                 the local state private: {}",
-                real.display()
-            ));
+            return Err(StartError::IndexOutsideProfile { path, real });
         }
     }
     Ok(path)
@@ -213,15 +246,23 @@ mod tests {
     use std::path::Path;
 
     use super::AppState;
+    use crate::start_error::StartFailure;
 
     /// Starts the shell on a config in `tmp` and the custom index `index`.
-    fn start(tmp: &Path, index: &Path) -> Result<AppState, String> {
+    fn start(tmp: &Path, index: &Path) -> Result<AppState, StartFailure> {
         let cfg = tmp.join("quire.toml");
         fs::write(&cfg, "scan_paths = []\n").unwrap();
         AppState::from_env(
             Some(cfg.into_os_string()),
             Some(index.as_os_str().to_owned()),
         )
+    }
+
+    /// The code the window translates and the English text of the terminal.
+    fn assert_refused(failure: &StartFailure, code: &str, text: &str) {
+        assert_eq!(failure.error.code(), code);
+        let said = failure.error.to_string();
+        assert!(said.contains(text), "{said}");
     }
 
     /// A folder with a `.git` folder, as `git init` leaves it.
@@ -247,13 +288,62 @@ mod tests {
             let err = start(tmp.path(), &cache.join("index.sqlite"))
                 .err()
                 .unwrap();
-            assert!(err.contains("git repository"), "{err}");
+            assert_refused(&err, "index_env_in_repository", "git repository");
             assert!(
                 !cache.exists(),
                 "nothing may be created in {}",
                 root.display()
             );
         }
+    }
+
+    #[test]
+    fn a_relative_index_or_one_inside_specs_is_explained_in_the_language_of_the_config() {
+        // MSG-02: what the window needs, and nothing created in the refused place.
+        let tmp = tempfile::tempdir().unwrap();
+        let cfg = tmp.path().join("quire.toml");
+        fs::write(&cfg, "language = \"en\"\ntheme = \"light\"\n").unwrap();
+        let relative = Path::new("quire-msg-02").join("index.sqlite");
+        let specs = tmp.path().join(".specs");
+        for (index, code) in [
+            (relative.clone(), "index_env_relative"),
+            (specs.join("index.sqlite"), "index_env_in_specs"),
+        ] {
+            let view = AppState::from_env(
+                Some(cfg.clone().into_os_string()),
+                Some(index.clone().into_os_string()),
+            )
+            .err()
+            .unwrap()
+            .view();
+            assert_eq!(view.error.code, code);
+            assert_eq!(view.path, Some(index.display().to_string()));
+            assert_eq!(view.place, None);
+            assert_eq!(view.language.as_deref(), Some("en"));
+            assert_eq!(view.theme.as_deref(), Some("light"));
+        }
+        assert!(!specs.exists() && !relative.parent().unwrap().exists());
+    }
+
+    #[test]
+    fn an_index_that_cannot_be_opened_is_explained_too() {
+        let tmp = tempfile::tempdir().unwrap();
+        let file = tmp.path().join("notes.txt");
+        fs::write(&file, "kept").unwrap();
+        let index = file.join("index.sqlite");
+        let view = AppState::new(Default::default(), None, None, index)
+            .err()
+            .map(|error| {
+                StartFailure {
+                    error: Box::new(error),
+                    language: None,
+                    theme: None,
+                }
+                .view()
+            })
+            .unwrap();
+        assert_eq!(view.error.code, "index_open");
+        assert_eq!(fs::read_to_string(&file).unwrap(), "kept");
     }
 
     #[test]
@@ -280,7 +370,7 @@ mod tests {
         let err = start(tmp.path(), &via_folder.join("cache").join("index.sqlite"))
             .err()
             .unwrap();
-        assert!(err.contains("git repository"), "{err}");
+        assert_refused(&err, "index_env_in_repository", "git repository");
         assert!(!checkout.join("cache").exists());
 
         let via_state = tmp.path().join("via-state");
@@ -290,7 +380,7 @@ mod tests {
         let err = start(tmp.path(), &via_state.join("index.sqlite"))
             .err()
             .unwrap();
-        assert!(err.contains("git repository"), "{err}");
+        assert_refused(&err, "index_env_in_repository", "git repository");
         assert!(!via_state.join("index.sqlite").exists());
         assert_eq!(fs::read_dir(checkout.join("state")).unwrap().count(), 0);
 
@@ -305,7 +395,7 @@ mod tests {
         let err = start(tmp.path(), &via_file.join("index.sqlite"))
             .err()
             .unwrap();
-        assert!(err.contains("git repository"), "{err}");
+        assert_refused(&err, "index_env_in_repository", "git repository");
         assert!(!via_file.join("index.sqlite").exists());
 
         let dangling = tmp.path().join("dangling");
@@ -314,7 +404,7 @@ mod tests {
         let err = start(tmp.path(), &dangling.join("index.sqlite"))
             .err()
             .unwrap();
-        assert!(err.contains("cannot be resolved"), "{err}");
+        assert_refused(&err, "index_env_unresolved", "cannot be resolved");
         assert!(!checkout.join("gone.sqlite").exists());
     }
 
@@ -514,13 +604,13 @@ mod tests {
         let err = start(tmp.path(), &via.join("cache").join("index.sqlite"))
             .err()
             .unwrap();
-        assert!(err.contains("git repository"), "{err}");
+        assert_refused(&err, "index_env_in_repository", "git repository");
         assert!(!checkout.join("cache").exists());
 
         let drive = tmp.path().ancestors().last().unwrap();
         let away = drive.join(format!("quire-a3a-{}", std::process::id()));
         let err = start(tmp.path(), &away.join("index.sqlite")).err().unwrap();
-        assert!(err.contains("user profile"), "{err}");
+        assert_refused(&err, "index_env_outside_profile", "user profile");
         assert!(!away.exists());
     }
 }

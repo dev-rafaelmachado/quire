@@ -11,6 +11,11 @@ import * as __TAURI_EVENT from "@tauri-apps/api/event";
 export const commands = {
 	getConfig: (options?: InvokeOptions) => __TAURI_INVOKE<ConfigView_Serialize>("get_config", undefined, options),
 	/**
+	 *  Reads `config.toml` again, after the user fixed it (MSG-01): a valid file is applied as a save
+	 *  would be, a bad one is reported as it is now. Never writes the file.
+	 */
+	reloadConfig: (options?: InvokeOptions) => __TAURI_INVOKE<ConfigView_Serialize>("reload_config", undefined, options),
+	/**
 	 *  Saves the preferences into `config.toml` (an explicit user action) and applies them
 	 *  without a restart: new scan paths, presets and watch interval trigger a rescan (T23).
 	 */
@@ -81,8 +86,11 @@ export const commands = {
 	 *  Returns the tasks view of what was written, so progress updates at once (CHK-05, PRG-01).
 	 */
 	toggleTask: (instanceId: number, taskId: string, line: number, done: boolean, base: string, options?: InvokeOptions) => __TAURI_INVOKE<TasksView_Serialize>("toggle_task", { instanceId, taskId, line, done, base }, options),
-	/**  Temporary files of the write pipeline left in the spec folder by a crash (SAV-10). */
-	orphanTemps: (instanceId: number, options?: InvokeOptions) => __TAURI_INVOKE<string[]>("orphan_temps", { instanceId }, options),
+	/**
+	 *  Temporary files of the write pipeline left in the spec folder by a crash (SAV-10). A folder
+	 *  that leads out of the worktree is an error with its reason, not an empty list (ESC-03).
+	 */
+	orphanTemps: (instanceId: number, options?: InvokeOptions) => __TAURI_INVOKE<OrphanTemp_Serialize[]>("orphan_temps", { instanceId }, options),
 	/**
 	 *  The link `name` of the spec folder that C4a left out: origin, written target, destination
 	 *  and what the session allows, without reading the destination (SCU-01, SCU-04).
@@ -96,8 +104,11 @@ export const commands = {
 	allowExternal: (instanceId: number, name: string, access: Access, token: string, options?: InvokeOptions) => __TAURI_INVOKE<ExternalLink_Serialize>("allow_external", { instanceId, name, access, token }, options),
 	/**  Closes what was allowed for the link `name`; reading and editing need a new choice. */
 	revokeExternal: (instanceId: number, name: string, options?: InvokeOptions) => __TAURI_INVOKE<ExternalLink_Serialize>("revoke_external", { instanceId, name }, options),
-	/**  Removes one of them, on an explicit click (SAV-10). */
-	removeOrphanTemp: (instanceId: number, name: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("remove_orphan_temp", { instanceId, name }, options),
+	/**
+	 *  Removes one of them, on an explicit click (SAV-10). `token` is the one it was listed with: a
+	 *  folder or a file that is another one by now is left alone (ESC-02).
+	 */
+	removeOrphanTemp: (instanceId: number, name: string, token: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("remove_orphan_temp", { instanceId, name, token }, options),
 	/**
 	 *  Creates a Markdown primary file the copy lacks, from the preset's template (NEW-02, NEW-03).
 	 *  Never over an existing file: one that appeared meanwhile is a conflict, and the UI opens it.
@@ -237,6 +248,18 @@ export const commands = {
 	 *  requested so the queue follows. Never another copy.
 	 */
 	triageCompare: (target: PairTarget, options?: InvokeOptions) => __TAURI_INVOKE<PairResolutionView_Serialize>("triage_compare", { target }, options),
+	/**  The text of a spec, a task or a criterion of one copy (CTX-01), already filtered. */
+	copyContext: (instanceId: number, target: ContextTarget, options: ContextOptions_Deserialize, _options?: InvokeOptions) => __TAURI_INVOKE<CopyContext>("copy_context", { instanceId, target, options }, _options),
+	/**
+	 *  Whether the text reviewed as `version` is still the one to copy (CTX-05). Takes what was given
+	 *  to [`copy_context`].
+	 */
+	copyContextCurrent: (instanceId: number, target: ContextTarget, options: ContextOptions_Deserialize, version: string, _options?: InvokeOptions) => __TAURI_INVOKE<ContextFreshness>("copy_context_current", { instanceId, target, options, version }, _options),
+	/**
+	 *  What changed in the requirements from the copy `before_id` to the copy `after_id` of the same
+	 *  spec (DIF-01). A `spec.md` that cannot be compared is part of the result (DIF-06).
+	 */
+	compareRequirements: (beforeId: number, afterId: number, options?: InvokeOptions) => __TAURI_INVOKE<RequirementDiff_Serialize>("compare_requirements", { beforeId, afterId }, options),
 };
 
 /** Events */
@@ -423,6 +446,8 @@ export type ConfigView_Deserialize = {
 	path?: string | null,
 	/**  Why `config.toml` was ignored, if it was. */
 	error?: CmdError | null,
+	/**  Where in the file `error` is; absent when that is not known (MSG-01). */
+	errorAt?: FilePosition | null,
 	scanPaths: string[],
 	pollIntervalMs: number,
 	projects: ProjectConfigView_Deserialize[],
@@ -447,6 +472,8 @@ export type ConfigView_Serialize = {
 	path: string | null,
 	/**  Why `config.toml` was ignored, if it was. */
 	error: CmdError | null,
+	/**  Where in the file `error` is; absent when that is not known (MSG-01). */
+	errorAt?: FilePosition,
 	scanPaths: string[],
 	pollIntervalMs: number,
 	projects: ProjectConfigView_Serialize[],
@@ -466,6 +493,44 @@ export type ConfigView_Serialize = {
 	/**  Recent specs shown on the home screen (RES-01). */
 	recents: number,
 };
+
+/**  Whether a reviewed text still matches its source. */
+export type ContextFreshness = 
+/**  What was reviewed can be copied. */
+{ kind: "current" } | 
+/**  The source changed: refresh and review again before copying. */
+{ kind: "stale" } | 
+/**  The text can no longer be built: the task is gone, the file is unreadable. */
+{ kind: "unavailable"; reason: string };
+
+/**
+ *  Options of one preview. `absolute_path` starts off in every preview (CTX-02): nothing here
+ *  remembers it.
+ */
+export type ContextOptions = ContextOptions_Serialize | ContextOptions_Deserialize;
+
+/**
+ *  Options of one preview. `absolute_path` starts off in every preview (CTX-02): nothing here
+ *  remembers it.
+ */
+export type ContextOptions_Deserialize = {
+	locale: Locale,
+	/**  Adds the absolute path of the selected copy, and nothing else. */
+	absolutePath?: boolean,
+};
+
+/**
+ *  Options of one preview. `absolute_path` starts off in every preview (CTX-02): nothing here
+ *  remembers it.
+ */
+export type ContextOptions_Serialize = {
+	locale: Locale,
+	/**  Adds the absolute path of the selected copy, and nothing else. */
+	absolutePath: boolean,
+};
+
+/**  What to describe. */
+export type ContextTarget = { kind: "spec" } | { kind: "task"; id: string } | { kind: "criterion"; id: string };
 
 /**  A copy of a spec with Markdown files whose disk version is not the one seen (CHG-01). */
 export type CopyChanged = CopyChanged_Serialize | CopyChanged_Deserialize;
@@ -490,6 +555,25 @@ export type CopyChanged_Serialize = {
 	changedAt: number | null,
 	/**  Oldest of their marks: "visto em…". */
 	seenAt: number | null,
+};
+
+/**  The finished text and what the preview says about it. */
+export type CopyContext = {
+	/**  Copied exactly as it is (CTX-04). */
+	text: string,
+	/**  Opaque: hand it back to know whether the source is still the reviewed one (CTX-05). */
+	version: string,
+	/**  Files of the copy that were read, relative to it. */
+	files: string[],
+	unread: UnreadFile[],
+	/**  What was hidden, by kind: never the value. */
+	hidden: Hidden[],
+	/**  References that do not resolve in this copy. */
+	unresolved: number,
+	/**  References that lead out of the worktree: they were not read (CTX-07). */
+	outsideReferences: number,
+	/**  The task names no requirement (CTX-06). */
+	withoutCriterion: boolean,
 };
 
 /**
@@ -761,6 +845,12 @@ export type FileEntry_Serialize = {
 
 export type FileKind = "markdown" | "json" | "jsonl" | "text" | "binary";
 
+/**  1-based, as editors count. */
+export type FilePosition = {
+	line: number,
+	column: number,
+};
+
 /**  The "seen" state of one Markdown file of a spec copy (for the badges of A3c). */
 export type FileSeen = {
 	name: string,
@@ -927,6 +1017,21 @@ export type HeaderField_Serialize = {
 	line: number,
 };
 
+/**  How many pieces of one kind were hidden. */
+export type Hidden = {
+	kind: HiddenKind,
+	count: number,
+};
+
+/**  Why a piece of text was hidden, in order of precedence when two reasons overlap. */
+export type HiddenKind = 
+/**  A password, token or key. */
+"secret" | 
+/**  An absolute path, one from the home folder, or a relative one that leaves the copy. */
+"localPath" | 
+/**  The address of a git remote. */
+"remoteUrl";
+
 /**  Main checkout or linked worktree (DUP-05). */
 export type InstanceKind = "checkout" | "worktree";
 
@@ -1064,6 +1169,12 @@ export type LessonsView_Serialize = {
 	skippedLines: number[],
 };
 
+/**  First and last line of a criterion in one copy, 1-based. */
+export type LineRange = {
+	first: number,
+	last: number,
+};
+
 /**  What the link says and where it leads, without reading the destination. */
 export type LinkState = 
 /**  Leads to a regular file out of the worktree. */
@@ -1096,6 +1207,11 @@ export type LintReport_Deserialize = {
 	problems: Problem[],
 	warnings: LintWarning_Deserialize[],
 	/**
+	 *  The files the problems were found in. The editor places the marks only on the version it
+	 *  has open, and says when the result is of another one.
+	 */
+	files: LintedFile[],
+	/**
 	 *  Errors and warnings among `problems` (LNT-04), counted here so the status strip, the badge
 	 *  and the panel show the same number.
 	 */
@@ -1107,6 +1223,11 @@ export type LintReport_Deserialize = {
 export type LintReport_Serialize = {
 	problems: Problem[],
 	warnings: LintWarning_Serialize[],
+	/**
+	 *  The files the problems were found in. The editor places the marks only on the version it
+	 *  has open, and says when the result is of another one.
+	 */
+	files: LintedFile[],
 	/**
 	 *  Errors and warnings among `problems` (LNT-04), counted here so the status strip, the badge
 	 *  and the panel show the same number.
@@ -1152,6 +1273,14 @@ export type LintWarning_Serialize = {
 	value: string | null,
 };
 
+/**  A file the lint read, and the version it read (LED-03). */
+export type LintedFile = {
+	/**  File name in the spec folder, as in [`Problem::file`]. */
+	name: string,
+	/**  The same token `open_for_edit` and `save_file` give for these bytes. */
+	fingerprint: string,
+};
+
 export type ListFilter = ListFilter_Serialize | ListFilter_Deserialize;
 
 export type ListFilter_Deserialize = {
@@ -1163,6 +1292,12 @@ export type ListFilter_Serialize = {
 	/**  Case-insensitive match on folder, issue key or title. */
 	text: string | null,
 };
+
+/**
+ *  The language of the labels: the one the interface is showing. `pt-BR` is the source and `en`
+ *  its mirror, as in the catalogs.
+ */
+export type Locale = "pt-BR" | "en";
 
 export type LogPage = {
 	commits: Commit[],
@@ -1357,6 +1492,40 @@ export type Origin_Serialize =
 /**  A file changed since last seen (A3c), opened with its diff. */
 { kind: "changed"; file: string };
 
+/**
+ *  A temporary file left in a spec folder, or what an interrupted removal left there with a name
+ *  of one, as it was listed.
+ */
+export type OrphanTemp = OrphanTemp_Serialize | OrphanTemp_Deserialize;
+
+/**
+ *  A temporary file left in a spec folder, or what an interrupted removal left there with a name
+ *  of one, as it was listed.
+ */
+export type OrphanTemp_Deserialize = {
+	name: string,
+	/**
+	 *  Says which file this is, and in which folder; sent back to remove it ([`Dir::token`]).
+	 *  `None`: it may be a file of the person ([`is_set_apart`]). It is only shown, and
+	 *  [`remove_orphan_temp`] refuses it.
+	 */
+	token?: string | null,
+};
+
+/**
+ *  A temporary file left in a spec folder, or what an interrupted removal left there with a name
+ *  of one, as it was listed.
+ */
+export type OrphanTemp_Serialize = {
+	name: string,
+	/**
+	 *  Says which file this is, and in which folder; sent back to remove it ([`Dir::token`]).
+	 *  `None`: it may be a file of the person ([`is_set_apart`]). It is only shown, and
+	 *  [`remove_orphan_temp`] refuses it.
+	 */
+	token: string | null,
+};
+
 /**  What the interface needs of a pair, without its texts. */
 export type PairInfo = {
 	baseHash: string,
@@ -1394,6 +1563,9 @@ export type PairResolutionView_Serialize = {
 	/**  The two copies as the index has them now; only with `diverged`. */
 	pair: [CopyRef_Serialize, CopyRef_Serialize] | null,
 };
+
+/**  The pair has an order: "Antes" and "Depois". */
+export type PairSide = "before" | "after";
 
 /**  Two copies of a spec to compare, picked from its divergence (R3 identities). */
 export type PairTarget = {
@@ -1788,6 +1960,118 @@ export type ReferencedByInput = {
 	key: string,
 };
 
+/**  An id that appears more than once in a copy, so it was not compared (DIF-05). */
+export type RepeatedRequirement = {
+	id: string,
+	/**  The copies where it repeats, "Antes" first. Never empty. */
+	repeatedIn: PairSide[],
+	/**  Every place of the id in each copy; a copy may have one or none. */
+	before: LineRange[],
+	after: LineRange[],
+};
+
+/**  What the comparison found. */
+export type RequirementChanges = RequirementChanges_Serialize | RequirementChanges_Deserialize;
+
+/**  What the comparison found. */
+export type RequirementChanges_Deserialize = {
+	/**  In both copies with another text, in the order of "Depois". */
+	changed: RequirementItem_Deserialize[],
+	/**  Only in "Depois", in its order. */
+	added: RequirementItem_Deserialize[],
+	/**  Only in "Antes", in its order. */
+	removed: RequirementItem_Deserialize[],
+	repeated: RepeatedRequirement[],
+	/**  "Há mudanças fora dos requisitos" (DIF-04). */
+	outsideChanged: boolean,
+	specMd: SpecMdRelation,
+};
+
+/**  What the comparison found. */
+export type RequirementChanges_Serialize = {
+	/**  In both copies with another text, in the order of "Depois". */
+	changed: RequirementItem_Serialize[],
+	/**  Only in "Depois", in its order. */
+	added: RequirementItem_Serialize[],
+	/**  Only in "Antes", in its order. */
+	removed: RequirementItem_Serialize[],
+	repeated: RepeatedRequirement[],
+	/**  "Há mudanças fora dos requisitos" (DIF-04). */
+	outsideChanged: boolean,
+	specMd: SpecMdRelation,
+};
+
+/**
+ *  The summary of a pair of copies. Reasons not to compare are part of the result, not errors, so
+ *  they never stop the file list and the line diff.
+ */
+export type RequirementDiff = RequirementDiff_Serialize | RequirementDiff_Deserialize;
+
+/**
+ *  The summary of a pair of copies. Reasons not to compare are part of the result, not errors, so
+ *  they never stop the file list and the line diff.
+ */
+export type RequirementDiff_Deserialize = {
+	beforeBranch?: string | null,
+	afterBranch?: string | null,
+	outcome: RequirementOutcome_Deserialize,
+};
+
+/**
+ *  The summary of a pair of copies. Reasons not to compare are part of the result, not errors, so
+ *  they never stop the file list and the line diff.
+ */
+export type RequirementDiff_Serialize = {
+	beforeBranch: string | null,
+	afterBranch: string | null,
+	outcome: RequirementOutcome_Serialize,
+};
+
+/**  A requirement only in one copy, or with another text. */
+export type RequirementItem = RequirementItem_Serialize | RequirementItem_Deserialize;
+
+/**  A requirement only in one copy, or with another text. */
+export type RequirementItem_Deserialize = {
+	id: string,
+	/**  The whole criterion on one line, from "Depois"; from "Antes" when it was removed. */
+	text: string,
+	/**  Where it is in "Antes": `None` when it is new. */
+	before?: LineRange | null,
+	/**  Where it is in "Depois": `None` when it was removed. */
+	after?: LineRange | null,
+};
+
+/**  A requirement only in one copy, or with another text. */
+export type RequirementItem_Serialize = {
+	id: string,
+	/**  The whole criterion on one line, from "Depois"; from "Antes" when it was removed. */
+	text: string,
+	/**  Where it is in "Antes": `None` when it is new. */
+	before: LineRange | null,
+	/**  Where it is in "Depois": `None` when it was removed. */
+	after: LineRange | null,
+};
+
+export type RequirementOutcome = RequirementOutcome_Serialize | RequirementOutcome_Deserialize;
+
+export type RequirementOutcome_Deserialize = { kind: "compared"; changes: RequirementChanges_Deserialize } | 
+/**
+ *  Both files were read and neither has a requirement id. When only one has ids they are
+ *  compared: all of them are new, or removed.
+ */
+{ kind: "noIds" } | 
+/**  At least one `spec.md` was not read; "Antes" first. */
+{ kind: "notRead"; unread: UnreadSpecMd_Deserialize[] };
+
+export type RequirementOutcome_Serialize = { kind: "compared"; changes: RequirementChanges_Serialize } | 
+/**
+ *  Both files were read and neither has a requirement id. When only one has ids they are
+ *  compared: all of them are new, or removed.
+ */
+{ kind: "noIds" } | 
+/**  At least one `spec.md` was not read; "Antes" first. */
+{ kind: "notRead"; unread: UnreadSpecMd_Serialize[] };
+
 /**  Where a reason's origin is now. */
 export type Resolution = Resolution_Serialize | Resolution_Deserialize;
 
@@ -2061,8 +2345,8 @@ export type SearchHit = SearchHit_Serialize | SearchHit_Deserialize;
 
 export type SearchHit_Deserialize = {
 	/**
-	 *  The instance to open: the default copy when the section is in it, else the first copy
-	 *  that holds it (design, "Agrupamento").
+	 *  The instance to open: the default copy when the section is in it, else the default among
+	 *  the copies that hold it (design, "Agrupamento"; DUP-04, DEF-04).
 	 */
 	instanceId: number,
 	file: string,
@@ -2080,8 +2364,8 @@ export type SearchHit_Deserialize = {
 
 export type SearchHit_Serialize = {
 	/**
-	 *  The instance to open: the default copy when the section is in it, else the first copy
-	 *  that holds it (design, "Agrupamento").
+	 *  The instance to open: the default copy when the section is in it, else the default among
+	 *  the copies that hold it (design, "Agrupamento"; DUP-04, DEF-04).
 	 */
 	instanceId: number,
 	file: string,
@@ -2364,7 +2648,7 @@ export type SpecLink = SpecLink_Serialize | SpecLink_Deserialize;
 /**  A spec an issue key leads to. */
 export type SpecLink_Deserialize = {
 	specId: number,
-	/**  The copy to open: the most recently modified one (DUP-04). */
+	/**  The copy to open: the spec's default one (DUP-04, DEF-04). */
 	instanceId: number,
 	projectId: number,
 	project: string,
@@ -2377,7 +2661,7 @@ export type SpecLink_Deserialize = {
 /**  A spec an issue key leads to. */
 export type SpecLink_Serialize = {
 	specId: number,
-	/**  The copy to open: the most recently modified one (DUP-04). */
+	/**  The copy to open: the spec's default one (DUP-04, DEF-04). */
 	instanceId: number,
 	projectId: number,
 	project: string,
@@ -2386,6 +2670,25 @@ export type SpecLink_Serialize = {
 	/**  In another project than the citing spec (REF-05). */
 	otherProject: boolean,
 };
+
+/**  Why the `spec.md` of a copy was not read (DIF-06). */
+export type SpecMdProblem = 
+/**  "Sem spec.md". */
+"missing" | 
+/**  The link leads out of the worktree, so it was not followed. */
+"outsideWorktree" | 
+/**  A broken link, an I/O error or a file that is not UTF-8 text. */
+"unreadable";
+
+/**  How the two `spec.md` files relate as files, whatever the lists say. */
+export type SpecMdRelation = 
+/**  The same text; only line ends may differ, as in the line diff. */
+"identical" | 
+/**
+ *  The line diff shows something, but it is only spaces, blank lines, or the position
+ *  and the list number of criteria.
+ */
+"layoutOnly" | "different";
 
 /**
  *  Tasks and gate of one copy. The lint count comes from the lint itself (LNT-04), which the
@@ -2419,9 +2722,15 @@ export type SpecSummary_Deserialize = {
 	issueKey?: string | null,
 	/**  Sorted by path. */
 	instances: InstanceSummary_Deserialize[],
-	/**  Index into `instances` (DUP-04). */
+	/**
+	 *  Index into `instances` of the copy to open: the newest one, or the main checkout when its
+	 *  content is the same (DUP-04, DEF-01).
+	 */
 	defaultIndex: number,
-	/**  "N versões" badge (DUP-03). */
+	/**
+	 *  "N versões" badge (DUP-03): different contents among the copies, as the queue counts them
+	 *  (FIL-03); `None` when they all agree.
+	 */
 	versionsBadge?: number | null,
 };
 
@@ -2431,14 +2740,47 @@ export type SpecSummary_Serialize = {
 	issueKey: string | null,
 	/**  Sorted by path. */
 	instances: InstanceSummary_Serialize[],
-	/**  Index into `instances` (DUP-04). */
+	/**
+	 *  Index into `instances` of the copy to open: the newest one, or the main checkout when its
+	 *  content is the same (DUP-04, DEF-01).
+	 */
 	defaultIndex: number,
-	/**  "N versões" badge (DUP-03). */
+	/**
+	 *  "N versões" badge (DUP-03): different contents among the copies, as the queue counts them
+	 *  (FIL-03); `None` when they all agree.
+	 */
 	versionsBadge: number | null,
 };
 
 /**  The list in the index changed; the sidebar should call `list_projects` again. */
 export type SpecsChanged = null;
+
+/**  What the window shows. */
+export type StartErrorView = StartErrorView_Serialize | StartErrorView_Deserialize;
+
+/**  What the window shows. */
+export type StartErrorView_Deserialize = {
+	error: CmdError,
+	/**  The index path in question. */
+	path?: string | null,
+	/**  Where that path leads, or the repository it is in, when that is what is wrong. */
+	place?: string | null,
+	/**  As in `config.toml`; `null` follows the system. */
+	language?: string | null,
+	theme?: string | null,
+};
+
+/**  What the window shows. */
+export type StartErrorView_Serialize = {
+	error: CmdError,
+	/**  The index path in question. */
+	path: string | null,
+	/**  Where that path leads, or the repository it is in, when that is what is wrong. */
+	place: string | null,
+	/**  As in `config.toml`; `null` follows the system. */
+	language: string | null,
+	theme: string | null,
+};
 
 /**
  *  A failure shown in the status bar. `code` is one of `scan_failed`, `index_busy` (another
@@ -2649,6 +2991,30 @@ export type UnknownCause =
 /**  Change detection (A3c) did not feed this copy. */
 "not-tracked";
 
+/**  A file of the spec that could not be used, and why (a stable code of [`ScopeError`]). */
+export type UnreadFile = {
+	/**  Relative to the copy. */
+	path: string,
+	reason: string,
+};
+
+/**  A copy whose `spec.md` could not be compared. */
+export type UnreadSpecMd = UnreadSpecMd_Serialize | UnreadSpecMd_Deserialize;
+
+/**  A copy whose `spec.md` could not be compared. */
+export type UnreadSpecMd_Deserialize = {
+	side: PairSide,
+	branch?: string | null,
+	problem: SpecMdProblem,
+};
+
+/**  A copy whose `spec.md` could not be compared. */
+export type UnreadSpecMd_Serialize = {
+	side: PairSide,
+	branch: string | null,
+	problem: SpecMdProblem,
+};
+
 /**
  *  A copy whose state could not be recognised: neither its tasks nor its summary were read
  *  (QUE-06). Only a summary, never a queue row.
@@ -2795,6 +3161,12 @@ export type WatchStatus_Deserialize = {
 	/**  Paths whose native watch failed and fell back to polling. */
 	fallbacks: ScanPathError[],
 	/**
+	 *  Folders of the projects that are not watched because they lead out of their project or
+	 *  nowhere, with the reason as a code of the scan's path errors. `path` is the folder's own;
+	 *  nothing is said of where it leads (ESC-01, ESC-03).
+	 */
+	refused: ScanPathError[],
+	/**
 	 *  Why the last scan round or watcher start failed; the next round that succeeds clears
 	 *  it (WAT-03).
 	 */
@@ -2810,6 +3182,12 @@ export type WatchStatus_Serialize = {
 	pollIntervalMs: number,
 	/**  Paths whose native watch failed and fell back to polling. */
 	fallbacks: ScanPathError[],
+	/**
+	 *  Folders of the projects that are not watched because they lead out of their project or
+	 *  nowhere, with the reason as a code of the scan's path errors. `path` is the folder's own;
+	 *  nothing is said of where it leads (ESC-01, ESC-03).
+	 */
+	refused: ScanPathError[],
 	/**
 	 *  Why the last scan round or watcher start failed; the next round that succeeds clears
 	 *  it (WAT-03).

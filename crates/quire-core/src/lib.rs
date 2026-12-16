@@ -8,6 +8,8 @@
 #![forbid(unsafe_code)]
 
 pub mod config;
+pub mod context;
+pub mod criteria;
 pub mod error;
 pub mod evidence;
 pub mod fingerprint;
@@ -17,12 +19,15 @@ pub mod git;
 mod gitcmd;
 pub mod history;
 pub mod index;
+pub mod inspect;
 pub mod lint;
 pub mod model;
 pub mod parse;
 pub mod preset;
+pub mod redact;
 pub mod reference_index;
 pub mod refs;
+pub mod reqdiff;
 pub mod scan;
 pub mod scope;
 pub mod search;
@@ -36,5 +41,5 @@ pub mod watch;
 pub mod write;
 
 pub use config::Config;
-pub use error::{ConfigError, GitError, IndexError, ScanError, WatchError};
+pub use error::{ConfigError, GitError, IndexError, InvalidReason, ScanError, WatchError};
 pub use index::Index;

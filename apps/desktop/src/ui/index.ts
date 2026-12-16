@@ -1,6 +1,7 @@
 export { Button, IconButton } from "./Button";
 export { Chip, type Tone } from "./Chip";
 export { cx } from "./cx";
+export { KeyText } from "./KeyText";
 export { ProgressBar, type BarTone } from "./ProgressBar";
 export { Segmented, type SegmentOption } from "./Segmented";
 export { StatusDot, type DotTone } from "./StatusDot";

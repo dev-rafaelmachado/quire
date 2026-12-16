@@ -1,17 +1,19 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { CopyRef, QueueFilter, QueueView as View, ReasonResolution, WaitingView } from "../../lib/ipc";
+import type { ConfigView, CopyRef, QueueFilter, QueueView as View, ReasonResolution, WaitingView } from "../../lib/ipc";
 
 const triageQueue = vi.fn();
 const triageResolve = vi.fn();
 const triageCompare = vi.fn();
+const reloadConfig = vi.fn();
 vi.mock("../../lib/ipc", () => ({
   asCmdError: (e: unknown) => e,
   commands: {
     triageQueue: (...a: unknown[]) => triageQueue(...a),
     triageResolve: (...a: unknown[]) => triageResolve(...a),
     triageCompare: (...a: unknown[]) => triageCompare(...a),
+    reloadConfig: () => reloadConfig(),
     getSpec: async () => Promise.reject({ code: "not_found", message: "" }),
   },
   events: { triageChanged: { listen: async () => () => undefined } },
@@ -183,6 +185,17 @@ describe("Precisa de mim (A2b)", () => {
     expect(long.startsWith("aguardando teste manual")).toBe(true);
   });
 
+  it("says in words why a file or the folder was not read, never by the internal code (MSG-03, MSG-04)", () => {
+    const rows = queue().groups.flatMap(rowsOf);
+    const row = rows.find((r) => r.type === "reason" && r.kind === "unreadable");
+    if (row?.type !== "reason") throw new Error("no unreadable row in the demo queue");
+    const said = (file: string, reason: string) =>
+      reasonText({ ...row, reasons: row.reasons.map((r) => ({ ...r, signal: { ...r.signal, origin: { kind: "file" as const, file, reason } } })) });
+    expect(said("spec.md", "special_file")).toBe("spec.md: arquivo especial, não lido");
+    expect(said(".", "folder_outside")).not.toContain("folder_outside");
+    expect(said("spec.md", "Permission denied (os error 13)")).toBe("spec.md: Permission denied (os error 13)");
+  });
+
   it("names the file that changed since seen, not a count alone", () => {
     const changed = (spec: string) => {
       const g = queue().groups.find((x) => x.spec === spec) as View["groups"][number];
@@ -331,6 +344,80 @@ describe("Precisa de mim (A2b)", () => {
       expect(useWorkspace.getState().prefsOpen).toBe(true);
     });
 
+    describe("a config that cannot be read (MSG-01)", () => {
+      const BROKEN: ConfigView = {
+        path: "/home/dev/.config/quire/config.toml",
+        error: { code: "config_preset_cycle", message: 'config.toml line 7, column 11: preset inheritance cycle: "a" -> "b" -> "a"' },
+        errorAt: { line: 7, column: 11 },
+        scanPaths: [],
+        pollIntervalMs: 3000,
+        projects: [],
+        presets: ["generic", "sdd"],
+        theme: null,
+        language: "pt-BR",
+        scanPathStatus: [],
+        editable: false,
+        rememberSeen: true,
+        onOpen: "home",
+        recents: 8,
+      };
+
+      beforeEach(() => {
+        reloadConfig.mockReset();
+        triageQueue.mockResolvedValue({ ...queue(), roots: [], groups: [] });
+        useWorkspace.setState({ config: BROKEN });
+      });
+
+      it("shows the cause, the file and the line in place of the empty state", async () => {
+        render(<QueueView before={<p>Continuar</p>} />);
+        expect(await screen.findByRole("heading", { level: 2, name: "Não deu para ler a configuração" })).toBeTruthy();
+        const alert = screen.getByRole("alert");
+        expect(alert.textContent).toContain("config.toml com presets que herdam um do outro em círculo");
+        expect(within(alert).getByText("/home/dev/.config/quire/config.toml")).toBeTruthy();
+        expect(alert.textContent).toContain("linha 7, coluna 11");
+        // The English text of the backend is only the folded detail.
+        expect(within(alert).getByText(/preset inheritance cycle/).closest("details")?.open).toBe(false);
+        await waitFor(() => expect(useQueue.getState().view).not.toBeNull());
+        expect(screen.queryByText("Nenhuma pasta de busca configurada")).toBeNull();
+        expect(screen.queryByText("Continuar")).toBeNull();
+      });
+
+      it("says nothing about a line it does not know", async () => {
+        const { errorAt: _, ...rest } = BROKEN;
+        useWorkspace.setState({ config: { ...rest, error: { code: "config_denied", message: "cannot read config.toml: Permission denied (os error 13)" } } });
+        render(<QueueView />);
+        const alert = await screen.findByRole("alert");
+        expect(alert.textContent).toContain("sem permissão para ler ou gravar o config.toml");
+        expect(alert.textContent).toContain("/home/dev/.config/quire/config.toml");
+        expect(alert.textContent).not.toMatch(/linha/);
+      });
+
+      it("offers no new read when no file was read (a relative QUIRE_CONFIG)", async () => {
+        const { errorAt: _, ...rest } = BROKEN;
+        useWorkspace.setState({ config: { ...rest, path: null, error: { code: "config_env_relative", message: "QUIRE_CONFIG must be an absolute path, got quire.toml" } } });
+        render(<QueueView />);
+        expect((await screen.findByRole("alert")).textContent).toContain("QUIRE_CONFIG precisa ser um caminho absoluto");
+        expect(screen.queryByRole("button", { name: "Tentar de novo" })).toBeNull();
+      });
+
+      it("reads the file again: says when it is still wrong, and goes away once it is fixed", async () => {
+        render(<QueueView />);
+        const retry = await screen.findByRole("button", { name: "Tentar de novo" });
+        reloadConfig.mockResolvedValueOnce({ ...BROKEN, error: { code: "config_parse", message: "config.toml line 2, column 1: x" }, errorAt: { line: 2, column: 1 } });
+        fireEvent.click(retry);
+        expect(await screen.findByText(/linha 2, coluna 1/)).toBeTruthy();
+        expect(screen.getByRole("status").textContent).toBe("O arquivo foi lido de novo e ainda não dá para usar.");
+
+        const { errorAt: _, ...rest } = BROKEN;
+        reloadConfig.mockResolvedValueOnce({ ...rest, error: null, editable: true, scanPaths: ["/home/dev/acme"] });
+        triageQueue.mockResolvedValue(demoView("queueempty", NO_FILTER, NOW));
+        fireEvent.click(retry);
+        expect(await screen.findByText("Nada precisa de você")).toBeTruthy();
+        expect(screen.queryByText("Não deu para ler a configuração")).toBeNull();
+        expect(document.activeElement).toBe(screen.getByRole("heading", { level: 1 }));
+      });
+    });
+
     it("no root readable", async () => {
       triageQueue.mockResolvedValue(demoView("queueroot", NO_FILTER, NOW));
       render(<QueueView />);
@@ -343,8 +430,17 @@ describe("Precisa de mim (A2b)", () => {
       triageQueue.mockResolvedValue(demoView("queuepartial", NO_FILTER, NOW));
       render(<QueueView />);
       expect(await screen.findByText(/1 pasta não pôde ser lida/)).toBeTruthy();
-      expect(screen.getByText(/\/mnt\/acme_share: permissão negada/)).toBeTruthy();
+      expect(screen.getByText(/\/mnt\/acme_share: sem permissão para ler a pasta/)).toBeTruthy();
       expect(rows().length).toBeGreaterThan(0);
+    });
+
+    it("a refused spec folder is named with its reason (ESC-03)", async () => {
+      const path = "/w/acme/.specs/features/spec-x";
+      const pathErrors = [{ path, code: "folder_outside", message: "x" }];
+      triageQueue.mockResolvedValue({ ...queue(), pathErrors });
+      render(<QueueView />);
+      expect(await screen.findByText(new RegExp(`${path}.*a pasta aponta para fora da worktree`))).toBeTruthy();
+      expect(screen.queryByText(/folder_outside/)).toBeNull();
     });
 
     it("no match for the filters", async () => {
@@ -551,6 +647,58 @@ describe("Precisa de mim (A2b)", () => {
     fireEvent.click(within(again).getByRole("button", { name: "Comparar as duas" }));
     await waitFor(() => expect(useWorkspace.getState().selectedSpecId).toBe(v2?.specId));
     expect(triageCompare).toHaveBeenLastCalledWith({ project: "acme_infra", spec: "ACME-322-queue-metrics", a: v2?.identity.copy, b: v3?.identity.copy });
+  });
+
+  it("every row that opens something ends with an arrow; one that shows its versions points down and up (FIL-01)", async () => {
+    const three = withDivergence((d) => ({ ...d, versions: [...d.versions, [thirdCopy(d.versions[1]?.[0] as CopyRef)]], pair: null }));
+    const all = queue();
+    triageQueue.mockResolvedValue({ ...all, groups: [...all.groups.filter((g) => !g.divergence), ...three.groups.filter((g) => g.divergence)] });
+    useQueue.setState({ waitingOpen: true });
+    render(<QueueView />);
+    await screen.findByRole("button", { name: /tarefa T3 espera outra coisa/ });
+    const arrowOf = (r: Element) => {
+      const arrow = r.querySelector("[data-row-arrow]");
+      expect(arrow, r.getAttribute("aria-label") ?? "").toBe(r.lastElementChild);
+      // Decoration: the button already says what it does.
+      expect(arrow?.getAttribute("aria-hidden")).toBe("true");
+      return arrow?.getAttribute("data-row-arrow");
+    };
+    const row = divergedRow();
+    const others = [...document.querySelectorAll("[data-row]")].filter((r) => r !== row);
+    expect(others.length).toBeGreaterThan(5);
+    expect(new Set(others.map(arrowOf))).toEqual(new Set(["open"]));
+    expect(arrowOf(row)).toBe("expand");
+    fireEvent.click(row);
+    expect(arrowOf(divergedRow())).toBe("collapse");
+  });
+
+  it("the versions just shown scroll clear of the status bar, and coming back does not move the list (LZO-05)", async () => {
+    triageQueue.mockResolvedValue(withDivergence((d) => ({ ...d, versions: [...d.versions, [thirdCopy(d.versions[1]?.[0] as CopyRef)]], pair: null })));
+    useQueue.setState({ filter: INFRA });
+    // 960x600: the list ends at the status bar, 560 px; the row is at 300 and its versions end at 590.
+    const at = (el: Element) => (el.hasAttribute("data-queue-scroller") ? [40, 560] : el.getAttribute("role") === "group" && el.id ? [350, 590] : [300, 590]);
+    const rect = vi.spyOn(Element.prototype, "getBoundingClientRect").mockImplementation(function (this: Element) {
+      const [top, bottom] = at(this) as [number, number];
+      return { top, bottom, left: 0, right: 0, width: 0, height: bottom - top, x: 0, y: top, toJSON: () => null };
+    });
+    try {
+      const first = render(<QueueView />);
+      await screen.findByRole("heading", { name: /Métricas da fila/ });
+      const scroller = () => document.querySelector("[data-queue-scroller]") as HTMLElement;
+      const before = scroller().scrollTop;
+      fireEvent.click(divergedRow());
+      // 30 px past the edge, and 16 px of room (at least 8 asked).
+      expect(scroller().scrollTop - before).toBe(46);
+      first.unmount();
+      useQueue.setState({ scrollTop: 0 });
+      render(<QueueView />);
+      await screen.findByRole("group", { name: "Versões para comparar" });
+      expect(scroller().scrollTop).toBe(0);
+      // At the end of the list the section leaves its own room, 96 px.
+      expect(scroller().querySelector("section")?.className.split(" ")).toContain("pb-24");
+    } finally {
+      rect.mockRestore();
+    }
   });
 
   it("lists what waits for something else apart, opening its task where it is now (R4)", async () => {

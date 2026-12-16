@@ -96,12 +96,21 @@ fn stream(commits: usize, files: usize, every: usize) -> Vec<u8> {
     out
 }
 
+/// `git` with a fixed identity: without one, clone, reset and fast-import may look the host name up
+/// on the network to write the reflog.
+fn git_command() -> Command {
+    let mut cmd = Command::new("git");
+    cmd.envs([
+        ("GIT_AUTHOR_NAME", "Fixture"),
+        ("GIT_AUTHOR_EMAIL", "fixture@example.invalid"),
+        ("GIT_COMMITTER_NAME", "Fixture"),
+        ("GIT_COMMITTER_EMAIL", "fixture@example.invalid"),
+    ]);
+    cmd
+}
+
 fn run(dir: &Path, args: &[&str]) -> String {
-    let out = Command::new("git")
-        .current_dir(dir)
-        .args(args)
-        .output()
-        .unwrap();
+    let out = git_command().current_dir(dir).args(args).output().unwrap();
     assert!(
         out.status.success(),
         "git {args:?}: {}",
@@ -318,7 +327,7 @@ fn main() {
     run(&repo, &["init", "-q", "-b", "main"]);
     let t = Instant::now();
     let s = stream(commits, files, every);
-    let mut child = Command::new("git")
+    let mut child = git_command()
         .current_dir(&repo)
         .args(["fast-import", "--quiet"])
         .stdin(Stdio::piped())

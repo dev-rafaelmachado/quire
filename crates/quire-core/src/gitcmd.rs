@@ -30,6 +30,10 @@ use std::process::Command;
 
 /// Prepended to every call.
 const HARDENING: [&str; 13] = [
+    // Required, and not only to keep a pager from starting: without it `git config` first reads
+    // the configuration of the repository to choose its pager (`setup_auto_pager`), with includes
+    // on, before `--no-includes` counts. The check of the includes would then open the file they
+    // name.
     "--no-pager",
     // Empty, not `false`: old versions (2.30.2, for one) only know the path of a program here, and
     // `diff-tree` would run the `false` of the `PATH`. Empty is off in old and new versions.
@@ -202,6 +206,42 @@ pub(crate) fn clone_kind(stdout: &[u8]) -> CloneKind {
     kind
 }
 
+/// [`CLONE_KIND_ARGS`] with the address of `origin` in the same answer. Discovery needs it, and
+/// this way it takes no command, and no other check, of its own.
+pub(crate) const DISCOVERY_ARGS: [&str; 7] = [
+    CLONE_KIND_ARGS[0],
+    CLONE_KIND_ARGS[1],
+    CLONE_KIND_ARGS[2],
+    CLONE_KIND_ARGS[3],
+    CLONE_KIND_ARGS[4],
+    CLONE_KIND_ARGS[5],
+    r"^includeif\.|^(include\.path|extensions\.partialclone|remote\.(.*\.)?(promisor|partialclonefilter)|remote\.origin\.url|quire\.probe)$",
+];
+
+/// Reads the answer to [`DISCOVERY_ARGS`]. The records with the address are taken out, and what
+/// is left has to be a whole answer for [`clone_kind`]. The address is the one `config --get`
+/// gives, the last when the key repeats; `None` when there is none, or it is empty or not UTF-8.
+pub(crate) fn discovery(stdout: &[u8]) -> (CloneKind, Option<String>) {
+    const KEY: &[u8] = b"remote.origin.url";
+    let mut rest = Vec::with_capacity(stdout.len());
+    let mut url: &[u8] = b"";
+    for record in stdout.split_inclusive(|b| *b == 0) {
+        match record.strip_prefix(KEY) {
+            Some([b'\n', value @ .., 0]) => url = value,
+            Some([0]) => url = b"",
+            _ => rest.extend_from_slice(record),
+        }
+    }
+    let url = std::str::from_utf8(url).map(str::trim).unwrap_or_default();
+    // Nothing may follow the mark of a whole answer, not even an address.
+    let kind = if stdout.ends_with(b"quire.probe\ntrue\0") {
+        clone_kind(&rest)
+    } else {
+        CloneKind::Unknown
+    };
+    (kind, (!url.is_empty()).then(|| url.to_owned()))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -340,6 +380,94 @@ mod tests {
             ("remote.o.promisor\0quire.probe\ntrue\0", CloneKind::Partial),
         ] {
             assert_eq!(clone_kind(text.as_bytes()), expected, "{text:?}");
+        }
+    }
+
+    #[test]
+    fn the_address_of_origin_comes_with_the_check_as_git_reads_it() {
+        let ask = |dir: &Path| {
+            let out = command(Path::new("git"), dir)
+                .args(DISCOVERY_ARGS)
+                .output()
+                .unwrap();
+            assert!(out.status.success());
+            discovery(&out.stdout)
+        };
+        for (text, expected) in [
+            ("", None),
+            ("[remote \"other\"]\n\turl = x\n", None),
+            ("[remote \"Origin\"]\n\turl = x\n", None),
+            ("[remote \"origin\"]\n\turl\n", None),
+            ("[remote \"origin\"]\n\turl =\n", None),
+            (
+                "[REMOTE \"origin\"]\n\tURL = git@h:o/r.git\n",
+                Some("git@h:o/r.git"),
+            ),
+            ("[remote \"origin\"]\n\turl = a\n\turl = b\n", Some("b")),
+            // An address that looks like an answer stays an address.
+            (
+                "[remote \"origin\"]\n\turl = \"a\\nquire.probe\\ntrue\"\n",
+                Some("a\nquire.probe\ntrue"),
+            ),
+        ] {
+            let dir = repo();
+            let file = dir.path().join(".git").join("config");
+            let before = fs::read_to_string(&file).unwrap();
+            fs::write(&file, format!("{before}{text}")).unwrap();
+            assert_eq!(
+                ask(dir.path()),
+                (CloneKind::Full, expected.map(str::to_owned)),
+                "{text}"
+            );
+            // It hides neither an include nor a partial clone.
+            fs::write(&file, format!("{before}{text}[include]\n\tpath = x\n")).unwrap();
+            assert_eq!(ask(dir.path()).0, CloneKind::Includes, "{text}");
+            fs::write(
+                &file,
+                format!("{before}{text}[remote \"origin\"]\n\tpromisor = true\n"),
+            )
+            .unwrap();
+            assert_eq!(ask(dir.path()).0, CloneKind::Partial, "{text}");
+        }
+    }
+
+    /// Discovery asks for one key more, and only that one: the rest is the check of the history.
+    #[test]
+    fn discovery_checks_what_the_history_checks() {
+        assert_eq!(DISCOVERY_ARGS[..6], CLONE_KIND_ARGS[..6]);
+        assert_eq!(
+            DISCOVERY_ARGS[6].replace(r"remote\.origin\.url|", ""),
+            CLONE_KIND_ARGS[6]
+        );
+        let full = |url: &str| (CloneKind::Full, Some(url.to_owned()));
+        let unknown = CloneKind::Unknown;
+        for (answer, expected) in [
+            (&b"quire.probe\ntrue\0"[..], (CloneKind::Full, None)),
+            (b"remote.origin.url\nx\0quire.probe\ntrue\0", full("x")),
+            (
+                b"remote.origin.url\n\xff\0quire.probe\ntrue\0",
+                (CloneKind::Full, None),
+            ),
+            // Cut short, after the mark, or another key: not an answer, as in the history.
+            (b"", (unknown, None)),
+            (b"remote.origin.url\nx\0", (unknown, Some("x".to_owned()))),
+            (b"remote.origin.url\nx", (unknown, None)),
+            (b"quire.probe\ntrue\0remote.origin.url\nx", (unknown, None)),
+            (
+                b"quire.probe\ntrue\0remote.origin.url\nx\0",
+                (unknown, Some("x".to_owned())),
+            ),
+            (
+                b"remote.origin.urls\nx\0quire.probe\ntrue\0",
+                (unknown, None),
+            ),
+            (b"remote.o.url\nx\0quire.probe\ntrue\0", (unknown, None)),
+        ] {
+            let text = String::from_utf8_lossy(answer);
+            assert_eq!(discovery(answer), expected, "{text:?}");
+            if !text.contains("remote.origin.url") {
+                assert_eq!(clone_kind(answer), expected.0, "{text:?}");
+            }
         }
     }
 

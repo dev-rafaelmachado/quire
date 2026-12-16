@@ -41,7 +41,7 @@
       "line": 15,
       "severity": "warning",
       "rule": "broken-reference",
-      "message": "AD-099 does not resolve (missing_definition)",
+      "message": "the reference AD-099 does not work: it is not defined",
       "params": {
         "key": "AD-099",
         "lines": "",
@@ -53,7 +53,7 @@
       "line": 16,
       "severity": "warning",
       "rule": "broken-reference",
-      "message": "src/catalog.rs:999 does not resolve (line_out_of_range)",
+      "message": "the reference src/catalog.rs:999 does not work: the line is past the end of the file, which has 8 lines",
       "params": {
         "key": "src/catalog.rs:999",
         "lines": "8",
@@ -65,7 +65,7 @@
       "line": 17,
       "severity": "warning",
       "rule": "dead-link",
-      "message": "link to falta.md does not resolve (missing_file)",
+      "message": "the link to falta.md does not work: the file does not exist",
       "params": {
         "reason": "missing_file",
         "target": "falta.md"
@@ -76,7 +76,7 @@
       "line": 18,
       "severity": "warning",
       "rule": "dead-link",
-      "message": "link to design.md#nao-existe does not resolve (missing_anchor)",
+      "message": "the link to design.md#nao-existe does not work: the section does not exist in the file",
       "params": {
         "reason": "missing_anchor",
         "target": "design.md#nao-existe"

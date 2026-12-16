@@ -3,6 +3,14 @@
 //! Every call has a timeout, never takes optional locks (agents may be committing at the same
 //! time) and has the same hardening as the history (`gitcmd`, TD-31). Results are cached per
 //! repository for the lifetime of a [`GitResolver`], which is meant to live for one scan.
+//!
+//! The app scans after every save, so the number of processes matters: two per working tree and
+//! two per project, half of them the check of the configuration that comes before each command.
+//!
+//! The console commands run no `git`: [`GitResolver::within`] gives the same answers from the
+//! files of `.git` under the folders they were given ([`files`]).
+
+pub mod files;
 
 use std::collections::HashMap;
 use std::io::Read;
@@ -11,6 +19,7 @@ use std::process::Stdio;
 use std::time::{Duration, Instant};
 
 pub use crate::error::GitError;
+use files::{GitFiles, Head, KnownWorktrees};
 
 const DEFAULT_TIMEOUT: Duration = Duration::from_secs(5);
 
@@ -60,11 +69,23 @@ struct RepoFacts {
     common_dir: PathBuf,
     git_dir: PathBuf,
     branch: Option<String>,
+    /// Whether `branch` is what `HEAD` says: `None` is then a detached one.
+    head_known: bool,
+    origin_url: Option<String>,
+}
+
+/// What one checked command answered.
+struct Answer {
+    stdout: String,
+    /// The address of `origin`, from the check that ran right before the command.
+    origin_url: Option<String>,
 }
 
 /// Resolves and caches git facts during a scan.
 #[derive(Debug)]
 pub struct GitResolver {
+    /// Reads the files of `.git` instead of running `binary`.
+    files: Option<GitFiles>,
     binary: PathBuf,
     timeout: Duration,
     repos: HashMap<PathBuf, Result<RepoFacts, GitError>>,
@@ -83,9 +104,19 @@ impl GitResolver {
         Self::with_binary("git")
     }
 
+    /// Never runs `git`: reads the files of `.git`, and only of one proven to be inside `roots`,
+    /// which are resolved. Any other gives [`GitError::NotFollowed`].
+    pub fn within(roots: &[PathBuf]) -> Self {
+        Self {
+            files: Some(GitFiles::within(roots)),
+            ..Self::new()
+        }
+    }
+
     /// Uses a specific git binary (tests use a missing one to exercise the fallback).
     pub fn with_binary(binary: impl Into<PathBuf>) -> Self {
         Self {
+            files: None,
             binary: binary.into(),
             timeout: DEFAULT_TIMEOUT,
             repos: HashMap::new(),
@@ -109,14 +140,7 @@ impl GitResolver {
             return p.clone();
         }
         let main_root = main_root_of(&facts.common_dir);
-        let origin = self
-            .run(
-                repo_root,
-                &["config", "--no-includes", "--get", "remote.origin.url"],
-            )
-            .ok()
-            .map(|s| s.trim().to_owned())
-            .filter(|s| !s.is_empty());
+        let origin = facts.origin_url;
         let (name, name_source) = match origin.as_deref().and_then(name_from_url) {
             Some(n) => (n, NameSource::Origin),
             None => (folder_name(&main_root), NameSource::Folder),
@@ -147,6 +171,22 @@ impl GitResolver {
         }
     }
 
+    /// Whether the branch of [`GitResolver::worktree_facts`] is what `HEAD` says, so that none
+    /// means a detached one.
+    pub fn head_is_known(&mut self, repo_root: &Path) -> bool {
+        self.repo(repo_root).is_ok_and(|f| f.head_known)
+    }
+
+    /// The worktrees of the repository of `repo_root`, for a resolver made by
+    /// [`GitResolver::within`].
+    pub fn known_worktrees(&mut self, repo_root: &Path) -> Result<KnownWorktrees, GitError> {
+        let common = self.repo(repo_root)?.common_dir;
+        match &self.files {
+            Some(files) => Ok(files.worktrees(&common)),
+            None => Err(GitError::NotFollowed),
+        }
+    }
+
     /// All worktrees of the repository that `repo_root` belongs to (cached per repository).
     pub fn worktrees(&mut self, repo_root: &Path) -> Result<Vec<WorktreeEntry>, GitError> {
         let common = self.repo(repo_root)?.common_dir;
@@ -154,7 +194,7 @@ impl GitResolver {
             return Ok(w.clone());
         }
         let out = self.run(repo_root, &["worktree", "list", "--porcelain"])?;
-        let list = parse_worktree_list(&out);
+        let list = parse_worktree_list(&out.stdout);
         self.worktrees.insert(common, list.clone());
         Ok(list)
     }
@@ -163,31 +203,51 @@ impl GitResolver {
         if let Some(r) = self.repos.get(repo_root) {
             return r.clone();
         }
-        let result = self.load_repo(repo_root);
+        let result = match &self.files {
+            Some(files) => read_repo(files, repo_root),
+            None => self.load_repo(repo_root),
+        };
         self.repos.insert(repo_root.to_path_buf(), result.clone());
         result
     }
 
+    /// The folders and the branch in one command, so in one check too. `HEAD` has no answer there
+    /// in a repository without commits, or next to another ref named `HEAD`; only then the branch
+    /// takes a command of its own.
     fn load_repo(&self, repo_root: &Path) -> Result<RepoFacts, GitError> {
-        let out = self
-            .run(
-                repo_root,
-                &[
-                    "rev-parse",
-                    "--path-format=absolute",
-                    "--git-dir",
-                    "--git-common-dir",
-                ],
-            )
-            .map_err(|e| match e {
-                // `LC_ALL=C` keeps this message stable.
-                GitError::Failed { stderr, .. } if stderr.contains("not a git repository") => {
-                    GitError::NotARepository
-                }
-                e => e,
-            })?;
-        let mut lines = out.lines();
-        let (Some(git_dir), Some(common_dir)) = (lines.next(), lines.next()) else {
+        const DIRS: [&str; 4] = [
+            "rev-parse",
+            "--path-format=absolute",
+            "--git-dir",
+            "--git-common-dir",
+        ];
+        // `loose` shortens the name as `symbolic-ref --short` does. `--verify` keeps a file named
+        // `HEAD` from being the answer when the revision has none.
+        const DIRS_AND_HEAD: [&str; 7] = [
+            DIRS[0],
+            DIRS[1],
+            DIRS[2],
+            DIRS[3],
+            "--verify",
+            "--abbrev-ref=loose",
+            "HEAD",
+        ];
+        let not_a_repository = |e| match e {
+            // `LC_ALL=C` keeps this message stable.
+            GitError::Failed { stderr, .. } if stderr.contains("not a git repository") => {
+                GitError::NotARepository
+            }
+            e => e,
+        };
+        let out = match self
+            .run(repo_root, &DIRS_AND_HEAD)
+            .map_err(not_a_repository)
+        {
+            Err(GitError::Failed { .. }) => self.run(repo_root, &DIRS).map_err(not_a_repository)?,
+            answer => answer?,
+        };
+        let lines: Vec<&str> = out.stdout.lines().collect();
+        let [git_dir, common_dir, head @ ..] = lines.as_slice() else {
             return Err(GitError::UnexpectedOutput("rev-parse".into()));
         };
         let canon = |p: &str| {
@@ -195,33 +255,46 @@ impl GitResolver {
                 .canonicalize()
                 .unwrap_or_else(|_| PathBuf::from(p))
         };
-        // `symbolic-ref` fails on a detached HEAD, which is not an error for us.
-        let branch = self
-            .run(repo_root, &["symbolic-ref", "--short", "-q", "HEAD"])
-            .ok()
-            .map(|s| s.trim().to_owned())
-            .filter(|s| !s.is_empty());
+        let branch = match head {
+            // Detached, which is not an error for us.
+            ["HEAD"] => None,
+            [name] => Some((*name).to_owned()),
+            _ => self
+                .run(repo_root, &["symbolic-ref", "--short", "-q", "HEAD"])
+                .ok()
+                .map(|a| a.stdout.trim().to_owned())
+                .filter(|s| !s.is_empty()),
+        };
         Ok(RepoFacts {
             common_dir: canon(common_dir),
             git_dir: canon(git_dir),
             branch,
+            head_known: true,
+            origin_url: out.origin_url,
         })
     }
 
-    /// Runs `git -C dir args...` with a timeout and returns stdout.
-    fn run(&self, dir: &Path, args: &[&str]) -> Result<String, GitError> {
-        use crate::gitcmd::{CLONE_KIND_ARGS, CloneKind, clone_kind};
+    /// Runs `git -C dir args...` with a timeout and returns stdout. The configuration is checked
+    /// again before each command, never once for several: an include added in between is seen.
+    fn run(&self, dir: &Path, args: &[&str]) -> Result<Answer, GitError> {
+        use crate::gitcmd::{CloneKind, DISCOVERY_ARGS, discovery};
 
-        let config = self.exec(dir, &CLONE_KIND_ARGS)?;
-        match clone_kind(&config) {
-            CloneKind::Full | CloneKind::Partial => String::from_utf8(self.exec(dir, args)?)
-                .map_err(|_| GitError::UnexpectedOutput(args[0].into())),
+        let (kind, origin_url) = discovery(&self.exec(dir, &DISCOVERY_ARGS)?);
+        match kind {
+            CloneKind::Full | CloneKind::Partial => Ok(Answer {
+                stdout: String::from_utf8(self.exec(dir, args)?)
+                    .map_err(|_| GitError::UnexpectedOutput(args[0].into()))?,
+                origin_url,
+            }),
             CloneKind::Includes => Err(GitError::ConfigIncludes),
             CloneKind::Unknown => Err(GitError::UnexpectedOutput("config".into())),
         }
     }
 
     fn exec(&self, dir: &Path, args: &[&str]) -> Result<Vec<u8>, GitError> {
+        if self.files.is_some() {
+            return Err(GitError::NotFollowed);
+        }
         let mut child = crate::gitcmd::command(&self.binary, dir)
             .args(args)
             .stdin(Stdio::null())
@@ -274,6 +347,24 @@ impl GitResolver {
             })
         }
     }
+}
+
+/// [`GitResolver::load_repo`] from the files. A configuration with an include is refused, as there.
+fn read_repo(files: &GitFiles, repo_root: &Path) -> Result<RepoFacts, GitError> {
+    let repo = files.repo(repo_root)?;
+    if repo.config.includes {
+        return Err(GitError::ConfigIncludes);
+    }
+    Ok(RepoFacts {
+        common_dir: repo.common_dir,
+        git_dir: repo.git_dir,
+        head_known: repo.head != Head::Unknown,
+        branch: match repo.head {
+            Head::Branch(name) => Some(name),
+            Head::Detached | Head::Unknown => None,
+        },
+        origin_url: repo.config.origin_url,
+    })
 }
 
 fn fallback_identity(repo_root: &Path, error: GitError) -> ProjectIdentity {

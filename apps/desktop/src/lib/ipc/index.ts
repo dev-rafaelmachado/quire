@@ -64,16 +64,19 @@ import type {
   TasksStatus_Serialize,
   GateStatus_Serialize,
   LastGate_Serialize,
+  StartErrorView_Serialize,
 } from "./bindings";
 
 export { commands, events } from "./bindings";
 export type { CmdError, Eol, FileKind, GateOutcome, NoteCategory, StatusTone, InstanceKind, ListFilter, PhaseState, ScanPhase, SettingsInput, TextFormat, StatusError, ExcludedFile, Exclusion } from "./bindings";
-export type { CliOpen_Serialize as CliOpen } from "./bindings";
+export type { CliOpen_Serialize as CliOpen, OrphanTemp_Serialize as OrphanTemp } from "./bindings";
 export type { Bulk, BulkAction, FileSeen, NoBase, NoDiff, OpenOrigin, PairInfo, SeenState, Shown, SeenOutcome_Serialize as SeenOutcome } from "./bindings";
 export type { CopyChanged_Serialize as CopyChanged, FileChanged_Serialize as FileChanged, SeenDiff_Serialize as SeenDiff } from "./bindings";
 export type { OnOpenView } from "./bindings";
 export type { Access, LinkState, ExternalLink_Serialize as ExternalLink } from "./bindings";
 export type { SignalKind, QueueFilter, UnknownCause, ReasonTarget, PairTarget, PairResolution, CopyIdentity, ProjectOption, KindOption, ScanPathError } from "./bindings";
+export type { CopyContext, ContextTarget, ContextOptions, ContextFreshness, Hidden, HiddenKind } from "./bindings";
+export type { LineRange, PairSide, SpecMdProblem, SpecMdRelation, RequirementChanges_Serialize as RequirementChanges, RequirementDiff_Serialize as RequirementDiff, RequirementItem_Serialize as RequirementItem } from "./bindings";
 export type { TargetKind, UsedKind, ChainTask, ChainValidation, LintCount, Problem, Rule, Severity, Commit, LogPage, ChangeStatus, Leak, LeakKind } from "./bindings";
 
 export type ConfigView = ConfigView_Serialize;
@@ -137,6 +140,7 @@ export type SpecStatus = SpecStatus_Serialize;
 export type TasksStatus = TasksStatus_Serialize;
 export type GateStatus = GateStatus_Serialize;
 export type LastGate = LastGate_Serialize;
+export type StartErrorView = StartErrorView_Serialize;
 export type { NextTask } from "./bindings";
 
 /** Narrows a rejected command promise to the typed error the Rust side returns. */

@@ -101,9 +101,9 @@ T12 → T32
 
 > Não bloqueiam a v0.4. Na v0.4 entraram só as correções triviais: o "Zoom N%" aparece por 2 s ao abrir com zoom salvo, e o painel de link externo leva o foco ao próximo botão depois de "Abrir para leitura", "Permitir edição" e "Fechar acesso".
 
-- [ ] Cabeçalho a 150% numa janela de 960 px: a trilha some e os ícones da direita (Preferências, coluna direita) são cortados. Esconder a trilha primeiro e reservar a largura dos ícones.
+- [x] Cabeçalho a 150% numa janela de 960 px: a trilha some e os ícones da direita (Preferências, coluna direita) são cortados. Esconder a trilha primeiro e reservar a largura dos ícones. **Feito na v0.4.2 (LZO-01).**
 - [ ] "Alterações não salvas" que não some depois de um Ctrl+Z que volta ao texto salvo: não reproduzido nos testes (o estado sujo já compara o texto com o salvo, e um teste de regressão cobre o fluxo). Pedir os passos exatos (houve Ctrl+S antes?) e reproduzir no app real.
-- [ ] Zoom: mostrar "Zoom N%" fixo na barra de status enquanto o zoom for diferente de 100%, com o aviso breve só para anunciar a mudança (muda a ZOM-05).
+- [x] Zoom: mostrar "Zoom N%" fixo na barra de status enquanto o zoom for diferente de 100%, com o aviso breve só para anunciar a mudança (muda a ZOM-05). **Feito na v0.4.2 (LZO-06), sem o aviso com tempo.**
 - [ ] Painel de link externo: depois de "Permitir edição" o foco vai para o editor; avaliar se deve ir para "Fechar acesso".
 
 #### Para a v0.5: ressalvas da revisão visual da T33 e da A2b (`revisao-v0-4-T33-A2b.md`, 2026-12-11)
@@ -124,17 +124,17 @@ T12 → T32
 - [ ] Config inválida mal explicada: o app abre vazio com "Nenhuma pasta de busca configurada" e a causa real fica só na linha laranja. Mostrar a causa no lugar do estado vazio, com o caminho do arquivo e a linha.
 - [ ] A recusa do `QUIRE_INDEX` (caminho relativo ou dentro de `.specs`) só aparece no terminal, em inglês, sem janela. Mostrar numa janela, traduzida.
 - [ ] O lint mostra códigos internos em inglês ("outside_repo", "does not resolve") para um link que existe. Traduzir e explicar o motivo.
-- [ ] Contagem divergente: o cabeçalho diz "3 versões" e a fila diz "2 versões entre 3 cópias". Usar a mesma contagem e as mesmas palavras nos dois.
+- [x] Contagem divergente: o cabeçalho diz "3 versões" e a fila diz "2 versões entre 3 cópias". Usar a mesma contagem e as mesmas palavras nos dois. **Feito na v0.4.2 (FIL-03).**
 
 #### Para a v0.5: limites conhecidos da auditoria do Cipher em `b6ab3f8` (`auditoria-v0-4-cipher-recheck3.md`, 2026-12-11)
 
 > Não bloqueiam a v0.4 no cenário validado (uma pessoa, cache em disco local, perfil privado). As notas de versão, o README e o CHANGELOG já dizem que pastas sincronizadas não são detectadas e que a checagem do Windows é estrita.
 
-- [ ] Política do Windows em perfis corporativos: um grupo com poder de alteração, um dono delegado ou uma entrada de tipo desconhecido leva à recusa mesmo quando a permissão efetiva é segura. Avaliar a permissão efetiva (permitir e negar juntos) e testar com OneDrive, perfil gerenciado e uma segunda conta real.
-- [ ] Rota inteira no Windows: hoje a checagem cobre o pai imediato e a pasta de estado. Percorrer todos os antepassados, manter a identidade da pasta presa à mesma abertura durante a sessão e incluir `FILE_WRITE_ATTRIBUTES` na máscara de controle.
+- [ ] Política do Windows em perfis corporativos: um grupo com poder de alteração, um dono delegado ou uma entrada de tipo desconhecido leva à recusa mesmo quando a permissão efetiva é segura. Avaliar a permissão efetiva (permitir e negar juntos) e testar com OneDrive, perfil gerenciado e uma segunda conta real. Permissão efetiva feita na v0.4.2 (SKI-50); OneDrive, perfil gerenciado e segunda conta real seguem sem teste.
+- [ ] Rota inteira no Windows: hoje a checagem cobre o pai imediato e a pasta de estado. Percorrer todos os antepassados, manter a identidade da pasta presa à mesma abertura durante a sessão e incluir `FILE_WRITE_ATTRIBUTES` na máscara de controle. Feito na v0.4.2 (SKI-50), aguardando o CI do Windows.
 - [ ] Enumerações fora do leitor de escopo: `scan::list` ainda chama `read_dir` numa pasta que passou a apontar para fora, e o lint e o watcher têm enumerações próprias. Recusar a pasta antes de listar, como o histórico já faz na saída.
 - [ ] Fluxo de temporários: a listagem e a remoção com clique usam o caminho da instância sem revalidar a pasta. Revalidar o escopo da pasta antes de listar e de remover.
-- [ ] Migração de WAL legado: com `journal_mode=DELETE` o journal passa na checagem, mas a migração de um `seen.sqlite` antigo em WAL com acesso de uma segunda conta real não foi verificada. Cobrir com teste no Windows.
+- [ ] Migração de WAL legado: com `journal_mode=DELETE` o journal passa na checagem, mas a migração de um `seen.sqlite` antigo em WAL com acesso de uma segunda conta real não foi verificada. Cobrir com teste no Windows. Teste escrito na v0.4.2 (SKI-50, testes `win_03_*`), aguardando o CI do Windows; a segunda conta real segue sem teste.
 
 #### Para a v0.5: ressalvas do teste de usuário do Wayne em `b6ab3f8` (`teste-usuario-v0-4-wayne-b6ab3f8.md`, 2026-12-11)
 

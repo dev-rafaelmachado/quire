@@ -2,11 +2,12 @@
 //!
 //! A spec is identified by `(project, folder name)` (DUP-02). Each copy on disk is an
 //! [`Instance`]. Instances whose primary files have the same content are identical; when any
-//! differs, the spec shows the "N versões" badge with N = number of instances (DUP-03, as in
-//! wireframe 4). The default instance is the most recently modified one, ties broken by path
-//! (DUP-04, A3).
+//! differs, the spec shows the "N versões" badge with N = number of different contents (DUP-03,
+//! FIL-03). The default instance is the most recently modified one, ties broken by path
+//! (DUP-04, A3), unless the main checkout has the same content: then it is the main copy
+//! (DEF-01). See [`default_index`].
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fs;
 use std::io::Read;
 use std::path::{Path, PathBuf};
@@ -40,6 +41,8 @@ pub struct Instance {
     pub mtime_ms: Option<i64>,
     /// Hash of the primary files (names and LF-normalized content).
     pub content_hash: String,
+    /// Some primary file could not be read, so `content_hash` does not describe the content.
+    pub unreadable: bool,
     /// All regular files of the folder, sorted.
     pub files: Vec<String>,
 }
@@ -62,6 +65,13 @@ pub struct Spec {
     pub default_index: usize,
 }
 
+/// How many different contents the copies have, or `None` when they all agree. It counts versions,
+/// not copies: two versions in three copies are 2, as the queue says (FIL-03).
+pub fn versions_badge<'a>(hashes: impl IntoIterator<Item = &'a str>) -> Option<usize> {
+    let versions = hashes.into_iter().collect::<HashSet<_>>().len();
+    (versions > 1).then_some(versions)
+}
+
 impl Spec {
     pub fn instance_count(&self) -> usize {
         self.instances.len()
@@ -76,7 +86,7 @@ impl Spec {
 
     /// N for the "N versões" badge, or `None` when all copies are identical (DUP-03).
     pub fn versions_badge(&self) -> Option<usize> {
-        self.diverges().then(|| self.instance_count())
+        versions_badge(self.instances.iter().map(|i| i.content_hash.as_str()))
     }
 
     pub fn default_instance(&self) -> Option<&Instance> {
@@ -118,17 +128,35 @@ impl Project {
     }
 }
 
-/// Index of the default instance: newest mtime, then alphabetical path (deterministic).
+/// Index of the default instance (DUP-04).
+///
+/// The newest copy wins, then the first path. When a main checkout has the same content as that
+/// copy, the main one opens instead, even if it is older (DEF-01); with several, the same order
+/// decides between them (DEF-03). A main copy that differs from the newest one changes nothing
+/// (DEF-02). "Same content" is `content_hash`, so only primary files count, and a copy that could
+/// not be read is never equal to another.
 pub fn default_index(instances: &[Instance]) -> usize {
-    instances
-        .iter()
-        .enumerate()
-        .min_by(|(_, a), (_, b)| {
-            b.mtime_ms
-                .cmp(&a.mtime_ms)
-                .then_with(|| a.spec_dir.cmp(&b.spec_dir))
-        })
-        .map_or(0, |(i, _)| i)
+    let first = |wanted: &dyn Fn(&Instance) -> bool| {
+        instances
+            .iter()
+            .enumerate()
+            .filter(|(_, i)| wanted(i))
+            .min_by(|(_, a), (_, b)| {
+                b.mtime_ms
+                    .cmp(&a.mtime_ms)
+                    .then_with(|| a.spec_dir.cmp(&b.spec_dir))
+            })
+    };
+    let Some((newest_index, newest)) = first(&|_| true) else {
+        return 0;
+    };
+    first(&|i| {
+        i.kind == InstanceKind::Checkout
+            && !i.unreadable
+            && !newest.unreadable
+            && i.content_hash == newest.content_hash
+    })
+    .map_or(newest_index, |(main_index, _)| main_index)
 }
 
 /// Content hash and newest mtime of the primary files of a folder of the worktree `worktree`.
@@ -222,9 +250,10 @@ pub fn build_projects(
             continue;
         }
         let facts = git.worktree_facts(&d.repo_root);
-        let (content_hash, mtime_ms) = fingerprint(&d.repo_root, &d.spec_dir, &d.files, &|f| {
-            preset.is_primary(f)
-        });
+        let (content_hash, mtime_ms, unreadable) =
+            fingerprint_checked(&d.repo_root, &d.spec_dir, &d.files, &|f| {
+                preset.is_primary(f)
+            });
         let instance = Instance {
             spec_dir: d.spec_dir.clone(),
             repo_root: d.repo_root.clone(),
@@ -236,6 +265,7 @@ pub fn build_projects(
             },
             mtime_ms,
             content_hash,
+            unreadable,
             files: d.files.clone(),
         };
         let list = groups
@@ -343,7 +373,15 @@ mod tests {
             kind: InstanceKind::Checkout,
             mtime_ms: mtime,
             content_hash: hash.into(),
+            unreadable: false,
             files: vec![],
+        }
+    }
+
+    fn worktree(path: &str, mtime: Option<i64>, hash: &str) -> Instance {
+        Instance {
+            kind: InstanceKind::Worktree,
+            ..inst(path, mtime, hash)
         }
     }
 
@@ -366,13 +404,13 @@ mod tests {
     }
 
     #[test]
-    fn divergent_copies_show_instance_count_and_state() {
+    fn divergent_copies_show_version_count_and_state() {
         let s = spec(vec![
             inst("/a", Some(1), "h1"),
             inst("/b", Some(2), "h2"),
             inst("/c", Some(3), "h1"),
         ]);
-        assert_eq!(s.versions_badge(), Some(3));
+        assert_eq!(s.versions_badge(), Some(2), "versions, not copies (FIL-03)");
         assert_eq!(s.state_of(0, 2), Some(InstanceState::Identical));
         assert_eq!(s.state_of(1, 2), Some(InstanceState::Diverges));
         assert_eq!(s.state_of(9, 0), None);
@@ -393,6 +431,71 @@ mod tests {
             1
         );
         assert_eq!(default_index(&[]), 0);
+    }
+
+    #[test]
+    fn def_01_the_main_copy_opens_when_a_newer_worktree_has_the_same_content() {
+        assert_eq!(
+            default_index(&[worktree("/a", Some(9), "h"), inst("/b", Some(1), "h")]),
+            1
+        );
+        // Same date: the worktree's path comes first, and the main copy still opens.
+        assert_eq!(
+            default_index(&[worktree("/a", Some(5), "h"), inst("/b", Some(5), "h")]),
+            1
+        );
+    }
+
+    #[test]
+    fn def_02_the_newest_copy_opens_when_the_main_one_differs_from_it() {
+        assert_eq!(
+            default_index(&[inst("/a", Some(1), "h1"), worktree("/b", Some(9), "h2")]),
+            1
+        );
+        // The main copy equals another worktree, not the newest one.
+        assert_eq!(
+            default_index(&[
+                inst("/a", Some(1), "h1"),
+                worktree("/b", Some(5), "h1"),
+                worktree("/c", Some(9), "h2"),
+            ]),
+            2
+        );
+    }
+
+    #[test]
+    fn def_03_without_one_main_copy_the_newest_decides() {
+        // Only worktrees, as in a bare repository.
+        assert_eq!(
+            default_index(&[worktree("/a", Some(1), "h"), worktree("/b", Some(9), "h")]),
+            1
+        );
+        // Two main copies equal to the newest: the newest of them, then the first path.
+        let mains = |a, b| {
+            default_index(&[
+                inst("/a", Some(a), "h"),
+                inst("/b", Some(b), "h"),
+                worktree("/c", Some(9), "h"),
+            ])
+        };
+        assert_eq!((mains(1, 2), mains(2, 1), mains(2, 2)), (1, 0, 0));
+    }
+
+    #[test]
+    fn an_unreadable_copy_never_counts_as_equal() {
+        // Both hashes hold only the unreadable marker.
+        let unreadable = |i: Instance| Instance {
+            unreadable: true,
+            ..i
+        };
+        let (main, tree) = (inst("/a", Some(1), "h"), worktree("/b", Some(9), "h"));
+        for copies in [
+            [unreadable(main.clone()), unreadable(tree.clone())],
+            [unreadable(main.clone()), tree.clone()],
+            [main, unreadable(tree)],
+        ] {
+            assert_eq!(default_index(&copies), 1);
+        }
     }
 
     #[test]

@@ -13,6 +13,7 @@
 //! same file wait for each other instead of failing with "database is locked" (T30).
 
 use std::collections::{BTreeMap, HashMap, HashSet};
+use std::ffi::OsStr;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, UNIX_EPOCH};
@@ -27,6 +28,7 @@ use crate::model::{self, Instance, InstanceKind};
 use crate::parse;
 use crate::preset::{self, Preset, TasksGrammar};
 use crate::scan::{Discovery, ScanEvent, scan_with_worktrees};
+use crate::scope::{Dir, Item};
 
 /// 2: full-text search tables (v0.2, TD-15). 3: references. 4: `instances.unreadable`. A cache
 /// with another version is rebuilt.
@@ -119,10 +121,12 @@ pub struct SpecSummary {
     pub issue_key: Option<String>,
     /// Sorted by path.
     pub instances: Vec<InstanceSummary>,
-    /// Index into `instances` (DUP-04).
+    /// Index into `instances` of the copy to open: the newest one, or the main checkout when its
+    /// content is the same (DUP-04, DEF-01).
     #[cfg_attr(feature = "specta", specta(type = u32))]
     pub default_index: usize,
-    /// "N versões" badge (DUP-03).
+    /// "N versões" badge (DUP-03): different contents among the copies, as the queue counts them
+    /// (FIL-03); `None` when they all agree.
     #[cfg_attr(feature = "specta", specta(type = Option<u32>))]
     pub versions_badge: Option<usize>,
 }
@@ -319,7 +323,7 @@ impl Index {
                 "SELECT p.id, p.git_common_dir, p.name, p.alias, p.preset, p.suggested_preset, p.git_warning,
                         s.id, s.folder, s.issue_key,
                         i.id, i.path, i.repo_root, i.branch, i.kind, i.mtime, i.content_hash,
-                        m.title, m.status, m.issue_url, m.tasks_done, m.tasks_total
+                        m.title, m.status, m.issue_url, m.tasks_done, m.tasks_total, i.unreadable
                  FROM projects p
                  JOIN specs s ON s.project_id = p.id
                  JOIN instances i ON i.spec_id = s.id
@@ -329,6 +333,7 @@ impl Index {
             .map_err(sql)?;
         let mut projects: Vec<ProjectSummary> = Vec::new();
         let mut hashes: HashMap<i64, Vec<String>> = HashMap::new();
+        let mut unreadable: HashSet<i64> = HashSet::new();
         let mut rows = stmt.query([]).map_err(sql)?;
         while let Some(r) = rows.next().map_err(sql)? {
             let project_id: i64 = r.get(0).map_err(sql)?;
@@ -372,11 +377,7 @@ impl Index {
                 path: PathBuf::from(r.get::<_, String>(11).map_err(sql)?),
                 repo_root: PathBuf::from(r.get::<_, String>(12).map_err(sql)?),
                 branch: r.get(13).map_err(sql)?,
-                kind: if kind == "worktree" {
-                    InstanceKind::Worktree
-                } else {
-                    InstanceKind::Checkout
-                },
+                kind: stored_kind(&kind),
                 mtime_ms: r.get(15).map_err(sql)?,
                 same_as_default: true,
                 content_hash: r.get(16).map_err(sql)?,
@@ -389,6 +390,9 @@ impl Index {
                 .entry(spec_id)
                 .or_default()
                 .push(r.get(16).map_err(sql)?);
+            if r.get(22).map_err(sql)? {
+                unreadable.insert(r.get(10).map_err(sql)?);
+            }
         }
         for spec in projects.iter_mut().flat_map(|p| p.specs.iter_mut()) {
             let hs = hashes.remove(&spec.id).unwrap_or_default();
@@ -403,6 +407,7 @@ impl Index {
                     kind: i.kind,
                     mtime_ms: i.mtime_ms,
                     content_hash: h.clone(),
+                    unreadable: unreadable.contains(&i.id),
                     files: vec![],
                 })
                 .collect();
@@ -411,8 +416,7 @@ impl Index {
             for (inst, h) in spec.instances.iter_mut().zip(&hs) {
                 inst.same_as_default = *h == default_hash;
             }
-            let diverges = hs.windows(2).any(|w| w[0] != w[1]);
-            spec.versions_badge = diverges.then_some(spec.instances.len());
+            spec.versions_badge = model::versions_badge(hs.iter().map(String::as_str));
         }
         projects.sort_by(|a, b| {
             a.display_name()
@@ -420,6 +424,13 @@ impl Index {
                 .then_with(|| a.key.cmp(&b.key))
         });
         Ok(projects)
+    }
+
+    /// The copy to open for something that only the copies `holders` of a spec have, such as a
+    /// section found by the search (DEF-04).
+    pub fn copy_to_open(&self, spec_id: i64, holders: &[i64]) -> Result<Option<i64>, IndexError> {
+        let copies = copies_of(&self.conn, spec_id)?;
+        Ok(copy_to_open(&copies, |id| holders.contains(&id)))
     }
 
     /// Where an instance lives and how its project reads it.
@@ -524,8 +535,26 @@ impl Index {
         let mut states: HashSet<PathBuf> = HashSet::new();
         self.conn.execute_batch("BEGIN IMMEDIATE").map_err(sql)?;
         for (n, d) in discoveries.iter().enumerate() {
+            // The folder can lead out of the worktree since the scan listed it: then it is not
+            // indexed, like one the scan refused (ESC-01).
+            let folder = match Dir::open(&d.repo_root, &d.spec_dir) {
+                Ok(dir) => SpecFolder {
+                    found: d,
+                    stats: stat_files(&dir, &d.files),
+                },
+                Err(e) => {
+                    if let Some(error) = ScanError::from_scope(&d.spec_dir, &e) {
+                        report.path_errors += 1;
+                        on_event(IndexEvent::PathError {
+                            path: d.spec_dir.clone(),
+                            error,
+                        });
+                    }
+                    continue;
+                }
+            };
             if let Some((id, reprocessed, sections)) =
-                self.process(d, config, git, &mut projects, &mut states, report)?
+                self.process(&folder, config, git, &mut projects, &mut states, report)?
             {
                 seen.insert(id);
                 report.fts_sections += sections;
@@ -561,7 +590,7 @@ impl Index {
     /// sections were added, or `None` when the folder has no primary file for its preset.
     fn process(
         &self,
-        d: &Discovery,
+        SpecFolder { found: d, stats }: &SpecFolder<'_>,
         config: &Config,
         git: &mut GitResolver,
         projects: &mut BTreeMap<PathBuf, ProjectState>,
@@ -635,7 +664,6 @@ impl Index {
         let facts = git.worktree_facts(&d.repo_root);
         let kind = if facts.linked { "worktree" } else { "checkout" };
         let path = d.spec_dir.to_string_lossy().into_owned();
-        let stats = stat_files(&d.spec_dir, &d.files);
 
         let existing: Option<(i64, i64, bool)> = self
             .conn
@@ -648,7 +676,7 @@ impl Index {
             .map_err(sql)?;
         let unchanged = match existing {
             Some((id, old_spec, false)) if old_spec == spec_id && !state.force => {
-                self.files_match(id, &stats)?.then_some(id)
+                self.files_match(id, stats)?.then_some(id)
             }
             _ => None,
         };
@@ -691,7 +719,7 @@ impl Index {
                     "INSERT INTO files (instance_id, name, size, mtime) VALUES (?1, ?2, ?3, ?4)",
                 )
                 .map_err(sql)?;
-            for (name, size, mtime) in &stats {
+            for (name, size, mtime) in stats {
                 ins.execute(params![id, name, *size as i64, mtime])
                     .map_err(sql)?;
             }
@@ -719,7 +747,7 @@ impl Index {
         let grammar = preset.references();
         let signature = crate::reference_index::grammar_signature(&grammar);
         let mut sections = 0;
-        for (name, size, _) in &stats {
+        for (name, size, _) in stats {
             let Some(source) = crate::reference_index::source_of(name) else {
                 continue;
             };
@@ -856,6 +884,65 @@ impl Index {
     }
 }
 
+/// `instances.kind` as stored.
+fn stored_kind(kind: &str) -> InstanceKind {
+    if kind == "worktree" {
+        InstanceKind::Worktree
+    } else {
+        InstanceKind::Checkout
+    }
+}
+
+/// The copies of a spec, with what [`model::default_index`] reads.
+pub(crate) fn copies_of(
+    conn: &Connection,
+    spec_id: i64,
+) -> Result<Vec<(i64, Instance)>, IndexError> {
+    let mut stmt = conn
+        .prepare_cached(
+            "SELECT id, path, repo_root, branch, kind, mtime, content_hash, unreadable
+             FROM instances WHERE spec_id = ?1 ORDER BY path",
+        )
+        .map_err(sql)?;
+    let rows = stmt
+        .query_map([spec_id], |r| {
+            Ok((
+                r.get(0)?,
+                Instance {
+                    spec_dir: PathBuf::from(r.get::<_, String>(1)?),
+                    repo_root: PathBuf::from(r.get::<_, String>(2)?),
+                    branch: r.get(3)?,
+                    kind: stored_kind(&r.get::<_, String>(4)?),
+                    mtime_ms: r.get(5)?,
+                    content_hash: r.get(6)?,
+                    unreadable: r.get(7)?,
+                    files: vec![],
+                },
+            ))
+        })
+        .map_err(sql)?;
+    rows.collect::<Result<_, _>>().map_err(sql)
+}
+
+/// The default copy of a spec when `holds` accepts it, otherwise the default among the copies it
+/// accepts (DUP-04, DEF-04).
+pub(crate) fn copy_to_open(copies: &[(i64, Instance)], holds: impl Fn(i64) -> bool) -> Option<i64> {
+    let default = |copies: &[(i64, Instance)]| {
+        let instances: Vec<Instance> = copies.iter().map(|(_, i)| i.clone()).collect();
+        copies
+            .get(model::default_index(&instances))
+            .map(|(id, _)| *id)
+    };
+    default(copies).filter(|id| holds(*id)).or_else(|| {
+        let holders: Vec<_> = copies
+            .iter()
+            .filter(|(id, _)| holds(*id))
+            .cloned()
+            .collect();
+        default(&holders)
+    })
+}
+
 /// A preset name read from the index: an index written before T33 may hold the old name of
 /// `sdd`, which is read as `sdd` until the next scan writes it again.
 fn stored_preset(name: String) -> String {
@@ -892,17 +979,33 @@ struct ProjectState {
     folders: Vec<Vec<String>>,
 }
 
-fn stat_files(dir: &Path, files: &[String]) -> Vec<(String, u64, Option<i64>)> {
+/// A spec folder the scan found, with the size and time of its files.
+struct SpecFolder<'a> {
+    found: &'a Discovery,
+    stats: Vec<(String, u64, Option<i64>)>,
+}
+
+/// Size and time of `files`, read from the open folder `dir`. A special file has no size of its
+/// own: it is kept with the time of its entry, so the spec still shows it (MSG-04).
+fn stat_files(dir: &Dir, files: &[String]) -> Vec<(String, u64, Option<i64>)> {
     files
         .iter()
         .filter_map(|name| {
-            let meta = fs::metadata(dir.join(name)).ok()?;
-            let mtime = meta
-                .modified()
-                .ok()
+            let name_os = OsStr::new(name);
+            let (len, modified) = match dir.stat_file(name_os) {
+                Some(stat) => (stat.len, stat.modified),
+                None => {
+                    let entry = dir.stat(name_os).ok()?;
+                    if dir.item(name_os, entry.kind) != Item::Special {
+                        return None;
+                    }
+                    (0, entry.modified)
+                }
+            };
+            let mtime = modified
                 .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
                 .and_then(|d| i64::try_from(d.as_millis()).ok());
-            Some((name.clone(), meta.len(), mtime))
+            Some((name.clone(), len, mtime))
         })
         .collect()
 }

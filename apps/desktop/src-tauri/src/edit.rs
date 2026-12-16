@@ -6,7 +6,8 @@
 
 use quire_core::fingerprint::Fingerprint;
 use quire_core::index::InstanceInfo;
-use quire_core::write::{self, NotEditable, TextFormat, WriteError};
+use quire_core::scope::{Refusal, ScopeError};
+use quire_core::write::{self, NotEditable, OrphanTemp, TextFormat, WriteError};
 use quire_core::{fs_kind, tasks_edit};
 use serde::{Deserialize, Serialize};
 use specta::Type;
@@ -292,27 +293,38 @@ pub async fn toggle_task<R: Runtime>(
     Ok(tasks_view_of(&state, &info, Some(&bytes)))
 }
 
-/// Temporary files of the write pipeline left in the spec folder by a crash (SAV-10).
+/// Temporary files of the write pipeline left in the spec folder by a crash (SAV-10). A folder
+/// that leads out of the worktree is an error with its reason, not an empty list (ESC-03).
 #[tauri::command]
 #[specta::specta]
 pub async fn orphan_temps(
     state: State<'_, AppState>,
     instance_id: u32,
-) -> Result<Vec<String>, CmdError> {
+) -> Result<Vec<OrphanTemp>, CmdError> {
     let info = instance(&state, instance_id)?;
-    write::orphan_temps(&info.path).map_err(|e| err("io", e))
+    match write::orphan_temps(&info.repo_root, &info.path) {
+        Err(ScopeError::Missing) => Ok(Vec::new()),
+        r => r.map_err(|e| err(e.refusal().map_or("io", Refusal::code), e)),
+    }
 }
 
-/// Removes one of them, on an explicit click (SAV-10).
+/// Removes one of them, on an explicit click (SAV-10). `token` is the one it was listed with: a
+/// folder or a file that is another one by now is left alone (ESC-02).
 #[tauri::command]
 #[specta::specta]
 pub async fn remove_orphan_temp(
     state: State<'_, AppState>,
     instance_id: u32,
     name: String,
+    token: String,
 ) -> Result<(), CmdError> {
     let info = instance(&state, instance_id)?;
-    write::remove_orphan_temp(&info.path, &name).map_err(|e| write_err(&e))
+    write::remove_orphan_temp(&info.repo_root, &info.path, &name, &token).map_err(|e| match e {
+        // The texts of the write codes are about the file a save goes to; here it is the folder.
+        WriteError::Outside => err(Refusal::Outside.code(), e),
+        WriteError::BrokenLink => err(Refusal::Broken.code(), e),
+        e => write_err(&e),
+    })
 }
 
 /// Why a missing file cannot be created in this copy, before the click (NEW-02): the class of

@@ -1,6 +1,6 @@
 [package]
 name = "quire-cli"
-description = "The quire command without the app: runs `quire lint` in the console (TD-30) and, on Windows, answers --help, --version and argument errors and starts the app for the rest (TD-20). No Tauri dependency."
+description = "The quire command without the app: runs `quire lint` (TD-30), `quire status` and `quire mcp` (TD-40) in the console and, on Windows, answers --help, --version and argument errors and starts the app for the rest (TD-20). No Tauri dependency."
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -20,4 +20,5 @@ serde_json = "1.0.154"
 workspace = true
 
 [dev-dependencies]
+quire-core = { path = "../quire-core", features = ["test-hooks"] }
 tempfile = "3.27.0"

@@ -229,6 +229,51 @@ fn messages_have_an_english_text() {
     }
 }
 
+/// MSG-03: no reason reaches the message as an internal code; the code stays in the parameters.
+#[test]
+fn msg_03_messages_explain_the_reason_without_its_code() {
+    use quire_core::refs::Broken;
+    for b in [
+        Broken::MissingDefinition,
+        Broken::MissingFile,
+        Broken::NotAFile,
+        Broken::LineOutOfRange { lines: 8 },
+        Broken::OutsideRepo,
+        Broken::NoStateFile,
+        Broken::MissingAnchor,
+    ] {
+        // Adding a variant without a text of its own stops here.
+        match b {
+            Broken::MissingDefinition
+            | Broken::MissingFile
+            | Broken::NotAFile
+            | Broken::LineOutOfRange { .. }
+            | Broken::OutsideRepo
+            | Broken::NoStateFile
+            | Broken::MissingAnchor => {}
+        }
+        for rule in [Rule::BrokenReference, Rule::DeadLink] {
+            let p = quire_core::lint::Problem {
+                rule,
+                severity: Severity::Warning,
+                file: "spec.md".into(),
+                line: 1,
+                params: [
+                    ("key", "alvo"),
+                    ("target", "alvo"),
+                    ("reason", b.code()),
+                    ("lines", "8"),
+                ]
+                .map(|(k, v)| (k.to_owned(), v.to_owned()))
+                .into(),
+            };
+            let m = lint::message_en(&p);
+            assert!(!m.contains(b.code()) && !m.contains('_'), "{m}");
+            assert!(!m.contains("could not follow"), "{} has no text", b.code());
+        }
+    }
+}
+
 /// The Quire's own specs, for the record (OSS-08 runs the CLI on them later). Ignored by
 /// default: `cargo test -p quire-core --test lint -- --ignored --nocapture`.
 #[test]
@@ -362,4 +407,31 @@ fn files_left_out_keep_their_reason() {
     assert!(input.skipped.iter().any(
         |s| s.path.ends_with("spec.md") && matches!(s.reason, lint::SkipReason::Unreadable(_))
     ));
+}
+
+/// LED-03: each analysed file carries the version that was read, the one the editor compares with
+/// the text it has open. The version is of the raw bytes: a BOM and CRLF count.
+#[test]
+fn each_file_read_keeps_the_fingerprint_of_its_bytes() {
+    use quire_core::fingerprint::Fingerprint;
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let dir = root.join(".specs").join("features").join("spec-x");
+    fs::create_dir_all(&dir).unwrap();
+    let crlf = b"\xef\xbb\xbf# Spec\r\n\r\nText.\r\n";
+    let lf = b"# Tasks\n";
+    fs::write(dir.join("spec.md"), crlf).unwrap();
+    fs::write(dir.join("tasks.md"), lf).unwrap();
+    fs::write(dir.join("design.md"), [0xff, 0xfe, 0x00, 0x41]).unwrap();
+    let before = snapshot(root);
+    let input = SpecInput::read(&dir, root);
+    assert_eq!(
+        input.versions,
+        BTreeMap::from([
+            ("spec.md".to_owned(), Fingerprint::of_bytes(crlf)),
+            ("tasks.md".to_owned(), Fingerprint::of_bytes(lf)),
+        ]),
+        "a file left out of the lint has no version"
+    );
+    assert_eq!(snapshot(root), before);
 }

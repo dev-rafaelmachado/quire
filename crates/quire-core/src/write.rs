@@ -11,6 +11,12 @@
 //! again right before each new attempt (C3, RTY-04): an edit that lands during the wait is a
 //! conflict, never overwritten.
 //!
+//! A file that must not exist (a file from a template, a conflict copy, a file created again
+//! after it was removed) goes through the same steps, and only the last one differs: the whole
+//! temporary file gets the final name in one operation that fails when the name is taken
+//! (ATM-01 to ATM-04). The final name is never written into, so a reader, or a crash, finds no
+//! file or the whole file.
+//!
 //! The checks narrow the race, they do not close it: between the last check and the rename
 //! there is still a short window (one fingerprint read plus one rename call) in which another
 //! writer can change the file, and the rename then replaces that change. The file system offers
@@ -30,7 +36,7 @@ use std::time::Duration;
 
 use crate::fingerprint::Fingerprint;
 use crate::fs_kind::FsClass;
-use crate::scope::Scope;
+use crate::scope::{Dir, Kind, RemoveError, Scope, ScopeError};
 
 /// Files above this size are not editable (A8, confirmed by the T9 spike).
 pub const EDIT_LIMIT_BYTES: usize = 2 * 1024 * 1024;
@@ -167,6 +173,13 @@ pub enum WriteError {
     /// The link no longer leads to the external file the editing was allowed for (C4b, SCU-02).
     #[error("the link now points to another file")]
     Repointed,
+    /// The folder or the temporary file is not the one that was listed (ESC-02).
+    #[error("the file or its folder is not the one that was listed")]
+    Replaced,
+    /// The same, or the system refused the removal, and an entry of the folder was left with a new
+    /// name, which the text gives; it is never offered for removal (ESC-02, Unix).
+    #[error("{0}")]
+    Left(String),
     #[error("the file is read-only")]
     ReadOnly,
     #[error("the file belongs to another user")]
@@ -174,6 +187,10 @@ pub enum WriteError {
     /// The file system of the path has no verified atomic rename (SAV-11, TD-22).
     #[error("writes are disabled on this file system ({0})")]
     UnreliableFs(String),
+    /// The file system can neither link nor rename a file without the risk of replacing another
+    /// one, so a new file cannot be created there (ATM-02). Carries why the link failed.
+    #[error("this file system cannot create a file without risking another one ({0})")]
+    NoExclusiveCreate(String),
     /// The disk is not what the caller loaded (CNF-02, CNF-03). `disk` is `None` when the file
     /// does not exist.
     #[error("the file changed on disk")]
@@ -193,9 +210,12 @@ impl WriteError {
             Self::BrokenLink => "write_broken_link",
             Self::Outside => "write_outside_worktree",
             Self::Repointed => "write_external_changed",
+            Self::Replaced => "write_replaced",
+            Self::Left(_) => "write_left",
             Self::ReadOnly => "write_read_only",
             Self::ForeignOwner => "write_foreign_owner",
             Self::UnreliableFs(_) => "write_unreliable_fs",
+            Self::NoExclusiveCreate(_) => "write_no_exclusive_create",
             Self::Conflict { .. } => "write_conflict",
             Self::InUse => "write_in_use",
             Self::Io { .. } => "write_io",
@@ -212,7 +232,7 @@ pub enum Step {
     Permissions,
     SyncTemp,
     Rename,
-    /// Creating a new file without hard links (conflict copy, re-creation).
+    /// Giving a new file its name (template, conflict copy, re-creation).
     CreateNew,
 }
 
@@ -268,6 +288,11 @@ pub(crate) trait Fs {
     fn rename(&self, from: &Path, to: &Path) -> std::io::Result<()>;
     /// Creates `to` as a second name of `from`; fails if `to` exists (no-overwrite create).
     fn hard_link(&self, from: &Path, to: &Path) -> std::io::Result<()>;
+    /// Renames `from` to `to` in one step, only if `to` does not exist (ATM-02). `AlreadyExists`
+    /// when it does, `Unsupported` when the system or the file system has no such rename.
+    fn rename_new(&self, from: &Path, to: &Path) -> std::io::Result<()> {
+        rename_new(from, to)
+    }
     fn sync_dir(&self, dir: &Path) -> std::io::Result<()>;
     /// Whether `ours` (just created by this process) and `theirs` have the same owner.
     fn same_owner(&self, ours: &Path, theirs: &Path) -> std::io::Result<bool>;
@@ -327,51 +352,176 @@ impl Fs for RealFs {
     }
 }
 
+/// The rename that never replaces: `renameat2(RENAME_NOREPLACE)` on Linux, `renameatx_np`
+/// (`RENAME_EXCL`) on macOS. The kernel answers `EINVAL` when the file system lacks it. A
+/// relative path is taken from the open folder `dir`.
+#[cfg(any(target_os = "linux", target_vendor = "apple"))]
+pub(crate) fn rename_new_in(
+    dir: impl std::os::fd::AsFd,
+    from: &Path,
+    to: &Path,
+) -> std::io::Result<()> {
+    use rustix::fs::{RenameFlags, renameat_with};
+    use rustix::io::Errno;
+    renameat_with(&dir, from, &dir, to, RenameFlags::NOREPLACE).map_err(|e| {
+        let missing = [Errno::INVAL, Errno::NOSYS, Errno::NOTSUP, Errno::OPNOTSUPP];
+        if missing.contains(&e) {
+            std::io::ErrorKind::Unsupported.into()
+        } else {
+            e.into()
+        }
+    })
+}
+
+/// `MoveFileExW` without `MOVEFILE_REPLACE_EXISTING`, which `std` does not offer, through the
+/// safe wrapper of `tempfile` (no `unsafe` here, TD-07).
+#[cfg(windows)]
+fn rename_new(from: &Path, to: &Path) -> std::io::Result<()> {
+    // Both names are in one folder, taken in the `\\?\` form: the call accepts a long path only so.
+    let folder = from.parent().and_then(|d| fs::canonicalize(d).ok());
+    let long = |p: &Path| match (&folder, p.file_name()) {
+        (Some(d), Some(name)) => d.join(name),
+        _ => p.to_path_buf(),
+    };
+    let mut tmp = tempfile::TempPath::try_from_path(long(from))?;
+    // The pipeline removes its temporary file, and needs it to try again (SAV-08).
+    tmp.disable_cleanup(true);
+    tmp.persist_noclobber(long(to)).map_err(|e| e.error)
+}
+
+/// The other Unix systems have no such rename.
+#[cfg(all(unix, not(any(target_os = "linux", target_vendor = "apple"))))]
+pub(crate) fn rename_new_in(_: impl std::os::fd::AsFd, _: &Path, _: &Path) -> std::io::Result<()> {
+    Err(std::io::ErrorKind::Unsupported.into())
+}
+
+#[cfg(unix)]
+fn rename_new(from: &Path, to: &Path) -> std::io::Result<()> {
+    rename_new_in(rustix::fs::CWD, from, to)
+}
+
 /// Prefix and suffix of the temporary files of the pipeline:
 /// `.<name>.quire-<pid>-<counter>.tmp`, hidden so the watcher and the file list skip them.
 pub fn temp_name(name: &str, pid: u32, counter: u64) -> String {
     format!(".{name}.quire-{pid}-{counter}.tmp")
 }
 
-/// A temporary file left by a crash between the write and the rename (SAV-10).
+/// The `<name>` of [`temp_name`] for an entry that [`Dir::remove`] renames before it removes it.
+pub(crate) const SET_APART: &str = "removing";
+
+/// A name of [`temp_name`]: a temporary file left by a crash between the write and the rename
+/// (SAV-10), or an entry that a removal set apart ([`is_set_apart`]).
 pub fn is_quire_temp(name: &str) -> bool {
-    let Some(rest) = name.strip_prefix('.').and_then(|r| r.strip_suffix(".tmp")) else {
-        return false;
-    };
-    let Some(pos) = rest.rfind(".quire-") else {
-        return false;
-    };
+    temp_base(name).is_some()
+}
+
+/// The name [`Dir::remove`] gives an entry before it removes it. Found in a folder, it was left by
+/// a removal that stopped halfway, and may be a file of the person that had taken the place of the
+/// temporary one: it is never removed by Quire (ESC-02).
+///
+/// Letters are compared without case, as some file systems do. The temporary file of a save into a
+/// file called exactly `removing` has the same name, and is treated the same way: nothing tells
+/// the two apart.
+pub fn is_set_apart(name: &str) -> bool {
+    temp_base(&name.to_ascii_lowercase()) == Some(SET_APART)
+}
+
+/// The `<name>` of a name of [`temp_name`].
+fn temp_base(name: &str) -> Option<&str> {
+    let rest = name.strip_prefix('.')?.strip_suffix(".tmp")?;
+    let pos = rest.rfind(".quire-")?;
     let (base, tail) = (&rest[..pos], &rest[pos + ".quire-".len()..]);
     let mut parts = tail.split('-');
     let numeric =
         |p: Option<&str>| p.is_some_and(|s| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit()));
-    !base.is_empty() && numeric(parts.next()) && numeric(parts.next()) && parts.next().is_none()
+    (!base.is_empty() && numeric(parts.next()) && numeric(parts.next()) && parts.next().is_none())
+        .then_some(base)
 }
 
-/// Temporary files of the pipeline left in `dir` (SAV-10). Never removed by the app on its own.
-pub fn orphan_temps(dir: &Path) -> std::io::Result<Vec<String>> {
-    let mut out: Vec<String> = fs::read_dir(dir)?
-        .filter_map(Result::ok)
-        .filter(|e| e.file_type().is_ok_and(|t| t.is_file()))
-        .map(|e| e.file_name().to_string_lossy().into_owned())
-        .filter(|n| is_quire_temp(n))
-        .collect();
-    out.sort();
+/// A temporary file left in a spec folder, or what an interrupted removal left there with a name
+/// of one, as it was listed.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+pub struct OrphanTemp {
+    pub name: String,
+    /// Says which file this is, and in which folder; sent back to remove it ([`Dir::token`]).
+    /// `None`: it may be a file of the person ([`is_set_apart`]). It is only shown, and
+    /// [`remove_orphan_temp`] refuses it.
+    pub token: Option<String>,
+}
+
+/// Temporary files of the pipeline left in `dir`, a spec folder of `worktree` (SAV-10). Never
+/// removed by the app on its own. A folder that leads out of the worktree is refused before it is
+/// listed (ESC-02). A file the file system cannot identify is not offered: it could not be told
+/// from another one on the click.
+///
+/// What an interrupted removal set apart ([`is_set_apart`]) is listed too, whatever it is, always
+/// without a token: only the person can say if it is theirs.
+pub fn orphan_temps(worktree: &Path, dir: &Path) -> Result<Vec<OrphanTemp>, ScopeError> {
+    let dir = Dir::open(worktree, dir)?;
+    let mut out = Vec::new();
+    for (name, kind) in dir.entries()? {
+        let Some(text) = name.to_str().filter(|n| is_quire_temp(n)) else {
+            continue;
+        };
+        let mut push = |token| {
+            out.push(OrphanTemp {
+                name: text.to_owned(),
+                token,
+            });
+        };
+        if is_set_apart(text) {
+            push(None);
+            continue;
+        }
+        if kind != Kind::File {
+            continue;
+        }
+        match dir.token(&name) {
+            Ok(Some(token)) => push(Some(token)),
+            Ok(None) => {}
+            // Gone since the listing: the save finished.
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(e) => return Err(e.into()),
+        }
+    }
     Ok(out)
 }
 
-/// Removes one orphan temporary file, on an explicit click (SAV-10). Only names of the
-/// pipeline's temporary files are accepted.
-pub fn remove_orphan_temp(dir: &Path, name: &str) -> Result<(), WriteError> {
+/// Removes one orphan temporary file, on an explicit click (SAV-10). Only a name of the
+/// pipeline's temporary files is accepted, and only while the folder and the file are still the
+/// ones [`orphan_temps`] listed with `token` (ESC-02): the folder is opened and proven again, and
+/// the removal goes through the open folder, as [`Dir::remove`] says. What an earlier removal set
+/// apart is refused, with any token.
+pub fn remove_orphan_temp(
+    worktree: &Path,
+    dir: &Path,
+    name: &str,
+    token: &str,
+) -> Result<(), WriteError> {
     if !is_quire_temp(name) || name.contains(['/', '\\']) {
         return Err(WriteError::Refused(format!(
             "{name} is not a temporary file of Quire"
         )));
     }
-    fs::remove_file(dir.join(name)).map_err(|e| WriteError::Io {
+    let io = |message: String| WriteError::Io {
         step: Step::Resolve,
-        message: e.to_string(),
-    })
+        message,
+    };
+    let dir = Dir::open(worktree, dir).map_err(|e| match e {
+        ScopeError::Outside => WriteError::Outside,
+        ScopeError::Broken => WriteError::BrokenLink,
+        ScopeError::Changed => WriteError::Replaced,
+        e => io(e.to_string()),
+    })?;
+    dir.remove(std::ffi::OsStr::new(name), token)
+        .map_err(|e| match e {
+            RemoveError::Changed => WriteError::Replaced,
+            e @ RemoveError::SetApart => WriteError::Refused(e.to_string()),
+            e @ RemoveError::Left { .. } => WriteError::Left(e.to_string()),
+            e @ (RemoveError::Unsupported | RemoveError::Io(_)) => io(e.to_string()),
+        })
 }
 
 /// The path a write command may replace, or why not (SAV-09): one plain name, a Markdown
@@ -582,70 +732,67 @@ fn fill_and_place(
     })?;
     // Closed before the rename: Windows refuses to move a file some handles keep open.
     drop(file);
-    // 6 and 7. Second check right before the rename, then replace, retrying while another
-    // program holds the file (Windows, SAV-08) with the check again before every attempt
-    // (RTY-04); or create without ever replacing (conflict copy, re-creation).
-    match expect {
-        Expect::Existing | Expect::Replace => replace_with_retry(fs_ops, tmp, dest, guard),
-        Expect::Absent => {
-            guard.check(Checkpoint::BeforeRename, dest)?;
-            create_new_name(fs_ops, tmp, dest, bytes, guard)
+    // 6 and 7. Second check, then replace, or create without ever replacing. Both are tried
+    // again while another program holds the file (Windows, SAV-08), with the check again before
+    // every attempt (RTY-04).
+    retry_in_use(fs_ops, || {
+        guard.check(Checkpoint::BeforeRename, dest)?;
+        match expect {
+            Expect::Existing | Expect::Replace => replace(fs_ops, tmp, dest),
+            Expect::Absent => create_new_name(fs_ops, tmp, dest, guard),
         }
-    }
+    })
 }
 
-/// Gives the content the name `dest` only if `dest` does not exist, and never replaces a file
-/// (conflict copy, CNF-08; confirmed re-creation, CNF-07). A hard link from `tmp` fails
-/// atomically when the name is taken. Where links are not available (FAT/exFAT, some network or
-/// 9p mounts, or not allowed), the name is created exclusively (`create_new`, O_EXCL), which
-/// also fails when it exists, and `bytes` is written into it; there is no rename on this path.
+fn replace(fs_ops: &dyn Fs, tmp: &Path, dest: &Path) -> Result<(), WriteError> {
+    fs_ops.rename(tmp, dest).map_err(|e| {
+        if fs_ops.in_use(&e) {
+            WriteError::InUse
+        } else {
+            WriteError::Io {
+                step: Step::Rename,
+                message: e.to_string(),
+            }
+        }
+    })
+}
+
+/// Gives the whole temporary file the name `dest` only if `dest` does not exist (ATM-01: the one
+/// way a template, a conflict copy and a re-creation become a file). A hard link fails
+/// atomically when the name is taken. Where links are not available (FAT/exFAT, some network
+/// mounts, or not allowed), a rename that never replaces does the same. Where that does not
+/// exist either, nothing is created (`NoExclusiveCreate`, ATM-02): writing into `dest` would
+/// show a partial file to readers and leave one after a crash.
 fn create_new_name(
     fs_ops: &dyn Fs,
     tmp: &Path,
     dest: &Path,
-    bytes: &[u8],
     guard: &dyn Guard,
 ) -> Result<(), WriteError> {
+    use std::io::ErrorKind::{AlreadyExists, Unsupported};
     let taken = || WriteError::Conflict {
         disk: guard.disk(dest),
     };
-    match fs_ops.hard_link(tmp, dest) {
+    let no_link = match fs_ops.hard_link(tmp, dest) {
         Ok(()) => {
             // The content now has its final name; the temporary name goes away.
             let _ = fs::remove_file(tmp);
-            Ok(())
+            return Ok(());
         }
-        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => Err(taken()),
-        Err(_) => {
-            let mut file = match fs_ops.create_new(dest) {
-                Ok(f) => f,
-                Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => return Err(taken()),
-                Err(e) => {
-                    return Err(WriteError::Io {
-                        step: Step::CreateNew,
-                        message: e.to_string(),
-                    });
-                }
-            };
-            let written = fs_ops
-                .write_all(&mut file, bytes)
-                .and_then(|()| fs_ops.sync(&file));
-            drop(file);
-            match written {
-                Ok(()) => {
-                    let _ = fs::remove_file(tmp);
-                    Ok(())
-                }
-                Err(e) => {
-                    // Only the file this call created exclusively a moment ago is removed.
-                    let _ = fs::remove_file(dest);
-                    Err(WriteError::Io {
-                        step: Step::CreateNew,
-                        message: e.to_string(),
-                    })
-                }
-            }
+        Err(e) if e.kind() == AlreadyExists => return Err(taken()),
+        Err(e) => e,
+    };
+    match fs_ops.rename_new(tmp, dest) {
+        Ok(()) => Ok(()),
+        Err(e) if e.kind() == AlreadyExists => Err(taken()),
+        Err(e) if e.kind() == Unsupported => {
+            Err(WriteError::NoExclusiveCreate(no_link.to_string()))
         }
+        Err(e) if fs_ops.in_use(&e) => Err(WriteError::InUse),
+        Err(e) => Err(WriteError::Io {
+            step: Step::CreateNew,
+            message: e.to_string(),
+        }),
     }
 }
 
@@ -690,12 +837,13 @@ impl Source<'_> {
                     // `Missing` is `Ok(None)`; `Changed` kept moving while it was opened; a
                     // folder, pipe, socket or device is refused before it is opened, as a
                     // folder already failed to read here.
-                    e @ (ScopeError::Missing | ScopeError::Changed | ScopeError::NotAFile) => {
-                        WriteError::Io {
-                            step: Step::Resolve,
-                            message: e.to_string(),
-                        }
-                    }
+                    e @ (ScopeError::Missing
+                    | ScopeError::Changed
+                    | ScopeError::NotAFile
+                    | ScopeError::NotAFolder) => WriteError::Io {
+                        step: Step::Resolve,
+                        message: e.to_string(),
+                    },
                 })
             }
             Source::Chosen {
@@ -879,7 +1027,17 @@ pub fn save_over_chosen(
 /// Creates a file of the worktree `worktree` that must not exist (conflict copy, confirmed
 /// re-creation); never replaces.
 pub fn save_new(worktree: &Path, target: &Path, bytes: &[u8]) -> Result<Fingerprint, WriteError> {
-    save(
+    save_new_with(&RealFs, worktree, target, bytes)
+}
+
+pub(crate) fn save_new_with(
+    fs_ops: &dyn Fs,
+    worktree: &Path,
+    target: &Path,
+    bytes: &[u8],
+) -> Result<Fingerprint, WriteError> {
+    save_with(
+        fs_ops,
         target,
         bytes,
         Expect::Absent,
@@ -929,9 +1087,20 @@ pub fn save_conflict_copy(
     bytes: &[u8],
     stamp: &str,
 ) -> Result<(String, Fingerprint), WriteError> {
+    save_conflict_copy_with(&RealFs, worktree, dir, name, bytes, stamp)
+}
+
+fn save_conflict_copy_with(
+    fs_ops: &dyn Fs,
+    worktree: &Path,
+    dir: &Path,
+    name: &str,
+    bytes: &[u8],
+    stamp: &str,
+) -> Result<(String, Fingerprint), WriteError> {
     for n in 1..=99 {
         let candidate = conflict_copy_name(name, stamp, n)?;
-        match save_new(worktree, &dir.join(&candidate), bytes) {
+        match save_new_with(fs_ops, worktree, &dir.join(&candidate), bytes) {
             Ok(fp) => return Ok((candidate, fp)),
             Err(WriteError::Conflict { .. }) => continue,
             Err(e) => return Err(e),
@@ -954,45 +1123,31 @@ fn in_use(e: &std::io::Error) -> bool {
     cfg!(windows) && matches!(e.raw_os_error(), Some(5 | 32 | 33))
 }
 
-/// Steps 6 and 7 for a file that is replaced: the second check of the guard, then the rename.
-/// While another program holds the file (SAV-08), both run again after a pause, so the disk is
-/// checked immediately before **each** attempt (C3, RTY-04): an edit that lands while Quire
-/// waits is a conflict and stays on disk (RTY-01); a release without one ends in exactly one
-/// rename (RTY-02); a file still held after `IN_USE_WAIT` of pauses is `InUse` (RTY-03). A
-/// guard that cannot read the held file answers `InUse` too, and the attempt waits like a
-/// refused rename: Quire never renames without a check that passed.
+/// Runs `attempt` (steps 6 and 7: the second check of the guard, then the rename or the
+/// creation) and, while another program holds the file (SAV-08), runs all of it again after a
+/// pause. So the disk is checked immediately before **each** attempt (C3, RTY-04): an edit that
+/// lands while Quire waits is a conflict and stays on disk (RTY-01); a release without one ends
+/// in exactly one rename (RTY-02); a file still held after `IN_USE_WAIT` of pauses is `InUse`
+/// (RTY-03). A guard that cannot read the held file answers `InUse` too, and the attempt waits
+/// like a refused rename: Quire never renames without a check that passed.
 ///
 /// The wait is the sum of the pauses, not a clock, so the number of attempts is fixed and the
 /// tests that replace [`Fs::pause`] are deterministic (RTY-05).
 ///
-/// Residual window: nothing stops another writer between the check that passed and the rename
-/// right after it; that change is replaced. The window is one fingerprint read plus one rename
-/// call, and the module documentation explains why it cannot be closed.
-fn replace_with_retry(
+/// Residual window of a replacement: nothing stops another writer between the check that passed
+/// and the rename right after it; that change is replaced. The window is one fingerprint read
+/// plus one rename call, and the module documentation explains why it cannot be closed. A
+/// creation has no such window: its last step fails when the name is taken.
+fn retry_in_use(
     fs_ops: &dyn Fs,
-    tmp: &Path,
-    dest: &Path,
-    guard: &dyn Guard,
+    mut attempt: impl FnMut() -> Result<(), WriteError>,
 ) -> Result<(), WriteError> {
     let mut waited = Duration::ZERO;
     let mut pause = FIRST_PAUSE;
     loop {
-        match guard.check(Checkpoint::BeforeRename, dest) {
-            Ok(()) => match fs_ops.rename(tmp, dest) {
-                Ok(()) => return Ok(()),
-                Err(e) if fs_ops.in_use(&e) => {}
-                Err(e) => {
-                    return Err(WriteError::Io {
-                        step: Step::Rename,
-                        message: e.to_string(),
-                    });
-                }
-            },
-            Err(WriteError::InUse) => {}
-            Err(e) => return Err(e),
-        }
-        if waited >= IN_USE_WAIT {
-            return Err(WriteError::InUse);
+        match attempt() {
+            Err(WriteError::InUse) if waited < IN_USE_WAIT => {}
+            done => return done,
         }
         fs_ops.pause(pause);
         waited += pause;
@@ -1133,6 +1288,18 @@ mod tests {
             ".spec.md.quire-1-2-3.tmp",
         ] {
             assert!(!is_quire_temp(other), "{other}");
+            assert!(!is_set_apart(other), "{other}");
+        }
+        // What a removal sets apart is told from the temporary files of a save.
+        for apart in [".removing.quire-1-2.tmp", ".REMOVING.quire-1-2.tmp"] {
+            assert!(is_quire_temp(apart) && is_set_apart(apart), "{apart}");
+        }
+        for save in [
+            name.as_str(),
+            ".removing.md.quire-1-2.tmp",
+            ".x.removing.quire-1-2.tmp",
+        ] {
+            assert!(is_quire_temp(save) && !is_set_apart(save), "{save}");
         }
     }
 
@@ -1543,44 +1710,134 @@ mod tests {
         }
     }
 
-    /// The real file system without hard links (FAT/exFAT, some 9p or network mounts): the link
-    /// fails with `Unsupported`. `race` creates `dest` first, as another program would at that
-    /// instant; `fail_writes_from` makes the n-th write fail.
-    struct NoLinks {
-        race: Option<&'static [u8]>,
-        fail_writes_from: Option<usize>,
-        writes: std::cell::Cell<usize>,
+    /// One operation of a creation, as [`Creation`] sees it.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    enum Op {
+        Create,
+        Write,
+        Sync,
+        Link,
+        RenameNew,
+        SyncDir,
     }
-    impl Fs for NoLinks {
+
+    /// Which ways of giving a new file its name the file system has (ATM-02).
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    enum Ways {
+        Link,
+        /// No hard links (FAT, exFAT, some network mounts): only the rename that never replaces.
+        Rename,
+        Neither,
+    }
+
+    /// The real file system with only some [`Ways`]. It logs each operation and looks at `dest`,
+    /// as a reader would, at numbered points: before and after every step and in the middle of
+    /// every write.
+    struct Creation<'a> {
+        dest: PathBuf,
+        ways: Ways,
+        /// Another program creates `dest` with these bytes right before that operation.
+        race: Option<(Op, &'static [u8])>,
+        /// That operation fails; a write fails with half of the bytes written.
+        fail: Option<Op>,
+        /// How many times the rename is refused as "in use".
+        held: std::cell::Cell<usize>,
+        at_point: Box<dyn Fn(usize) + 'a>,
+        log: std::cell::RefCell<Vec<Op>>,
+        seen: std::cell::RefCell<Vec<Option<Vec<u8>>>>,
+    }
+    impl Creation<'_> {
+        fn new(dest: &Path, ways: Ways) -> Self {
+            Self {
+                dest: dest.to_path_buf(),
+                ways,
+                race: None,
+                fail: None,
+                held: std::cell::Cell::new(0),
+                at_point: Box::new(|_| {}),
+                log: Default::default(),
+                seen: Default::default(),
+            }
+        }
+        fn point(&self) {
+            self.seen.borrow_mut().push(fs::read(&self.dest).ok());
+            let n = self.seen.borrow().len();
+            (self.at_point)(n);
+        }
+        fn step<T>(&self, op: Op, run: impl FnOnce() -> std::io::Result<T>) -> std::io::Result<T> {
+            if let Some((_, theirs)) = self.race.filter(|(at, _)| *at == op)
+                && !self.dest.exists()
+            {
+                fs::write(&self.dest, theirs)?;
+            }
+            self.log.borrow_mut().push(op);
+            self.point();
+            if self.fail == Some(op) {
+                return Err(std::io::Error::other("injected: the disk failed"));
+            }
+            let done = run();
+            self.point();
+            done
+        }
+        /// What a reader saw: nothing, or all of `whole`, and never a part of it.
+        #[track_caller]
+        fn assert_absent_or_whole(&self, whole: &[u8]) {
+            for (i, seen) in self.seen.borrow().iter().enumerate() {
+                assert!(
+                    seen.as_deref().is_none_or(|b| b == whole),
+                    "{:?}, point {}: a reader saw {:?}",
+                    self.ways,
+                    i + 1,
+                    seen.as_deref().map(String::from_utf8_lossy)
+                );
+            }
+        }
+    }
+    impl Fs for Creation<'_> {
         fn create_new(&self, path: &Path) -> std::io::Result<File> {
-            RealFs.create_new(path)
+            self.step(Op::Create, || RealFs.create_new(path))
         }
         fn write_all(&self, file: &mut File, bytes: &[u8]) -> std::io::Result<()> {
-            let n = self.writes.get() + 1;
-            self.writes.set(n);
-            if self.fail_writes_from.is_some_and(|from| n >= from) {
-                file.write_all(&bytes[..bytes.len() / 2])?;
-                return Err(std::io::Error::other("injected: disk full"));
+            let (first, rest) = bytes.split_at(bytes.len() / 2);
+            if self.fail == Some(Op::Write) {
+                file.write_all(first)?;
             }
-            RealFs.write_all(file, bytes)
+            self.step(Op::Write, || {
+                file.write_all(first)?;
+                self.point();
+                file.write_all(rest)
+            })
         }
-        fn set_permissions(&self, path: &Path, perm: fs::Permissions) -> std::io::Result<()> {
-            RealFs.set_permissions(path, perm)
+        fn set_permissions(&self, _: &Path, _: fs::Permissions) -> std::io::Result<()> {
+            panic!("a new file has no permissions to copy");
         }
         fn sync(&self, file: &File) -> std::io::Result<()> {
-            RealFs.sync(file)
+            self.step(Op::Sync, || RealFs.sync(file))
         }
         fn rename(&self, _: &Path, _: &Path) -> std::io::Result<()> {
             panic!("creating a new file must never rename over a name");
         }
-        fn hard_link(&self, _: &Path, to: &Path) -> std::io::Result<()> {
-            if let Some(theirs) = self.race {
-                fs::write(to, theirs)?;
-            }
-            Err(std::io::Error::from(std::io::ErrorKind::Unsupported))
+        fn hard_link(&self, from: &Path, to: &Path) -> std::io::Result<()> {
+            self.step(Op::Link, || match self.ways {
+                Ways::Link => RealFs.hard_link(from, to),
+                // What Linux answers on FAT.
+                _ => Err(std::io::ErrorKind::PermissionDenied.into()),
+            })
+        }
+        fn rename_new(&self, from: &Path, to: &Path) -> std::io::Result<()> {
+            self.step(Op::RenameNew, || {
+                if self.held.get() > 0 {
+                    self.held.set(self.held.get() - 1);
+                    return Err(std::io::Error::other(InjectedInUse));
+                }
+                match self.ways {
+                    Ways::Neither => Err(std::io::ErrorKind::Unsupported.into()),
+                    _ => RealFs.rename_new(from, to),
+                }
+            })
         }
         fn sync_dir(&self, dir: &Path) -> std::io::Result<()> {
-            RealFs.sync_dir(dir)
+            self.step(Op::SyncDir, || RealFs.sync_dir(dir))
         }
         fn same_owner(&self, ours: &Path, theirs: &Path) -> std::io::Result<bool> {
             RealFs.same_owner(ours, theirs)
@@ -1588,127 +1845,525 @@ mod tests {
         fn fs_class(&self, _: &Path) -> FsClass {
             FsClass::Local
         }
-    }
-
-    fn no_links(race: Option<&'static [u8]>, fail_writes_from: Option<usize>) -> NoLinks {
-        NoLinks {
-            race,
-            fail_writes_from,
-            writes: std::cell::Cell::new(0),
+        fn in_use(&self, e: &std::io::Error) -> bool {
+            e.get_ref().is_some_and(|i| i.is::<InjectedInUse>()) || in_use(e)
         }
+        fn pause(&self, _: Duration) {}
     }
 
-    #[test]
-    fn without_hard_links_a_new_file_is_created_exclusively() {
-        let d = tmpdir();
-        let copy = d.path().join("spec.conflito-20261116-120000.md");
-        let fp = save_with(
-            &no_links(None, None),
-            &copy,
-            b"buffer",
-            Expect::Absent,
-            &NoGuard,
-        )
-        .unwrap();
-        assert_eq!(fs::read(&copy).unwrap(), b"buffer");
-        assert_eq!(fp, Fingerprint::of_bytes(b"buffer"));
-        assert!(leftovers(d.path()).is_empty());
-    }
+    const STAMP: &str = "20261116-120000";
 
-    #[test]
-    fn without_hard_links_a_name_taken_meanwhile_is_never_overwritten() {
-        let d = tmpdir();
-        let copy = d.path().join("spec.conflito-20261116-120000.md");
-        // Another program creates the name between the checks and the final step.
-        let r = save_with(
-            &no_links(Some(b"theirs"), None),
-            &copy,
-            b"buffer",
-            Expect::Absent,
-            &Within {
-                worktree: d.path(),
-                inner: &NoGuard,
-            },
-        );
-        assert_eq!(
-            r,
-            Err(WriteError::Conflict {
-                disk: Some(Fingerprint::of_bytes(b"theirs"))
-            })
-        );
-        assert_eq!(fs::read(&copy).unwrap(), b"theirs");
-        assert!(leftovers(d.path()).is_empty());
-        // And the conflict copy moves on to the next free name.
-        fs::write(d.path().join("spec.md"), b"disk").unwrap();
-        fs::remove_file(&copy).unwrap();
-        fs::write(&copy, b"theirs").unwrap();
-        let mut n = 0;
-        for k in 1..=5 {
-            let name = conflict_copy_name("spec.md", "20261116-120000", k).unwrap();
-            if save_with(
-                &no_links(None, None),
-                &d.path().join(&name),
-                b"buffer",
-                Expect::Absent,
-                &NoGuard,
-            )
-            .is_ok()
-            {
-                n = k;
-                break;
+    /// The three creations of the app (ATM-01): how each one is called, the name it gives and
+    /// the bytes it writes in a spec folder.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    enum Case {
+        Template,
+        ConflictCopy,
+        Recreation,
+    }
+    impl Case {
+        const ALL: [Case; 3] = [Case::Template, Case::ConflictCopy, Case::Recreation];
+
+        fn name(self) -> &'static str {
+            match self {
+                Case::Template => "validation.md",
+                Case::ConflictCopy => "spec.conflito-20261116-120000.md",
+                Case::Recreation => "spec.md",
             }
         }
-        assert_eq!(n, 2);
-        assert_eq!(fs::read(&copy).unwrap(), b"theirs");
+        fn bytes(self) -> Vec<u8> {
+            match self {
+                Case::Template => {
+                    let preset = crate::preset::Preset::sdd();
+                    crate::template::render(&preset.templates["validation.md"], "ACME-1", "Tokens")
+                        .into_bytes()
+                }
+                _ => "# ACME-1 — Tokens\n\nação\n".as_bytes().to_vec(),
+            }
+        }
+        /// Returns the name created.
+        fn run(self, fs_ops: &dyn Fs, dir: &Path) -> Result<String, WriteError> {
+            match self {
+                Case::Template => crate::template::create_missing_with(
+                    fs_ops,
+                    dir,
+                    dir,
+                    &crate::preset::Preset::sdd(),
+                    self.name(),
+                    "ACME-1",
+                    "Tokens",
+                )
+                .map(|_| self.name().to_owned()),
+                Case::ConflictCopy => {
+                    save_conflict_copy_with(fs_ops, dir, dir, "spec.md", &self.bytes(), STAMP)
+                        .map(|(name, _)| name)
+                }
+                Case::Recreation => {
+                    save_new_with(fs_ops, dir, &dir.join(self.name()), &self.bytes())
+                        .map(|_| self.name().to_owned())
+                }
+            }
+        }
     }
 
     #[test]
-    fn without_hard_links_a_failed_write_leaves_no_partial_file() {
-        let d = tmpdir();
-        let copy = d.path().join("spec.conflito-20261116-120000.md");
-        // The first write (the temporary file) works; the one into the new name fails halfway.
-        let r = save_with(
-            &no_links(None, Some(2)),
-            &copy,
-            b"buffer content",
-            Expect::Absent,
-            &NoGuard,
-        );
-        assert!(
-            matches!(
-                &r,
-                Err(WriteError::Io {
-                    step: Step::CreateNew,
-                    ..
-                })
+    fn atm01_template_conflict_copy_and_recreation_share_one_creation_path() {
+        use Op::{Create, Link, RenameNew, Sync, SyncDir, Write};
+        for (ways, steps) in [
+            (Ways::Link, &[Create, Write, Sync, Link, SyncDir][..]),
+            (
+                Ways::Rename,
+                &[Create, Write, Sync, Link, RenameNew, SyncDir],
             ),
-            "{r:?}"
-        );
-        assert!(!copy.exists());
-        assert!(leftovers(d.path()).is_empty());
+        ] {
+            for case in Case::ALL {
+                let d = tmpdir();
+                let dest = d.path().join(case.name());
+                let fs_ops = Creation::new(&dest, ways);
+                assert_eq!(case.run(&fs_ops, d.path()).as_deref(), Ok(case.name()));
+                assert_eq!(fs::read(&dest).unwrap(), case.bytes(), "{case:?}");
+                assert_eq!(*fs_ops.log.borrow(), steps, "{case:?} {ways:?}");
+                assert!(leftovers(d.path()).is_empty());
+            }
+        }
+    }
+
+    #[test]
+    fn atm02_a_reader_sees_no_file_or_the_whole_file_with_or_without_hard_links() {
+        for ways in [Ways::Link, Ways::Rename] {
+            for case in Case::ALL {
+                let d = tmpdir();
+                let dest = d.path().join(case.name());
+                let fs_ops = Creation::new(&dest, ways);
+                case.run(&fs_ops, d.path()).unwrap();
+                fs_ops.assert_absent_or_whole(&case.bytes());
+                assert_eq!(fs::read(&dest).unwrap(), case.bytes());
+            }
+        }
+    }
+
+    #[test]
+    fn atm02_without_links_nor_the_rename_the_creation_is_refused_and_leaves_nothing() {
+        for case in Case::ALL {
+            let d = tmpdir();
+            let dest = d.path().join(case.name());
+            let fs_ops = Creation::new(&dest, Ways::Neither);
+            let e = case.run(&fs_ops, d.path()).unwrap_err();
+            assert!(matches!(e, WriteError::NoExclusiveCreate(_)), "{e:?}");
+            assert_eq!(e.code(), "write_no_exclusive_create");
+            // The name never existed, not even for a moment, and the folder is as it was.
+            assert!(fs_ops.seen.borrow().iter().all(Option::is_none), "{case:?}");
+            assert_eq!(fs::read_dir(d.path()).unwrap().count(), 0, "{case:?}");
+        }
+    }
+
+    #[test]
+    fn atm02_a_failure_in_the_middle_never_creates_the_name() {
+        for (ways, fail, step) in [
+            (Ways::Link, Op::Create, Step::CreateTemp),
+            (Ways::Link, Op::Write, Step::WriteTemp),
+            (Ways::Link, Op::Sync, Step::SyncTemp),
+            (Ways::Rename, Op::Write, Step::WriteTemp),
+            (Ways::Rename, Op::Sync, Step::SyncTemp),
+            (Ways::Rename, Op::RenameNew, Step::CreateNew),
+        ] {
+            for case in Case::ALL {
+                let d = tmpdir();
+                let dest = d.path().join(case.name());
+                let mut fs_ops = Creation::new(&dest, ways);
+                fs_ops.fail = Some(fail);
+                let r = case.run(&fs_ops, d.path());
+                assert!(
+                    matches!(&r, Err(WriteError::Io { step: s, .. }) if *s == step),
+                    "{case:?} {ways:?} {fail:?}: {r:?}"
+                );
+                assert!(fs_ops.seen.borrow().iter().all(Option::is_none), "{fail:?}");
+                assert_eq!(fs::read_dir(d.path()).unwrap().count(), 0, "{fail:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn atm02_a_new_file_held_by_another_program_is_tried_again() {
+        // Windows: a scanner that opens the temporary file refuses its rename for a moment.
+        let d = tmpdir();
+        let dest = d.path().join("spec.md");
+        let fs_ops = Creation::new(&dest, Ways::Rename);
+        fs_ops.held.set(2);
+        Case::Recreation.run(&fs_ops, d.path()).unwrap();
+        assert_eq!(fs::read(&dest).unwrap(), Case::Recreation.bytes());
+        // Held for good: reported as in use, with nothing created.
+        fs::remove_file(&dest).unwrap();
+        fs_ops.held.set(usize::MAX);
+        let r = Case::Recreation.run(&fs_ops, d.path());
+        assert_eq!(r, Err(WriteError::InUse));
+        assert_eq!(fs::read_dir(d.path()).unwrap().count(), 0);
+    }
+
+    #[test]
+    fn atm03_a_second_author_that_comes_first_keeps_its_bytes() {
+        const THEIRS: &[u8] = b"\xEF\xBB\xBF# from the agent\r\n\xff no newline";
+        for (ways, at) in [
+            (Ways::Link, Op::Link),
+            (Ways::Rename, Op::Link),
+            (Ways::Rename, Op::RenameNew),
+            (Ways::Neither, Op::Link),
+        ] {
+            for case in Case::ALL {
+                let d = tmpdir();
+                let dest = d.path().join(case.name());
+                let mut fs_ops = Creation::new(&dest, ways);
+                fs_ops.race = Some((at, THEIRS));
+                let r = case.run(&fs_ops, d.path());
+                match case {
+                    _ if ways == Ways::Neither => {
+                        assert!(matches!(r, Err(WriteError::NoExclusiveCreate(_))), "{r:?}");
+                    }
+                    // The conflict copy moves on to the next free name.
+                    Case::ConflictCopy => {
+                        let next = conflict_copy_name("spec.md", STAMP, 2).unwrap();
+                        assert_eq!(fs::read(d.path().join(&next)).unwrap(), case.bytes());
+                        assert_eq!(r, Ok(next));
+                    }
+                    _ => assert_eq!(
+                        r,
+                        Err(WriteError::Conflict {
+                            disk: Some(Fingerprint::of_bytes(THEIRS))
+                        })
+                    ),
+                }
+                assert_eq!(fs::read(&dest).unwrap(), THEIRS, "{case:?} {ways:?} {at:?}");
+                fs_ops.assert_absent_or_whole(THEIRS);
+                assert!(leftovers(d.path()).is_empty());
+            }
+        }
+    }
+
+    #[test]
+    fn atm03_of_authors_at_the_same_time_one_wins_with_its_whole_content() {
+        const AUTHORS: u8 = 4;
+        // Larger than one write of any file system, so a partial file would show.
+        let content = |author: u8| vec![b'a' + author; 300_000];
+        let whole = |b: &[u8]| (0..AUTHORS).any(|a| b == content(a));
+        for ways in [Ways::Link, Ways::Rename] {
+            for _ in 0..20 {
+                let d = tmpdir();
+                let dest = d.path().join("spec.md");
+                let start = std::sync::Barrier::new(usize::from(AUTHORS) + 1);
+                let done = std::sync::atomic::AtomicBool::new(false);
+                let results: Vec<_> = std::thread::scope(|s| {
+                    let reader = s.spawn(|| {
+                        start.wait();
+                        while !done.load(Ordering::Acquire) {
+                            if let Ok(b) = fs::read(&dest) {
+                                assert!(whole(&b), "{ways:?}: a reader saw {} bytes", b.len());
+                            }
+                        }
+                    });
+                    let authors: Vec<_> = (0..AUTHORS)
+                        .map(|a| {
+                            let (dest, start) = (&dest, &start);
+                            s.spawn(move || {
+                                let fs_ops = Creation::new(dest, ways);
+                                start.wait();
+                                save_with(&fs_ops, dest, &content(a), Expect::Absent, &NoGuard)
+                            })
+                        })
+                        .collect();
+                    let results = authors.into_iter().map(|t| t.join().unwrap()).collect();
+                    done.store(true, Ordering::Release);
+                    reader.join().unwrap();
+                    results
+                });
+                let winners: Vec<_> = results.iter().flatten().collect();
+                assert_eq!(winners.len(), 1, "{ways:?}: {results:?}");
+                let disk = fs::read(&dest).unwrap();
+                assert_eq!(Fingerprint::of_bytes(&disk), *winners[0]);
+                for r in &results {
+                    assert!(
+                        matches!(r, Ok(_) | Err(WriteError::Conflict { .. })),
+                        "{r:?}"
+                    );
+                }
+            }
+        }
+    }
+
+    const KILL_DIR: &str = "QUIRE_TEST_CREATE_DIR";
+    const KILL_WAYS: &str = "QUIRE_TEST_CREATE_WAYS";
+    const KILL_POINT: &str = "QUIRE_TEST_CREATE_POINT";
+    const REACHED: &str = "quire-test: point reached";
+
+    /// Runs only as the child of `atm04_…`: creates `spec.md` and, at the point asked for, waits
+    /// to be killed.
+    #[test]
+    #[ignore]
+    fn atm04_child() {
+        let Some(dir) = std::env::var_os(KILL_DIR).map(PathBuf::from) else {
+            return;
+        };
+        let ways = match std::env::var(KILL_WAYS).unwrap().as_str() {
+            "Link" => Ways::Link,
+            _ => Ways::Rename,
+        };
+        let stop: usize = std::env::var(KILL_POINT).unwrap().parse().unwrap();
+        let mut fs_ops = Creation::new(&dir.join("spec.md"), ways);
+        fs_ops.at_point = Box::new(move |n| {
+            if n == stop {
+                println!("{REACHED}");
+                std::thread::sleep(Duration::from_secs(60));
+                std::process::exit(1);
+            }
+        });
+        Case::Recreation.run(&fs_ops, &dir).unwrap();
+    }
+
+    /// A child process killed at every point of a creation, one after the other (ATM-04): no
+    /// cleanup code runs, as in a crash.
+    #[test]
+    fn atm04_a_creation_killed_at_any_point_leaves_no_file_or_the_whole_file() {
+        use std::io::BufRead;
+        use std::process::{Command, Stdio};
+        let whole = Case::Recreation.bytes();
+        for ways in [Ways::Link, Ways::Rename] {
+            let (mut absent, mut complete) = (0, 0);
+            for point in 1.. {
+                let d = tmpdir();
+                let mut child = Command::new(std::env::current_exe().unwrap())
+                    .args([
+                        "--ignored",
+                        "--exact",
+                        "write::tests::atm04_child",
+                        "--nocapture",
+                        "--test-threads=1",
+                    ])
+                    .env(KILL_DIR, d.path())
+                    .env(KILL_WAYS, format!("{ways:?}"))
+                    .env(KILL_POINT, point.to_string())
+                    .stdout(Stdio::piped())
+                    .spawn()
+                    .unwrap();
+                let reached = std::io::BufReader::new(child.stdout.take().unwrap())
+                    .lines()
+                    .map_while(Result::ok)
+                    .any(|l| l.contains(REACHED));
+                let _ = child.kill();
+                let status = child.wait().unwrap();
+                let dest = d.path().join("spec.md");
+                let disk = fs::read(&dest).ok();
+                assert!(
+                    disk.as_ref().is_none_or(|b| *b == whole),
+                    "{ways:?}, killed at point {point}: {:?}",
+                    disk.as_deref().map(String::from_utf8_lossy)
+                );
+                if !reached {
+                    // Past the last point: the child finished by itself.
+                    assert!(status.success() && disk.is_some(), "{status:?}");
+                    break;
+                }
+                // What is left is a temporary file the app knows and offers to remove (SAV-10);
+                // removing it does not touch the new file, and the name can still be created.
+                for tmp in orphan_temps(d.path(), d.path()).unwrap() {
+                    let token = tmp.token.as_deref().unwrap();
+                    remove_orphan_temp(d.path(), d.path(), &tmp.name, token).unwrap();
+                }
+                if disk.is_some() {
+                    complete += 1;
+                } else {
+                    absent += 1;
+                    save_new(d.path(), &dest, &whole).unwrap();
+                }
+                assert_eq!(fs::read(&dest).unwrap(), whole);
+                assert_eq!(fs::read_dir(d.path()).unwrap().count(), 1);
+            }
+            assert!(absent >= 8 && complete >= 2, "{absent} {complete}");
+        }
+    }
+
+    #[test]
+    fn rename_new_gives_the_name_and_never_replaces() {
+        let d = tmpdir();
+        // Longer than the 260 characters a Windows call takes without the `\\?\` form.
+        let deep = d.path().join("a".repeat(120)).join("b".repeat(120));
+        for dir in [d.path(), &deep] {
+            fs::create_dir_all(dir).unwrap();
+            let (from, to) = (dir.join(temp_name("spec.md", 1, 1)), dir.join("spec.md"));
+            fs::write(&from, b"mine").unwrap();
+            RealFs.rename_new(&from, &to).unwrap();
+            assert!(!from.exists());
+            assert_eq!(fs::read(&to).unwrap(), b"mine");
+            fs::write(&from, b"second").unwrap();
+            let e = RealFs.rename_new(&from, &to).unwrap_err();
+            assert_eq!(e.kind(), std::io::ErrorKind::AlreadyExists, "{e:?}");
+            // Both files stay as they were: the pipeline removes its own.
+            assert_eq!(fs::read(&to).unwrap(), b"mine");
+            assert_eq!(fs::read(&from).unwrap(), b"second");
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_new_file_has_the_usual_mode_however_it_gets_its_name() {
+        use std::os::unix::fs::PermissionsExt;
+        let d = tmpdir();
+        let mode = |p: &Path| fs::metadata(p).unwrap().permissions().mode();
+        let plain = d.path().join("plain.md");
+        fs::write(&plain, b"x").unwrap();
+        for ways in [Ways::Link, Ways::Rename] {
+            let f = d.path().join(format!("{ways:?}.md"));
+            save_with(&Creation::new(&f, ways), &f, b"x", Expect::Absent, &NoGuard).unwrap();
+            assert_eq!(mode(&f), mode(&plain), "{ways:?}");
+        }
     }
 
     #[test]
     fn orphan_temps_are_listed_and_removed_only_by_name() {
         let d = tmpdir();
+        let orphan = temp_name("spec.md", 99, 1);
         fs::write(d.path().join("spec.md"), b"x").unwrap();
-        fs::write(d.path().join(temp_name("spec.md", 99, 1)), b"partial").unwrap();
+        fs::write(d.path().join(&orphan), b"partial").unwrap();
         fs::write(d.path().join(".other.tmp"), b"not ours").unwrap();
-        assert_eq!(
-            orphan_temps(d.path()).unwrap(),
-            vec![temp_name("spec.md", 99, 1)]
-        );
-        assert!(matches!(
-            remove_orphan_temp(d.path(), "spec.md"),
-            Err(WriteError::Refused(_))
-        ));
-        assert!(matches!(
-            remove_orphan_temp(d.path(), "../.spec.md.quire-1-1.tmp"),
-            Err(WriteError::Refused(_))
-        ));
-        remove_orphan_temp(d.path(), &temp_name("spec.md", 99, 1)).unwrap();
-        assert!(orphan_temps(d.path()).unwrap().is_empty());
+        fs::create_dir(d.path().join(temp_name("folder.md", 99, 1))).unwrap();
+        let listed = orphan_temps(d.path(), d.path()).unwrap();
+        assert_eq!(listed.len(), 1);
+        assert_eq!(listed[0].name, orphan);
+        let token = listed[0].token.as_deref().unwrap();
+        let remove = |name: &str| remove_orphan_temp(d.path(), d.path(), name, token);
+        for name in ["spec.md", "../.spec.md.quire-1-1.tmp"] {
+            assert!(matches!(remove(name), Err(WriteError::Refused(_))));
+        }
+        remove(&orphan).unwrap();
+        assert!(orphan_temps(d.path(), d.path()).unwrap().is_empty());
         assert!(d.path().join("spec.md").exists() && d.path().join(".other.tmp").exists());
+    }
+
+    /// ESC-02: what took the place of the temporary file after its check is put back, or is named
+    /// by the error; a crash in between leaves a name that is listed, and only listed.
+    #[cfg(unix)]
+    #[test]
+    fn esc_02_a_file_that_takes_the_place_of_a_temporary_is_never_removed() {
+        use crate::scope::swap_hook;
+        for taken_again in [false, true] {
+            let d = tmpdir();
+            let orphan = d.path().join(temp_name("spec.md", 99, 1));
+            fs::write(&orphan, b"partial").unwrap();
+            let listed = orphan_temps(d.path(), d.path()).unwrap().remove(0);
+            let (at, kept) = (orphan.clone(), d.path().join("kept"));
+            let hook = swap_hook::install(move |path, n| match n {
+                1 => {
+                    fs::rename(&at, &kept).unwrap();
+                    fs::write(&at, b"of the user").unwrap();
+                }
+                2 => {
+                    // What a crash here would leave: the notice lists every file named so.
+                    let name = path.file_name().unwrap().to_str().unwrap();
+                    assert!(path.is_file() && is_set_apart(name), "{name}");
+                    if taken_again {
+                        fs::write(&at, b"another").unwrap();
+                    }
+                }
+                _ => {}
+            });
+            let token = listed.token.as_deref().unwrap();
+            let r = remove_orphan_temp(d.path(), d.path(), &listed.name, token);
+            drop(hook);
+            let e = r.unwrap_err();
+            let user = if taken_again {
+                assert_eq!(e.code(), "write_left");
+                assert_eq!(fs::read(&orphan).unwrap(), b"another");
+                let mut left = orphan_temps(d.path(), d.path()).unwrap();
+                left.retain(|t| t.name != listed.name);
+                assert!(e.to_string().contains(&left[0].name), "{e}");
+                d.path().join(&left[0].name)
+            } else {
+                assert_eq!(e, WriteError::Replaced);
+                assert_eq!(e.code(), "write_replaced");
+                orphan
+            };
+            assert_eq!(fs::read(user).unwrap(), b"of the user");
+            assert_eq!(fs::read(d.path().join("kept")).unwrap(), b"partial");
+        }
+    }
+
+    /// The token an entry of `dir` has, whatever its name: what a listing that offered it gave.
+    fn token_of(dir: &Path, name: &str) -> String {
+        let dir = Dir::open(dir, dir).unwrap();
+        dir.token(name.as_ref()).unwrap().unwrap()
+    }
+
+    /// `name` is listed without a token, and is refused, whole, with the token it would have.
+    fn only_recoverable(dir: &Path, name: &str, bytes: &[u8]) {
+        for _ in 0..2 {
+            let listed = orphan_temps(dir, dir).unwrap();
+            let item = listed.iter().find(|t| t.name == name).expect("listed");
+            assert_eq!(item.token, None, "{name}");
+            let r = remove_orphan_temp(dir, dir, name, &token_of(dir, name));
+            assert!(matches!(r, Err(WriteError::Refused(_))), "{name}: {r:?}");
+            assert_eq!(fs::read(dir.join(name)).unwrap(), bytes, "{name}");
+        }
+    }
+
+    /// ESC-02: a file of the person that was set apart and could not be put back is listed again,
+    /// never offered for removal, and the core refuses to remove it.
+    #[cfg(unix)]
+    #[test]
+    fn esc_02_a_file_that_could_not_be_put_back_is_only_recoverable() {
+        let d = tmpdir();
+        let user = b"of the user\r\n\0\xff".as_slice();
+        let orphan = d.path().join(temp_name("spec.md", 99, 1));
+        fs::write(&orphan, b"partial").unwrap();
+        let listed = orphan_temps(d.path(), d.path()).unwrap().remove(0);
+        let at = orphan.clone();
+        let hook = crate::scope::swap_hook::install(move |_, n| match n {
+            1 => fs::write(&at, user).unwrap(),
+            2 => fs::write(&at, b"another").unwrap(),
+            _ => {}
+        });
+        let token = listed.token.unwrap();
+        let r = remove_orphan_temp(d.path(), d.path(), &listed.name, &token);
+        drop(hook);
+        assert!(matches!(r, Err(WriteError::Left(_))), "{r:?}");
+
+        let all = orphan_temps(d.path(), d.path()).unwrap();
+        assert_eq!(all.len(), 2, "{all:?}");
+        let apart = all.iter().find(|t| t.name != listed.name).unwrap();
+        only_recoverable(d.path(), &apart.name, user);
+
+        // The temporary file beside it is still offered, and goes alone.
+        let token = token_of(d.path(), &listed.name);
+        remove_orphan_temp(d.path(), d.path(), &listed.name, &token).unwrap();
+        assert!(!orphan.exists());
+        only_recoverable(d.path(), &apart.name, user);
+    }
+
+    /// ESC-02: the app stopped in the middle of a removal, here or on another system: the name is
+    /// already in the folder. A folder or link of that name, which has no token, is listed too.
+    #[test]
+    fn esc_02_what_a_crash_left_set_apart_is_only_recoverable() {
+        let d = tmpdir();
+        let apart = ".removing.quire-4294967295-18446744073709551615.tmp";
+        fs::write(d.path().join(apart), b"of the user").unwrap();
+        let folder = ".removing.quire-1-2.tmp";
+        fs::create_dir(d.path().join(folder)).unwrap();
+        // Temporary files of a save, one of them of a file that is called `removing.md`.
+        let saves = [".removing.md.quire-1-2.tmp", ".spec.md.quire-1-2.tmp"];
+        for name in saves {
+            fs::write(d.path().join(name), b"partial").unwrap();
+        }
+        only_recoverable(d.path(), apart, b"of the user");
+        for listed in orphan_temps(d.path(), d.path()).unwrap() {
+            let save = saves.contains(&listed.name.as_str());
+            assert_eq!(listed.token.is_some(), save, "{listed:?}");
+            if let Some(token) = listed.token {
+                remove_orphan_temp(d.path(), d.path(), &listed.name, &token).unwrap();
+            }
+        }
+        let mut left: Vec<_> = orphan_temps(d.path(), d.path()).unwrap();
+        left.sort_by(|a, b| a.name.cmp(&b.name));
+        let names: Vec<_> = left.iter().map(|t| t.name.as_str()).collect();
+        assert_eq!(names, [folder, apart]);
+        assert!(saves.iter().all(|name| !d.path().join(name).exists()));
+        assert!(d.path().join(folder).is_dir());
     }
 
     // ---------------------------------------------------------------- conflicts (T13)

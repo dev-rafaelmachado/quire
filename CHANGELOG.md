@@ -4,6 +4,116 @@ All notable changes to Quire. Versions follow [Semantic Versioning](https://semv
 Release candidates are tagged `vX.Y.Z-rc.N` and built from the same `X.Y.Z` version: the
 Windows installer accepts only numeric versions.
 
+## v0.4.2
+
+- **Copy the context (SKI-44):** "Copiar contexto", in the panel of a task and in the status
+  strip of a spec, opens a preview of the finished text: the criteria, dependencies and references
+  of a task, or the status, progress, next task and requirements of a spec, with paths relative
+  to the copy. Nothing reaches the clipboard until
+  "Copiar", and what is copied is exactly the text on screen. Secrets and local paths Quire
+  recognizes are already hidden in the preview, counted by kind and never shown; the absolute
+  path of the copy is included only if you turn it on, in that preview. If the source changes,
+  the preview says so and has to be refreshed before it can be copied. If the clipboard refuses,
+  the text stays selected for a manual copy. Nothing outside the worktree is read.
+- **Requirements in the comparison of copies (SKI-55):** the comparison of two copies shows, above
+  the files, "Requisitos": the ids of `spec.md` that are changed, new or removed in the second
+  copy, with counts, each in its own list. A criterion counts as changed when its text differs
+  after line ends, repeated spaces and the list number are ignored; moving it is not a change,
+  and a renumbered id is one removed and one new. An id that appears twice in a copy is listed as
+  "Não comparados" with the copy that repeats it, and is not counted. Choosing an item (mouse or
+  keyboard; arrows, Home and End move inside the list) opens the line diff of `spec.md` at that
+  criterion. When nothing changed by requirement the summary says so and never that the copies
+  are equal: it says "O spec.md é igual nas duas" only when the text is the same, notes when the
+  difference is only in spaces, blank lines or the order of the criteria, and warns "Há mudanças
+  fora dos requisitos" when other lines changed, with "Ver spec.md". When a side cannot be read
+  the summary gives the reason instead of a list, naming the branch: no `spec.md`, one that
+  points outside the worktree (not followed), or one that cannot be read; a `spec.md` with no ids
+  says so. The file list and the line diff stay. It only reads, in the two worktrees.
+- **Paths are hidden whole in the context:** a Windows folder is recognized in any case and with
+  any mix of `/` and `\`. A path without quotes is hidden to the end of its line, with the words
+  after it, because a name may have spaces; write it between quotes or backticks to keep them.
+- **Known limit, the filter of the context:** it recognizes known formats and names. A secret
+  with neither, the second line of a path broken in two and the addresses of ordinary sites pass.
+  Read the text before copying.
+- **`quire status` (experimental):** prints what the app knows about each spec under the folders
+  you give, as text or JSON, without a window: copies, header status, progress, next task, last
+  gate, lint counts, why it needs you and what could not be told. `--spec` adds the tasks and the
+  requirements of one spec. It reads neither the index nor what you marked as seen, writes
+  nothing and includes no text of the documents. Neither it, `quire mcp` nor `quire lint` runs
+  `git`; they read a `.git` only when all of it is under the folders given, else the project has
+  the name of its folder and the branch is unknown (`git-not-followed`).
+- **`quire mcp` (experimental):** a read-only server for a local agent, over standard input and
+  output, with two tools, `quire_status` and `quire_lint`. The folders are fixed when it starts
+  (another folder put in the place of one is refused) and the tools take no path. Quire uses no network, but the connected agent may send what it
+  receives to its model provider: read the README before you turn it on.
+- **Both work in the standalone Linux binary** and in the Windows console helper. To open a
+  folder that is called `status` or `mcp`, write `quire ./status`.
+- **Structure problems while you edit:** in Editar and Dividir, each line with a problem has an
+  icon beside it and an underline, with the message on hover. F8 and Shift+F8 go from one to the
+  next, open the message and say it to a screen reader. The editing bar counts the errors and
+  warnings of the copy and opens a list that takes the cursor to each one, in other files too.
+  The check reads the files on disk: it runs when you save and when a file changes, never while
+  you type. Until you save, the result is marked as out of date, the marks follow the text and an
+  item whose line you deleted cannot be opened. Nothing is written or sent by it.
+- **The outline in Dividir:** "Neste arquivo", over the preview, goes to a section.
+- **Folders that lead out of the project (SKI-51):** the scan, the structure check, the watcher
+  and the notice of leftover temporary files now open a spec folder and prove it is inside the
+  project before listing it. One that leads outside, through a symbolic link or a junction, is
+  not listed, and the app and `quire lint` name that folder and why, never what is behind it.
+  Removing a leftover temporary file checks again, on the click, that the folder and the file
+  are the ones that were listed. Links to a folder of the same project keep working.
+  On Linux a file that takes the place of the temporary one before the last check is not removed:
+  it gets its name back or, if that fails or the app stops halfway, stays as
+  `.removing.quire-…tmp`. The notice shows such a file without a Remove button, because it may be
+  yours. A file system without a rename that never replaces (NFS, for example) refuses the
+  removal. The reason of a watch that failed no longer names a folder outside the project. Where
+  it polls, Quire now reads the folders itself in the same way, at every interval; the limit that
+  is left with system events is in the README, under "Watching".
+- **Structure problems in plain words (SKI-49):** the panel and `quire lint` say why a link or a
+  reference does not work instead of showing a code. With `--format json` the code is still in
+  `params.reason`; a target that is a folder or a special file now has the code `not_a_file`
+  instead of `missing_file`.
+- **Windows, a project in a network or WSL folder:** its path in the form people write
+  (`\\server\share\...`) is now recognized as a local path, also when its names have spaces, by the
+  check of the HTML export and by the filter of the context, which also writes it in that form.
+- **Special files (SKI-49):** a named pipe, socket or device in a spec folder is never opened,
+  and the app says it was not read. `quire lint` names it and exits with 3.
+- **Windows, the local state (SKI-50):** Quire now checks every folder from the root of the disk
+  down to `user-state`, by the access it really gives other accounts (allow and deny entries
+  together), and keeps them open while it runs so none can be replaced. A folder another account
+  could delete, rename, redirect or replace, a link on the way, a network, mapped, removable or
+  substituted drive, and a permission that cannot be evaluated are refused: nothing is written,
+  the app works without remembering what you saw, and the status bar says why. A `QUIRE_INDEX`
+  on a data drive or in a folder made by hand at the root of a drive may now be refused: use a
+  folder of your profile.
+- **Windows, an old `seen.sqlite`:** a database left in WAL mode by an older version is made
+  private together with its `-wal`, `-shm` and `-journal` files before any of them is opened,
+  and upgraded in one step that an interruption does not lose.
+- **Windows is tested only in CI:** OneDrive and other real synchronization, a managed corporate
+  profile and a second real account were not tested.
+- **Narrow and zoomed windows:** at 960 px, also with a zoom of 150%, the icons at the right of
+  the header stay whole. Asking for the notices opens the panel, which has one close button, and
+  Esc closes it and gives the focus back. Each notice about `config.toml` takes fewer lines.
+  "Compare the two" keeps its distance from the status bar.
+- **The list of copies in a small or zoomed window:** it stays inside the window, also when the
+  size or the zoom changes while it is open. With many copies only the list scrolls; the title
+  and the buttons stay in view.
+- **Long names in the header:** the branch is cut before the project, also while two copies are
+  compared, and the hint has both names in full.
+- **Zoom in the status bar:** "Zoom N%" stays while the zoom is not 100%.
+- **One count of versions:** the header and the queue now count different contents, not copies,
+  and use the same words ("2 versions across 3 copies").
+- **Queue:** every row that opens something ends with an arrow. Disabled buttons are easier to
+  read in both themes. The notice "No spec found for …" leaves when you close it or go somewhere
+  else, when the queue changes or when a new request arrives.
+- **Half the `git` processes after a save:** the check of the configuration that v0.4.1 added
+  before each `git` call doubled the processes of every refresh of the list. The folders, the
+  branch and the address of `origin` now come with fewer calls, so a refresh starts as many as
+  in v0.4.0. The check still runs right before each call.
+- **Known limit, a repository whose own configuration includes another file:** with `include` or
+  `includeIf` in its `.git/config`, since v0.4.1, the history is not read, the project takes the
+  name of the folder and only the worktrees inside the folders you added are shown.
+
 ## v0.4.1
 
 Fixes for the history and the queue.

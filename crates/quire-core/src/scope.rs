@@ -14,6 +14,23 @@
 //! Only regular files are read. A named pipe, socket or device is refused before the open, and
 //! the open itself does not wait (`O_NONBLOCK` on Unix), so a special file swapped in after the
 //! check is refused too instead of blocking the reader.
+//!
+//! A folder is listed through [`Dir`]: it is opened first, the open folder is proven to be inside
+//! the worktree, and the names come from it, never from a second look at the path (ESC-01).
+//!
+//! A folder can be pinned ([`Pin`]): then whatever is read under its path is of that same folder,
+//! not of another one put in its place (MCP-03).
+
+mod dir;
+mod pin;
+#[cfg(test)]
+mod routes;
+
+pub use dir::{Dir, Item, Kind, Plain, RemoveError, Stat};
+pub use pin::Pin;
+
+#[cfg(test)]
+pub(crate) use dir::listed;
 
 use std::fs::{self, File};
 use std::io::{self, Read};
@@ -53,6 +70,9 @@ pub enum ScopeError {
     /// A folder, named pipe, socket or device: only regular files are read.
     #[error("the path is not a regular file")]
     NotAFile,
+    /// The folder to list is something else ([`Dir::open`]).
+    #[error("the path is not a folder")]
+    NotAFolder,
     #[error(transparent)]
     Io(#[from] io::Error),
 }
@@ -65,8 +85,52 @@ impl ScopeError {
             Self::Broken => "broken_link",
             Self::Missing => "missing",
             Self::Changed => "changed",
-            Self::NotAFile => "not_a_file",
+            Self::NotAFile => "special_file",
+            Self::NotAFolder => "not_a_folder",
             Self::Io(_) => "io",
+        }
+    }
+
+    /// Why a file that is there was not read, for a screen: the code the UI translates when Quire
+    /// is the one that refused it, else the words of the system.
+    pub fn reason(&self) -> String {
+        match self {
+            Self::Io(e) => e.to_string(),
+            refused => refused.code().to_owned(),
+        }
+    }
+
+    /// The refusal behind the error, when the folder exists but is not listed. `None` for a
+    /// missing folder, something that is no folder, and a failure of the system.
+    pub fn refusal(&self) -> Option<Refusal> {
+        match self {
+            Self::Outside => Some(Refusal::Outside),
+            Self::Broken => Some(Refusal::Broken),
+            Self::Changed => Some(Refusal::Changed),
+            Self::Missing | Self::NotAFile | Self::NotAFolder | Self::Io(_) => None,
+        }
+    }
+}
+
+/// Why a folder of a project is not listed (ESC-01, ESC-03). It says nothing about the target of
+/// the link, and neither do the messages made from it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum Refusal {
+    /// It leads out of the worktree.
+    Outside,
+    /// It is a link that leads nowhere.
+    Broken,
+    /// It kept changing while it was opened.
+    Changed,
+}
+
+impl Refusal {
+    /// Stable code for the UI, which translates it (DEB-02).
+    pub fn code(self) -> &'static str {
+        match self {
+            Self::Outside => "folder_outside",
+            Self::Broken => "folder_broken_link",
+            Self::Changed => "folder_changed",
         }
     }
 }
@@ -89,8 +153,16 @@ pub fn check(worktree: &Path, path: &Path) -> Scope {
     let Ok(root) = worktree.canonicalize() else {
         return Scope::Missing;
     };
+    let found = check_in(&root, path);
+    // Only noted in the pin: what is opened because of the answer is refused.
+    let _ = pin::over(worktree, path).confirm();
+    found
+}
+
+/// [`check`] against a root already resolved, so one operation looks at one worktree all along.
+fn check_in(root: &Path, path: &Path) -> Scope {
     match path.canonicalize() {
-        Ok(real) if real.starts_with(&root) => Scope::Inside(real),
+        Ok(real) if real.starts_with(root) => Scope::Inside(real),
         Ok(_) => Scope::Outside,
         // The path itself is a link (or a junction) that leads nowhere, or into a loop.
         Err(_) if fs::symlink_metadata(path).is_ok() => Scope::Broken,
@@ -128,17 +200,18 @@ fn open_nonblocking(path: &Path) -> io::Result<File> {
     options.open(path)
 }
 
-#[cfg(not(test))]
-fn between_hook(_: &Path, _: usize) {}
+#[cfg(not(any(test, feature = "test-hooks")))]
+pub(crate) fn between_hook(_: &Path, _: usize) {}
 
-#[cfg(test)]
-use swap_hook::run as between_hook;
+#[cfg(any(test, feature = "test-hooks"))]
+pub(crate) use swap_hook::run as between_hook;
 
 /// Tests of the callers of [`open_checked`] (index, compare, save) move a target between the open
 /// and the second check of every scoped read on their thread, as `open_checked_with` does here;
-/// [`open_chosen`] runs the hook too, with attempt 0.
-#[cfg(test)]
-pub(crate) mod swap_hook {
+/// [`open_chosen`] runs the hook too, with attempt 0. The tests of `quire-cli` use it through the
+/// feature `test-hooks`, which no program turns on.
+#[cfg(any(test, feature = "test-hooks"))]
+pub mod swap_hook {
     use std::cell::RefCell;
     use std::path::Path;
 
@@ -151,7 +224,7 @@ pub(crate) mod swap_hook {
     /// Removes the hook when dropped.
     // The swap tests that use it build symlinks, so they are Unix-only.
     #[cfg_attr(not(unix), allow(dead_code))]
-    pub(crate) struct Installed;
+    pub struct Installed;
 
     impl Drop for Installed {
         fn drop(&mut self) {
@@ -162,12 +235,12 @@ pub(crate) mod swap_hook {
     /// Runs `hook` with the path asked for and the attempt, on this thread, until dropped.
     #[cfg_attr(not(unix), allow(dead_code))]
     #[must_use]
-    pub(crate) fn install(hook: impl FnMut(&Path, usize) + 'static) -> Installed {
+    pub fn install(hook: impl FnMut(&Path, usize) + 'static) -> Installed {
         HOOK.with(|h| *h.borrow_mut() = Some(Box::new(hook)));
         Installed
     }
 
-    pub(super) fn run(path: &Path, attempt: usize) {
+    pub(crate) fn run(path: &Path, attempt: usize) {
         HOOK.with(|h| {
             if let Some(hook) = h.borrow_mut().as_mut() {
                 hook(path, attempt);
@@ -204,10 +277,62 @@ pub(crate) mod pipe {
     }
 }
 
+/// Links to folders for the tests of [`Dir`] and its callers: a symbolic link on Unix, a junction
+/// on Windows, which needs no privilege there (SCP-06).
+#[cfg(test)]
+pub(crate) mod folder_link {
+    use std::fs;
+    use std::path::Path;
+
+    #[cfg(unix)]
+    pub(crate) fn make(target: &Path, at: &Path) {
+        std::os::unix::fs::symlink(target, at).unwrap();
+    }
+
+    #[cfg(windows)]
+    pub(crate) fn make(target: &Path, at: &Path) {
+        // `cmd` reads a `/` in a path as a switch ("Invalid switch - features"), and `mklink` is
+        // given no verbatim prefix.
+        let win = |p: &Path| {
+            let p = p.to_string_lossy().replace('/', "\\");
+            p.strip_prefix(r"\\?\").unwrap_or(&p).to_owned()
+        };
+        let out = std::process::Command::new("cmd")
+            .args(["/C", "mklink", "/J"])
+            .arg(win(at))
+            .arg(win(target))
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "mklink /J failed: {out:?}");
+    }
+
+    /// Moves the folder `at` aside (same name plus `-before`) and puts a link to `target` in its
+    /// place.
+    pub(crate) fn swap(target: &Path, at: &Path) {
+        let mut aside = at.as_os_str().to_owned();
+        aside.push("-before");
+        fs::rename(at, &aside).unwrap();
+        make(target, at);
+    }
+}
+
 /// `open_checked` with a hook between the open and the second check; the target-swap tests use it.
 fn open_checked_with(
     worktree: &Path,
     path: &Path,
+    between: impl FnMut(usize),
+) -> Result<(File, PathBuf, fs::Metadata), ScopeError> {
+    let held = pin::over(worktree, path);
+    if held.any() {
+        between_hook(path, pin::BEFORE);
+    }
+    held.judge(open_held(worktree, path, &held, between))
+}
+
+fn open_held(
+    worktree: &Path,
+    path: &Path,
+    held: &pin::Held,
     mut between: impl FnMut(usize),
 ) -> Result<(File, PathBuf, fs::Metadata), ScopeError> {
     for attempt in 0..ATTEMPTS {
@@ -225,7 +350,7 @@ fn open_checked_with(
             Err(e) if e.kind() == io::ErrorKind::NotFound => continue,
             Err(e) => return Err(e.into()),
         }
-        let file = match open_nonblocking(&real) {
+        let file = match held.file(&real) {
             Ok(f) => f,
             // Removed or replaced between the check and the open: check again.
             Err(e) if e.kind() == io::ErrorKind::NotFound => continue,
@@ -485,20 +610,6 @@ mod tests {
     #[cfg(unix)]
     fn link(target: &Path, at: &Path) {
         std::os::unix::fs::symlink(target, at).unwrap();
-    }
-
-    /// A junction needs no privilege on Windows, unlike a symbolic link (SCP-06).
-    #[cfg(windows)]
-    fn junction(target: &Path, at: &Path) {
-        // `cmd` reads a `/` in a path as a switch ("Invalid switch - features").
-        let win = |p: &Path| p.to_string_lossy().replace('/', "\\");
-        let out = std::process::Command::new("cmd")
-            .args(["/C", "mklink", "/J"])
-            .arg(win(at))
-            .arg(win(target))
-            .output()
-            .unwrap();
-        assert!(out.status.success(), "mklink /J failed: {out:?}");
     }
 
     #[test]
@@ -803,7 +914,7 @@ mod tests {
     fn junction_destinations_follow_the_same_policy() {
         let t = tree();
         let dir = t.work.join(".specs/features/a");
-        junction(&t.away, &dir.join("assets"));
+        folder_link::make(&t.away, &dir.join("assets"));
         let p = dir.join("assets").join("outside.md");
         let chosen = destination(&t.work, &p).unwrap();
         assert!(matches!(read(&t.work, &p), Err(ScopeError::Outside)));
@@ -811,7 +922,7 @@ mod tests {
 
         fs::create_dir_all(t.work.join("shared")).unwrap();
         fs::write(t.work.join("shared/outside.md"), "note").unwrap();
-        junction(&t.work.join("shared"), &dir.join("shared"));
+        folder_link::make(&t.work.join("shared"), &dir.join("shared"));
         assert!(matches!(
             destination(&t.work, &dir.join("shared").join("outside.md")),
             Err(ExternalError::NotExternal)
@@ -820,14 +931,14 @@ mod tests {
         fs::remove_dir(dir.join("assets")).unwrap();
         fs::create_dir_all(t.away.join("elsewhere")).unwrap();
         fs::write(t.away.join("elsewhere/outside.md"), "elsewhere").unwrap();
-        junction(&t.away.join("elsewhere"), &dir.join("assets"));
+        folder_link::make(&t.away.join("elsewhere"), &dir.join("assets"));
         assert!(matches!(
             read_chosen(&t.work, &p, &chosen),
             Err(ExternalError::Repointed)
         ));
 
         fs::create_dir_all(t.away.join("gone")).unwrap();
-        junction(&t.away.join("gone"), &dir.join("dangling"));
+        folder_link::make(&t.away.join("gone"), &dir.join("dangling"));
         fs::remove_dir(t.away.join("gone")).unwrap();
         assert!(matches!(
             destination(&t.work, &dir.join("dangling").join("x.md")),
@@ -842,7 +953,7 @@ mod tests {
     fn junctions_out_of_the_worktree_are_outside() {
         let t = tree();
         let dir = t.work.join(".specs/features/a");
-        junction(&t.away, &dir.join("assets"));
+        folder_link::make(&t.away, &dir.join("assets"));
         assert_eq!(
             check(&t.work, &dir.join("assets").join("outside.md")),
             Scope::Outside
@@ -854,7 +965,7 @@ mod tests {
 
         fs::create_dir_all(t.work.join("shared")).unwrap();
         fs::write(t.work.join("shared/note.md"), "note").unwrap();
-        junction(&t.work.join("shared"), &dir.join("shared"));
+        folder_link::make(&t.work.join("shared"), &dir.join("shared"));
         assert_eq!(
             read(&t.work, &dir.join("shared").join("note.md")).unwrap(),
             b"note"
@@ -862,7 +973,7 @@ mod tests {
 
         // A junction whose target was removed is broken.
         fs::create_dir_all(t.away.join("gone")).unwrap();
-        junction(&t.away.join("gone"), &dir.join("dangling"));
+        folder_link::make(&t.away.join("gone"), &dir.join("dangling"));
         fs::remove_dir(t.away.join("gone")).unwrap();
         assert_eq!(check(&t.work, &dir.join("dangling")), Scope::Broken);
     }

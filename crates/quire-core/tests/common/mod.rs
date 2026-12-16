@@ -22,6 +22,21 @@ fn bash() -> PathBuf {
     PathBuf::from("bash")
 }
 
+/// `git` with a fixed identity, for every test that runs it. Without one, a command that writes a
+/// commit or a reflog (clone, fast-import, `update-ref`, `symbolic-ref HEAD`) builds a default
+/// e-mail from the host name, and on a host missing from `/etc/hosts` that is a DNS query, which
+/// the no-network check counts.
+pub fn git_command() -> Command {
+    let mut cmd = Command::new("git");
+    cmd.envs([
+        ("GIT_AUTHOR_NAME", "Fixture"),
+        ("GIT_AUTHOR_EMAIL", "fixture@example.invalid"),
+        ("GIT_COMMITTER_NAME", "Fixture"),
+        ("GIT_COMMITTER_EMAIL", "fixture@example.invalid"),
+    ]);
+    cmd
+}
+
 /// A generated fixture workspace (`<out>` in fixtures/README.md), deleted on drop.
 pub struct Fixtures {
     root: PathBuf,

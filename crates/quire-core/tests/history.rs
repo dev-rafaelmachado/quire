@@ -8,33 +8,19 @@ mod common;
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+#[cfg(unix)]
+use std::process::Command;
+use std::process::Stdio;
 #[cfg(unix)]
 use std::time::Duration;
 
-use common::Fixtures;
+use common::{Fixtures, git_command};
 #[cfg(unix)]
 use quire_core::GitError;
 use quire_core::git::GitResolver;
 use quire_core::history::{Cancel, ChangeStatus, History, HistoryError, PAGE};
 
 const FOLDER: &str = ".specs/features/spec-10-clean";
-
-/// `git` with a fixed identity. Without one, a command that writes a reflog (clone,
-/// fast-import) builds a default e-mail from the host name, and on a host missing from
-/// `/etc/hosts` that is a DNS query, which the no-network check counts.
-fn git_command() -> Command {
-    let mut cmd = Command::new("git");
-    for (key, value) in [
-        ("GIT_AUTHOR_NAME", "Fixture"),
-        ("GIT_AUTHOR_EMAIL", "fixture@example.invalid"),
-        ("GIT_COMMITTER_NAME", "Fixture"),
-        ("GIT_COMMITTER_EMAIL", "fixture@example.invalid"),
-    ] {
-        cmd.env(key, value);
-    }
-    cmd
-}
 
 fn git(repo: &Path, args: &[&str]) -> String {
     let out = git_command()
@@ -264,7 +250,8 @@ fn a_commit_against_the_disk_lists_no_names_from_a_folder_out_of_the_worktree() 
 }
 
 /// C4a (SCP-02): a new link to a file out of the worktree is not listed as added; a new link to
-/// a file inside is, as the scan lists it.
+/// a file inside is, as the scan lists it. A named pipe is listed by the scan (MSG-04) and is not
+/// added here: git does not track it.
 #[cfg(unix)]
 #[test]
 fn a_commit_against_the_disk_does_not_add_a_link_out_of_the_worktree() {
@@ -278,6 +265,8 @@ fn a_commit_against_the_disk_does_not_add_a_link_out_of_the_worktree() {
     let dir = lab.join(FOLDER);
     std::os::unix::fs::symlink(away.path().join("new.md"), dir.join("new.md")).unwrap();
     std::os::unix::fs::symlink(dir.join("design.md"), dir.join("internal.md")).unwrap();
+    let made = Command::new("mkfifo").arg(dir.join("pipe.md")).status();
+    assert!(made.unwrap().success());
     let got: Vec<(ChangeStatus, String)> = h
         .changes(&lab, &head, None, FOLDER, &c)
         .unwrap()
@@ -595,10 +584,17 @@ fn discovery_has_the_hardening_of_the_history() {
             calls.display()
         ),
     );
+    // A repository without commits takes the command of its own for the branch.
+    let unborn = f.root().join("unborn");
+    fs::create_dir(&unborn).unwrap();
+    git(&unborn, &["init", "-q", "-b", "main"]);
     // Retried: "Text file busy" while another test thread forks.
     for _ in 0..50 {
         let mut git = GitResolver::with_binary(&fake);
-        if git.project(&lab).git_error.is_none() && git.worktrees(&lab).is_ok() {
+        if git.project(&lab).git_error.is_none()
+            && git.worktrees(&lab).is_ok()
+            && git.project(&unborn).git_error.is_none()
+        {
             break;
         }
         let _ = fs::remove_file(&calls);
@@ -609,7 +605,7 @@ fn discovery_has_the_hardening_of_the_history() {
     for sub in [
         "rev-parse",
         "symbolic-ref",
-        "config --no-includes --get",
+        "config -z --no-includes --get-regexp",
         "worktree list",
     ] {
         assert!(calls.contains(sub), "{sub} did not run: {calls}");

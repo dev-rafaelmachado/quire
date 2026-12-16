@@ -26,12 +26,25 @@ pub struct LintCount {
     pub warnings: u32,
 }
 
+/// A file the lint read, and the version it read (LED-03).
+#[derive(Debug, Clone, Serialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct LintedFile {
+    /// File name in the spec folder, as in [`Problem::file`].
+    pub name: String,
+    /// The same token `open_for_edit` and `save_file` give for these bytes.
+    pub fingerprint: String,
+}
+
 /// Problems of one copy, and the `config.toml` entries the lint ignored for it.
 #[derive(Debug, Clone, Serialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub struct LintReport {
     pub problems: Vec<Problem>,
     pub warnings: Vec<LintWarning>,
+    /// The files the problems were found in. The editor places the marks only on the version it
+    /// has open, and says when the result is of another one.
+    pub files: Vec<LintedFile>,
     /// Errors and warnings among `problems` (LNT-04), counted here so the status strip, the badge
     /// and the panel show the same number.
     pub error_count: u32,
@@ -79,11 +92,20 @@ fn lint_target(state: &AppState, t: &Target) -> LintReport {
         .unwrap_or_else(std::sync::PoisonError::into_inner);
     let preset = config.preset_for(&t.project);
     let (levels, warnings) = Levels::resolve(&config, &t.project, &preset.name, &t.folder);
-    let problems = lint::lint(&SpecInput::read(&t.path, &t.repo_root), preset, &levels);
+    let input = SpecInput::read(&t.path, &t.repo_root);
+    let problems = lint::lint(&input, preset, &levels);
     let c = count(t, &problems);
     LintReport {
         problems,
         warnings,
+        files: input
+            .versions
+            .iter()
+            .map(|(name, version)| LintedFile {
+                name: name.clone(),
+                fingerprint: version.token(),
+            })
+            .collect(),
         error_count: c.errors,
         warning_count: c.warnings,
     }

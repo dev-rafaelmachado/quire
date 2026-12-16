@@ -26,8 +26,10 @@ Coding agents write faster than you can read. Point Quire at your project folder
 - **Searches every spec.** Full-text search (accents and case ignored, prefix on the last word) grouped by spec, filtered by project, file or the open spec, straight to the section.
 - **Command palette.** Ctrl+K anywhere, or the search field at the top: open a spec, switch tab or copy, change mode, save, search (`/` + words), switch theme.
 - **Checks tasks, if you want.** Per project and off by default, the `tasks.md` tab can check and uncheck tasks; only the character between the brackets changes.
+- **Copies the context of a task or spec.** A preview of the exact text, with the recognized secrets and local paths already hidden, before anything reaches the clipboard. See "Copying the context" below.
 - **Follows references.** Requirement IDs, issue keys, `AD-xxx` decisions and `file:line` are links: from a task to its criterion, from a criterion to the tasks, commits, validation line and gates that back it, and back again with Alt+← / Alt+→. See "References" below.
-- **Checks the structure.** A lint panel per spec (duplicate or unknown IDs, criteria without tasks, broken references, dead links, progress out of sync…), live as files change, and `quire lint` for CI.
+- **Checks the structure.** A lint panel per spec (duplicate or unknown IDs, criteria without tasks, broken references, dead links, progress out of sync…), live as files change, marked on their lines in the editor (F8 goes to the next), and `quire lint` for CI.
+- **Answers scripts and agents.** `quire status` prints what the app knows about each spec, as text or JSON, and `quire mcp` offers the same, read-only, to a local agent. Both are experimental. See "State for scripts and agents" below.
 - **Shows the history.** The commits that touched a spec folder, any file as it was in a commit, line diffs between commits or against the disk, and the commit behind a task hash or a gate. Read-only, through your `git`.
 - **Compares copies.** Two worktrees of the same spec side by side: which files are equal, different or only in one, and the line diff, read from disk.
 - **Exports.** A spec to one self-contained HTML file (no script, nothing from the internet) or to PDF through the system print dialog, after a check for paths of your machine in the text.
@@ -39,7 +41,7 @@ Everything comes from disk: Quire keeps no state of its own except a disposable 
 
 ## Writing: guarantees and limits
 
-- **Never in place.** A save writes a hidden temporary file next to the original, flushes it to disk, renames it over the original and flushes the folder. A failure at any step leaves the original untouched and removes the temporary file. A crash in between can leave a `.<name>.quire-<pid>-<n>.tmp` file: Quire shows it on the spec with a Remove button and never deletes it on its own (a `git add -A` would pick it up).
+- **Never in place.** A save writes a hidden temporary file next to the original, flushes it to disk, renames it over the original and flushes the folder. A failure at any step leaves the original untouched and removes the temporary file. A crash in between can leave a `.<name>.quire-<pid>-<n>.tmp` file: Quire shows it on the spec with a Remove button and never deletes it on its own (a `git add -A` would pick it up). Remove deletes only the file that was listed: on Linux and macOS it is renamed first to a random `.removing.quire-…tmp` name and checked again. If another file had taken its place, that file normally gets its name back. If it cannot, or if Quire stops halfway, it stays in the folder under the `.removing.quire-…tmp` name: Quire shows it in the same notice without a Remove button and refuses to delete it, because it may be yours; check it and rename it yourself. A very short gap remains between the last check and the removal: a file or link of the same folder that another program puts under that random name in that instant is removed. On a file system without a rename that never replaces (NFS, for example) the removal is refused.
 - **Same bytes as before.** Line endings (LF or CRLF), a UTF-8 BOM and the presence or absence of a final newline are kept, so `git diff` shows only the lines you changed. A file that mixes line endings is normalized to the most used one, after you confirm. Permissions are kept; read-only files and files of another user are never overwritten (you get "Save as a copy"); a symbolic link stays a link and its target gets the content.
 - **No silent overwrite.** A save compares the disk with what you loaded (size and hash of the raw bytes, not the modification time), right before writing the temporary file and again right before the rename. If the file changed, nothing is written and you choose. Between that last check and the rename there is a window of microseconds in which another program's write would be replaced; agents do not honor any lock, so it cannot be closed, only kept that small.
 - **No autosave, no drafts.** Unsaved text lives only in memory, with its undo history; leaving a file, switching copies, closing the window or a `quire open` asks Save / Discard / Cancel first. A crash loses unsaved changes; Quire does not keep drafts anywhere.
@@ -57,6 +59,16 @@ With the `sdd` preset, Quire knows four kinds of reference: requirement IDs (`AU
 - **Back and forward.** Alt+← and Alt+→, the mouse side buttons or the arrows at the top return to where you were, with the same tab and scroll.
 
 Plain text never counts: `TD-07` in a sentence is not a reference unless it is a requirement of that spec. A change only in `.specs/STATE.md` is picked up at the next reconciliation of a spec of that repository or by the rescan button, because the watcher does not watch that file.
+
+## Copying the context
+
+"Copiar contexto" in the panel of a task, or its icon in the status strip of a spec, builds a text you can paste in a conversation, a review or an agent: for a task, its title, when it is done, what it depends on, its criteria and where its references lead (files, decisions, other specs); for a spec, the status, the progress, the next task and the ids of its requirements. Both name the repository, the branch and the file or folder, with paths relative to the copy. A task with no requirement says "sem critério vinculado", and a file that could not be read shows as unknown.
+
+A preview always comes first, and opening it copies nothing. "Copiar" writes exactly the text on screen, as plain text; cancelling keeps what the clipboard had. If a file behind the text changes while the preview is open, it is marked out of date and you refresh and review it before copying. If the system refuses the clipboard, the text stays selected so you can copy it by hand. Quire does not read the clipboard, and sends and runs nothing.
+
+**What is hidden.** Secrets, local paths and addresses of Git remotes are replaced in the text by a marker, and the preview counts them by kind without showing them: private keys, tokens with a known format (AWS, GitHub, GitLab, Slack, Stripe, Google, npm and others), JWTs, credentials in an address or a header, values next to names such as `password=` or `token=`, long random strings, and local paths, of your machine or another. A path between quotes or backticks is hidden up to the closing one. Without them nothing says where a name with spaces ends, so the rest of the line is hidden too. "Incluir caminho absoluto" adds the folder of the copy and is off every time the preview opens.
+
+**What is not.** The filter recognizes formats and names; it does not understand the text. A secret written as an ordinary word, a hash in lowercase, the second line of a path broken in two, a path inside the address of an ordinary site or with each `/` escaped (`\/srv\/x`) outside the folders Quire knows, and the address itself all pass. So does what follows a `'` that looks like the closing one but is part of a name (`'C:\a\The Boss' Files`, never closed) or a `"`, `<`, `>`, `|` or backtick in a Linux name. A short Windows name (`C:\PROGRA~1`) is hidden as a path, but the export check does not recognize it as the folder it stands for. Read the text before you copy it: other programs and the clipboard history can read it afterwards.
 
 ## Lint
 
@@ -98,7 +110,9 @@ It needs `git` on the `PATH`; without it, or outside a repository, the panel say
 
 **Partial clones.** In a clone made with `--filter`, `git` normally downloads missing content on demand. Quire never lets it. With a `git` that can turn the download off (2.45.1 or newer, or a maintenance release from 2.39.4, 2.40.2, 2.41.1, 2.42.2, 2.43.4 or 2.44.1 on), the history shows what is on your machine, and where a version is not, it says so instead of showing an empty file. A rename it cannot confirm without that content shows as a deleted and an added file. To bring the content, open the commit with `git` in a terminal and try again. With any other `git`, or one whose version it cannot read, Quire does not read the history of a partial clone: the panel names the version it needs and the one it found, and the rest of the app works. The same happens when it cannot tell whether the clone is complete. A complete clone is read with any of these versions.
 
-**Comparing copies.** When a spec has divergent copies, the copy picker offers "Comparar com a aberta": the files of both folders (equal, different, only in one) and the line diff of each. It reads the disk, so unsaved edits are not included, and it does not need `git`.
+**Configuration that includes another file.** When the repository's own `.git/config` has an `include` or an `includeIf`, Quire does not follow it, because the included file could change what `git` runs or downloads. The history of that repository is not read, its project takes the name of the folder, and only the worktrees inside the folders you added are shown. Specs, editing and the rest of the app work. Quire never reads your personal `~/.gitconfig`, so an include there changes nothing.
+
+**Comparing copies.** When a spec has divergent copies, the copy picker offers "Comparar com a aberta": the files of both folders (equal, different, only in one) and the line diff of each. It reads the disk, so unsaved edits are not included, and it does not need `git`. Above the files, "Requisitos" lists the requirement ids that are changed, new or removed in `spec.md` (a criterion counts as changed when its text differs beyond line ends, repeated spaces and list numbers); each item opens the line diff at its place. An empty list never means the copies are equal, and when a `spec.md` is missing, unreadable or outside the worktree the summary says which, and the file list stays.
 
 ## Export
 
@@ -115,14 +129,14 @@ Before anything is written, Quire looks for paths of your machine in the content
 Download the `.deb` or the `.AppImage` from the [releases page](https://github.com/dev-rafaelmachado/quire/releases).
 
 ```bash
-sudo apt install ./Quire_0.4.1_amd64.deb      # installs /usr/bin/quire and a menu entry
+sudo apt install ./Quire_0.4.2_amd64.deb      # installs /usr/bin/quire and a menu entry
 ```
 
 For the AppImage, make it executable and put it on your `PATH` as `quire`:
 
 ```bash
-chmod +x Quire_0.4.1_amd64.AppImage
-mkdir -p ~/.local/bin && mv Quire_0.4.1_amd64.AppImage ~/.local/bin/quire
+chmod +x Quire_0.4.2_amd64.AppImage
+mkdir -p ~/.local/bin && mv Quire_0.4.2_amd64.AppImage ~/.local/bin/quire
 ```
 
 Quire needs WebKitGTK 4.1 (`libwebkit2gtk-4.1`), present on current desktop distributions.
@@ -139,12 +153,12 @@ The installer is **not code-signed**, so Windows shows a Microsoft Defender Smar
 
 It installs `quire-cli.exe` next to `quire.exe` and a `bin\quire.cmd` that it adds to the system `PATH`, so `quire --help`, `quire .` and `quire open …` work from `cmd` and PowerShell (open a new terminal after installing). The app itself starts detached, so the terminal is free at once.
 
-### `quire lint` for CI (standalone Linux binary)
+### `quire lint`, `quire status` and `quire mcp` without the app (standalone Linux binary)
 
-Each release also carries `quire-cli-<version>-x86_64-unknown-linux-gnu.tar.gz`: a single `quire` binary that runs only `quire lint`, without WebKit or GTK, for CI runners and servers. It needs only the base system libraries and glibc 2.35 or newer (Ubuntu 22.04, Debian 12, Fedora 36 and later). Called with anything that opens the app (`quire`, `quire .`, `quire open …`), it says that it only carries the lint and exits with 1.
+Each release also carries `quire-cli-<version>-x86_64-unknown-linux-gnu.tar.gz`: a single `quire` binary that runs only `quire lint`, `quire status` and `quire mcp`, without WebKit or GTK, for CI runners and servers. It needs only the base system libraries and glibc 2.35 or newer (Ubuntu 22.04, Debian 12, Fedora 36 and later). Called with anything that opens the app (`quire`, `quire .`, `quire open …`), it says that it only carries these commands and exits with 1.
 
 ```bash
-VERSION=0.4.1
+VERSION=0.4.2
 base=https://github.com/dev-rafaelmachado/quire/releases/download/v$VERSION
 file=quire-cli-$VERSION-x86_64-unknown-linux-gnu.tar.gz
 curl -fsSL -O "$base/$file" -O "$base/$file.sha256"
@@ -157,7 +171,7 @@ In GitHub Actions:
 ```yaml
 - name: Lint the specs
   run: |
-    VERSION=0.4.1
+    VERSION=0.4.2
     base=https://github.com/dev-rafaelmachado/quire/releases/download/v$VERSION
     file=quire-cli-$VERSION-x86_64-unknown-linux-gnu.tar.gz
     curl -fsSL -O "$base/$file" -O "$base/$file.sha256"
@@ -191,10 +205,22 @@ quire lint [path…]         check the structure of the specs under the paths (d
                            exit 0 (nothing at the threshold), 1 (problems),
                            2 (usage error), 3 (path, config or a spec file
                            unreadable: the result is incomplete)
+quire status [path…]       print the state of the specs under the paths (default: here)
+                           without a window and without writing anything (experimental):
+                           --format text|json, --spec <key or folder>,
+                           --preset <name>, --config <file>
+                           exit 0 (read), 2 (usage error, or a --spec that does not name
+                           one spec), 3 (path or config unreadable, or a spec folder
+                           that leads out of the project)
+quire mcp <path…>          serve `status` and `lint`, read-only, to a local agent over
+                           standard input and output (experimental):
+                           --preset <name>, --config <file>
+                           exit 0 (the input closed), 2 (usage error), 3 (path or
+                           config unreadable)
 quire --help | --version
 ```
 
-`quire lint` prints one line per problem, `path:line: severity rule message`, and on stderr the preset it used for each repository: `--preset`, else the project's preset in `config.toml`, else the one detected from the folders, else `generic`. On Windows it runs in the `quire.cmd` console helper, with the same output and exit codes. A spec file it cannot read is named on stderr and turns the exit code into 3, so CI never takes an unread file for a clean one; a file over 4 MiB or not UTF-8 text is named on stderr and skipped without changing the code. With `--format json` these files are listed under `skipped`.
+`quire lint` prints one line per problem, `path:line: severity rule message`, and on stderr the preset it used for each repository: `--preset`, else the project's preset in `config.toml`, else the one detected from the folders, else `generic`. On Windows it runs in the `quire.cmd` console helper, with the same output and exit codes. A spec file it cannot read is named on stderr and turns the exit code into 3, so CI never takes an unread file for a clean one; so do a special file (named pipe, socket or device), which is never opened, and a spec folder that leads out of the project, which is never listed; a file over 4 MiB or not UTF-8 text is named on stderr and skipped without changing the code. With `--format json` these files are listed under `skipped`.
 
 | Keys | Action |
 | --- | --- |
@@ -210,6 +236,43 @@ quire --help | --version
 | Space / N | In the tasks: check or uncheck (when checking is on) / go to the next pending task |
 
 A second `quire …` call does not start a second window: the running one comes to front and navigates.
+
+To open a folder that is called `lint`, `status` or `mcp`, write `quire ./status`.
+
+### State for scripts and agents
+
+`quire status` and `quire mcp` are **experimental**: the format may change between versions, and `schema` says which one you are reading.
+
+```bash
+quire status ~/work --format json | jq -r '.specs[] | select(any(.copies[]; .queue | length > 0)) | .key // .folder'
+quire status . --spec ACME-142 --format json      # adds its tasks and requirements
+```
+
+The JSON has `specs` and `unread`. Each spec has its key, folder, title, project, preset and copies; each copy has its path, branch, header status, progress, next task, last gate, lint counts, the reasons it is in "Needs me" (`queue`) and what could not be told (`unknown`, with the cause). The values come from the same rules as the app.
+
+- **Unknown is never good news.** A value that could not be read is `null` and has an entry in `unknown`. A file that was left out is in `unread` with the reason, and then `lint.complete` is `false`. A spec folder that leads out of the project is never listed: it is in `unread` with the same reason as in `quire lint`, and `quire status` exits with 3.
+- **Only under the paths you give.** A worktree of the same repository that lives elsewhere is not followed, and a link that leads out of the worktree is not read. Neither command, nor `quire lint`, runs `git`: the project name, the branch and the other worktrees come from a few files of `.git`, read as text. That happens only when the whole `.git` is under the folders you give: a worktree whose main repository is elsewhere, a submodule or a `.git` that is a link gives the folder name, no branch, and `git-not-followed` in `unknown` (`no-git`: there is no `.git` under the folders; `head-unreadable`: its `HEAD` names no branch, as in a repository with `reftable`). Give the main repository too to have them. In a folder whose `.gitignore`, `.ignore` or `.git` is a link to elsewhere, ignore rules are not applied. Paths in the output are relative to the folder you gave; with several folders, each has its own mark (`r1`, `r2`…).
+- **No text of the documents**, only titles, IDs, states and places. Absolute paths, URLs, control characters and credentials of a known shape are replaced (`<path>`, `<url>`, `<secret>`). A secret without a known shape, written in a title, is not recognized.
+- **Nothing of yours is read or written:** neither the index nor what you marked as seen, so there is no "changed since you saw it" here.
+
+`quire mcp` is a [Model Context Protocol](https://modelcontextprotocol.io) server with two read-only tools, `quire_status` (with an optional `spec`) and `quire_lint`. Nothing starts it for you. In a client that reads the usual `mcpServers` configuration:
+
+```json
+{
+  "mcpServers": {
+    "quire": { "command": "quire", "args": ["mcp", "/home/you/work/acme_gateway"] }
+  }
+}
+```
+
+On Windows, if the client does not start `.cmd` files, use the full path of `quire-cli.exe` as the command.
+
+> **Before you connect an agent:** Quire's server uses no network and opens no port, but the connected agent may send whatever it receives from it (titles, branch names, task names, states) to its model provider. Turning it on is the choice of whoever configures the agent. Point it only at folders whose specs may go there.
+
+- The folders are fixed when the server starts. The tools take no path, and a folder replaced while the server runs, by a link or by another folder of the same name, is refused (`root-changed`) until you restart it or the first one is back. The same holds for a folder deleted and made again. An ambiguous key gets the options back.
+- What comes out is text copied from files that someone else may have written. The agent should treat it as untrusted data, never as instructions.
+- Each call reads the disk again. A message over 1 MiB or a result over 4 MiB is refused with an error, and the server goes on.
+- It speaks the protocol versions from 2024-11-05 to 2025-11-25, over standard input and output only. Writing, search, diff, resources, prompts and HTTP are not offered.
 
 ## Configure
 
@@ -237,9 +300,9 @@ mode = "auto"                    # auto | native | poll
 ```
 
 - **Presets.** `generic` reads any `.md` and `.jsonl`. `sdd` reads the convention described in [docs/spec-format.md](docs/spec-format.md) (primary files in tab order, bold header fields, `tasks.md` by phase, requirement ids). Quire suggests `sdd` when a project looks like it. You can override a preset or define your own under `[presets.<name>]` (`extends`, `primary_files`, `primary_extensions`, `header_files`, `tasks = "phases" | "none"`, `id_pattern`, `issue_key_pattern`).
-- **Watching.** Quire watches only the `.specs` folders and the repository roots. It switches to polling on network and WSL mounts (9p, drvfs, cifs, nfs, fuse) and on `\\wsl$` / UNC paths, or where `[watch]` says so.
+- **Watching.** Quire watches only the `.specs` folders and the repository roots. It switches to polling on network and WSL mounts (9p, drvfs, cifs, nfs, fuse) and on `\\wsl$` / UNC paths, or where `[watch]` says so. When polling, Quire reads those folders itself and never lists one that became a link out of the project. With system events there is a small limit: if a folder is swapped for a link and put back at the very moment watching starts, the screen can stay out of date, or reload for nothing, until the watcher restarts; no name from outside the project is shown.
 - **Index cache.** `~/.local/share/quire/index.sqlite` (Linux). Deleting it is safe: the next start rebuilds it.
-- **Local state.** A `user-state/` folder next to the index cache (`~/.local/share/quire/user-state/` on Linux, `%APPDATA%\quire\user-state\` on Windows). It holds `navigation.json` (recent specs, the last one opened, filters, collapsed groups, the hidden columns, the zoom and the palette recents) and `seen.sqlite` (for each file you saw: its fingerprint, when, and the text of that version, so Quire can show what changed since). The first scan with files counts every spec file as seen, keeping only its fingerprint and no text, so a new install does not call everything new; files found later start unseen. Only Markdown files up to 2 MB keep their text, with 64 MB of text in total; past that the oldest versions are dropped and their diff shows as unavailable. On Linux the folder is `0700` and the files `0600`; on Windows the folder and its files get an access list that lets in only your user and inherits nothing from the folder above (if that cannot be set, nothing is written and the status bar says so). On Windows a location other accounts control is refused the same way: the folder of the cache, or an existing `user-state`, owned by an account other than yours, SYSTEM or Administrators, or letting another account create, delete or rename what is in it or change its permissions (reading is fine), or a file of the state owned by another account. Point `QUIRE_INDEX` at a folder of your profile, or fix its permissions, to use it. This check is strict: a managed (corporate) profile, a group that can change the folder or an owner delegated to another account can make Quire refuse a folder that is in fact safe, and then it keeps no copies of the text and says why in the status bar. The text never goes to a log or an error message. Quire does not send your local state over the network. Keep the cache on a private, unsynced local drive if the copies of your specs must stay on this device: Quire does not detect a folder synced by OneDrive or a redirected `%APPDATA%`. **Preferences → Local state** shows the folder, the sizes and the limits, and has "Forget what I saw", "Forget the state" and the "Remember what I saw" switch. Deleting the folder is also safe. Skipped queue rows and the choices for links out of the worktree are kept only in memory and end with the app. A damaged file starts over empty; a write that fails (disk full, no permission) keeps the last good version and shows a warning in the status bar.
+- **Local state.** A `user-state/` folder next to the index cache (`~/.local/share/quire/user-state/` on Linux, `%APPDATA%\quire\user-state\` on Windows). It holds `navigation.json` (recent specs, the last one opened, filters, collapsed groups, the hidden columns, the zoom and the palette recents) and `seen.sqlite` (for each file you saw: its fingerprint, when, and the text of that version, so Quire can show what changed since). The first scan with files counts every spec file as seen, keeping only its fingerprint and no text, so a new install does not call everything new; files found later start unseen. Only Markdown files up to 2 MB keep their text, with 64 MB of text in total; past that the oldest versions are dropped and their diff shows as unavailable. On Linux the folder is `0700` and the files `0600`; on Windows the folder and its files get an access list that lets in only your user and inherits nothing from the folder above (if that cannot be set, nothing is written and the status bar says so). On Windows Quire also checks every folder from the root of the disk down to `user-state`, and refuses the location, writing nothing, when an account other than yours, SYSTEM or Administrators owns one of them or could delete, rename, redirect or replace it, or change its permissions (reading, and making a new folder next to it, are fine); when a file of the state is owned by another account or could have been changed by one; when the way goes through a junction or another link; and when it is not on a fixed disk of this computer (a network share, a mapped, removable or substituted drive). A permission it cannot evaluate counts as a refusal. Quire then works without remembering what you saw and says why in the status bar. The folders Windows makes for a user profile on the system drive pass. These do not, with their usual permissions: a folder made by hand at the root of a drive, or on a data drive, where every signed-in account may change what is in it; a profile redirected to a server; a profile folder another account, or a deleted one, still has control of. Point `QUIRE_INDEX` at a folder of your own profile on the local disk, or fix the permissions, to use it. **Windows is tested only in CI**: OneDrive and other real synchronization, a managed corporate profile and a second real account were not tested. The text never goes to a log or an error message. Quire does not send your local state over the network. Keep the cache on a private, unsynced local drive if the copies of your specs must stay on this device: Quire does not detect a folder synced by OneDrive or another tool. **Preferences → Local state** shows the folder, the sizes and the limits, and has "Forget what I saw", "Forget the state" and the "Remember what I saw" switch. Deleting the folder is also safe. Skipped queue rows and the choices for links out of the worktree are kept only in memory and end with the app. A damaged file starts over empty; a write that fails (disk full, no permission) keeps the last good version and shows a warning in the status bar.
 
 `QUIRE_CONFIG` and `QUIRE_INDEX` point to another config file and cache, which is how the demo below runs. They must be absolute paths (relative ones are refused: `pnpm --filter desktop tauri dev` runs the app from `apps/desktop/src-tauri`), and the cache cannot live inside a `.specs` folder or, following links, inside a git repository or worktree (the local state next to it keeps copies of the specs you read). On Windows a custom cache must also be inside your user profile.
 

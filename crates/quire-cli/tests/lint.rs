@@ -163,6 +163,40 @@ fn errors_exit_1_and_print_one_line_per_problem() {
     );
 }
 
+/// MSG-03: the text says in plain words why a link that exists is not good; the code stays only in
+/// the JSON, which scripts read.
+#[test]
+fn msg_03_a_link_out_of_the_project_is_explained_without_its_code() {
+    let lab = Lab::new();
+    let root = lab.home.join("acme_links");
+    let dir = root.join(".specs").join("features").join("links");
+    fs::create_dir_all(&dir).unwrap();
+    fs::create_dir_all(root.join("src")).unwrap();
+    fs::write(lab.home.join("vizinho.md"), "# Vizinho\n").unwrap();
+    fs::write(
+        dir.join("spec.md"),
+        "# Links\n\nVeja [o vizinho](../../../../vizinho.md) e `src:1`, `src/x.rs:1`.\n",
+    )
+    .unwrap();
+    let o = lab.lint(&root, &[]);
+    let out = stdout(&o);
+    assert!(
+        out.contains(
+            "dead-link the link to ../../../../vizinho.md does not work: it leads outside the \
+             repository, and Quire only accepts relative paths that stay inside it"
+        ),
+        "{out}"
+    );
+    assert!(out.contains("the file does not exist"), "{out}");
+    for code in ["outside_repo", "missing_file", "does not resolve"] {
+        assert!(!out.contains(code), "{out}");
+    }
+    let o = lab.lint(&root, &["--format", "json"]);
+    let json: serde_json::Value = serde_json::from_str(&stdout(&o)).unwrap();
+    let reasons = json.to_string();
+    assert!(reasons.contains(r#""reason":"outside_repo""#), "{reasons}");
+}
+
 #[test]
 fn warnings_fail_only_with_fail_on_warning() {
     let lab = Lab::new();
@@ -443,4 +477,115 @@ fn files_over_the_limit_are_named_without_failing() {
         "{err}"
     );
     assert!(!err.contains("STATE.md"), "{err}");
+}
+
+/// MSG-04: a pipe in the place of a file of the spec is named as a special file, the run does not
+/// wait for it, and the result is not clean. Windows has no named pipe in a folder.
+#[cfg(unix)]
+#[test]
+fn a_pipe_in_the_place_of_a_file_is_named_and_exits_3() {
+    let lab = Lab::new();
+    let repo = lab.root.parent().unwrap().join("pipe");
+    let dir = repo.join(".specs").join("features").join("spec-x");
+    fs::create_dir_all(&dir).unwrap();
+    let made = Command::new("mkfifo").arg(dir.join("spec.md")).status();
+    assert!(made.unwrap().success());
+    let o = lab.lint(&repo, &["--preset", "generic", "--format", "json"]);
+    let err = stderr(&o);
+    assert_eq!(o.status.code(), Some(3), "{err}");
+    let file = ".specs/features/spec-x/spec.md";
+    assert!(
+        err.contains(&format!("quire: {file}: special file, not read\n")),
+        "{err}"
+    );
+    assert!(err.contains("1 file(s) could not be read"), "{err}");
+    let parsed: serde_json::Value = serde_json::from_str(&stdout(&o)).unwrap();
+    assert_eq!(parsed["specs"], 1, "the folder is still a spec");
+    assert_eq!(
+        parsed["skipped"],
+        serde_json::json!([{ "path": file, "reason": "special-file" }])
+    );
+}
+
+/// A link to a folder: a symbolic link on Unix, a junction on Windows (no privilege needed).
+fn folder_link(target: &Path, at: &Path) {
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(target, at).unwrap();
+    #[cfg(windows)]
+    {
+        let win = |p: &Path| {
+            let p = p.to_string_lossy().replace('/', "\\");
+            p.strip_prefix(r"\\?\").unwrap_or(&p).to_owned()
+        };
+        let o = Command::new("cmd")
+            .args(["/C", "mklink", "/J", &win(at), &win(target)])
+            .output()
+            .unwrap();
+        assert!(o.status.success(), "mklink /J failed: {o:?}");
+    }
+}
+
+/// ESC-01, ESC-03: a spec folder that leads out of the project is named with its reason, the
+/// other specs are linted, and the run does not pass as clean. Nothing of the target is said.
+#[test]
+fn a_spec_folder_that_leads_out_of_the_project_is_refused_and_exits_3() {
+    let lab = Lab::new();
+    let base = lab.root.parent().unwrap();
+    let (repo, other) = (base.join("acme-in"), base.join("acme-out"));
+    let features = repo.join(".specs").join("features");
+    let away = other.join(".specs").join("features").join("spec-x");
+    for dir in [features.join("spec-ok"), away.clone()] {
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(dir.join("spec.md"), "# ACME\n").unwrap();
+    }
+    fs::write(away.join("secret.md"), "See [gone](missing.md).\n").unwrap();
+    folder_link(&away, &features.join("spec-x"));
+
+    let line =
+        "quire: .specs/features/spec-x: the folder leads out of the worktree and was not read";
+    for (args, specs) in [
+        (&[][..], 1),
+        (&[".specs"], 1),
+        // Asked by name, or by a file in it: refused, not linted as a spec of the other project.
+        (&[".specs/features/spec-x"], 0),
+        (&[".specs/features/../features/./spec-x/spec.md"], 0),
+    ] {
+        let o = lab.lint(&repo, args);
+        let err = stderr(&o);
+        assert_eq!(o.status.code(), Some(3), "{args:?}: {err}");
+        assert!(err.lines().any(|l| l == line), "{args:?}: {err}");
+        assert!(err.contains(&format!("{specs} spec(s)")), "{args:?}: {err}");
+        let all = format!("{err}{}", stdout(&o));
+        assert!(
+            !all.contains("secret") && !all.contains("acme-out"),
+            "{args:?}: {all}"
+        );
+    }
+    let o = lab.lint(&repo, &["--format", "json"]);
+    assert_eq!(o.status.code(), Some(3));
+    let parsed: serde_json::Value = serde_json::from_str(&stdout(&o)).unwrap();
+    assert_eq!(parsed["specs"], 1);
+    assert_eq!(
+        parsed["skipped"],
+        serde_json::json!([{ "path": ".specs/features/spec-x", "reason": "outside-worktree" }])
+    );
+    // Another spec of the same project, asked alone, is linted as always.
+    let o = lab.lint(&repo, &[".specs/features/spec-ok"]);
+    assert_eq!(o.status.code(), Some(0), "{}", stderr(&o));
+}
+
+/// ESC-01: `features` may be a link to a folder of the same project.
+#[test]
+fn features_linked_to_a_folder_of_the_project_is_linted() {
+    let lab = Lab::new();
+    let repo = lab.root.parent().unwrap().join("acme-linked");
+    fs::create_dir_all(repo.join(".specs")).unwrap();
+    fs::create_dir_all(repo.join("notes/spec-x")).unwrap();
+    fs::write(repo.join("notes/spec-x/spec.md"), "# ACME\n").unwrap();
+    folder_link(&repo.join("notes"), &repo.join(".specs").join("features"));
+    for args in [&[][..], &[".specs/features"], &[".specs/features/spec-x"]] {
+        let o = lab.lint(&repo, args);
+        assert_eq!(o.status.code(), Some(0), "{args:?}: {}", stderr(&o));
+        assert!(stderr(&o).contains("1 spec(s)"), "{args:?}: {}", stderr(&o));
+    }
 }

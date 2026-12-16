@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ProjectSummary, SearchResults } from "../../lib/ipc";
 
@@ -80,7 +80,7 @@ const onlyIn = (instanceId: number): SearchResults => {
 beforeEach(() => {
   search.mockReset();
   useSearch.setState({ open: true, text: "", projectId: null, file: null, inSpec: false, results: null, loading: false, error: null, terms: [], notice: null });
-  useWorkspace.setState({ projects: [], selectedSpecId: null });
+  useWorkspace.setState({ projects: [], selectedSpecId: null, config: null });
   useSpecView.setState({ specId: null, detail: null, chosen: {}, requestedTab: null, pendingLine: null });
   useEditor.setState({ dirty: false, buffer: null });
 });
@@ -99,6 +99,17 @@ describe("search (SRC-03..06)", () => {
     expect(container.querySelector("mark")?.textContent).toBe("integrações");
     expect(container.querySelector("b")).toBeNull();
     expect(screen.getByText(/<b>não<\/b>/)).toBeTruthy();
+  });
+
+  it("does not say there is no result while the config could not be read (MSG-01)", () => {
+    const config = { path: "/home/dev/.config/quire/config.toml", error: { code: "config_parse", message: "config.toml line 2, column 1: x" }, scanPaths: [], pollIntervalMs: 3000, projects: [], presets: [], theme: null, language: null, scanPathStatus: [], editable: false, rememberSeen: true, onOpen: "home" as const, recents: 8 };
+    search.mockResolvedValue({ ...RESULTS, groups: [] });
+    useWorkspace.setState({ config });
+    useSearch.setState({ results: { ...RESULTS, groups: [] }, text: "integracoes" });
+    render(<SearchPanel />);
+    expect(screen.getByRole("status").textContent).toBe("Não deu para ler a configuração");
+    act(() => useWorkspace.setState({ config: { ...config, error: null } }));
+    expect(screen.getByRole("status").textContent).toBe("Nenhum resultado.");
   });
 
   it("finds the terms in the rendered text ignoring case and accents", () => {

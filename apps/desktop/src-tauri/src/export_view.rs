@@ -5,6 +5,7 @@
 use std::path::{Path, PathBuf};
 
 use quire_core::index::InstanceInfo;
+use quire_core::inspect::{self, LeakKind, forms};
 use quire_core::scope::Exclusion;
 use quire_core::write;
 use serde::Serialize;
@@ -12,17 +13,6 @@ use tauri::{AppHandle, Runtime, State};
 
 use crate::commands::{CmdError, err};
 use crate::state::AppState;
-
-/// What a found path is (EXP-02).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, specta::Type)]
-#[serde(rename_all = "camelCase")]
-pub enum LeakKind {
-    Instance,
-    Repository,
-    Config,
-    Home,
-    User,
-}
 
 /// One occurrence of a local path or of the user name in the HTML, with some text around it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, specta::Type)]
@@ -34,17 +24,6 @@ pub struct Leak {
 
 /// At most this many occurrences are listed; the dialog says when there are more.
 const MAX_LEAKS: usize = 50;
-
-/// `p` in the forms it can take in a text: as is, with `/` and with `\`.
-fn forms(p: &Path) -> Vec<String> {
-    let s = p.to_string_lossy();
-    let s = s.strip_prefix(r"\\?\").unwrap_or(&s).to_owned();
-    let mut out = vec![s.clone(), s.replace('\\', "/"), s.replace('/', "\\")];
-    out.retain(|f| f.len() > 3);
-    out.sort();
-    out.dedup();
-    out
-}
 
 /// The text of `html` around `start..end`, without tags, on one line.
 fn context(html: &str, start: usize, end: usize) -> String {
@@ -260,32 +239,12 @@ pub(crate) fn audit_text(html: &str) -> String {
 /// Occurrences of the needles in `html`, the longest (most specific) first; a place already
 /// claimed by a longer needle is not reported again. The user name only counts as a whole word.
 pub(crate) fn find_leaks(html: &str, needles: &[(LeakKind, String)]) -> Vec<Leak> {
-    let mut needles: Vec<&(LeakKind, String)> =
-        needles.iter().filter(|(_, n)| !n.is_empty()).collect();
-    needles.sort_by_key(|(_, n)| std::cmp::Reverse(n.len()));
-    let mut taken: Vec<(usize, usize, LeakKind)> = Vec::new();
-    for (kind, needle) in needles {
-        for (start, _) in html.match_indices(needle.as_str()) {
-            let end = start + needle.len();
-            if *kind == LeakKind::User {
-                let word = |c: Option<char>| c.is_some_and(|c| c.is_alphanumeric() || c == '_');
-                if word(html[..start].chars().next_back()) || word(html[end..].chars().next()) {
-                    continue;
-                }
-            }
-            if taken.iter().any(|(s, e, _)| start < *e && *s < end) {
-                continue;
-            }
-            taken.push((start, end, *kind));
-        }
-    }
-    taken.sort_by_key(|(s, _, _)| *s);
-    taken
+    inspect::find(html, needles)
         .into_iter()
         .take(MAX_LEAKS)
-        .map(|(s, e, kind)| Leak {
-            kind,
-            context: context(html, s, e),
+        .map(|f| Leak {
+            kind: f.kind,
+            context: context(html, f.start, f.end),
         })
         .collect()
 }
@@ -304,7 +263,10 @@ fn user_name(home: Option<&Path>) -> Option<String> {
 
 /// Paths of this machine that must not leave in an export: the spec folder, the repository,
 /// the configuration, the home folder and the user name (EXP-02).
-fn needles(state: &AppState, instance_id: u32) -> Result<Vec<(LeakKind, String)>, CmdError> {
+pub(crate) fn needles(
+    state: &AppState,
+    instance_id: u32,
+) -> Result<Vec<(LeakKind, String)>, CmdError> {
     let info = crate::commands::instance(state, instance_id)?;
     let home = dirs::home_dir();
     let mut out = Vec::new();

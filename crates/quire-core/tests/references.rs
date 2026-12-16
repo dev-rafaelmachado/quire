@@ -325,7 +325,7 @@ fn referenced_by_stays_within_budget_on_300_specs() {
         let repo = tmp.path().join(format!("repo{r}"));
         fs::create_dir_all(repo.join(".specs").join("features")).unwrap();
         assert!(
-            std::process::Command::new("git")
+            common::git_command()
                 .args(["init", "-q"])
                 .current_dir(&repo)
                 .status()
@@ -498,7 +498,7 @@ fn referenced_by_never_shows_a_line_of_a_file_pointed_out_of_the_worktree() {
 #[cfg(unix)]
 fn git_init(repo: &Path) {
     assert!(
-        std::process::Command::new("git")
+        common::git_command()
             .args(["init", "-q"])
             .current_dir(repo)
             .status()

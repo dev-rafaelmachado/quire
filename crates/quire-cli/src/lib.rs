@@ -6,10 +6,17 @@
 //! valid call without waiting. The grammar is the `plugins.cli` section of `tauri.conf.json`,
 //! embedded at build time, and the command is built the way tauri-plugin-cli builds it, so the
 //! two never diverge (a test in the desktop shell compares them).
+//!
+//! The calls that need no window run here, in this process: `quire lint` (TD-30),
+//! `quire status` and `quire mcp` (TD-40). The standalone binary has only those (PKG-02).
 
 #![forbid(unsafe_code)]
 
 pub mod lint;
+pub mod mcp;
+mod roots;
+mod scrub;
+pub mod status;
 
 use std::ffi::OsString;
 use std::path::Path;
@@ -138,6 +145,10 @@ pub enum Outcome {
     Launch(Vec<OsString>),
     /// `quire lint …`: runs here, in this process, without the app (LNT-07, TD-30).
     Lint(lint::LintArgs),
+    /// `quire status …`: runs here too (CLJ-09).
+    Status(status::StatusArgs),
+    /// `quire mcp …`: serves here, on standard input and output (MCP-01).
+    Mcp(mcp::McpArgs),
 }
 
 /// Decides like the app does on Linux (`main.rs` setup): help and version on stdout with 0,
@@ -157,6 +168,8 @@ pub fn decide(args: &[OsString]) -> Outcome {
     match cmd.try_get_matches_from(argv) {
         Ok(m) => match m.subcommand() {
             Some(("lint", sub)) => Outcome::Lint(lint::LintArgs::from_matches(sub)),
+            Some(("status", sub)) => Outcome::Status(status::StatusArgs::from_matches(sub)),
+            Some(("mcp", sub)) => Outcome::Mcp(mcp::McpArgs::from_matches(sub)),
             _ => Outcome::Launch(args.iter().skip(1).cloned().collect()),
         },
         Err(e) => match e.kind() {
@@ -191,7 +204,7 @@ pub fn app_path(helper: &Path) -> Option<std::path::PathBuf> {
 }
 
 /// The app's `main`, before Tauri is built (TD-30): answers what needs no window from the same
-/// grammar and code as this helper (`quire lint`, help, version and argument errors) and
+/// grammar and code as this helper (`quire lint`, `quire status`, `quire mcp`, help, version and argument errors) and
 /// returns `Some(code)`; `None` for the calls that open the app. Nothing of the app is touched:
 /// no window, no single-instance, no index. Answering help here also keeps its subcommands in
 /// a fixed order (tauri-plugin-cli keeps them in a `HashMap`).
@@ -201,23 +214,33 @@ pub fn answer_before_app(
     out: &mut dyn std::io::Write,
     err: &mut dyn std::io::Write,
 ) -> Option<i32> {
-    match decide(args) {
-        Outcome::Lint(a) => Some(lint::run(&a, env, out, err)),
-        Outcome::Print { text, code } => Some(print(&text, code, out, err)),
-        Outcome::Launch(_) => None,
+    answer(decide(args), env, out, err).ok()
+}
+
+/// Runs what needs no window and gives the exit code; `Err` has the arguments for the app.
+fn answer(
+    outcome: Outcome,
+    env: &lint::Env,
+    out: &mut dyn std::io::Write,
+    err: &mut dyn std::io::Write,
+) -> Result<i32, Vec<OsString>> {
+    match outcome {
+        Outcome::Lint(a) => Ok(lint::run(&a, env, out, err)),
+        Outcome::Status(a) => Ok(status::run(&a, env, out, err)),
+        Outcome::Mcp(a) => Ok(mcp::run(&a, env, &mut std::io::stdin().lock(), out, err)),
+        Outcome::Print { text, code } => {
+            let _ = if code == 0 {
+                writeln!(out, "{text}")
+            } else {
+                writeln!(err, "{text}")
+            };
+            Ok(code)
+        }
+        Outcome::Launch(rest) => Err(rest),
     }
 }
 
-fn print(text: &str, code: i32, out: &mut dyn std::io::Write, err: &mut dyn std::io::Write) -> i32 {
-    let _ = if code == 0 {
-        writeln!(out, "{text}")
-    } else {
-        writeln!(err, "{text}")
-    };
-    code
-}
-
-/// Runs the helper: prints, runs the lint, or starts the app through `launch(app, args)` and
+/// Runs the helper: prints, runs what needs no window, or starts the app through `launch(app, args)` and
 /// returns at once. Returns the exit code.
 pub fn run(
     args: &[OsString],
@@ -229,7 +252,7 @@ pub fn run(
     run_with(args, helper, &lint::Env::current(), launch, out, err)
 }
 
-/// [`run`] with the environment of the lint given (tests).
+/// [`run`] with the environment given (tests).
 pub fn run_with(
     args: &[OsString],
     helper: &Path,
@@ -238,17 +261,9 @@ pub fn run_with(
     out: &mut dyn std::io::Write,
     err: &mut dyn std::io::Write,
 ) -> i32 {
-    match decide(args) {
-        Outcome::Lint(a) => lint::run(&a, env, out, err),
-        Outcome::Print { text, code } => {
-            let _ = if code == 0 {
-                writeln!(out, "{text}")
-            } else {
-                writeln!(err, "{text}")
-            };
-            code
-        }
-        Outcome::Launch(rest) => match app_path(helper) {
+    match answer(decide(args), env, out, err) {
+        Ok(code) => code,
+        Err(rest) => match app_path(helper) {
             Some(app) if app.is_file() => match launch(&app, &rest) {
                 Ok(()) => 0,
                 Err(e) => {
@@ -257,10 +272,10 @@ pub fn run_with(
                 }
             },
             _ => {
-                // PKG-02: the standalone binary carries only the lint.
+                // PKG-02: the standalone binary carries only what needs no window.
                 let _ = writeln!(
                     err,
-                    "{NAME}: the Quire app was not found next to {}; this binary only runs `quire lint` (see `quire lint --help`)",
+                    "{NAME}: the Quire app was not found next to {}; this binary only runs `quire lint`, `quire status` and `quire mcp` (see `quire --help`)",
                     helper.display()
                 );
                 1
@@ -365,7 +380,7 @@ mod tests {
         );
 
         // The standalone binary: the helper itself is named like the app. It never starts
-        // itself; it explains that it only runs the lint (PKG-02, TD-38).
+        // itself; it explains what it runs (PKG-02, TD-38).
         let standalone = app.clone();
         let mut err = Vec::new();
         let code = run(

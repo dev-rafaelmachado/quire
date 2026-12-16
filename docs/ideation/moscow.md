@@ -22,7 +22,7 @@ Hierarquia: **Projeto → Spec → Instâncias (worktrees/branches) → Arquivos
 - **Scan paths:** o usuário configura onde varrer. O walker respeita `.gitignore`, ignora `node_modules`, `target`, `dist` e procura `.specs/`. Para cada repo achado roda `git worktree list`, porque worktrees podem estar fora do path varrido.
 - **Identidade do projeto = repositório git** (git common dir), não o nome da pasta. O nome exibido vem do `origin`, com alias configurável.
 - **Identidade da spec = (projeto, nome da pasta da spec).** Conteúdo idêntico em várias worktrees vira uma entrada. Conteúdo divergente vira uma entrada com badge "N versões" e seletor de instância.
-- **Instância padrão = a modificada mais recentemente.** Dentro de uma worktree, `quire .` abre a instância dela. O cabeçalho sempre mostra branch e worktree.
+- **Instância padrão = a modificada mais recentemente;** se a cópia principal do repositório tem o mesmo conteúdo, abre a principal (desde a v0.4.2). Dentro de uma worktree, `quire .` abre a instância dela. O cabeçalho sempre mostra branch e worktree.
 - **Chave de issue em mais de um projeto:** `quire open <chave>` abre um picker quando houver ambiguidade.
 - **Ciclo de vida:** worktree criada ou removida atualiza a lista; se a instância aberta sumir, fallback sem perder o buffer editado.
 - **Índice em cache** (SQLite) com varredura incremental, em background e progressiva.

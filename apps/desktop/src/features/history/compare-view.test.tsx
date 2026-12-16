@@ -21,7 +21,7 @@ const inst = (id: number, path: string, branch: string, kind: "checkout" | "work
 const main = inst(10, "/ws/projects/acme_gateway", "main", "checkout", "h1");
 const wt = inst(11, "/ws/projects/.worktrees/acme-142/acme_gateway", "feat/acme-142", "worktree", "h1");
 const ext = inst(12, "/ws/external/acme-170/acme_gateway", "feat/acme-170-rate-limit", "worktree", "h2");
-const spec = { id: 5, folder: "acme-170-rate-limit", issueKey: "ACME-170", instances: [main, wt, ext], defaultIndex: 0, versionsBadge: 3 };
+const spec = { id: 5, folder: "acme-170-rate-limit", issueKey: "ACME-170", instances: [main, wt, ext], defaultIndex: 0, versionsBadge: 2 };
 const projects: ProjectSummary[] = [
   { id: 1, key: "k", name: "acme_gateway", alias: null, preset: "sdd", suggestedPreset: null, gitWarning: null, specs: [spec] },
 ];
@@ -66,7 +66,7 @@ const config: ConfigView = {
 const called: string[] = [];
 const handlers: Record<string, (...a: unknown[]) => unknown> = {
   getConfig: () => config,
-  getWatchStatus: () => ({ repos: 1, native: 1, polled: 0, pollIntervalMs: 3000, fallbacks: [], error: null }),
+  getWatchStatus: () => ({ repos: 1, native: 1, polled: 0, pollIntervalMs: 3000, fallbacks: [], refused: [], error: null }),
   listProjects: () => projects,
   getSpec: (_spec, id) => detailOf((id as number | null) ?? 10),
   readFile: (id, name) => {
@@ -74,6 +74,7 @@ const handlers: Record<string, (...a: unknown[]) => unknown> = {
     return { name, kind: "markdown", size: text?.length ?? 0, text, large: false };
   },
   referencesAt: () => [],
+  compareRequirements: () => ({ beforeBranch: "main", afterBranch: "feat/acme-170-rate-limit", outcome: { kind: "noIds" } }),
   orphanTemps: () => [],
 };
 vi.mock("../../lib/ipc", () => ({
@@ -102,6 +103,7 @@ const { App } = await import("../../App");
 const { useWorkspace } = await import("../workspace/store");
 const { useEditor } = await import("../editor/store");
 const { useCompare } = await import("./compare");
+const { tipOf } = await import("../../ui/tooltip.testing");
 
 afterEach(() => {
   act(() => useCompare.getState().close());
@@ -112,7 +114,7 @@ describe("compare copies", () => {
   it("lists equal, different and one-copy files and diffs them from the disk, without git", async () => {
     useWorkspace.setState({ selectedSpecId: 5 });
     render(<App />);
-    fireEvent.click(await screen.findByRole("button", { name: "Trocar instância da spec (3 cópias)" }, { timeout: 5000 }));
+    fireEvent.click(await screen.findByRole("button", { name: "Trocar instância da spec (2 versões entre 3 cópias)" }, { timeout: 5000 }));
     const picker = screen.getByRole("dialog");
     expect(within(picker).getByRole("button", { name: "Comparar com a aberta" }).hasAttribute("disabled")).toBe(true);
     fireEvent.click(within(picker).getByRole("radio", { checked: false, name: /feat\/acme-170-rate-limit/ }));
@@ -142,13 +144,41 @@ describe("compare copies", () => {
     expect(called.filter((c) => c.startsWith("history"))).toEqual([]);
     // `recordVisit` is the resume bookkeeping (T13): it fires 600 ms after an open, so a slow
     // run sees it and a fast one does not. It writes navigation.json and never touches git.
-    expect(new Set(called.filter((c) => c !== "recordVisit"))).toEqual(new Set(["getSpec", "readFile"]));
+    expect(new Set(called.filter((c) => c !== "recordVisit"))).toEqual(new Set(["getSpec", "readFile", "compareRequirements"]));
+  });
+
+  it("at 1280 px the header of the comparison still cuts the branch before the project (LZO-07)", async () => {
+    const width = window.innerWidth;
+    window.innerWidth = 1280;
+    try {
+      useWorkspace.setState({ selectedSpecId: 5 });
+      render(<App />);
+      const trigger = await screen.findByRole("button", { name: "Trocar instância da spec (2 versões entre 3 cópias)" }, { timeout: 5000 });
+      await act(async () => useCompare.getState().show(5, main, ext));
+      await screen.findByRole("region", { name: "Comparação de cópias da spec" });
+      const header = document.querySelector("header") as HTMLElement;
+      // Project and spec stay in the trail, which asks for its natural width; the badge is the
+      // same one of the reading, and is what shrinks, down to 8 characters of the branch.
+      const trail = within(header).getByRole("navigation", { name: "Localização" });
+      expect(trail.textContent).toContain("acme_gateway");
+      expect(trail.className.split(" ")).toEqual(expect.arrayContaining(["min-w-0", "flex-auto"]));
+      const badge = [...header.children].find((el) => el.contains(trigger)) as HTMLElement;
+      expect(Number(/(?:^|\s)shrink-\[(\d+)\]/.exec(badge.className)?.[1])).toBeGreaterThanOrEqual(100_000);
+      const floors = [...trigger.querySelectorAll<HTMLElement>("[style*='--floor']")];
+      expect(floors.length).toBeGreaterThan(0);
+      expect(floors[0]?.style.getPropertyValue("--floor")).toBe(`${Math.min(8, main.branch?.length ?? 0)}ch`);
+      // Both full names are in the tooltips.
+      expect(tipOf(trigger)).toContain(main.branch);
+      expect(tipOf(trail.querySelector('[data-crumb="project"]') as HTMLElement)).toBe("acme_gateway");
+    } finally {
+      window.innerWidth = width;
+    }
   });
 
   it("warns that unsaved changes are not in the comparison", async () => {
     useWorkspace.setState({ selectedSpecId: 5 });
     render(<App />);
-    await screen.findByRole("button", { name: "Trocar instância da spec (3 cópias)" }, { timeout: 5000 });
+    await screen.findByRole("button", { name: "Trocar instância da spec (2 versões entre 3 cópias)" }, { timeout: 5000 });
     act(() => useEditor.setState({ dirty: true }));
     await act(async () => useCompare.getState().show(5, main, ext));
     expect((await screen.findByRole("note")).textContent).toContain("a comparação usa o que está em disco");

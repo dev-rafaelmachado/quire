@@ -86,7 +86,7 @@ const uses: RefUse[] = [
 const opened = vi.fn();
 const handlers: Record<string, (...a: unknown[]) => unknown> = {
   getConfig: () => config,
-  getWatchStatus: () => ({ repos: 1, native: 1, polled: 0, pollIntervalMs: 3000, fallbacks: [], error: null }),
+  getWatchStatus: () => ({ repos: 1, native: 1, polled: 0, pollIntervalMs: 3000, fallbacks: [], refused: [], error: null }),
   listProjects: () => projects,
   getSpec: () => detail,
   readFile: (_id, file) => {
@@ -222,5 +222,115 @@ describe("references in the Ler mode", () => {
     const again = useReferences.getState().load(10, "tasks.md");
     expect(useReferences.getState().refs).toEqual(refs["tasks.md"]);
     await again;
+  });
+});
+
+// The outline after a jump (AJU-02). jsdom has no layout: each source line is 100px tall, the
+// reading column shows 900px of the file and, as in the app, a change of its position is told by
+// a scroll event.
+describe("the outline after a jump by reference (AJU-02)", () => {
+  const LONG = [
+    "# ACME-142 — Tokens",
+    "",
+    "Abertura. <!-- TOK-00 -->",
+    "",
+    "## Contexto",
+    ...Array.from({ length: 14 }, () => ""),
+    "## Regras", // line 20
+    "",
+    "1. QUANDO a ENTÃO b. <!-- TOK-01 -->",
+    ...Array.from({ length: 17 }, () => ""),
+    "## Limites", // line 40
+    "",
+    "#### Detalhe",
+    "",
+    "1. QUANDO c ENTÃO d. <!-- TOK-02 -->",
+    "",
+  ].join("\n");
+  const LINE = 100;
+  const VIEW = 900;
+  const usual = handlers["readFile"]!;
+  let position = 0;
+
+  const lineOf = (el: Element): number | null => {
+    const of = el.closest("[data-src], [data-line]") ?? el.querySelector("[data-src], [data-line]");
+    const n = of?.getAttribute("data-src") ?? of?.getAttribute("data-line");
+    return n ? Number(n) : null;
+  };
+  const isColumn = (el: Element) => el.querySelector(".md") !== null && el.matches("[tabindex]");
+
+  beforeEach(() => {
+    position = 0;
+    handlers["readFile"] = (id, file) => (file === "spec.md" ? { name: file, kind: "markdown", size: LONG.length, text: LONG, large: false } : usual(id, file));
+    vi.spyOn(Element.prototype, "getBoundingClientRect").mockImplementation(function (this: Element) {
+      const line = isColumn(this) || !this.closest(".md") ? null : lineOf(this);
+      const top = line === null ? 0 : (line - 1) * LINE - position;
+      return { top, bottom: top + 20, left: 0, right: 0, width: 0, height: 20, x: 0, y: top, toJSON: () => ({}) } as DOMRect;
+    });
+    vi.spyOn(Element.prototype, "getClientRects").mockImplementation(() => [{}] as unknown as DOMRectList);
+    vi.spyOn(Element.prototype, "clientHeight", "get").mockImplementation(function (this: Element) {
+      return isColumn(this) ? VIEW : 0;
+    });
+    vi.spyOn(Element.prototype, "scrollTop", "get").mockImplementation(function (this: Element) {
+      return isColumn(this) ? position : 0;
+    });
+    vi.spyOn(Element.prototype, "scrollTop", "set").mockImplementation(function (this: Element, to: number) {
+      if (!isColumn(this)) return;
+      const next = Math.min(Math.max(0, to), LONG.split("\n").length * LINE - VIEW);
+      if (next === position) return;
+      position = next;
+      setTimeout(() => act(() => void this.dispatchEvent(new Event("scroll"))));
+    });
+  });
+  afterEach(() => {
+    handlers["readFile"] = usual;
+    vi.restoreAllMocks();
+  });
+
+  const column = () => document.querySelector(".md")?.closest("[tabindex]") as HTMLElement;
+  const marked = () => document.querySelector('[aria-current="location"]')?.textContent ?? null;
+  /** Lets the jump, its frame and the scroll events end. */
+  const settled = () => act(async () => void (await new Promise((r) => setTimeout(r, 120))));
+
+  async function followTo(line: number) {
+    await openTasks();
+    act(() => void useReferences.getState().follow({ ...refs["tasks.md"]![0]!, target: target("requirement", { lines: [line] }) }));
+    await waitFor(() => expect(document.querySelector(".ref-flash")).toBeTruthy());
+    await settled();
+  }
+
+  it("marks the section of the line, though the line sits in the middle of the column", async () => {
+    await followTo(22);
+    // "Regras" (line 20) is in view but below the top, where "Contexto" still is.
+    expect(position).toBe(2100 - (VIEW - 20) / 2);
+    expect(marked()).toBe("Regras");
+  });
+
+  it("marks the last section, which can not reach the top of the column", async () => {
+    await followTo(44);
+    // The line is under a heading the outline does not list: its section is the one above it.
+    expect(marked()).toBe("Limites");
+  });
+
+  it("the line before the first section marks the first one, as at the top of the file", async () => {
+    await followTo(3);
+    expect(marked()).toBe("Contexto");
+  });
+
+  it("follows the reader again from the first scroll on", async () => {
+    await followTo(22);
+    column().scrollTop = position - 10;
+    await settled();
+    expect(marked()).toBe("Contexto");
+    column().scrollTop = 2000;
+    await settled();
+    expect(marked()).toBe("Regras");
+  });
+
+  it("a section chosen in the outline near the end stays marked", async () => {
+    await followTo(22);
+    fireEvent.click(screen.getByRole("button", { name: "Limites" }));
+    await settled();
+    expect(marked()).toBe("Limites");
   });
 });
