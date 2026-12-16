@@ -29,6 +29,9 @@ mod routes;
 pub use dir::{Dir, Item, Kind, Plain, RemoveError, Stat};
 pub use pin::Pin;
 
+#[cfg(test)]
+pub(crate) use dir::listed;
+
 use std::fs::{self, File};
 use std::io::{self, Read};
 use std::path::{Path, PathBuf};

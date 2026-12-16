@@ -66,7 +66,9 @@ Windows installer accepts only numeric versions.
   it gets its name back or, if that fails or the app stops halfway, stays as
   `.removing.quire-…tmp`. The notice shows such a file without a Remove button, because it may be
   yours. A file system without a rename that never replaces (NFS, for example) refuses the
-  removal. The reason of a watch that failed no longer names a folder outside the project.
+  removal. The reason of a watch that failed no longer names a folder outside the project. Where
+  it polls, Quire now reads the folders itself in the same way, at every interval; the limit that
+  is left with system events is in the README, under "Watching".
 - **Structure problems in plain words (SKI-49):** the panel and `quire lint` say why a link or a
   reference does not work instead of showing a code. With `--format json` the code is still in
   `params.reason`; a target that is a folder or a special file now has the code `not_a_file`
